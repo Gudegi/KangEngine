@@ -13,13 +13,6 @@
 #include <string>
 
 namespace KE {
-namespace {
-constexpr const char* OpaqueMaskFs = R"(
-#version 410 core
-layout(location = 0) out vec4 outColor;
-void main() { outColor = vec4(1.0); }
-)";
-} // namespace
 
 size_t SelectionMaskPass::index(bool skinned, bool alphaMask,
                                 bool doubleSided) {
@@ -97,12 +90,12 @@ void SelectionMaskPass::initializeResources(Backend::Buffer* cameraBuffer,
     boneWeights.attributes = {
         {Backend::VertexFormat::Float32x4, 0, RendererAttribute::BoneWeights}};
     Backend::VertexBufferLayout empty;
-    const std::string staticVs =
-        _shaderLibrary->load(KE::getAssetPath("shaders/selection_mask.vs"));
+    const std::string staticVs = _shaderLibrary->load(
+        KE::getAssetPath("shaders/rhi/gl/selection_mask.vs"));
     const std::string skinVs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/skinned_selection_mask.vs"));
-    const std::string alphaFs =
-        _shaderLibrary->load(KE::getAssetPath("shaders/selection_mask.fs"));
+        KE::getAssetPath("shaders/rhi/gl/skinned_selection_mask.vs"));
+    const std::string alphaFs = _shaderLibrary->load(
+        KE::getAssetPath("shaders/rhi/gl/selection_mask.fs"));
 
     for (bool skin : {false, true}) {
         for (bool alpha : {false, true}) {
@@ -113,7 +106,9 @@ void SelectionMaskPass::initializeResources(Backend::Buffer* cameraBuffer,
                 desc.shader.stages = {
                     {skin ? skinVs : staticVs, Backend::ShaderType::Vertex,
                      "main"},
-                    {alpha ? alphaFs : std::string(OpaqueMaskFs),
+                    {alpha ? alphaFs
+                           : _shaderLibrary->load(KE::getAssetPath(
+                                 "shaders/rhi/gl/selection_opaque.fs")),
                      Backend::ShaderType::Fragment, "main"}};
                 desc.pipelineLayout =
                     _pipelineLayouts[(skin ? 2u : 0u) | (alpha ? 1u : 0u)]

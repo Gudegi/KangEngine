@@ -1,35 +1,11 @@
 #include "native_render_extension.hpp"
+#include "utils/asset_path.hpp"
 #include "engine/graphics/renderer/rasterizer.hpp"
 #include "engine/graphics/renderer/fullscreen_pass.hpp"
 #include "engine/scene/scene_resource_manager.hpp"
 #include <algorithm>
 
 namespace KE {
-namespace {
-
-constexpr const char* OffscreenCopyVs = R"(
-#version 410 core
-out vec2 TexCoord;
-void main() {
-    vec2 position = vec2(
-        gl_VertexID == 1 ? 3.0 : -1.0,
-        gl_VertexID == 2 ? 3.0 : -1.0);
-    gl_Position = vec4(position, 0.0, 1.0);
-    TexCoord = position * 0.5 + 0.5;
-}
-)";
-
-constexpr const char* OffscreenCopyFs = R"(
-#version 410 core
-in vec2 TexCoord;
-out vec4 FragColor;
-uniform sampler2D ke_g3_b0;
-void main() {
-    FragColor = texture(ke_g3_b0, TexCoord);
-}
-)";
-
-} // namespace
 
 NativeRenderExtension::NativeRenderExtension(Backend::GraphicsDevice& device,
                                              Rasterizer& rasterizer,
@@ -329,8 +305,11 @@ void NativeRenderExtension::ensureOffscreenFormatConversion(
         pipelineDesc.label = "offscreen_copy_pipeline";
         pipelineDesc.shader.name = "offscreen_copy_rhi";
         pipelineDesc.shader.stages = {
-            {OffscreenCopyVs, Backend::ShaderType::Vertex, "main"},
-            {OffscreenCopyFs, Backend::ShaderType::Fragment, "main"},
+            {_shaders.load(KE::getAssetPath("shaders/rhi/gl/fullscreen.vs")),
+             Backend::ShaderType::Vertex, "main"},
+            {_shaders.load(
+                 KE::getAssetPath("shaders/rhi/gl/offscreen_copy.fs")),
+             Backend::ShaderType::Fragment, "main"},
         };
         pipelineDesc.primitive.cullMode = Backend::CullMode::None;
         pipelineDesc.colorTargets = {{outputFormat}};

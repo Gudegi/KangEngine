@@ -70,7 +70,7 @@ uniform sampler2D ke_g3_b9;
 #define shadowMap2 ke_g1_b2
 #define shadowMap3 ke_g1_b3
 #define debugCsmCascadeTint int(shadowSamplingParams.x + 0.5)
-#import "../shadow_common.glsl"
+#import "shadow_common.glsl"
 
 vec3 getViewNormal() {
     vec3 N = normalize(Normal);

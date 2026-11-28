@@ -76,9 +76,9 @@ void SkyboxPass::initializeResources(Backend::BindGroupLayout* frameLayout,
     pipelineDesc.label = "skybox_pipeline";
     pipelineDesc.shader.name = "skybox_rhi";
     pipelineDesc.shader.stages = {
-        {_shaderLibrary->load(KE::getAssetPath("shaders/rhi/skybox.vs")),
+        {_shaderLibrary->load(KE::getAssetPath("shaders/rhi/gl/skybox.vs")),
          Backend::ShaderType::Vertex, "main"},
-        {_shaderLibrary->load(KE::getAssetPath("shaders/rhi/skybox.fs")),
+        {_shaderLibrary->load(KE::getAssetPath("shaders/rhi/gl/skybox.fs")),
          Backend::ShaderType::Fragment, "main"}};
     pipelineDesc.pipelineLayout = _pipelineLayout.get();
     pipelineDesc.vertexBuffers = {vertexLayout};

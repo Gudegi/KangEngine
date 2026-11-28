@@ -112,9 +112,9 @@ void TextRenderer::init(Backend::GraphicsDevice* device,
     pipelineDesc.label = "text_world_depth_pipeline";
     pipelineDesc.shader.name = "text_rhi";
     pipelineDesc.shader.stages = {
-        {shaderLibrary->load(KE::getAssetPath("shaders/rhi/text.vs")),
+        {shaderLibrary->load(KE::getAssetPath("shaders/rhi/gl/text.vs")),
          Backend::ShaderType::Vertex, "main"},
-        {shaderLibrary->load(KE::getAssetPath("shaders/rhi/text.fs")),
+        {shaderLibrary->load(KE::getAssetPath("shaders/rhi/gl/text.fs")),
          Backend::ShaderType::Fragment, "main"}};
     pipelineDesc.pipelineLayout = _rhiPipelineLayout.get();
     pipelineDesc.vertexBuffers = {quadLayout, instanceLayout};

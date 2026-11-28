@@ -63,9 +63,9 @@ void DebugRenderer::init(Backend::GraphicsDevice* device,
     desc.label = "debug_line_pipeline";
     desc.shader.name = "debug_line_rhi";
     desc.shader.stages = {
-        {shaderLibrary->load(KE::getAssetPath("shaders/rhi/debug.vs")),
+        {shaderLibrary->load(KE::getAssetPath("shaders/rhi/gl/debug.vs")),
          Backend::ShaderType::Vertex, "main"},
-        {shaderLibrary->load(KE::getAssetPath("shaders/rhi/debug_line.fs")),
+        {shaderLibrary->load(KE::getAssetPath("shaders/rhi/gl/debug_line.fs")),
          Backend::ShaderType::Fragment, "main"}};
     desc.pipelineLayout = _pipelineLayout.get();
     desc.vertexBuffers = {lineLayout};
@@ -93,7 +93,7 @@ void DebugRenderer::init(Backend::GraphicsDevice* device,
     desc.label = "debug_point_pipeline";
     desc.shader.name = "debug_point_rhi";
     desc.shader.stages[1] = {
-        shaderLibrary->load(KE::getAssetPath("shaders/rhi/debug_point.fs")),
+        shaderLibrary->load(KE::getAssetPath("shaders/rhi/gl/debug_point.fs")),
         Backend::ShaderType::Fragment, "main"};
     desc.vertexBuffers = {pointLayout};
     desc.primitive.topology = Backend::PrimitiveTopology::PointList;

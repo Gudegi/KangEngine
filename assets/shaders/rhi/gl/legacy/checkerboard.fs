@@ -32,7 +32,7 @@ uniform sampler2D shadowMap2;
 uniform sampler2D shadowMap3;
 uniform int debugCsmCascadeTint;
 
-#import "shadow_common.glsl"
+#import "../shadow_common.glsl"
 
 float checker(vec2 uv) {
     return mod(floor(uv.x) + floor(uv.y), 2.0);

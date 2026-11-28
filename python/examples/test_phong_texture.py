@@ -5,8 +5,9 @@ Shows the same diffuse texture twice:
 - left: white material diffuse, so the texture is shown unchanged
 - right: red-tinted material diffuse, so the texture is multiplied by diffuse
 
-Useful after changing ``assets/shaders/phong.fs`` because this exercises the
-Material-owned diffuse_map path rather than the legacy ``view.set_texture``
+Useful after changing ``assets/shaders/rhi/gl/legacy/phong.fs`` because this
+exercises the Material-owned diffuse_map path rather than the legacy
+``view.set_texture``
 path used by commonTex.fs examples.
 """
 

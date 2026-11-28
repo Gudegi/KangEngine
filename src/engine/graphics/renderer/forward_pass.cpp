@@ -72,7 +72,7 @@ void ForwardPass::registerPipeline(RasterPipelineKey key,
         unlitDesc.label += "_unlit";
         unlitDesc.shader.name += "_unlit";
         unlitDesc.shader.stages[1].source = _shaderLibrary->load(
-            KE::getAssetPath("shaders/rhi/forward_unlit.fs"));
+            KE::getAssetPath("shaders/rhi/gl/forward_unlit.fs"));
         auto*& layout = _unlitPipelineLayouts[key.skinned ? 1 : 0];
         if (!layout) {
             auto layoutDesc = desc.pipelineLayout->getDesc();
@@ -628,10 +628,10 @@ void ForwardPass::initializeResources(
     pipelineDesc.shader.name = "forward_vertex_color_rhi";
     pipelineDesc.shader.stages = {
         {_shaderLibrary->load(
-             KE::getAssetPath("shaders/rhi/forward_vertex_color.vs")),
+             KE::getAssetPath("shaders/rhi/gl/forward_vertex_color.vs")),
          Backend::ShaderType::Vertex, "main"},
         {_shaderLibrary->load(
-             KE::getAssetPath("shaders/rhi/forward_vertex_color.fs")),
+             KE::getAssetPath("shaders/rhi/gl/forward_vertex_color.fs")),
          Backend::ShaderType::Fragment, "main"},
     };
     pipelineDesc.pipelineLayout = _forwardPipelineLayout;
@@ -672,7 +672,7 @@ void ForwardPass::initializeResources(
     pipelineDesc.shader.name = "forward_skinned_vertex_color_rhi";
     pipelineDesc.shader.stages[0] = {
         _shaderLibrary->load(
-            KE::getAssetPath("shaders/rhi/forward_skinned_vertex_color.vs")),
+            KE::getAssetPath("shaders/rhi/gl/forward_skinned_vertex_color.vs")),
         Backend::ShaderType::Vertex, "main"};
     pipelineDesc.pipelineLayout = _skinPipelineLayout;
     pipelineDesc.vertexBuffers = {position,    transform,  normal,
@@ -779,11 +779,11 @@ void ForwardPass::initializeResources(
     texturedAlphaBlend.alpha.dstFactor =
         Backend::BlendFactorValue::OneMinusSrcAlpha;
     const std::string texturedFs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/forward_textured_vertex_color.fs"));
+        KE::getAssetPath("shaders/rhi/gl/forward_textured_vertex_color.fs"));
     for (size_t skin = 0; skin < 2; ++skin) {
         const std::string texturedVs = _shaderLibrary->load(
-            KE::getAssetPath(skin ? "shaders/rhi/forward_skinned_material.vs"
-                                  : "shaders/rhi/forward_material.vs"));
+            KE::getAssetPath(skin ? "shaders/rhi/gl/forward_skinned_material.vs"
+                                  : "shaders/rhi/gl/forward_material.vs"));
         for (size_t transparent = 0; transparent < 2; ++transparent) {
             for (size_t doubleSided = 0; doubleSided < 2; ++doubleSided) {
                 Backend::GraphicsPipelineDesc desc;
@@ -846,7 +846,7 @@ void ForwardPass::initializeResources(
     setBackgroundSettings(BackgroundSettings{});
 
     const std::string groundVs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/forward_material.vs"));
+        KE::getAssetPath("shaders/rhi/gl/forward_material.vs"));
     const auto createGroundPipelines = [&](RasterPipelineFamily family,
                                            const char* shaderPath,
                                            const char* familyLabel) {
@@ -880,18 +880,19 @@ void ForwardPass::initializeResources(
         }
     };
     createGroundPipelines(RasterPipelineFamily::GroundPhong,
-                          "shaders/rhi/forward_ground_phong.fs",
+                          "shaders/rhi/gl/forward_ground_phong.fs",
                           "ground_phong");
     createGroundPipelines(RasterPipelineFamily::GroundPbr,
-                          "shaders/rhi/forward_ground_pbr.fs", "ground_pbr");
+                          "shaders/rhi/gl/forward_ground_pbr.fs", "ground_pbr");
 
     pipelineDesc.label = "forward_phong_pipeline";
     pipelineDesc.shader.name = "forward_phong_rhi";
     pipelineDesc.shader.stages = {
         {_shaderLibrary->load(
-             KE::getAssetPath("shaders/rhi/forward_material.vs")),
+             KE::getAssetPath("shaders/rhi/gl/forward_material.vs")),
          Backend::ShaderType::Vertex, "main"},
-        {_shaderLibrary->load(KE::getAssetPath("shaders/rhi/forward_phong.fs")),
+        {_shaderLibrary->load(
+             KE::getAssetPath("shaders/rhi/gl/forward_phong.fs")),
          Backend::ShaderType::Fragment, "main"},
     };
     pipelineDesc.pipelineLayout = _phongPipelineLayout;
@@ -928,7 +929,7 @@ void ForwardPass::initializeResources(
     pipelineDesc.label = "forward_pbr_pipeline";
     pipelineDesc.shader.name = "forward_pbr_rhi";
     pipelineDesc.shader.stages[1] = {
-        _shaderLibrary->load(KE::getAssetPath("shaders/rhi/forward_pbr.fs")),
+        _shaderLibrary->load(KE::getAssetPath("shaders/rhi/gl/forward_pbr.fs")),
         Backend::ShaderType::Fragment, "main"};
     pipelineDesc.pipelineLayout = _pbrPipelineLayout;
     pipelineDesc.primitive.cullMode = Backend::CullMode::Back;
@@ -970,17 +971,17 @@ void ForwardPass::initializeResources(
             registerPipeline({family, skinned, true, true}, desc);
         };
     const std::string vertexColorVs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/forward_vertex_color.vs"));
+        KE::getAssetPath("shaders/rhi/gl/forward_vertex_color.vs"));
     const std::string skinnedVertexColorVs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/forward_skinned_vertex_color.vs"));
+        KE::getAssetPath("shaders/rhi/gl/forward_skinned_vertex_color.vs"));
     const std::string materialVs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/forward_material.vs"));
+        KE::getAssetPath("shaders/rhi/gl/forward_material.vs"));
     const std::string vertexColorFs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/forward_vertex_color.fs"));
-    const std::string phongFs =
-        _shaderLibrary->load(KE::getAssetPath("shaders/rhi/forward_phong.fs"));
+        KE::getAssetPath("shaders/rhi/gl/forward_vertex_color.fs"));
+    const std::string phongFs = _shaderLibrary->load(
+        KE::getAssetPath("shaders/rhi/gl/forward_phong.fs"));
     const std::string pbrFs =
-        _shaderLibrary->load(KE::getAssetPath("shaders/rhi/forward_pbr.fs"));
+        _shaderLibrary->load(KE::getAssetPath("shaders/rhi/gl/forward_pbr.fs"));
     createTransparentVariants(
         RasterPipelineFamily::Color, false, "transparent_vertex_color",
         _forwardPipelineLayout, vertexColorVs, vertexColorFs,
@@ -1001,7 +1002,7 @@ void ForwardPass::initializeResources(
         {position, transform, normal, texCoord, color, tangent});
 
     const std::string skinnedMaterialVs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/forward_skinned_material.vs"));
+        KE::getAssetPath("shaders/rhi/gl/forward_skinned_material.vs"));
     for (size_t model = 0; model < 2; ++model) {
         Backend::PipelineLayoutDesc skinnedLayoutDesc;
         skinnedLayoutDesc.label = model == 0
@@ -1050,7 +1051,7 @@ void ForwardPass::initializeResources(
     }
 
     const std::string debugCheckerFs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/forward_debug_checker.fs"));
+        KE::getAssetPath("shaders/rhi/gl/forward_debug_checker.fs"));
     for (size_t skin = 0; skin < 2; ++skin) {
         for (size_t transparent = 0; transparent < 2; ++transparent) {
             Backend::GraphicsPipelineDesc desc;

@@ -12,12 +12,6 @@
 #include <string>
 
 namespace KE {
-namespace {
-constexpr const char* DepthOnlyFs = R"(
-#version 410 core
-void main() {}
-)";
-} // namespace
 
 size_t ShadowPass::index(bool skinned, bool alphaMask, bool doubleSided) {
     return (skinned ? 4u : 0u) | (alphaMask ? 2u : 0u) |
@@ -117,11 +111,11 @@ void ShadowPass::initializeResources(Backend::Buffer* shadowBuffer,
     color.attributes = {{Backend::VertexFormat::Float32x4, 0,
                          RendererAttribute::InstanceColor}};
     const std::string staticVs =
-        _shaderLibrary->load(KE::getAssetPath("shaders/shadow.vs"));
-    const std::string skinVs =
-        _shaderLibrary->load(KE::getAssetPath("shaders/skinned_shadow.vs"));
+        _shaderLibrary->load(KE::getAssetPath("shaders/rhi/gl/shadow.vs"));
+    const std::string skinVs = _shaderLibrary->load(
+        KE::getAssetPath("shaders/rhi/gl/skinned_shadow.vs"));
     const std::string alphaFs =
-        _shaderLibrary->load(KE::getAssetPath("shaders/shadow.fs"));
+        _shaderLibrary->load(KE::getAssetPath("shaders/rhi/gl/shadow.fs"));
     for (bool skin : {false, true}) {
         for (bool alpha : {false, true}) {
             for (bool doubleSided : {false, true}) {
@@ -131,7 +125,9 @@ void ShadowPass::initializeResources(Backend::Buffer* shadowBuffer,
                 desc.shader.stages = {
                     {skin ? skinVs : staticVs, Backend::ShaderType::Vertex,
                      "main"},
-                    {alpha ? alphaFs : std::string(DepthOnlyFs),
+                    {alpha ? alphaFs
+                           : _shaderLibrary->load(KE::getAssetPath(
+                                 "shaders/rhi/gl/depth_only.fs")),
                      Backend::ShaderType::Fragment, "main"}};
                 desc.pipelineLayout =
                     _pipelineLayouts[(skin ? 2u : 0u) | (alpha ? 1u : 0u)]

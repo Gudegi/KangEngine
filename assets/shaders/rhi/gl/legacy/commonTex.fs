@@ -40,7 +40,7 @@ uniform sampler2D shadowMap2;
 uniform sampler2D shadowMap3;
 uniform int debugCsmCascadeTint;
 
-#import "shadow_common.glsl"
+#import "../shadow_common.glsl"
 
 void main() {
     vec4 texColor = texture(uTexture, TexCoord) * vColor;

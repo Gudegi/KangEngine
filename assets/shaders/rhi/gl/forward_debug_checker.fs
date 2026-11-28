@@ -35,7 +35,7 @@ layout(std140) uniform ke_g1_b5 {
 #define shadowMap3 ke_g1_b3
 #define debugCsmCascadeTint int(rhiShadowSamplingParams.x + 0.5)
 
-#import "../shadow_common.glsl"
+#import "shadow_common.glsl"
 
 float grid(vec2 uv, float lineWidth) {
     vec4 uvDDXY = vec4(dFdx(uv), dFdy(uv));

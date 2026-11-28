@@ -66,7 +66,7 @@ uniform sampler2D shadowMap2;
 uniform sampler2D shadowMap3;
 uniform int debugCsmCascadeTint;
 
-#import "shadow_common.glsl"
+#import "../shadow_common.glsl"
 
 vec3 getViewNormal() {
     vec3 N = normalize(Normal);

@@ -103,8 +103,8 @@ Backend::GraphicsPipeline* PickingPass::pipeline(ShaderLibrary& shaders,
     GraphicsPipelineDesc desc;
     desc.label = "picking";
     desc.shader.name = "picking";
-    std::string vs = shaders.load(getAssetPath("shaders/rhi/picking.vs"));
-    std::string fs = shaders.load(getAssetPath("shaders/rhi/picking.fs"));
+    std::string vs = shaders.load(getAssetPath("shaders/rhi/gl/picking.vs"));
+    std::string fs = shaders.load(getAssetPath("shaders/rhi/gl/picking.fs"));
     if (inspection) {
         vs.insert(vs.find('\n') + 1, "#define KE_INSPECTION\n");
         fs.insert(fs.find('\n') + 1, "#define KE_INSPECTION\n");

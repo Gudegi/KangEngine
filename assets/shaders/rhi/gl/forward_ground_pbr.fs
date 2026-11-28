@@ -57,7 +57,7 @@ layout(std140) uniform ke_g3_b0 {
 #define shadowMap2 ke_g1_b2
 #define shadowMap3 ke_g1_b3
 #define debugCsmCascadeTint int(shadowSamplingParams.x + 0.5)
-#import "../shadow_common.glsl"
+#import "shadow_common.glsl"
 
 float checkerAA(vec2 uv) {
     vec2 fw = max(fwidth(uv), vec2(1e-6));

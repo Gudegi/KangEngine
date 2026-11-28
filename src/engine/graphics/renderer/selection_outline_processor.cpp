@@ -1,57 +1,8 @@
 #include "selection_outline_processor.hpp"
+#include "utils/asset_path.hpp"
 #include "fullscreen_pass.hpp"
 
 namespace KE {
-
-namespace {
-
-static const char* SelectionOutlineVs = R"(
-#version 410 core
-out vec2 TexCoord;
-void main() {
-    vec2 position = vec2(
-        gl_VertexID == 1 ? 3.0 : -1.0,
-        gl_VertexID == 2 ? 3.0 : -1.0);
-    gl_Position = vec4(position, 0.0, 1.0);
-    TexCoord = position * 0.5 + 0.5;
-}
-)";
-
-static const char* SelectionOutlineFs = R"(
-#version 410 core
-in vec2 TexCoord;
-out vec4 FragColor;
-
-uniform sampler2D ke_g3_b0;
-uniform sampler2D ke_g3_b1;
-layout(std140) uniform ke_g3_b3 {
-    vec4 uTexelSizeAndRadius;
-    vec4 uOutlineColor;
-};
-
-void main() {
-    vec4 sceneColor = texture(ke_g3_b0, TexCoord);
-    float center = texture(ke_g3_b1, TexCoord).r;
-    float neighbor = 0.0;
-
-    int radius = int(clamp(ceil(uTexelSizeAndRadius.z), 1.0, 8.0));
-    // TODO : Too heavy, use separable pass(ping-phong FBO)
-    for (int y = -radius; y <= radius; ++y) {
-        for (int x = -radius; x <= radius; ++x) {
-            vec2 offset = vec2(float(x), float(y)) *
-                          uTexelSizeAndRadius.xy;
-            vec2 sampleUv = clamp(TexCoord + offset, vec2(0.0), vec2(1.0));
-            neighbor = max(neighbor, texture(ke_g3_b1, sampleUv).r);
-        }
-    }
-
-    float outline = step(0.5, neighbor) * (1.0 - step(0.5, center));
-    vec3 color = mix(sceneColor.rgb, uOutlineColor.rgb, outline * uOutlineColor.a);
-    FragColor = vec4(color, sceneColor.a);
-}
-)";
-
-} // namespace
 
 void SelectionOutlineProcessor::init(Backend::GraphicsDevice* device, int width,
                                      int height) {
@@ -90,8 +41,10 @@ void SelectionOutlineProcessor::init(Backend::GraphicsDevice* device, int width,
     pipelineDesc.label = "selection_outline_pipeline";
     pipelineDesc.shader.name = "selection_outline_rhi";
     pipelineDesc.shader.stages = {
-        {SelectionOutlineVs, Backend::ShaderType::Vertex, "main"},
-        {SelectionOutlineFs, Backend::ShaderType::Fragment, "main"},
+        {_shaders.load(KE::getAssetPath("shaders/rhi/gl/fullscreen.vs")),
+         Backend::ShaderType::Vertex, "main"},
+        {_shaders.load(KE::getAssetPath("shaders/rhi/gl/selection_outline.fs")),
+         Backend::ShaderType::Fragment, "main"},
     };
     pipelineDesc.primitive.cullMode = Backend::CullMode::None;
     pipelineDesc.colorTargets = {{Backend::TextureFormat::RGBA16Float}};

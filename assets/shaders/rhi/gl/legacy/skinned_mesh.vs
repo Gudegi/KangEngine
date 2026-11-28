@@ -11,7 +11,7 @@ layout(location = 8) in ivec4 aBoneIndices;
 layout(location = 9) in vec4 aBoneWeights;
 layout(location = 10) in vec4 aTangent;
 
-#import "skinning_common.glsl"
+#import "../skinning_common.glsl"
 
 layout(std140) uniform cameraUBO {
     mat4 view;
