@@ -303,14 +303,11 @@ void NativeRenderExtension::ensureOffscreenFormatConversion(
     if (!_offscreenCopyPipeline || _offscreenOutputFormat != outputFormat) {
         Backend::GraphicsPipelineDesc pipelineDesc;
         pipelineDesc.label = "offscreen_copy_pipeline";
-        pipelineDesc.shader.name = "offscreen_copy_rhi";
-        pipelineDesc.shader.stages = {
-            {_shaders.load(KE::getAssetPath("shaders/rhi/gl/fullscreen.vs")),
-             Backend::ShaderType::Vertex, "main"},
-            {_shaders.load(
-                 KE::getAssetPath("shaders/rhi/gl/offscreen_copy.fs")),
-             Backend::ShaderType::Fragment, "main"},
-        };
+        pipelineDesc.shader = _shaders.loadGraphics(
+            _device->getBackendType(),
+            KE::getAssetPath("shaders/rhi/gl/fullscreen.vs"),
+            KE::getAssetPath("shaders/rhi/gl/offscreen_copy.fs"),
+            KE::getAssetPath("shaders/rhi/webgpu/offscreen_copy.wgsl"));
         pipelineDesc.primitive.cullMode = Backend::CullMode::None;
         pipelineDesc.colorTargets = {{outputFormat}};
         pipelineDesc.pipelineLayout = _offscreenCopyPipelineLayout.get();
@@ -387,8 +384,6 @@ void NativeRenderExtension::renderSceneToFramebuffer(
         _device->submit(*commands);
     }
     recordOffscreenFormatConversion(width, height);
-    if (_viewportWidth > 0 && _viewportHeight > 0)
-        _device->setViewport(0, 0, _viewportWidth, _viewportHeight);
     _rasterizer->setViewportSize(_viewportWidth, _viewportHeight);
 }
 

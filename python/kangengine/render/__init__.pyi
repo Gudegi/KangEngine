@@ -172,6 +172,7 @@ class VertexFormat(Enum):
     FLOAT32_X3: VertexFormat
     FLOAT32_X4: VertexFormat
     SINT32_X4: VertexFormat
+    UNORM8_X4: VertexFormat
 
 class VertexStepMode(Enum):
     """Frequency at which a vertex buffer advances."""

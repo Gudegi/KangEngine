@@ -37,7 +37,10 @@ def select_cases(suites: list[str], case_ids: list[str]) -> list[Case]:
 def run_case(case: Case, *, root: Path, build_dir: Path, log_dir: Path) -> Result:
     name = case.id.replace(":", "__")
     log_path = log_dir / f"{name}.log"
-    args = [arg.format(root=root, output=log_dir / name) for arg in case.args]
+    args = [
+        arg.format(root=root, build_dir=build_dir, output=log_dir / name)
+        for arg in case.args
+    ]
     if case.source.endswith(".py"):
         command = [sys.executable, str(root / case.source), *args]
     else:

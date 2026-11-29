@@ -11,6 +11,10 @@ This guide contains the detailed build setup for KangEngine. The root README kee
 - PhysX under `$HOME/Physics/PhysX` (see platform-specific versions and build options below)
 - Python 3.12 for Python bindings
 
+Pass `-DUSE_WEBGPU=OFF` when configuring an OpenGL build without the experimental
+Dawn dependency. CMake enables that dependency by default.
+The default application renderer uses OpenGL.
+
 ## vcpkg
 
 KangEngine uses vcpkg manifest mode for most third-party C++ dependencies.

@@ -40,6 +40,8 @@ struct RenderCounters {
     uint64_t bufferUploadBytes = 0, textureUploadBytes = 0,
              externalBufferBytes = 0;
     uint64_t bufferAllocations = 0, bufferAllocatedBytes = 0;
+    void recordDraw(PrimitiveTopology topology, uint64_t count,
+                    uint64_t instanceCount, bool indexed);
 };
 
 struct FrameProfile {
@@ -149,6 +151,8 @@ class ProfileContext {
     }
     void recordDraw(PrimitiveTopology topology, uint64_t count,
                     uint64_t instances, bool indexed);
+    // Recorded draws count only when their command buffer is submitted.
+    void recordDrawCounters(const RenderCounters& counters);
     void recordBufferUpload(uint64_t bytes);
     void recordTextureUpload(uint64_t bytes);
     void recordExternalCopy(uint64_t bytes);

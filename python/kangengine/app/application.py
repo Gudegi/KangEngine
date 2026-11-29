@@ -1012,7 +1012,7 @@ class App(_NativeApp):
         self.materials = []
         self.textures = []
         self.up_axis = _ke.UpAxis.Y
-        self.graphics_backend_type = render_api.BackendType.OPENGL
+        self.graphics_backend_type = None  # render_api.BackendType.OPENGL
         self.scene_backend_type = scene.BackendType.NATIVE
         self.headless = False
         self.render_backend = "native"
@@ -1924,7 +1924,7 @@ class App(_NativeApp):
         # TODO: Remove the legacy render_backend keyword.
         render_backend=None,
     ):
-        """Initialize the selected renderer; Native is the default.
+        """Initialize the selected renderer; Native with OpenGL is the default.
 
         ovrtx supports skinning, CPU deformation, CPU/CUDA instances, picking,
         and built-in Color/Phong/PBR materials with unlit and alpha masking.
@@ -1953,14 +1953,14 @@ class App(_NativeApp):
         self.render_backend = renderer
 
         self.up_axis = _ke.UpAxis.Y if up_axis is None else up_axis
-        if graphics_backend_type is None:
-            graphics_backend_type = render_api.BackendType.OPENGL
         if scene_backend_type is None:
             scene_backend_type = scene.BackendType.NATIVE
         self.graphics_backend_type = graphics_backend_type
         self.scene_backend_type = scene_backend_type
 
         if renderer == "native":
+            if self.graphics_backend_type is None:
+                self.graphics_backend_type = render_api.BackendType.OPENGL
             result = super().initialize(
                 self.initial_width,
                 self.initial_height,

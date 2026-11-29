@@ -218,8 +218,7 @@ void App::close() {
     _physicsInspector = {};
     _physicsInspectorSync = {};
     _physicsInspectorPick = {};
-    if (auto* window = _window.getGlfwWindow())
-        glfwMakeContextCurrent(window);
+    _window.makeContextCurrent();
 
     // Scene registrations and GL owners must be released while the context
     // lives.
@@ -295,6 +294,10 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
         throw std::invalid_argument("App dimensions must be positive");
     const bool customBackend = static_cast<bool>(renderBackend);
     if (customBackend && (!headless || !hideUI) &&
+        graphicsBackendType != Backend::BackendType::OpenGL)
+        throw std::invalid_argument(
+            "External renderer window presentation currently requires OpenGL");
+    if (customBackend && (!headless || !hideUI) &&
         !renderBackend->capabilities().screenPresentation &&
         !renderBackend->capabilities().cudaImageOutput)
         throw std::invalid_argument(
@@ -320,7 +323,7 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
             Backend::GraphicsFactory::createDevice(graphicsBackendType);
         if (!_graphicsDevice)
             throw std::runtime_error("Failed to create graphics device");
-        _window.init(_width, _height, headless);
+        _window.init(_width, _height, headless, graphicsBackendType);
         if (_window.getGlfwWindow() == nullptr) {
             std::cerr << "Failed to initialize window" << std::endl;
             return;
@@ -334,8 +337,8 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
                           &_logicalHeight);
         _uiScale.update(_window.getGlfwWindow());
 
-        // Initialize graphics device after OpenGL context is created
-        _graphicsDevice->initialize();
+        _graphicsDevice->initialize(getWindow());
+        _vsync = _graphicsDevice->setVSync(_vsync);
         _profileContext = _graphicsDevice->profileContext();
     } else {
         _logicalWidth = _width;
@@ -359,7 +362,7 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
     _fpsWindowFrames = 0;
     _measuredRenderFPS = 0.0f;
     if (_graphicsDevice) {
-        _panelManager.init(this->getWindow());
+        _panelManager.init(this->getWindow(), _graphicsDevice.get());
         _panelManager.loadFont(KE::getAssetPath("fonts/godoFont/GodoM.ttf"),
                                true);
         _panelManager.mergeIconFont(
@@ -377,9 +380,6 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
         _panelManager.addPanel(std::make_unique<PerformancePanel>(this));
         _panelManager.addPanel(std::make_unique<RendererDebugPanel>(this));
         _panelManager.addPanel(std::make_unique<InspectorPanel>(this));
-
-        _graphicsDevice->setDepthTest(true);
-        _graphicsDevice->setStencilTest(false);
 
         if (customBackend) {
             _renderer.resizeFrame(_width, _height);
@@ -418,63 +418,115 @@ void App::registerBuiltinRenderResources() {
         const char* name;
         const char* path;
         Backend::ShaderType stage;
+        const char* wgsl;
+        const char* define = nullptr;
     };
     static constexpr BuiltinShader shaders[] = {
         {"ForwardVertexColorVS", "shaders/rhi/gl/forward_vertex_color.vs",
-         Backend::ShaderType::Vertex},
+         Backend::ShaderType::Vertex,
+         "shaders/rhi/webgpu/forward_vertex_color.wgsl"},
         {"ForwardSkinnedVertexColorVS",
          "shaders/rhi/gl/forward_skinned_vertex_color.vs",
-         Backend::ShaderType::Vertex},
+         Backend::ShaderType::Vertex,
+         "shaders/rhi/webgpu/forward_vertex_color.wgsl", "KE_SKINNED"},
         {"ForwardMaterialVS", "shaders/rhi/gl/forward_material.vs",
-         Backend::ShaderType::Vertex},
+         Backend::ShaderType::Vertex, "shaders/rhi/webgpu/forward_phong.wgsl"},
         {"ForwardSkinnedMaterialVS",
          "shaders/rhi/gl/forward_skinned_material.vs",
-         Backend::ShaderType::Vertex},
+         Backend::ShaderType::Vertex, "shaders/rhi/webgpu/forward_phong.wgsl",
+         "KE_SKINNED"},
         {"ForwardVertexColorFS", "shaders/rhi/gl/forward_vertex_color.fs",
-         Backend::ShaderType::Fragment},
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/forward_vertex_color.wgsl"},
         {"ForwardTexturedVertexColorFS",
          "shaders/rhi/gl/forward_textured_vertex_color.fs",
-         Backend::ShaderType::Fragment},
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/forward_textured_vertex_color.wgsl"},
         {"ForwardGroundPbrFS", "shaders/rhi/gl/forward_ground_pbr.fs",
-         Backend::ShaderType::Fragment},
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/forward_ground_pbr.wgsl"},
         {"ForwardGroundPhongFS", "shaders/rhi/gl/forward_ground_phong.fs",
-         Backend::ShaderType::Fragment},
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/forward_ground_phong.wgsl"},
         {"ForwardDebugCheckerFS", "shaders/rhi/gl/forward_debug_checker.fs",
-         Backend::ShaderType::Fragment},
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/forward_debug_checker.wgsl"},
         {"ForwardPhongFS", "shaders/rhi/gl/forward_phong.fs",
-         Backend::ShaderType::Fragment},
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/forward_phong.wgsl"},
         {"ForwardPBRFS", "shaders/rhi/gl/forward_pbr.fs",
-         Backend::ShaderType::Fragment},
-        {"ShadowVS", "shaders/rhi/gl/shadow.vs", Backend::ShaderType::Vertex},
+         Backend::ShaderType::Fragment, "shaders/rhi/webgpu/forward_pbr.wgsl"},
+        {"ShadowVS", "shaders/rhi/gl/shadow.vs", Backend::ShaderType::Vertex,
+         "shaders/rhi/webgpu/shadow.wgsl"},
         {"SkinnedShadowVS", "shaders/rhi/gl/skinned_shadow.vs",
-         Backend::ShaderType::Vertex},
-        {"ShadowFS", "shaders/rhi/gl/shadow.fs", Backend::ShaderType::Fragment},
+         Backend::ShaderType::Vertex, "shaders/rhi/webgpu/shadow.wgsl",
+         "KE_SKINNED"},
+        {"ShadowFS", "shaders/rhi/gl/shadow.fs", Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/shadow.wgsl"},
         {"SelectionMaskVS", "shaders/rhi/gl/selection_mask.vs",
-         Backend::ShaderType::Vertex},
+         Backend::ShaderType::Vertex, "shaders/rhi/webgpu/selection_mask.wgsl"},
         {"SkinnedSelectionMaskVS", "shaders/rhi/gl/skinned_selection_mask.vs",
-         Backend::ShaderType::Vertex},
+         Backend::ShaderType::Vertex, "shaders/rhi/webgpu/selection_mask.wgsl",
+         "KE_SKINNED"},
         {"SelectionMaskFS", "shaders/rhi/gl/selection_mask.fs",
-         Backend::ShaderType::Fragment},
-        {"SkyboxVS", "shaders/rhi/gl/skybox.vs", Backend::ShaderType::Vertex},
-        {"SkyboxFS", "shaders/rhi/gl/skybox.fs", Backend::ShaderType::Fragment},
-        {"DebugVS", "shaders/rhi/gl/debug.vs", Backend::ShaderType::Vertex},
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/selection_mask.wgsl"},
+        {"SkyboxVS", "shaders/rhi/gl/skybox.vs", Backend::ShaderType::Vertex,
+         "shaders/rhi/webgpu/skybox.wgsl"},
+        {"SkyboxFS", "shaders/rhi/gl/skybox.fs", Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/skybox.wgsl"},
+        {"DebugVS", "shaders/rhi/gl/debug.vs", Backend::ShaderType::Vertex,
+         "shaders/rhi/webgpu/debug.wgsl"},
         {"DebugLineFS", "shaders/rhi/gl/debug_line.fs",
-         Backend::ShaderType::Fragment},
+         Backend::ShaderType::Fragment, "shaders/rhi/webgpu/debug.wgsl"},
         {"DebugPointFS", "shaders/rhi/gl/debug_point.fs",
-         Backend::ShaderType::Fragment},
-        {"TextVS", "shaders/rhi/gl/text.vs", Backend::ShaderType::Vertex},
-        {"TextFS", "shaders/rhi/gl/text.fs", Backend::ShaderType::Fragment},
+         Backend::ShaderType::Fragment, "shaders/rhi/webgpu/debug.wgsl",
+         "KE_POINTS"},
+        {"TextVS", "shaders/rhi/gl/text.vs", Backend::ShaderType::Vertex,
+         "shaders/rhi/webgpu/text.wgsl"},
+        {"TextFS", "shaders/rhi/gl/text.fs", Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/text.wgsl"},
+        {"DebugPointVS", "shaders/rhi/gl/debug.vs", Backend::ShaderType::Vertex,
+         "shaders/rhi/webgpu/debug.wgsl", "KE_POINTS"},
+        {"FullscreenVS", "shaders/rhi/gl/fullscreen.vs",
+         Backend::ShaderType::Vertex, "shaders/rhi/webgpu/tone_map.wgsl"},
+        {"SelectionOutlineFS", "shaders/rhi/gl/selection_outline.fs",
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/selection_outline.wgsl"},
+        {"BloomExtractFS", "shaders/rhi/gl/bright_extract.fs",
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/bright_extract.wgsl"},
+        {"BloomBlurFS", "shaders/rhi/gl/bloom_blur.fs",
+         Backend::ShaderType::Fragment, "shaders/rhi/webgpu/bloom_blur.wgsl"},
+        {"BloomCompositeFS", "shaders/rhi/gl/bloom_composite.fs",
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/bloom_composite.wgsl"},
+        {"ToneMapFS", "shaders/rhi/gl/tone_map.fs",
+         Backend::ShaderType::Fragment, "shaders/rhi/webgpu/tone_map.wgsl"},
     };
 
+    const auto backend = _graphicsDevice->getBackendType();
+    const bool wgsl = backend == Backend::BackendType::WebGPU;
     std::unordered_map<std::string, Scene::ResourceHandle> shaderHandles;
     shaderHandles.reserve(std::size(shaders));
     for (const BuiltinShader& shader : shaders) {
-        const std::string path = KE::getAssetPath(shader.path);
+        const std::string glPath = KE::getAssetPath(shader.path);
+        const std::string wgslPath = KE::getAssetPath(shader.wgsl);
+        const std::vector<std::string> defines =
+            shader.define ? std::vector<std::string>{shader.define}
+                          : std::vector<std::string>{};
+        const auto descriptor = getRasterizer()->shaderLibrary().loadGraphics(
+            backend, glPath, glPath, wgslPath, defines);
+        const auto& stage =
+            descriptor
+                .stages[shader.stage == Backend::ShaderType::Vertex ? 0 : 1];
+        const std::string& path = wgsl ? wgslPath : glPath;
         Scene::ShaderSourceResource resource;
         resource.stage = shader.stage;
-        resource.language = Scene::ShaderLanguage::GLSL;
-        resource.source = getRasterizer()->shaderLibrary().load(path);
-        resource.entryPoint = "main";
+        resource.language =
+            wgsl ? Scene::ShaderLanguage::WGSL : Scene::ShaderLanguage::GLSL;
+        resource.source = stage.source;
+        resource.entryPoint = stage.entryPoint;
         shaderHandles.emplace(shader.name,
                               _sceneResourceManager.registerShaderSource(
                                   shader.name, std::move(resource), path));
@@ -540,19 +592,21 @@ void App::registerBuiltinRenderResources() {
         variants(true, true, true), "selection binary mask");
     addPipeline("Skybox", {"SkyboxVS", "SkyboxFS"}, {"default"},
                 "scene background cubemap");
-    addPipeline("DebugLines", {"DebugVS", "DebugLineFS"}, {"line-list"},
+    addPipeline("DebugLines", {"DebugVS", "DebugLineFS"}, {"instanced-quads"},
                 "debug overlay lines");
-    addPipeline("DebugPoints", {"DebugVS", "DebugPointFS"}, {"point-list"},
-                "debug overlay points");
+    addPipeline("DebugPoints", {"DebugPointVS", "DebugPointFS"},
+                {"instanced-quads"}, "debug overlay points");
     addPipeline("Text", {"TextVS", "TextFS"}, {"world", "screen"},
                 "glyph atlas text");
-    addPipeline("SelectionOutline", {}, {"composite"},
-                "embedded fullscreen selection outline shader");
-    addPipeline("Bloom", {},
-                {"extract", "blur-horizontal", "blur-vertical", "composite"},
-                "embedded fullscreen bloom shaders");
-    addPipeline("FinalOutput", {}, {"tone-map/gamma"},
-                "embedded fullscreen final-output shader");
+    addPipeline("SelectionOutline", {"FullscreenVS", "SelectionOutlineFS"},
+                {"composite"}, "fullscreen selection outline shader");
+    addPipeline(
+        "Bloom",
+        {"FullscreenVS", "BloomExtractFS", "BloomBlurFS", "BloomCompositeFS"},
+        {"extract", "blur-horizontal", "blur-vertical", "composite"},
+        "fullscreen bloom shaders");
+    addPipeline("FinalOutput", {"FullscreenVS", "ToneMapFS"},
+                {"tone-map/gamma"}, "fullscreen final-output shader");
 }
 
 // for entire process in c++
@@ -723,8 +777,16 @@ void App::executeFrame(bool update) {
         throw std::runtime_error("App cannot render a nested frame");
     struct FrameGuard {
         bool& active;
+        Backend::GraphicsDevice* device = nullptr;
+        bool uiFrame = false;
         explicit FrameGuard(bool& value) : active(value) { active = true; }
-        ~FrameGuard() { active = false; }
+        ~FrameGuard() {
+            if (device)
+                device->abortFrame();
+            if (uiFrame)
+                ImGui::EndFrame();
+            active = false;
+        }
     } frameGuard(_inFrame);
 
     auto smoothMetric = [](float& metric, double valueSeconds) {
@@ -867,6 +929,7 @@ void App::executeFrame(bool update) {
     // ImGui::NewFrame() must come before any ImGui widget calls
     if (!_hideUI || _showExitConfirmation) {
         _panelManager.preRender();
+        frameGuard.uiFrame = true;
     }
 
     {
@@ -965,6 +1028,10 @@ void App::executeFrame(bool update) {
     _renderer.prepareFrame(frameCamera, _upAxis);
     const double renderStart = currentTimeSeconds();
 
+    if (_graphicsDevice) {
+        frameGuard.device = _graphicsDevice.get();
+        _graphicsDevice->beginFrame();
+    }
     _renderer.beginFrame();
     {
         auto scope = profile.cpuScope("render/scene");
@@ -994,8 +1061,15 @@ void App::executeFrame(bool update) {
     if (editorViewportMode) {
         auto gpuClear =
             _graphicsDevice->profileExternalScope("render/ui_clear");
-        _graphicsDevice->setViewport(0, 0, _width, _height);
-        _graphicsDevice->clear(0.1f, 0.1f, 0.13f, 1.0f);
+        auto target = _graphicsDevice->createPresentationTarget(
+            _width, _height, Backend::LoadOp::Clear, {0.1f, 0.1f, 0.13f, 1.0f});
+        if (target) {
+            auto encoder = _graphicsDevice->createCommandEncoder();
+            auto pass = encoder->beginRenderPass(target.get());
+            pass->end();
+            auto commands = encoder->finish();
+            _graphicsDevice->submit(*commands);
+        }
     }
 
     if (_screenshotRequested) {
@@ -1018,6 +1092,7 @@ void App::executeFrame(bool update) {
         renderExitConfirmation();
         auto gpuUI = _graphicsDevice->profileExternalScope("render/ui");
         _panelManager.postRender();
+        frameGuard.uiFrame = false;
     }
     {
         auto scope = profile.cpuScope("render/post_callback");
@@ -1034,7 +1109,8 @@ void App::executeFrame(bool update) {
 
     if (window) {
         auto scope = profile.cpuScope("present");
-        glfwSwapBuffers(window);
+        _graphicsDevice->endFrame();
+        frameGuard.device = nullptr;
     }
     const double frameEnd = currentTimeSeconds();
     ++_frameIndex;
@@ -1054,9 +1130,11 @@ void App::executeFrame(bool update) {
     }
 }
 
-void App::setVSync(bool enabled) { _window.setVSync(enabled); }
+void App::setVSync(bool enabled) {
+    _vsync = _graphicsDevice ? _graphicsDevice->setVSync(enabled) : enabled;
+}
 
-bool App::getVSync() const { return _window.getVSync(); }
+bool App::getVSync() const { return _vsync; }
 
 void App::setRenderHz(float renderHz) {
     _renderHz = (renderHz > 0.0f) ? renderHz : 0.0f;
@@ -1999,7 +2077,6 @@ void App::framebufferSizeCallback(GLFWwindow* window, int width, int height) {
     _height = height;
     glfwGetWindowSize(window, &_logicalWidth, &_logicalHeight);
     _uiScale.update(window);
-    _graphicsDevice->setViewport(0, 0, _width, _height);
     if (!_imagePresenter) {
         _camera.updateProjMatrix(_width, _height);
         _sceneCamera.updateProjMatrix(_width, _height);

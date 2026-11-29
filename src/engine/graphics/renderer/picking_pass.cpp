@@ -1,5 +1,6 @@
 #include "engine/graphics/renderer/picking_pass.hpp"
 
+#include "skinning_vertex_layout.hpp"
 #include "engine/graphics/renderer/mesh_instancer.hpp"
 #include "engine/graphics/renderer/shader_library.hpp"
 #include "utils/asset_path.hpp"
@@ -102,19 +103,18 @@ Backend::GraphicsPipeline* PickingPass::pipeline(ShaderLibrary& shaders,
         return result.get();
     GraphicsPipelineDesc desc;
     desc.label = "picking";
-    desc.shader.name = "picking";
-    std::string vs = shaders.load(getAssetPath("shaders/rhi/gl/picking.vs"));
-    std::string fs = shaders.load(getAssetPath("shaders/rhi/gl/picking.fs"));
-    if (inspection) {
-        vs.insert(vs.find('\n') + 1, "#define KE_INSPECTION\n");
-        fs.insert(fs.find('\n') + 1, "#define KE_INSPECTION\n");
-    }
+    std::vector<std::string> defines;
+    if (inspection)
+        defines.push_back("KE_INSPECTION");
     if (skinned)
-        vs.insert(vs.find('\n') + 1, "#define KE_SKINNED\n");
+        defines.push_back("KE_SKINNED");
     if (textured)
-        fs.insert(fs.find('\n') + 1, "#define KE_TEXTURED\n");
-    desc.shader.stages = {{vs, ShaderType::Vertex, "main"},
-                          {fs, ShaderType::Fragment, "main"}};
+        defines.push_back("KE_TEXTURED");
+    desc.shader = shaders.loadGraphics(
+        _device->getBackendType(),
+        KE::getAssetPath("shaders/rhi/gl/picking.vs"),
+        KE::getAssetPath("shaders/rhi/gl/picking.fs"),
+        KE::getAssetPath("shaders/rhi/webgpu/picking.wgsl"), defines);
     desc.pipelineLayout =
         _pipelineLayouts[(skinned ? 2 : 0) | (textured ? 1 : 0)].get();
     desc.vertexBuffers.resize(8);
@@ -152,6 +152,8 @@ Backend::GraphicsPipeline* PickingPass::pipeline(ShaderLibrary& shaders,
     desc.depthStencil = DepthStencilState{};
     desc.colorTargets = {
         {inspection ? TextureFormat::RGBA16Float : TextureFormat::RGBA8Unorm}};
+    if (skinned)
+        setInterleavedSkinningLayout(desc);
     result = _device->createGraphicsPipeline(desc);
     return result.get();
 }

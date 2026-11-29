@@ -14,6 +14,7 @@
 #include <variant>
 #include <glm/gtc/type_ptr.hpp>
 #include <stb_image.h>
+#include <GLFW/glfw3.h>
 
 namespace KE {
 namespace Backend {
@@ -73,6 +74,8 @@ GLTextureFormat toGLTextureFormat(TextureFormat format) {
                 true,
                 false};
     case TextureFormat::Undefined:
+    case TextureFormat::BGRA8Unorm:
+    case TextureFormat::BGRA8UnormSrgb:
         break;
     }
     throw std::invalid_argument("unsupported TextureFormat");
@@ -126,6 +129,9 @@ OpenGLBuffer::OpenGLBuffer(const BufferDesc& desc, const void* data,
       _profileContext(std::move(profileContext)) {
     if (_size == 0 || _usage == BufferUsage::None)
         throw std::invalid_argument("portable buffer requires size and usage");
+    if (hasFlag(_usage, BufferUsage::Storage))
+        throw std::invalid_argument(
+            "OpenGL 4.1 does not support storage buffers");
     if (hasFlag(_usage, BufferUsage::Vertex)) {
         _target = GL_ARRAY_BUFFER;
     } else if (hasFlag(_usage, BufferUsage::Index)) {
@@ -945,6 +951,35 @@ OpenGLRenderTarget::OpenGLRenderTarget(const RenderPassDesc& desc)
     }
 }
 
+OpenGLRenderTarget::OpenGLRenderTarget(uint32_t width, uint32_t height,
+                                       LoadOp loadOp, ClearColor clearValue)
+    : _width(static_cast<int>(width)), _height(static_cast<int>(height)) {
+    if (!width || !height)
+        throw std::invalid_argument(
+            "presentation target requires a nonzero extent");
+    _desc.label = "presentation";
+    _desc.colorAttachments = {
+        {nullptr, nullptr, loadOp, StoreOp::Store, clearValue}};
+    _drawBuffers = {GL_BACK};
+}
+
+std::unique_ptr<RenderTarget>
+OpenGLDevice::createPresentationTarget(uint32_t width, uint32_t height,
+                                       LoadOp loadOp, ClearColor clearValue) {
+    if (!_window)
+        return nullptr;
+    int framebufferWidth, framebufferHeight;
+    glfwGetFramebufferSize(_window, &framebufferWidth, &framebufferHeight);
+    if (framebufferWidth <= 0 || framebufferHeight <= 0)
+        return nullptr;
+    if (width != static_cast<uint32_t>(framebufferWidth) ||
+        height != static_cast<uint32_t>(framebufferHeight))
+        throw std::invalid_argument(
+            "presentation extent differs from window framebuffer");
+    return std::make_unique<OpenGLRenderTarget>(width, height, loadOp,
+                                                clearValue);
+}
+
 OpenGLRenderTarget::~OpenGLRenderTarget() {
     if (_fbo)
         glDeleteFramebuffers(1, &_fbo);
@@ -954,7 +989,9 @@ OpenGLRenderTarget::~OpenGLRenderTarget() {
 
 void OpenGLRenderTarget::beginPass() {
     glBindFramebuffer(GL_FRAMEBUFFER, _fbo);
-    if (_drawBuffers.empty()) {
+    if (!_fbo) {
+        glDrawBuffer(GL_BACK);
+    } else if (_drawBuffers.empty()) {
         glDrawBuffer(GL_NONE);
         glReadBuffer(GL_NONE);
     } else {
@@ -1022,6 +1059,11 @@ OpenGLBindGroupLayout::OpenGLBindGroupLayout(BindGroupLayoutDesc desc)
     std::vector<uint32_t> bindings;
     uint32_t samplerCount = 0;
     for (const auto& entry : _desc.entries) {
+        if (entry.type == BindingType::StorageBuffer ||
+            entry.type == BindingType::ReadOnlyStorageBuffer ||
+            hasFlag(entry.visibility, ShaderStageVisibility::Compute))
+            throw std::invalid_argument(
+                "OpenGL 4.1 does not support compute/storage bindings");
         if (entry.visibility == ShaderStageVisibility::None)
             throw std::invalid_argument("bind-group entry visibility is empty");
         if (std::find(bindings.begin(), bindings.end(), entry.binding) !=
@@ -1331,6 +1373,9 @@ void OpenGLGraphicsPipeline::bindVertexBuffer(uint32_t slot,
             components = 4;
             integer = true;
             break;
+        case VertexFormat::Unorm8x4:
+            components = 4;
+            break;
         }
         glEnableVertexAttribArray(attribute.shaderLocation);
         if (integer) {
@@ -1340,7 +1385,10 @@ void OpenGLGraphicsPipeline::bindVertexBuffer(uint32_t slot,
                 reinterpret_cast<const void*>(offset + attribute.offset));
         } else {
             glVertexAttribPointer(
-                attribute.shaderLocation, components, GL_FLOAT, GL_FALSE,
+                attribute.shaderLocation, components,
+                attribute.format == VertexFormat::Unorm8x4 ? GL_UNSIGNED_BYTE
+                                                           : GL_FLOAT,
+                attribute.format == VertexFormat::Unorm8x4 ? GL_TRUE : GL_FALSE,
                 static_cast<GLsizei>(layout.arrayStride),
                 reinterpret_cast<const void*>(offset + attribute.offset));
         }
@@ -1552,7 +1600,12 @@ class OpenGLRenderPassEncoder final : public RenderPassEncoder {
     void setScissor(uint32_t x, uint32_t y, uint32_t width,
                     uint32_t height) override {
         requireActive();
-        _state->commands.emplace_back(ScissorCommand{x, y, width, height});
+        const auto targetHeight =
+            static_cast<uint32_t>(_state->activeTarget->getHeight());
+        if (y > targetHeight || height > targetHeight - y)
+            throw std::invalid_argument("scissor exceeds render target height");
+        _state->commands.emplace_back(
+            ScissorCommand{x, targetHeight - y - height, width, height});
     }
 
     void setLineWidth(float width) override {
@@ -1582,9 +1635,8 @@ class OpenGLRenderPassEncoder final : public RenderPassEncoder {
                 "pipeline/pass color target count mismatch");
         for (size_t index = 0; index < pipelineDesc.colorTargets.size();
              ++index) {
-            const TextureFormat format = passDesc.colorAttachments[index]
-                                             .view->getTexture()
-                                             ->getFormat();
+            const TextureFormat format =
+                _state->activeTarget->getColorFormat(index);
             if (pipelineDesc.colorTargets[index].format != format)
                 throw std::invalid_argument(
                     "pipeline/pass color format mismatch");
@@ -1845,12 +1897,22 @@ OpenGLDevice::~OpenGLDevice() {
         shutdown();
 }
 
+void OpenGLDevice::initialize(GLFWwindow* window) {
+    if (_initialized && _window != window)
+        throw std::logic_error("OpenGL device is already initialized");
+    if (window)
+        glfwMakeContextCurrent(window);
+    initialize();
+    _window = window;
+}
+
 void OpenGLDevice::initialize() {
     if (_initialized)
         return;
 
     // OpenGL context should already be created by Window
     glEnable(GL_DEPTH_TEST);
+    glDisable(GL_STENCIL_TEST);
     glEnable(GL_PROGRAM_POINT_SIZE);
     // TODO: need material-wise different culling
     glEnable(GL_CULL_FACE);
@@ -1884,11 +1946,21 @@ void OpenGLDevice::shutdown() {
     }
     _timestampSupported = false;
     _initialized = false;
+    _window = nullptr;
     std::cout << "OpenGL Device shutdown" << std::endl;
 }
 
 void OpenGLDevice::beginFrame() {
-    // Nothing specific needed for OpenGL
+    if (_window)
+        glfwMakeContextCurrent(_window);
+}
+
+bool OpenGLDevice::setVSync(bool enabled) {
+    if (_window) {
+        glfwMakeContextCurrent(_window);
+        glfwSwapInterval(enabled ? 1 : 0);
+    }
+    return enabled;
 }
 
 ProfilerCapabilities OpenGLDevice::profilerCapabilities() const {
@@ -1959,7 +2031,8 @@ OpenGLDevice::pollProfileResults(uint64_t frameIndex) {
 }
 
 void OpenGLDevice::endFrame() {
-    // Nothing specific needed for OpenGL
+    if (_window)
+        glfwSwapBuffers(_window);
 }
 
 void OpenGLDevice::clear(float r, float g, float b, float a) {
@@ -2478,6 +2551,7 @@ void OpenGLDevice::submit(CommandBuffer& commandBuffer) {
     }
 }
 
+// TODO: Split image-texture and framebuffer code into files matching WebGPU.
 std::unique_ptr<Texture> OpenGLDevice::createTexture(const std::string path,
                                                      bool flip) {
     TextureDesc desc = loadImage(path, flip);

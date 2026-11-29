@@ -1,5 +1,6 @@
 #include "engine/graphics/renderer/shadow_pass.hpp"
 
+#include "skinning_vertex_layout.hpp"
 #include "engine/graphics/renderer/mesh_instancer.hpp"
 #include "engine/graphics/renderer/shader_library.hpp"
 #include "engine/scene/scene_backend.hpp"
@@ -24,7 +25,10 @@ void ShadowPass::createPipeline(bool skinned, bool alphaMask, bool doubleSided,
     auto& pipeline = _pipelines[index(skinned, alphaMask, doubleSided)];
     if (pipeline)
         throw std::logic_error("ShadowPass received a duplicate pipeline key");
-    pipeline = _device->createGraphicsPipeline(desc);
+    auto nativeDesc = desc;
+    if (skinned)
+        setInterleavedSkinningLayout(nativeDesc);
+    pipeline = _device->createGraphicsPipeline(nativeDesc);
 }
 
 Backend::GraphicsPipeline* ShadowPass::pipelineFor(bool skinned, bool alphaMask,
@@ -110,25 +114,24 @@ void ShadowPass::initializeResources(Backend::Buffer* shadowBuffer,
     color.stepMode = Backend::VertexStepMode::Instance;
     color.attributes = {{Backend::VertexFormat::Float32x4, 0,
                          RendererAttribute::InstanceColor}};
-    const std::string staticVs =
-        _shaderLibrary->load(KE::getAssetPath("shaders/rhi/gl/shadow.vs"));
-    const std::string skinVs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/gl/skinned_shadow.vs"));
-    const std::string alphaFs =
-        _shaderLibrary->load(KE::getAssetPath("shaders/rhi/gl/shadow.fs"));
     for (bool skin : {false, true}) {
         for (bool alpha : {false, true}) {
             for (bool doubleSided : {false, true}) {
                 Backend::GraphicsPipelineDesc desc;
                 desc.label = "shadow_rhi_pipeline";
-                desc.shader.name = "shadow_rhi";
-                desc.shader.stages = {
-                    {skin ? skinVs : staticVs, Backend::ShaderType::Vertex,
-                     "main"},
-                    {alpha ? alphaFs
-                           : _shaderLibrary->load(KE::getAssetPath(
-                                 "shaders/rhi/gl/depth_only.fs")),
-                     Backend::ShaderType::Fragment, "main"}};
+                std::vector<std::string> defines;
+                if (skin)
+                    defines.push_back("KE_SKINNED");
+                if (alpha)
+                    defines.push_back("KE_ALPHA_MASK");
+                desc.shader = _shaderLibrary->loadGraphics(
+                    _device->getBackendType(),
+                    KE::getAssetPath(skin ? "shaders/rhi/gl/skinned_shadow.vs"
+                                          : "shaders/rhi/gl/shadow.vs"),
+                    KE::getAssetPath(alpha ? "shaders/rhi/gl/shadow.fs"
+                                           : "shaders/rhi/gl/depth_only.fs"),
+                    KE::getAssetPath("shaders/rhi/webgpu/shadow.wgsl"),
+                    defines);
                 desc.pipelineLayout =
                     _pipelineLayouts[(skin ? 2u : 0u) | (alpha ? 1u : 0u)]
                         .get();
@@ -303,16 +306,16 @@ void ShadowPass::initializeDepthTargets(
 void ShadowPass::rebuildSampling(
     const std::array<Backend::Texture*, MaxCascades>& textures,
     bool debugCascadeTint) {
-    std::array<uintptr_t, MaxCascades> handles{};
+    std::array<uint64_t, MaxCascades> textureIds{};
     for (size_t i = 0; i < textures.size(); ++i) {
         if (!textures[i])
             throw std::invalid_argument(
                 "ShadowPass sampling requires every cascade texture");
-        handles[i] = textures[i]->getNativeHandle();
+        textureIds[i] = textures[i]->resourceId();
     }
     const glm::vec4 params{debugCascadeTint ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
     _samplingParamsBuffer->setData(&params, sizeof(params));
-    if (_samplingBindGroup && handles == _samplingHandles)
+    if (_samplingBindGroup && textureIds == _samplingTextureIds)
         return;
     _samplingBindGroup.reset();
     for (size_t i = 0; i < textures.size(); ++i) {
@@ -333,7 +336,7 @@ void ShadowPass::rebuildSampling(
     bindDesc.entries.push_back({5, _samplingParamsBuffer.get(), 0,
                                 sizeof(glm::vec4), nullptr, nullptr});
     _samplingBindGroup = _device->createBindGroup(bindDesc);
-    _samplingHandles = handles;
+    _samplingTextureIds = textureIds;
 }
 
 } // namespace KE

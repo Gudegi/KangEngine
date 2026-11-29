@@ -1,5 +1,7 @@
 #pragma once
 
+#include "engine/graphics/backend/base/graphics_device.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
@@ -15,6 +17,11 @@ namespace KE {
 class ShaderLibrary {
   public:
     const std::string& load(const std::string& path);
+    // GL has separate stages; one WGSL module supplies both entry points.
+    Backend::ShaderDesc
+    loadGraphics(Backend::BackendType backend, const std::string& glVertexPath,
+                 const std::string& glFragmentPath, const std::string& wgslPath,
+                 const std::vector<std::string>& defines = {});
     bool reloadChanged();
     void invalidate();
     uint64_t generation() const;

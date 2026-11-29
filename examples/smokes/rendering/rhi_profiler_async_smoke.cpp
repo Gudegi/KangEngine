@@ -17,9 +17,9 @@ int main() {
     Window window;
     window.init(64, 64, true);
     require(window.getGlfwWindow(), "hidden GL context unavailable");
-    window.setVSync(false);
     OpenGLDevice device;
-    device.initialize();
+    device.initialize(window.getGlfwWindow());
+    device.setVSync(false);
     if (!device.profilerCapabilities().passTimestamps) {
         std::cout << "SKIP: OpenGL timestamp queries unavailable\n";
         return 0;

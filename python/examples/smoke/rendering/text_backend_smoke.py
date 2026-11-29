@@ -38,9 +38,11 @@ def main():
 
             with patch.object(OvrtxAppAdapter, "__init__", remember):
                 app.initialize(width=320, height=240, hide_ui=True,
-                               headless=not args.window, renderer=args.renderer)
+                               headless=not args.window, renderer=args.renderer,
+                               graphics_backend_type=None)
         else:
-            app.initialize(width=320, height=240, hide_ui=True, headless=not args.window)
+            app.initialize(width=320, height=240, hide_ui=True, headless=not args.window,
+                           graphics_backend_type=ke.render.BackendType.OPENGL)
         app.set_vsync(False)
         app.set_camera_view(position=[0, 0, 4], target=[0, 0, 0])
         app.set_light_intensity(0)
@@ -153,18 +155,47 @@ def main():
             glfw = ctypes.CDLL(_ke.__file__)
             glfw.glfwGetCurrentContext.restype = ctypes.c_void_p
             glfw.glfwSetWindowSize.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+            glfw.glfwGetFramebufferSize.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_int),
+                ctypes.POINTER(ctypes.c_int),
+            ]
+            window = glfw.glfwGetCurrentContext()
+            framebuffer_width, framebuffer_height = ctypes.c_int(), ctypes.c_int()
+            previous_shape = before.shape
             for width, height in ((480, 300), (320, 240)):
-                glfw.glfwSetWindowSize(glfw.glfwGetCurrentContext(), width, height)
+                glfw.glfwSetWindowSize(window, width, height)
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:
                     app.process_events()
                     resized = capture()
-                    if resized.shape == (height, width, 3):
+                    # GLFW window sizes are logical pixels; captures use framebuffer pixels.
+                    glfw.glfwGetFramebufferSize(
+                        window,
+                        ctypes.byref(framebuffer_width),
+                        ctypes.byref(framebuffer_height),
+                    )
+                    expected_shape = (
+                        framebuffer_height.value,
+                        framebuffer_width.value,
+                        3,
+                    )
+                    if (
+                        resized.shape == expected_shape
+                        and resized.shape != previous_shape
+                    ):
                         break
                     time.sleep(0.01)
-                assert resized.shape == (height, width, 3)
-                np.testing.assert_allclose(bounds(resized) - bounds(before),
-                                           [width - 320, height - 240] * 2, atol=1)
+                assert resized.shape != previous_shape, "Framebuffer did not resize"
+                assert resized.shape == expected_shape
+                offset = [
+                    resized.shape[1] - before.shape[1],
+                    resized.shape[0] - before.shape[0],
+                ]
+                np.testing.assert_allclose(
+                    bounds(resized) - bounds(before), offset * 2, atol=1
+                )
+                previous_shape = resized.shape
         if args.output:
             args.output.mkdir(parents=True, exist_ok=True)
             np.save(args.output / f"{args.renderer}-text.npy", before)

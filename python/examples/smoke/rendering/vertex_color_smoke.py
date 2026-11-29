@@ -37,7 +37,8 @@ def main():
             raise AssertionError(f"accepted mismatched {attribute}")
 
     app = ColorSmokeApp()
-    app.initialize(width=192, height=192, hide_ui=True, headless=True, up_axis=ke.UpAxis.Y)
+    app.initialize(width=192, height=192, hide_ui=True, headless=True,
+                   up_axis=ke.UpAxis.Y, graphics_backend_type=ke.render.BackendType.OPENGL)
     try:
         app.set_camera_view([0, 0, 3], [0, 0, 0])
         material = app.create_color_material(style=ke.material.ColorStyle.UNLIT)

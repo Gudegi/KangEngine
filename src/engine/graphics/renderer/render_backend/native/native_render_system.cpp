@@ -78,7 +78,8 @@ void NativeRenderSystem::initialize(int width, int height) {
     _previewPostWidth = _width;
     _previewPostHeight = _height;
     _selectionOutlineProcessor = std::make_unique<SelectionOutlineProcessor>();
-    _selectionOutlineProcessor->init(&_device, _width, _height);
+    if (capabilities().selectionOutline)
+        _selectionOutlineProcessor->init(&_device, _width, _height);
     _renderer.bind(&_device, _rasterizer.get(), _postProcessor.get(),
                    _selectionOutlineProcessor.get());
     _renderer.setViewportSize(_width, _height);
@@ -95,13 +96,14 @@ void NativeRenderSystem::resize(int width, int height) {
     _previewPostProcessor->resize(width, height);
     _previewPostWidth = width;
     _previewPostHeight = height;
-    _selectionOutlineProcessor->resize(width, height);
+    if (capabilities().selectionOutline)
+        _selectionOutlineProcessor->resize(width, height);
     _renderer.setViewportSize(width, height);
 }
 
 void NativeRenderSystem::prepareFrame(Camera& camera, UpAxis upAxis) {
     if (_viewSettings.mode == RenderViewMode::RGB)
-        _rasterizer->renderShadowMap(camera, upAxis, _width, _height);
+        _rasterizer->renderShadowMap(camera, upAxis);
 }
 
 bool NativeRenderSystem::supportsViewMode(RenderViewMode mode) const {
@@ -568,7 +570,8 @@ void NativeRenderSystem::endFrame(const RenderPickHit& selection,
 
     Backend::Texture* finalSource = _framebuffer->getColorTexture();
 
-    if (_selectionOutlineProcessor->config().enabled && selection.hit &&
+    if (capabilities().selectionOutline &&
+        _selectionOutlineProcessor->config().enabled && selection.hit &&
         selection.handle != InvalidHandle && selection.instanceIndex >= 0) {
         _rasterizer->renderSelectionMaskPass(
             selection, _selectionMaskFramebuffer.get(), _width, _height);
@@ -627,7 +630,6 @@ Backend::Texture* NativeRenderSystem::renderCameraPreview(
                                    settings.gamma, settings.toneMapMode,
                                    settings.toneMapExposure, settings.bloom,
                                    settings.exposure);
-    _device.setViewport(0, 0, _width, _height);
     return _previewPostProcessor->getResult();
 }
 

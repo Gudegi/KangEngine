@@ -1,5 +1,6 @@
 #include "engine/graphics/renderer/selection_mask_pass.hpp"
 
+#include "skinning_vertex_layout.hpp"
 #include "engine/graphics/renderer/mesh_instancer.hpp"
 #include "engine/graphics/renderer/shader_library.hpp"
 #include "engine/scene/scene_backend.hpp"
@@ -90,26 +91,27 @@ void SelectionMaskPass::initializeResources(Backend::Buffer* cameraBuffer,
     boneWeights.attributes = {
         {Backend::VertexFormat::Float32x4, 0, RendererAttribute::BoneWeights}};
     Backend::VertexBufferLayout empty;
-    const std::string staticVs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/gl/selection_mask.vs"));
-    const std::string skinVs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/gl/skinned_selection_mask.vs"));
-    const std::string alphaFs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/gl/selection_mask.fs"));
 
     for (bool skin : {false, true}) {
         for (bool alpha : {false, true}) {
             for (bool doubleSided : {false, true}) {
                 Backend::GraphicsPipelineDesc desc;
                 desc.label = "selection_mask_pipeline";
-                desc.shader.name = "selection_mask_rhi";
-                desc.shader.stages = {
-                    {skin ? skinVs : staticVs, Backend::ShaderType::Vertex,
-                     "main"},
-                    {alpha ? alphaFs
-                           : _shaderLibrary->load(KE::getAssetPath(
-                                 "shaders/rhi/gl/selection_opaque.fs")),
-                     Backend::ShaderType::Fragment, "main"}};
+                std::vector<std::string> defines;
+                if (skin)
+                    defines.push_back("KE_SKINNED");
+                if (alpha)
+                    defines.push_back("KE_ALPHA_MASK");
+                desc.shader = _shaderLibrary->loadGraphics(
+                    _device->getBackendType(),
+                    KE::getAssetPath(
+                        skin ? "shaders/rhi/gl/skinned_selection_mask.vs"
+                             : "shaders/rhi/gl/selection_mask.vs"),
+                    KE::getAssetPath(
+                        alpha ? "shaders/rhi/gl/selection_mask.fs"
+                              : "shaders/rhi/gl/selection_opaque.fs"),
+                    KE::getAssetPath("shaders/rhi/webgpu/selection_mask.wgsl"),
+                    defines);
                 desc.pipelineLayout =
                     _pipelineLayouts[(skin ? 2u : 0u) | (alpha ? 1u : 0u)]
                         .get();
@@ -124,6 +126,8 @@ void SelectionMaskPass::initializeResources(Backend::Buffer* cameraBuffer,
                 desc.primitive.cullMode = doubleSided ? Backend::CullMode::None
                                                       : Backend::CullMode::Back;
                 desc.colorTargets = {{Backend::TextureFormat::RGBA8Unorm}};
+                if (skin)
+                    setInterleavedSkinningLayout(desc);
                 _pipelines[index(skin, alpha, doubleSided)] =
                     _device->createGraphicsPipeline(desc);
             }
@@ -151,8 +155,8 @@ void SelectionMaskPass::ensureTarget(Backend::Framebuffer* framebuffer) {
     if (!texture)
         throw std::invalid_argument(
             "SelectionMaskPass target requires a color texture");
-    const uintptr_t handle = texture->getNativeHandle();
-    if (_outputTarget && _outputHandle == handle &&
+    const uint64_t textureId = texture->resourceId();
+    if (_outputTarget && _outputTextureId == textureId &&
         _outputWidth == texture->getWidth() &&
         _outputHeight == texture->getHeight())
         return;
@@ -168,7 +172,7 @@ void SelectionMaskPass::ensureTarget(Backend::Framebuffer* framebuffer) {
                                   Backend::StoreOp::Store,
                                   {0.0f, 0.0f, 0.0f, 1.0f}}};
     _outputTarget = _device->createRenderTarget(passDesc);
-    _outputHandle = handle;
+    _outputTextureId = textureId;
     _outputWidth = texture->getWidth();
     _outputHeight = texture->getHeight();
 }

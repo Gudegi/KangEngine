@@ -240,7 +240,6 @@ class Rasterizer : public RenderPipeline {
     // =====================================================================
     void updateDebugRenderAABB();
     Backend::Texture* activeShadowTexture() const;
-    void bindShadowTextures(Backend::Texture* shadowTexture);
     void renderOpaquePass(Backend::Texture* shadowTexture,
                           Backend::RenderTarget* sceneDrawTarget);
     void renderSkyboxPass(const glm::mat4& view, const glm::mat4& proj,
@@ -326,8 +325,7 @@ class Rasterizer : public RenderPipeline {
             return nullptr;
         return _cascadeFbos[static_cast<size_t>(index)].get();
     }
-    void renderShadowMap(Camera& camera, UpAxis upAxis, int viewportWidth,
-                         int viewportHeight);
+    void renderShadowMap(Camera& camera, UpAxis upAxis);
     glm::mat4 computeLightSpaceMatrix(Camera& camera, const UpAxis upAxis);
     std::array<float, MaxShadowCascades> computeCascadeSplits(Camera& camera);
     glm::mat4 computeLightSpaceMatrix(Camera& camera, const UpAxis upAxis,

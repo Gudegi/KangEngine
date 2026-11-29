@@ -40,6 +40,7 @@ class ProbeApp(ke.App):
 def main():
     app: ke.App = ProbeApp()
     app.initialize(width=64, height=64, hide_ui=True, headless=True)
+    assert app.graphics_backend_type == ke.render.BackendType.OPENGL
     app.set_vsync(enabled=False)
     app.set_fixed_update_hz(update_hz=60.0)
     app.set_simulation_paused(paused=True)
@@ -130,6 +131,16 @@ def main():
         pass
     else:
         raise AssertionError("capture accepted a closed App")
+
+    # Optional backend forwarding must preserve the Native OpenGL default.
+    app = ke.App()
+    try:
+        app.initialize(width=64, height=64, hide_ui=True, headless=True,
+                       graphics_backend_type=None)
+        assert app.graphics_backend_type == ke.render.BackendType.OPENGL
+        app.draw_frame()
+    finally:
+        app.close()
     print("PASS: frame scheduling, callbacks, video/PNG capture, profiling, external stepping and start")
 
 

@@ -165,12 +165,18 @@ class OpenGLRenderTarget : public RenderTarget {
 
   public:
     explicit OpenGLRenderTarget(const RenderPassDesc& desc);
+    OpenGLRenderTarget(uint32_t width, uint32_t height, LoadOp loadOp,
+                       ClearColor clearValue);
     ~OpenGLRenderTarget() override;
 
     const RenderPassDesc& getDesc() const override { return _desc; }
     int getWidth() const override { return _width; }
     int getHeight() const override { return _height; }
     uint32_t getSampleCount() const override { return _sampleCount; }
+    TextureFormat getColorFormat(uint32_t index) const override {
+        return _fbo ? RenderTarget::getColorFormat(index)
+                    : TextureFormat::RGBA8Unorm;
+    }
     GLuint getHandle() const { return _fbo; }
 
     // Backend execution hooks. OpenGLDevice::submit owns thread validation.
@@ -272,6 +278,7 @@ class OpenGLFramebuffer : public Framebuffer {
 class OpenGLDevice : public GraphicsDevice {
   private:
     bool _initialized;
+    GLFWwindow* _window = nullptr;
     bool _validationEnabled = false;
     std::thread::id _renderThread;
     std::shared_ptr<OpenGLTimestampPool> _timestampPool;
@@ -289,8 +296,12 @@ class OpenGLDevice : public GraphicsDevice {
     ~OpenGLDevice() override;
 
     void initialize() override;
+    void initialize(GLFWwindow* window) override;
     void shutdown() override;
     BackendType getBackendType() const override { return BackendType::OpenGL; }
+    bool supportsWireframe() const override { return true; }
+    bool setVSync(bool enabled) override;
+    bool renderTargetTopDown() const override { return false; }
     ProfilerCapabilities profilerCapabilities() const override;
     void prepareProfiler() override;
     std::unique_ptr<ExternalProfileScope>
@@ -350,6 +361,10 @@ class OpenGLDevice : public GraphicsDevice {
     createSampler(const SamplerDesc& desc = {}) override;
     std::unique_ptr<RenderTarget>
     createRenderTarget(const RenderPassDesc& desc) override;
+    std::unique_ptr<RenderTarget>
+    createPresentationTarget(uint32_t width, uint32_t height,
+                             LoadOp loadOp = LoadOp::Load,
+                             ClearColor clearValue = {}) override;
     std::unique_ptr<GraphicsPipeline>
     createGraphicsPipeline(const GraphicsPipelineDesc& desc) override;
     std::unique_ptr<BindGroupLayout>

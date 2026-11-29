@@ -79,7 +79,7 @@ class ShadowPass : public RenderPassBase {
     std::array<std::unique_ptr<Backend::TextureView>, MaxCascades>
         _samplingViews;
     std::unique_ptr<Backend::BindGroup> _samplingBindGroup;
-    std::array<uintptr_t, MaxCascades> _samplingHandles{};
+    std::array<uint64_t, MaxCascades> _samplingTextureIds{};
     std::unique_ptr<Backend::TextureView> _singleDepthView;
     std::unique_ptr<Backend::RenderTarget> _singleDepthTarget;
     std::array<std::unique_ptr<Backend::TextureView>, MaxCascades>

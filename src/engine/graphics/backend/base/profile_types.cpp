@@ -163,18 +163,31 @@ void ProfileContext::setDeviceMetadata(
     std::map<std::string, std::string> metadata) {
     _deviceMetadata = std::move(metadata);
 }
+void RenderCounters::recordDraw(PrimitiveTopology topology, uint64_t count,
+                                uint64_t instanceCount, bool indexed) {
+    if (!count || !instanceCount)
+        return;
+    ++drawCalls;
+    indexedDrawCalls += indexed;
+    instances += instanceCount;
+    if (topology == PrimitiveTopology::TriangleList)
+        triangles += count / 3 * instanceCount;
+    if (topology == PrimitiveTopology::TriangleStrip && count > 2)
+        triangles += (count - 2) * instanceCount;
+}
 void ProfileContext::recordDraw(PrimitiveTopology topology, uint64_t count,
                                 uint64_t instances, bool indexed) {
-    if (!active() || !count || !instances)
+    if (active())
+        _frame->counters.recordDraw(topology, count, instances, indexed);
+}
+void ProfileContext::recordDrawCounters(const RenderCounters& counters) {
+    if (!active())
         return;
-    auto& c = _frame->counters;
-    ++c.drawCalls;
-    c.indexedDrawCalls += indexed;
-    c.instances += instances;
-    if (topology == PrimitiveTopology::TriangleList)
-        c.triangles += count / 3 * instances;
-    if (topology == PrimitiveTopology::TriangleStrip && count > 2)
-        c.triangles += (count - 2) * instances;
+    auto& frame = _frame->counters;
+    frame.drawCalls += counters.drawCalls;
+    frame.indexedDrawCalls += counters.indexedDrawCalls;
+    frame.instances += counters.instances;
+    frame.triangles += counters.triangles;
 }
 void ProfileContext::recordBufferUpload(uint64_t bytes) {
     if (active())

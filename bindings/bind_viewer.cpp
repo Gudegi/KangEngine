@@ -8,6 +8,7 @@
 #include "../src/engine/graphics/material/colors.hpp"
 #include "engine/graphics/material/phongMaterials.hpp"
 #include "engine/core/ui/file_dialog.hpp"
+#include "engine/core/ui/imgui_rhi_renderer.hpp"
 #include "py_array_view.hpp"
 #include "py_render_backend.hpp"
 #include "py_texture_source.hpp"
@@ -265,12 +266,13 @@ void bind_imgui(py::module& m) {
            float rounding) {
             if (!texture)
                 return;
+            const ImTextureID textureId =
+                ImGuiRhiRenderer::current().textureId(texture);
             if (rounding > 0.0f) {
                 const ImVec2 pos = ImGui::GetCursorScreenPos();
                 ImGui::Dummy(ImVec2(width, height));
                 ImGui::GetWindowDrawList()->AddImageRounded(
-                    static_cast<ImTextureID>(texture->getNativeHandle()), pos,
-                    ImVec2(pos.x + width, pos.y + height),
+                    textureId, pos, ImVec2(pos.x + width, pos.y + height),
                     ImVec2(uv0[0], uv0[1]), ImVec2(uv1[0], uv1[1]),
                     ImGui::ColorConvertFloat4ToU32(ImVec4(
                         1.0f, 1.0f, 1.0f, std::clamp(opacity, 0.0f, 1.0f))),
@@ -278,8 +280,7 @@ void bind_imgui(py::module& m) {
                 return;
             }
             ImGui::Image(
-                static_cast<ImTextureID>(texture->getNativeHandle()),
-                ImVec2(width, height), ImVec2(uv0[0], uv0[1]),
+                textureId, ImVec2(width, height), ImVec2(uv0[0], uv0[1]),
                 ImVec2(uv1[0], uv1[1]),
                 ImVec4(1.0f, 1.0f, 1.0f, std::clamp(opacity, 0.0f, 1.0f)),
                 ImVec4(0.0f, 0.0f, 0.0f, 0.0f));

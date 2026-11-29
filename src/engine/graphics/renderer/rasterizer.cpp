@@ -22,11 +22,6 @@
 #include <memory>
 #include <vector>
 
-constexpr int CAMERA_UBO_BIND_SLOT = 0;
-
-constexpr int LIGHT_UBO_BIND_SLOT = 1;
-constexpr int SHADOW_UBO_BIND_SLOT = 2;
-constexpr int SHADOW_TEXTURE_SLOT_BASE = KE::RendererTextureSlot::Shadow0;
 constexpr size_t LIGHT_UBO_VEC4_COUNT =
     3 + KE::MaxPointLights * 2 + KE::MaxSpotLights * 3 + 1 + KE::MaxRectLights * 4;
 
@@ -120,11 +115,9 @@ Rasterizer::Rasterizer(Backend::GraphicsDevice* graphicsDevice) {
         Backend::BufferUsage::Uniform | Backend::BufferUsage::CopyDst;
     uniformDesc.label = "camera_uniforms";
     _cameraUBO = _graphicsDevice->createBuffer(uniformDesc);
-    _graphicsDevice->bindUniformBuffer(_cameraUBO.get(), CAMERA_UBO_BIND_SLOT);
     uniformDesc.size = LIGHT_UBO_VEC4_COUNT * sizeof(glm::vec4);
     uniformDesc.label = "light_uniforms";
     _lightUBO = _graphicsDevice->createBuffer(uniformDesc);
-    _graphicsDevice->bindUniformBuffer(_lightUBO.get(), LIGHT_UBO_BIND_SLOT);
     // std140 shadow data: mat4[4] cascade matrices, vec4 cascade splits,
     // vec4 cascade ortho half-sizes, vec4 cascade map sizes, vec4 params,
     // vec4 info.
@@ -132,7 +125,6 @@ Rasterizer::Rasterizer(Backend::GraphicsDevice* graphicsDevice) {
         MaxShadowCascades * sizeof(glm::mat4) + 5 * sizeof(glm::vec4);
     uniformDesc.label = "shadow_uniforms";
     _shadowUBO = _graphicsDevice->createBuffer(uniformDesc);
-    _graphicsDevice->bindUniformBuffer(_shadowUBO.get(), SHADOW_UBO_BIND_SLOT);
 
     _shadowFbo = _graphicsDevice->createFramebuffer(
         {_shadowMapWH, _shadowMapWH, true, false, 0}); // depth-only, no MSAA
@@ -145,9 +137,9 @@ Rasterizer::Rasterizer(Backend::GraphicsDevice* graphicsDevice) {
     _selectionMaskPass.initializeResources(_cameraUBO.get(), _shaderLibrary);
     initShadowRhi();
     initForwardRhi();
-    _skyboxPass.initializeResources(_forwardPass.frameLayout(), _shaderLibrary);
     _debugRenderer.init(_graphicsDevice, _forwardPass.frameLayout(),
                         _forwardPass.frameBindGroup(), &_shaderLibrary);
+    _skyboxPass.initializeResources(_forwardPass.frameLayout(), _shaderLibrary);
     _textRenderer.init(
         _graphicsDevice,
         FontAtlasData::loadAscii(KE::getAssetPath("fonts/godoFont/GodoM.ttf")),
@@ -933,7 +925,6 @@ void Rasterizer::render(const glm::mat4& view, const glm::mat4& proj,
 
     Backend::Texture* shadowTexture = activeShadowTexture();
     rebuildShadowSamplingBindings(shadowTexture);
-    bindShadowTextures(shadowTexture);
     renderOpaquePass(shadowTexture, sceneDrawTarget);
     recordRenderHooks(RenderHookPhase::AfterOpaque, sceneDrawTarget);
     renderSkyboxPass(view, proj, sceneDrawTarget);
@@ -998,20 +989,6 @@ Backend::Texture* Rasterizer::activeShadowTexture() const {
     return hasShadow ? _shadowMap : fallbackShadowTexture;
 }
 
-void Rasterizer::bindShadowTextures(Backend::Texture* shadowTexture) {
-    if (!shadowTexture)
-        return;
-
-    const bool hasShadow = (_shadowMap != nullptr && _shadowDistance > 0.0f);
-    for (int i = 0; i < MaxShadowCascades; ++i) {
-        Backend::Texture* cascadeTexture =
-            (_useCsm && hasShadow && _cascadeMaps[static_cast<size_t>(i)])
-                ? _cascadeMaps[static_cast<size_t>(i)]
-                : shadowTexture;
-        cascadeTexture->bind(SHADOW_TEXTURE_SLOT_BASE + i);
-    }
-}
-
 // -------------------------------------------------------------------------
 // Opaque Scene Pipeline
 // -------------------------------------------------------------------------
@@ -1043,15 +1020,18 @@ void Rasterizer::renderOpaquePass(Backend::Texture* shadowTexture,
         }
         drawables.push_back(&inst);
     }
-    auto prepared = _forwardPass.prepare(drawables, false);
+    const bool nativeWireframe = _graphicsDevice->supportsWireframe();
+    auto prepared = _forwardPass.prepare(drawables, false,
+                                         _wireframeEnabled && !nativeWireframe);
 
     auto encoder = _graphicsDevice->createCommandEncoder();
     auto pass = encoder->beginRenderPass(
         sceneDrawTarget, _graphicsDevice->profilePass("render/scene/opaque"));
     pass->setViewport(0.0f, 0.0f, static_cast<float>(_viewportWidth),
                       static_cast<float>(_viewportHeight));
-    pass->setPolygonMode(_wireframeEnabled ? Backend::PolygonMode::Line
-                                           : Backend::PolygonMode::Fill);
+    pass->setPolygonMode(_wireframeEnabled && nativeWireframe
+                             ? Backend::PolygonMode::Line
+                             : Backend::PolygonMode::Fill);
     _forwardPass.record(*pass, prepared, _shadowPass.samplingBindGroup());
     pass->end();
     auto commands = encoder->finish();
@@ -1096,7 +1076,9 @@ void Rasterizer::renderTransparentPass(Backend::Texture* shadowTexture,
         if (inst.hasTransparent() && inst.visibleCount() > 0)
             drawables.push_back(&inst);
     }
-    auto prepared = _forwardPass.prepare(drawables, true);
+    const bool nativeWireframe = _graphicsDevice->supportsWireframe();
+    auto prepared = _forwardPass.prepare(drawables, true,
+                                         _wireframeEnabled && !nativeWireframe);
 
     auto encoder = _graphicsDevice->createCommandEncoder();
     auto pass = encoder->beginRenderPass(
@@ -1104,8 +1086,9 @@ void Rasterizer::renderTransparentPass(Backend::Texture* shadowTexture,
         _graphicsDevice->profilePass("render/scene/transparent"));
     pass->setViewport(0.0f, 0.0f, static_cast<float>(_viewportWidth),
                       static_cast<float>(_viewportHeight));
-    pass->setPolygonMode(_wireframeEnabled ? Backend::PolygonMode::Line
-                                           : Backend::PolygonMode::Fill);
+    pass->setPolygonMode(_wireframeEnabled && nativeWireframe
+                             ? Backend::PolygonMode::Line
+                             : Backend::PolygonMode::Fill);
     _forwardPass.record(*pass, prepared, _shadowPass.samplingBindGroup());
     pass->end();
     auto commands = encoder->finish();
@@ -1119,6 +1102,7 @@ void Rasterizer::renderDebugOverlayPass(
     Backend::RenderTarget* sceneDrawTarget) {
     auto scope = _graphicsDevice->profileContext()->cpuScope("render/debug");
     updateDebugRenderAABB();
+    _debugRenderer.prepare(_viewportWidth, _viewportHeight);
     _textRenderer.prepare(_viewportWidth, _viewportHeight);
     if (!sceneDrawTarget ||
         (!_debugRenderer.hasDraws() && !_textRenderer.hasDraws()))
@@ -1143,8 +1127,8 @@ void Rasterizer::initShadowRhi() {
     // =====================================================================
     _shadowPass.initializeResources(_shadowUBO.get(), _shaderLibrary);
 
-    // ShadowPass owns the RHI views and render targets. Framebuffers remain
-    // here temporarily as the OpenGL shadow-texture allocation boundary.
+    // ShadowPass owns the views and render targets; these RHI framebuffers
+    // retain ownership of the shadow textures.
     std::array<Backend::Framebuffer*, MaxShadowCascades> cascadeFbos{};
     for (size_t i = 0; i < cascadeFbos.size(); ++i)
         cascadeFbos[i] = _cascadeFbos[i].get();
@@ -1461,8 +1445,7 @@ glm::mat4 Rasterizer::computeLightSpaceMatrix(Camera& camera,
     return lightProj * lightView;
 }
 
-void Rasterizer::renderShadowMap(Camera& camera, UpAxis upAxis,
-                                 int viewportWidth, int viewportHeight) {
+void Rasterizer::renderShadowMap(Camera& camera, UpAxis upAxis) {
     auto scope = _graphicsDevice->profileContext()->cpuScope("render/shadow");
     if (!_shadowPass.singleDepthTarget() || _shadowDistance <= 0.0f) {
         _shadowMap = nullptr;
@@ -1510,7 +1493,6 @@ void Rasterizer::renderShadowMap(Camera& camera, UpAxis upAxis,
         updateShadowPassUBO(_lightSpaceMatrix, _activeShadowOrthoHalfSize);
         drawShadowCasters(_shadowPass.singleDepthTarget(), _shadowMapWH);
     }
-    _graphicsDevice->setViewport(0, 0, viewportWidth, viewportHeight);
 }
 
 void Rasterizer::drawShadowCasters(Backend::RenderTarget* target, int mapSize) {

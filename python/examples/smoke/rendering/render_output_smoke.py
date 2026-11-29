@@ -14,7 +14,9 @@ from physics_inspector_smoke import click_center
 def run(renderer):
     app = ke.App()
     try:
-        app.initialize(width=640, height=480, hide_ui=True, renderer=renderer)
+        app.initialize(width=640, height=480, hide_ui=True, renderer=renderer,
+                       graphics_backend_type=ke.render.BackendType.OPENGL
+                       if renderer == "native" else None)
         app.set_frame_capture_active(True)
         app.set_camera_view(position=[0, 0, 5], target=[0, 0, 0])
         material = app.create_pbr_material()
@@ -71,19 +73,32 @@ def run(renderer):
         glfw = ctypes.CDLL(_ke.__file__)
         glfw.glfwGetCurrentContext.restype = ctypes.c_void_p
         glfw.glfwSetWindowSize.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
-        glfw.glfwSetWindowSize(glfw.glfwGetCurrentContext(), 800, 600)
+        glfw.glfwGetFramebufferSize.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_int),
+        ]
+        window = glfw.glfwGetCurrentContext()
+        glfw.glfwSetWindowSize(window, 800, 600)
+        width, height = ctypes.c_int(), ctypes.c_int()
+        # Window sizes are logical pixels; Retina framebuffers use physical pixels.
         # X11 delivers resize events asynchronously.
         for _ in range(60):
             app.process_events()
             resized = capture()
-            if resized.shape == (600, 800, 3):
+            glfw.glfwGetFramebufferSize(
+                window, ctypes.byref(width), ctypes.byref(height)
+            )
+            expected_shape = (height.value, width.value, 3)
+            if resized.shape == expected_shape and resized.shape != rgb.shape:
                 break
             time.sleep(.01)
-        assert resized.shape == (600, 800, 3)
+        assert resized.shape != rgb.shape, "Framebuffer did not resize"
+        assert resized.shape == expected_shape
         backend.set_view_mode(modes.DEPTH, depth_max=10)
-        assert capture().shape == (600, 800, 3)
+        assert capture().shape == expected_shape
         backend.set_view_mode(modes.RGB)
-        assert capture().shape == (600, 800, 3)
+        assert capture().shape == expected_shape
         print(f"render_output_smoke: {renderer} PASS")
     finally:
         app.close()

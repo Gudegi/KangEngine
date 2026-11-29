@@ -67,7 +67,8 @@ class ForwardPass : public RenderPassBase {
                           const Backend::GraphicsPipelineDesc& desc);
     Backend::GraphicsPipeline*
     pipelineFor(const MeshInstancer& inst, bool transparent,
-                const Scene::RenderMaterialData& input);
+                const Scene::RenderMaterialData& input,
+                bool wireframeEdges = false);
     void configureMaterialBindings(
         Backend::BindGroupLayout* texturedColorLayout,
         Backend::BindGroupLayout* phongLayout,
@@ -84,7 +85,7 @@ class ForwardPass : public RenderPassBase {
     updateUnlitMaterial(const MeshInstancer& inst,
                         const Scene::RenderMaterialData& input);
     PreparedDraws prepare(const std::vector<MeshInstancer*>& drawables,
-                          bool transparent);
+                          bool transparent, bool wireframeEdges = false);
     // Drop cached bindings before a batch's material or textures are destroyed.
     void releaseBatch(const MeshInstancer& inst);
     void record(Backend::RenderPassEncoder& pass, const PreparedDraws& prepared,
@@ -100,25 +101,25 @@ class ForwardPass : public RenderPassBase {
         std::unique_ptr<Backend::Buffer> params;
         std::array<std::unique_ptr<Backend::TextureView>, 2> views;
         std::unique_ptr<Backend::BindGroup> bindGroup;
-        std::array<uintptr_t, 2> textureHandles{};
+        std::array<uint64_t, 2> textureIds{};
     };
     struct TexturedColorResources {
         std::unique_ptr<Backend::Buffer> params;
         std::array<std::unique_ptr<Backend::TextureView>, 2> views;
         std::unique_ptr<Backend::BindGroup> bindGroup;
-        std::array<const Backend::Texture*, 2> textures{};
+        std::array<uint64_t, 2> textureIds{};
     };
     struct PhongResources {
         std::unique_ptr<Backend::Buffer> params;
         std::array<std::unique_ptr<Backend::TextureView>, 4> views;
         std::unique_ptr<Backend::BindGroup> bindGroup;
-        std::array<uintptr_t, 4> textureHandles{};
+        std::array<uint64_t, 4> textureIds{};
     };
     struct PbrResources {
         std::unique_ptr<Backend::Buffer> params;
         std::array<std::unique_ptr<Backend::TextureView>, 9> views;
         std::unique_ptr<Backend::BindGroup> bindGroup;
-        std::array<uintptr_t, 9> textureHandles{};
+        std::array<uint64_t, 9> textureIds{};
     };
 
     Backend::BindGroupLayout* _texturedColorLayout = nullptr;

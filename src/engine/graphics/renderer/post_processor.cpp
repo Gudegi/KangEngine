@@ -1,6 +1,6 @@
 #include "post_processor.hpp"
-#include "utils/asset_path.hpp"
 #include "fullscreen_pass.hpp"
+#include "utils/asset_path.hpp"
 #include <algorithm>
 
 namespace KE {
@@ -48,13 +48,11 @@ void PostProcessor::initToneMapRhi() {
 
     Backend::GraphicsPipelineDesc pipelineDesc;
     pipelineDesc.label = "tone_map_pipeline";
-    pipelineDesc.shader.name = "tone_map_rhi";
-    pipelineDesc.shader.stages = {
-        {_shaders.load(KE::getAssetPath("shaders/rhi/gl/fullscreen.vs")),
-         Backend::ShaderType::Vertex, "main"},
-        {_shaders.load(KE::getAssetPath("shaders/rhi/gl/tone_map.fs")),
-         Backend::ShaderType::Fragment, "main"},
-    };
+    pipelineDesc.shader = _shaders.loadGraphics(
+        _device->getBackendType(),
+        KE::getAssetPath("shaders/rhi/gl/fullscreen.vs"),
+        KE::getAssetPath("shaders/rhi/gl/tone_map.fs"),
+        KE::getAssetPath("shaders/rhi/webgpu/tone_map.wgsl"));
     pipelineDesc.primitive.cullMode = Backend::CullMode::None;
     pipelineDesc.colorTargets = {{Backend::TextureFormat::RGBA8Unorm}};
     pipelineDesc.pipelineLayout = _toneMapPipelineLayout.get();
@@ -146,13 +144,11 @@ void PostProcessor::initBrightExtractRhi() {
 
     Backend::GraphicsPipelineDesc pipelineDesc;
     pipelineDesc.label = "bright_extract_pipeline";
-    pipelineDesc.shader.name = "bright_extract_rhi";
-    pipelineDesc.shader.stages = {
-        {_shaders.load(KE::getAssetPath("shaders/rhi/gl/fullscreen.vs")),
-         Backend::ShaderType::Vertex, "main"},
-        {_shaders.load(KE::getAssetPath("shaders/rhi/gl/bright_extract.fs")),
-         Backend::ShaderType::Fragment, "main"},
-    };
+    pipelineDesc.shader = _shaders.loadGraphics(
+        _device->getBackendType(),
+        KE::getAssetPath("shaders/rhi/gl/fullscreen.vs"),
+        KE::getAssetPath("shaders/rhi/gl/bright_extract.fs"),
+        KE::getAssetPath("shaders/rhi/webgpu/bright_extract.wgsl"));
     pipelineDesc.primitive.cullMode = Backend::CullMode::None;
     pipelineDesc.colorTargets = {{Backend::TextureFormat::RGBA16Float}};
     pipelineDesc.pipelineLayout = _brightExtractPipelineLayout.get();
@@ -238,13 +234,11 @@ void PostProcessor::initBlurRhi() {
     _blurPipelineLayout = _device->createPipelineLayout(layoutDesc);
     Backend::GraphicsPipelineDesc pipelineDesc;
     pipelineDesc.label = "bloom_blur_pipeline";
-    pipelineDesc.shader.name = "bloom_blur_rhi";
-    pipelineDesc.shader.stages = {
-        {_shaders.load(KE::getAssetPath("shaders/rhi/gl/fullscreen.vs")),
-         Backend::ShaderType::Vertex, "main"},
-        {_shaders.load(KE::getAssetPath("shaders/rhi/gl/bloom_blur.fs")),
-         Backend::ShaderType::Fragment, "main"},
-    };
+    pipelineDesc.shader = _shaders.loadGraphics(
+        _device->getBackendType(),
+        KE::getAssetPath("shaders/rhi/gl/fullscreen.vs"),
+        KE::getAssetPath("shaders/rhi/gl/bloom_blur.fs"),
+        KE::getAssetPath("shaders/rhi/webgpu/bloom_blur.wgsl"));
     pipelineDesc.primitive.cullMode = Backend::CullMode::None;
     pipelineDesc.colorTargets = {{Backend::TextureFormat::RGBA16Float}};
     pipelineDesc.pipelineLayout = _blurPipelineLayout.get();
@@ -338,13 +332,11 @@ void PostProcessor::initBloomCompositeRhi() {
         _device->createPipelineLayout(layoutDesc);
     Backend::GraphicsPipelineDesc pipelineDesc;
     pipelineDesc.label = "bloom_composite_pipeline";
-    pipelineDesc.shader.name = "bloom_composite_rhi";
-    pipelineDesc.shader.stages = {
-        {_shaders.load(KE::getAssetPath("shaders/rhi/gl/fullscreen.vs")),
-         Backend::ShaderType::Vertex, "main"},
-        {_shaders.load(KE::getAssetPath("shaders/rhi/gl/bloom_composite.fs")),
-         Backend::ShaderType::Fragment, "main"},
-    };
+    pipelineDesc.shader = _shaders.loadGraphics(
+        _device->getBackendType(),
+        KE::getAssetPath("shaders/rhi/gl/fullscreen.vs"),
+        KE::getAssetPath("shaders/rhi/gl/bloom_composite.fs"),
+        KE::getAssetPath("shaders/rhi/webgpu/bloom_composite.wgsl"));
     pipelineDesc.primitive.cullMode = Backend::CullMode::None;
     pipelineDesc.colorTargets = {{Backend::TextureFormat::RGBA16Float}};
     pipelineDesc.pipelineLayout = _bloomCompositePipelineLayout.get();

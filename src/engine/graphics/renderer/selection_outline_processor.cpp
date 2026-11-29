@@ -1,6 +1,6 @@
 #include "selection_outline_processor.hpp"
-#include "utils/asset_path.hpp"
 #include "fullscreen_pass.hpp"
+#include "utils/asset_path.hpp"
 
 namespace KE {
 
@@ -39,13 +39,11 @@ void SelectionOutlineProcessor::init(Backend::GraphicsDevice* device, int width,
 
     Backend::GraphicsPipelineDesc pipelineDesc;
     pipelineDesc.label = "selection_outline_pipeline";
-    pipelineDesc.shader.name = "selection_outline_rhi";
-    pipelineDesc.shader.stages = {
-        {_shaders.load(KE::getAssetPath("shaders/rhi/gl/fullscreen.vs")),
-         Backend::ShaderType::Vertex, "main"},
-        {_shaders.load(KE::getAssetPath("shaders/rhi/gl/selection_outline.fs")),
-         Backend::ShaderType::Fragment, "main"},
-    };
+    pipelineDesc.shader = _shaders.loadGraphics(
+        device->getBackendType(),
+        KE::getAssetPath("shaders/rhi/gl/fullscreen.vs"),
+        KE::getAssetPath("shaders/rhi/gl/selection_outline.fs"),
+        KE::getAssetPath("shaders/rhi/webgpu/selection_outline.wgsl"));
     pipelineDesc.primitive.cullMode = Backend::CullMode::None;
     pipelineDesc.colorTargets = {{Backend::TextureFormat::RGBA16Float}};
     pipelineDesc.pipelineLayout = _pipelineLayout.get();

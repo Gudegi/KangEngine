@@ -61,11 +61,11 @@ void SkyboxPass::initializeResources(Backend::BindGroupLayout* frameLayout,
 
     Backend::BindGroupLayoutDesc emptyDesc;
     emptyDesc.label = "skybox_reserved_group_layout";
-    auto reservedLayout = _device->createBindGroupLayout(emptyDesc);
+    _reservedGroupLayout = _device->createBindGroupLayout(emptyDesc);
     Backend::PipelineLayoutDesc pipelineLayoutDesc;
     pipelineLayoutDesc.label = "skybox_pipeline_layout";
     pipelineLayoutDesc.bindGroupLayouts = {frameLayout, _passGroupLayout.get(),
-                                           reservedLayout.get(),
+                                           _reservedGroupLayout.get(),
                                            _textureGroupLayout.get()};
     _pipelineLayout = _device->createPipelineLayout(pipelineLayoutDesc);
 
@@ -74,12 +74,10 @@ void SkyboxPass::initializeResources(Backend::BindGroupLayout* frameLayout,
     vertexLayout.attributes = {{Backend::VertexFormat::Float32x3, 0, 0}};
     Backend::GraphicsPipelineDesc pipelineDesc;
     pipelineDesc.label = "skybox_pipeline";
-    pipelineDesc.shader.name = "skybox_rhi";
-    pipelineDesc.shader.stages = {
-        {_shaderLibrary->load(KE::getAssetPath("shaders/rhi/gl/skybox.vs")),
-         Backend::ShaderType::Vertex, "main"},
-        {_shaderLibrary->load(KE::getAssetPath("shaders/rhi/gl/skybox.fs")),
-         Backend::ShaderType::Fragment, "main"}};
+    pipelineDesc.shader = _shaderLibrary->loadGraphics(
+        _device->getBackendType(), KE::getAssetPath("shaders/rhi/gl/skybox.vs"),
+        KE::getAssetPath("shaders/rhi/gl/skybox.fs"),
+        KE::getAssetPath("shaders/rhi/webgpu/skybox.wgsl"));
     pipelineDesc.pipelineLayout = _pipelineLayout.get();
     pipelineDesc.vertexBuffers = {vertexLayout};
     pipelineDesc.primitive.cullMode = Backend::CullMode::None;

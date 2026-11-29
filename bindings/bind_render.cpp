@@ -194,7 +194,8 @@ void bind_render(py::module& m) {
         .value("FLOAT32_X2", Backend::VertexFormat::Float32x2)
         .value("FLOAT32_X3", Backend::VertexFormat::Float32x3)
         .value("FLOAT32_X4", Backend::VertexFormat::Float32x4)
-        .value("SINT32_X4", Backend::VertexFormat::Sint32x4);
+        .value("SINT32_X4", Backend::VertexFormat::Sint32x4)
+        .value("UNORM8_X4", Backend::VertexFormat::Unorm8x4);
     py::enum_<Backend::VertexStepMode>(m, "VertexStepMode")
         .value("VERTEX", Backend::VertexStepMode::Vertex)
         .value("INSTANCE", Backend::VertexStepMode::Instance);

@@ -36,6 +36,7 @@ option(USE_USD "Enable USD support" OFF) # Use -DUSE_USD=ON to enable
 option(USE_PHYSX "Enable Physx support" ON) # Use -DUSE_PHYSX=ON to enable
 option(USE_CUDA_INTEROP "Enable CUDA/graphics buffer interop when explicitly configured" OFF)
 option(KANGENGINE_BUILD_SMOKES "Build C++ smoke-test executables" OFF)
+option(USE_WEBGPU "Enable the Dawn implementation of WebGPUDevice" ON)
 set(KANGENGINE_USD_PROVIDER "local" CACHE STRING "OpenUSD provider: local or vcpkg")
 set_property(CACHE KANGENGINE_USD_PROVIDER PROPERTY STRINGS local vcpkg)
 set(USD_DIR "$ENV{HOME}/usd_build" CACHE PATH "Local OpenUSD installation prefix")
@@ -199,6 +200,8 @@ endif()
 
 ###### core libs ######
 file(GLOB_RECURSE SOURCE_FILES "${SRC_DIR}/*.cpp")
+list(REMOVE_ITEM SOURCE_FILES
+    "${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_glfw_surface_linux.cpp")
 add_library(engine_core STATIC ${SOURCE_FILES})
 target_sources(engine_core PRIVATE
     ${THIRDPARTY_DIR}/ImGuiFileDialog/ImGuiFileDialog.cpp
@@ -232,6 +235,30 @@ target_link_libraries(engine_core PUBLIC
 target_link_libraries(engine_core PUBLIC pre_compiled_ext)
 find_package(Threads REQUIRED)
 target_link_libraries(engine_core PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+if(USE_WEBGPU)
+    if(NOT APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "The native WebGPU backend currently supports macOS and Linux")
+    endif()
+    find_package(Dawn CONFIG REQUIRED)
+    target_compile_definitions(engine_core PUBLIC KANGENGINE_USE_WEBGPU)
+    target_link_libraries(engine_core PRIVATE dawn::webgpu_dawn)
+    # Dawn's C++ headers use C++20; keep the rest of the engine on C++17.
+    set_source_files_properties(
+        ${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_device.cpp
+        ${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_glfw_surface_linux.cpp
+        PROPERTIES COMPILE_OPTIONS "-std=c++20")
+    if(APPLE)
+        enable_language(OBJCXX)
+        target_sources(engine_core PRIVATE
+            ${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_glfw_surface_mac.mm)
+        set_source_files_properties(
+            ${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_glfw_surface_mac.mm
+            PROPERTIES COMPILE_OPTIONS "-std=c++20")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_sources(engine_core PRIVATE
+            ${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_glfw_surface_linux.cpp)
+    endif()
+endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # NVML is optional and loaded at runtime: CPU/RAM monitoring and rendering
     # remain available without the toolkit header or NVIDIA driver library.
@@ -287,6 +314,9 @@ if(KANGENGINE_BUILD_SMOKES)
         "${MAIN_DIR}/smokes/*.cpp")
     foreach(SMOKE_SOURCE IN LISTS KANGENGINE_SMOKE_SOURCES)
         get_filename_component(SMOKE_TARGET "${SMOKE_SOURCE}" NAME_WE)
+        if(SMOKE_TARGET MATCHES "^webgpu_" AND NOT USE_WEBGPU)
+            continue()
+        endif()
         if((SMOKE_TARGET STREQUAL "cuda_gl_buffer_interop_smoke" OR
             SMOKE_TARGET STREQUAL "physx_gpu_step_smoke") AND
            NOT KANGENGINE_HAS_CUDA)

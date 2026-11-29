@@ -7,13 +7,14 @@
 
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
-#include "imgui_impl_opengl3.h"
 #include <list>
 #include <memory>
 #include <string>
 #include "panel.hpp"
+#include "engine/graphics/backend/base/graphics_device.hpp"
 
 namespace KE {
+class ImGuiRhiRenderer;
 
 enum class UILayoutMode {
     Viewer,  // Full-window scene view + docked panels
@@ -40,6 +41,7 @@ class PanelManager {
     UILayoutMode _layoutMode = UILayoutMode::Viewer;
     bool _layoutInitialized = false;
     bool _initialized = false;
+    std::unique_ptr<ImGuiRhiRenderer> _renderer;
 
     ///
     /// @brief list contains the each panels.
@@ -84,7 +86,9 @@ class PanelManager {
     ///
     ~PanelManager();
 
-    void init(GLFWwindow* window);
+    void init(GLFWwindow* window, Backend::GraphicsDevice* device);
+    // Register a borrowed texture for the current UI frame only.
+    ImTextureID textureId(Backend::Texture* texture);
     void shutdown();
 
     float getFontSize() { return _fontSize; }

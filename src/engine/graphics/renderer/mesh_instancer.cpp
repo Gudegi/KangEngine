@@ -1,4 +1,5 @@
 #include "mesh_instancer.hpp"
+#include "skinning_vertex_layout.hpp"
 #include "engine/graphics/material/material.hpp"
 #include "engine/scene/component/selection_component.hpp"
 #include "geometry/mesh_utils.hpp"
@@ -62,6 +63,10 @@ void MeshInstancer::_initMeshData(const Scene::MeshData& mesh) {
     _indexBuffer =
         _device->createBuffer(indexDesc, uploadMesh->indices.data());
     _numIndices = (int)uploadMesh->indices.size();
+    _wireframeIndexBuffer.reset();
+    _wireframeTriangleIds.clear();
+    if (!_device->supportsWireframe())
+        _wireframeTriangleIds = uploadMesh->indices;
     _hasTangents = uploadMesh->tangents.size() == uploadMesh->vertices.size();
 
     Backend::BufferDesc alphaParamsDesc;
@@ -111,35 +116,24 @@ void MeshInstancer::_setupSkinningAttribs(
     }
     _hasSkinning = true;
 
-    Backend::BufferDesc boneIndexDesc;
-    boneIndexDesc.size =
-        sizeof(skinnedMesh.boneIndices[0]) * skinnedMesh.boneIndices.size();
-    boneIndexDesc.usage = Backend::BufferUsage::Vertex;
-    boneIndexDesc.label = "mesh_bone_indices";
-    auto boneIndexBuffer = _device->createBuffer(
-        boneIndexDesc, skinnedMesh.boneIndices.data());
-    Backend::VertexAttribute boneIndexAttr{
-        RendererAttribute::BoneIndices,     4,
-        Backend::VertexAttributeType::Int,  false,
-        sizeof(skinnedMesh.boneIndices[0]), 0};
-    Backend::Buffer* boneIndexRawBuffer = boneIndexBuffer.get();
-    _vbos.push_back(std::move(boneIndexBuffer));
-    _vertexBufferBindings.push_back({boneIndexRawBuffer, boneIndexAttr});
-
-    Backend::BufferDesc boneWeightDesc;
-    boneWeightDesc.size =
-        sizeof(skinnedMesh.boneWeights[0]) * skinnedMesh.boneWeights.size();
-    boneWeightDesc.usage = Backend::BufferUsage::Vertex;
-    boneWeightDesc.label = "mesh_bone_weights";
-    auto boneWeightBuffer = _device->createBuffer(
-        boneWeightDesc, skinnedMesh.boneWeights.data());
-    Backend::VertexAttribute boneWeightAttr{
-        RendererAttribute::BoneWeights,      4,
-        Backend::VertexAttributeType::Float, false,
-        sizeof(skinnedMesh.boneWeights[0]),  0};
-    Backend::Buffer* boneWeightRawBuffer = boneWeightBuffer.get();
-    _vbos.push_back(std::move(boneWeightBuffer));
-    _vertexBufferBindings.push_back({boneWeightRawBuffer, boneWeightAttr});
+    std::vector<SkinningVertex> vertices(skinnedMesh.boneIndices.size());
+    for (size_t i = 0; i < vertices.size(); ++i)
+        vertices[i] = {skinnedMesh.boneIndices[i], skinnedMesh.boneWeights[i]};
+    Backend::BufferDesc desc;
+    desc.size = vertices.size() * sizeof(SkinningVertex);
+    desc.usage = Backend::BufferUsage::Vertex;
+    desc.label = "mesh_skinning_vertices";
+    auto buffer = _device->createBuffer(desc, vertices.data());
+    _vertexBufferBindings.push_back(
+        {buffer.get(),
+         {RendererAttribute::BoneIndices, 4, Backend::VertexAttributeType::Int,
+          false, sizeof(SkinningVertex), offsetof(SkinningVertex, boneIds)}});
+    _vertexBufferBindings.push_back(
+        {buffer.get(),
+         {RendererAttribute::BoneWeights, 4,
+          Backend::VertexAttributeType::Float, false, sizeof(SkinningVertex),
+          offsetof(SkinningVertex, weights)}});
+    _vbos.push_back(std::move(buffer));
 }
 
 void MeshInstancer::init(Backend::GraphicsDevice* device,
@@ -814,7 +808,53 @@ void MeshInstancer::recordDraw(Backend::RenderPassEncoder& pass,
                     includeSkinning);
 }
 
-void MeshInstancer::recordForwardDraw(Backend::RenderPassEncoder& pass) const {
+void MeshInstancer::prepareWireframe() {
+    if (_wireframeIndexBuffer || _wireframeTriangleIds.empty())
+        return;
+    if (_wireframeTriangleIds.size() % 3)
+        throw std::invalid_argument("wireframe requires triangle-list indices");
+
+    // Retain vertex streams so skinning and dynamic geometry use the same
+    // positions. Deduplicate shared edges to avoid alpha overdraw.
+    std::vector<std::pair<unsigned int, unsigned int>> edges;
+    edges.reserve(_wireframeTriangleIds.size());
+    for (size_t idx = 0; idx < _wireframeTriangleIds.size(); idx += 3) {
+        for (size_t edge = 0; edge < 3; ++edge) {
+            const auto a = _wireframeTriangleIds[idx + edge];
+            const auto b = _wireframeTriangleIds[idx + (edge + 1) % 3];
+            edges.emplace_back(std::min(a, b), std::max(a, b));
+        }
+    }
+    std::sort(edges.begin(), edges.end());
+    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+    std::vector<unsigned int> edgeIds;
+    edgeIds.reserve(edges.size() * 2);
+    for (const auto& edge : edges) {
+        edgeIds.push_back(edge.first);
+        edgeIds.push_back(edge.second);
+    }
+    Backend::BufferDesc desc;
+    desc.size = edgeIds.size() * sizeof(unsigned int);
+    desc.usage = Backend::BufferUsage::Index;
+    desc.label = "mesh_wireframe_edges";
+    _wireframeIndexBuffer = _device->createBuffer(desc, edgeIds.data());
+    std::vector<unsigned int>().swap(_wireframeTriangleIds);
+}
+
+void MeshInstancer::_recordForwardIndices(Backend::RenderPassEncoder& pass,
+                                          bool wireframeEdges) const {
+    auto* buffer =
+        wireframeEdges ? _wireframeIndexBuffer.get() : _indexBuffer.get();
+    if (!buffer)
+        throw std::logic_error("forward index buffer was not prepared");
+    pass.setIndexBuffer(buffer, Backend::IndexFormat::Uint32);
+    pass.drawIndexed(
+        static_cast<uint32_t>(buffer->getSize() / sizeof(unsigned int)),
+        static_cast<uint32_t>(_visibleCount));
+}
+
+void MeshInstancer::recordForwardDraw(Backend::RenderPassEncoder& pass,
+                                      bool wireframeEdges) const {
     if (_visibleCount <= 0)
         return;
     if (_vertexColors)
@@ -837,13 +877,11 @@ void MeshInstancer::recordForwardDraw(Backend::RenderPassEncoder& pass) const {
     pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::Normal), normal);
     pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::InstanceColor),
                          _colorVBO.get());
-    pass.setIndexBuffer(_indexBuffer.get(), Backend::IndexFormat::Uint32);
-    pass.drawIndexed(static_cast<uint32_t>(_numIndices),
-                     static_cast<uint32_t>(_visibleCount));
+    _recordForwardIndices(pass, wireframeEdges);
 }
 
-void MeshInstancer::recordSkinnedForwardDraw(
-    Backend::RenderPassEncoder& pass) const {
+void MeshInstancer::recordSkinnedForwardDraw(Backend::RenderPassEncoder& pass,
+                                             bool wireframeEdges) const {
     if (_visibleCount <= 0)
         return;
     if (_vertexColors)
@@ -875,15 +913,14 @@ void MeshInstancer::recordSkinnedForwardDraw(
                          boneIndices);
     pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::BoneWeights),
                          boneWeights);
-    pass.setIndexBuffer(_indexBuffer.get(), Backend::IndexFormat::Uint32);
-    pass.drawIndexed(static_cast<uint32_t>(_numIndices),
-                     static_cast<uint32_t>(_visibleCount));
+    _recordForwardIndices(pass, wireframeEdges);
 }
 
 void MeshInstancer::recordMaterialDraw(Backend::RenderPassEncoder& pass,
                                        bool requireTexCoord,
                                        bool requireTangent,
-                                       bool includeSkinning) const {
+                                       bool includeSkinning,
+                                       bool wireframeEdges) const {
     if (_visibleCount <= 0)
         return;
     if (_vertexColors)
@@ -951,14 +988,13 @@ void MeshInstancer::recordMaterialDraw(Backend::RenderPassEncoder& pass,
         pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::BoneWeights),
                              boneWeights);
     }
-    pass.setIndexBuffer(_indexBuffer.get(), Backend::IndexFormat::Uint32);
-    pass.drawIndexed(static_cast<uint32_t>(_numIndices),
-                     static_cast<uint32_t>(_visibleCount));
+    _recordForwardIndices(pass, wireframeEdges);
 }
 
-void MeshInstancer::recordSkinnedMaterialDraw(
-    Backend::RenderPassEncoder& pass, bool requireTangent) const {
-    recordMaterialDraw(pass, true, requireTangent, true);
+void MeshInstancer::recordSkinnedMaterialDraw(Backend::RenderPassEncoder& pass,
+                                              bool requireTangent,
+                                              bool wireframeEdges) const {
+    recordMaterialDraw(pass, true, requireTangent, true, wireframeEdges);
 }
 
 MeshInstancer::PickInstances

@@ -1,5 +1,7 @@
 #include "engine/core/window/window.hpp"
+#include "engine/graphics/backend/graphics_factory.hpp"
 #include "engine/graphics/backend/opengl/opengl_device.hpp"
+#include "engine/graphics/backend/webgpu/webgpu_device.hpp"
 #include "engine/graphics/renderer/post_processor.hpp"
 
 #include <cmath>
@@ -82,11 +84,18 @@ TextureReadback readOutput(GraphicsDevice& device, PostProcessor& post) {
 int main(int argc, char** argv) {
     const bool captureVisible =
         argc > 1 && std::string(argv[1]) == "--capture-visible";
+    const bool webgpu = argc > 1 && std::string(argv[1]) == "--webgpu";
     Window window;
-    window.init(32, 32, !captureVisible);
+    window.init(32, 32, !captureVisible,
+                webgpu ? BackendType::WebGPU : BackendType::OpenGL);
     require(window.getGlfwWindow() != nullptr, "hidden window creation failed");
-    OpenGLDevice device;
-    device.initialize();
+    auto owner = GraphicsFactory::createDevice(webgpu ? BackendType::WebGPU
+                                                      : BackendType::OpenGL);
+    auto& device = *owner;
+    if (webgpu)
+        static_cast<WebGPUDevice&>(device).initialize(window.getGlfwWindow());
+    else
+        device.initialize();
     device.setValidationEnabled(true);
     auto* renderDocApi =
         captureVisible ? beginRenderDocCaptureIfInjected() : nullptr;
@@ -143,7 +152,8 @@ int main(int argc, char** argv) {
 
     post.resize(0, 0);
     post.process(scene.get(), 1.0f, ToneMapMode::None, 1.0f, bloom);
-    glfwSwapBuffers(window.getGlfwWindow());
+    if (!webgpu)
+        glfwSwapBuffers(window.getGlfwWindow());
     if (renderDocApi)
         require(renderDocApi->endFrameCapture(nullptr, nullptr) == 1,
                 "RenderDoc failed to save the PostProcessor capture");

@@ -8,9 +8,15 @@ import numpy as np
 import kangengine as ke
 
 
-def main():
+def main(*, graphics_backend_type=None):
     app = ke.App()
-    app.initialize(width=256, height=192, headless=True, hide_ui=True)
+    app.initialize(
+        width=256,
+        height=192,
+        headless=True,
+        hide_ui=True,
+        graphics_backend_type=graphics_backend_type,
+    )
     try:
         app.set_frame_capture_active(True)
         app.set_camera_view(position=[0, 0, 5], target=[0, 0, 0])

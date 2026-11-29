@@ -84,6 +84,7 @@ class App {
     int _logicalWidth,
         _logicalHeight; // screen/logical pixels (matches mouse coords)
     bool _hideUI, _renderWireframe;
+    bool _vsync = true;
     bool _initialized = false;
     bool _screenshotRequested = false;
     bool _videoRecordingToggleRequested = false;
@@ -226,8 +227,15 @@ class App {
         return _graphicsDevice.get();
     }
     Backend::Texture* getPresentedTexture();
-    // ovrtx image uploads start with the top row; Native textures need a UV flip.
-    bool presentedImageTopDown() const { return _imagePresenter != nullptr; }
+    // Register for this UI frame; keep the texture alive through UI rendering.
+    // Do not cache the returned ID across frames.
+    ImTextureID uiTextureId(Backend::Texture* texture) {
+        return _panelManager.textureId(texture);
+    }
+    bool presentedImageTopDown() const {
+        return _imagePresenter != nullptr ||
+               (_graphicsDevice && _graphicsDevice->renderTargetTopDown());
+    }
     Rasterizer* getRasterizer() { return getRenderer().rasterizer(); }
     const Rasterizer* getRasterizer() const {
         return getRenderer().rasterizer();
