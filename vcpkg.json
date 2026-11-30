@@ -25,6 +25,28 @@
     "mikktspace"
   ],
   "features": {
+    "webgpu": {
+      "description": "Build the native WebGPU backend with Dawn",
+      "dependencies": [
+        {
+          "name": "dawn",
+          "default-features": false,
+          "features": [
+            "vulkan",
+            "x11"
+          ],
+          "platform": "linux"
+        },
+        {
+          "name": "dawn",
+          "default-features": false,
+          "features": [
+            "metal"
+          ],
+          "platform": "osx"
+        }
+      ]
+    },
     "wheel-usd": {
       "description": "Build the redistributable wheel with the OpenUSD runtime",
       "dependencies": [

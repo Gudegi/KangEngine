@@ -1,4 +1,10 @@
 cmake_minimum_required(VERSION 3.16)
+
+option(USE_WEBGPU "Enable the Dawn implementation of WebGPUDevice" ON)
+# vcpkg resolves optional dependencies during project().
+if(USE_WEBGPU)
+    list(APPEND VCPKG_MANIFEST_FEATURES webgpu)
+endif()
 project(KangEngine)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -36,7 +42,6 @@ option(USE_USD "Enable USD support" OFF) # Use -DUSE_USD=ON to enable
 option(USE_PHYSX "Enable Physx support" ON) # Use -DUSE_PHYSX=ON to enable
 option(USE_CUDA_INTEROP "Enable CUDA/graphics buffer interop when explicitly configured" OFF)
 option(KANGENGINE_BUILD_SMOKES "Build C++ smoke-test executables" OFF)
-option(USE_WEBGPU "Enable the Dawn implementation of WebGPUDevice" ON)
 set(KANGENGINE_USD_PROVIDER "local" CACHE STRING "OpenUSD provider: local or vcpkg")
 set_property(CACHE KANGENGINE_USD_PROVIDER PROPERTY STRINGS local vcpkg)
 set(USD_DIR "$ENV{HOME}/usd_build" CACHE PATH "Local OpenUSD installation prefix")
