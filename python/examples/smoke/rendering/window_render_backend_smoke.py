@@ -47,13 +47,22 @@ class WindowApp(ke.App):
 
 
 def resize_window(app, glfw, width, height):
-    glfw.glfwSetWindowSize(glfw.glfwGetCurrentContext(), width, height)
+    window = glfw.glfwGetCurrentContext()
+    glfw.glfwSetWindowSize(window, width, height)
+    logical_width, logical_height = ctypes.c_int(), ctypes.c_int()
+    pixel_width, pixel_height = ctypes.c_int(), ctypes.c_int()
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         app.process_events()
         app.draw_frame()
-        if app.window_pixels.shape == (height, width, 3):
-            return
+        glfw.glfwGetWindowSize(window, ctypes.byref(logical_width),
+                               ctypes.byref(logical_height))
+        glfw.glfwGetFramebufferSize(window, ctypes.byref(pixel_width),
+                                    ctypes.byref(pixel_height))
+        # GLFW resize uses logical units; readbacks use framebuffer pixels.
+        if ((logical_width.value, logical_height.value) == (width, height)
+                and app.window_pixels.shape == (pixel_height.value, pixel_width.value, 3)):
+            return pixel_width.value, pixel_height.value
         time.sleep(0.01)
     raise AssertionError(f"Window did not resize to {width}x{height}")
 
@@ -143,6 +152,7 @@ def main():
     glfw.glfwSetWindowSize.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
     glfw.glfwGetWindowSize.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int),
                                      ctypes.POINTER(ctypes.c_int)]
+    glfw.glfwGetFramebufferSize.argtypes = glfw.glfwGetWindowSize.argtypes
     app = WindowApp()
     try:
         app.initialize(width=257, height=193, hide_ui=True, renderer=args.renderer)
@@ -171,11 +181,11 @@ def main():
                                  [1, 0, 0, 1], size=14, overlay=True)
         for width, height in ((311, 217), (640, 360), (257, 193), (311, 217)):
             map_count = len(maps)
-            resize_window(app, glfw, width, height)
+            pixel_width, pixel_height = resize_window(app, glfw, width, height)
             if args.renderer == "ovrtx":
                 assert all(device == ovrtx.Device.CUDA_ARRAY for device in maps[map_count:])
             resized = app.read_rgb_pixels()
-            assert resized.shape == (height, width, 3), resized.shape
+            assert resized.shape == (pixel_height, pixel_width, 3), resized.shape
             check_cube_aspect(resized)
             assert (resized[..., 0] > 240).sum() > 50, "Debug point lost during resize"
             np.testing.assert_allclose(app.window_pixels.astype(int), resized.astype(int), atol=1)
@@ -206,7 +216,7 @@ def main():
                            (ke.UILayoutMode.VIEWER, (640, 480)),
                            (ke.UILayoutMode.EDITOR, (800, 600))):
             app.set_ui_layout_mode(mode=mode)
-            resize_window(app, glfw, *size)
+            pixel_size = resize_window(app, glfw, *size)
             for _ in range(3):
                 app.draw_frame()
             check_render_size(app, glfw, args.renderer)
@@ -217,7 +227,7 @@ def main():
             app.draw_frame()
         assert not app.split_viewport
         check_render_size(app, glfw, args.renderer)
-        assert (app.get_width(), app.get_height()) == (800, 600)
+        assert (app.get_width(), app.get_height()) == pixel_size
         if args.renderer == "ovrtx":
             assert app.get_render_height() < original_size[1]
         assert app.read_rgb_pixels_resized(width=160, height=120).shape == (120, 160, 3)
