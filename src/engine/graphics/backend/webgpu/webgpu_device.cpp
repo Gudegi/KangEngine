@@ -659,7 +659,10 @@ struct WebGPUCommandEncoder final : CommandEncoder {
         check();
         auto result = std::make_unique<WebGPUCommandBuffer>();
         result->context = context;
-        result->handle = handle.Finish();
+        {
+            auto scope = context->profile->cpuScope("webgpu/finish_commands");
+            result->handle = handle.Finish();
+        }
         result->counters = state->counters;
         state->finished = true;
         context->check();
@@ -906,7 +909,10 @@ void WebGPUDevice::beginFrame() {
     }
 
     wgpu::SurfaceTexture current;
-    _impl->surface.GetCurrentTexture(&current);
+    {
+        auto scope = profileContext()->cpuScope("webgpu/acquire_surface");
+        _impl->surface.GetCurrentTexture(&current);
+    }
     if (current.status == wgpu::SurfaceGetCurrentTextureStatus::Timeout)
         return;
     if (current.status == wgpu::SurfaceGetCurrentTextureStatus::Outdated ||
