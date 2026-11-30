@@ -693,7 +693,18 @@ OpenGLTexture::OpenGLTexture(GLuint cubemapHandle, int faceWidth,
         throw std::invalid_argument("invalid OpenGL cubemap texture");
 }
 
-OpenGLTexture::~OpenGLTexture() { glDeleteTextures(1, &_textureID); }
+OpenGLTexture::~OpenGLTexture() {
+    if (_device)
+        _device->_textures.erase(this);
+    release();
+}
+
+void OpenGLTexture::release() {
+    if (!_textureID)
+        return;
+    glDeleteTextures(1, &_textureID);
+    _textureID = 0;
+}
 
 void OpenGLTexture::bind(int slot) {
     glActiveTexture(GL_TEXTURE0 + slot);
@@ -1933,6 +1944,14 @@ void OpenGLDevice::shutdown() {
     if (!_initialized)
         return;
 
+    if (_window)
+        glfwMakeContextCurrent(_window);
+    for (auto* texture : _textures) {
+        texture->release();
+        texture->_device = nullptr;
+    }
+    _textures.clear();
+
     if (_timestampPool) {
         auto results = _timestampPool->shutdown();
         _retiredProfileResults.insert(_retiredProfileResults.end(),
@@ -2112,13 +2131,20 @@ void OpenGLDevice::bindUniformBuffer(Buffer* buffer, int slot) {
     glBindBufferBase(GL_UNIFORM_BUFFER, slot, glBuf->getHandle());
 }
 
+std::unique_ptr<Texture>
+OpenGLDevice::trackTexture(std::unique_ptr<OpenGLTexture> texture) {
+    _textures.insert(texture.get());
+    texture->_device = this;
+    return texture;
+}
+
 std::unique_ptr<Texture> OpenGLDevice::createTexture(const TextureDesc& desc) {
     auto scope = profileContext()->cpuScope("upload/texture");
     auto texture = std::make_unique<OpenGLTexture>(desc);
     if (desc.data)
         profileContext()->recordTextureUpload(
             static_cast<uint64_t>(desc.width) * desc.height * desc.channels);
-    return texture;
+    return trackTexture(std::move(texture));
 }
 
 std::unique_ptr<Texture>
@@ -2129,7 +2155,7 @@ OpenGLDevice::createTexture(const TextureDesc& desc,
     if (desc.data)
         profileContext()->recordTextureUpload(
             static_cast<uint64_t>(desc.width) * desc.height * desc.channels);
-    return texture;
+    return trackTexture(std::move(texture));
 }
 
 std::unique_ptr<Texture>
@@ -2141,7 +2167,7 @@ OpenGLDevice::createTexture(const TextureResourceDesc& desc,
         profileContext()->recordTextureUpload(
             static_cast<uint64_t>(desc.extent.width) * desc.extent.height *
             toGLTextureFormat(desc.format).bytesPerPixel);
-    return texture;
+    return trackTexture(std::move(texture));
 }
 
 std::unique_ptr<TextureView>
@@ -2576,7 +2602,7 @@ std::unique_ptr<Texture> OpenGLDevice::createTexture(const std::string path,
         profileContext()->recordTextureUpload(
             static_cast<uint64_t>(desc.width) * desc.height * desc.channels);
     stbi_image_free((void*)desc.data); // release memory
-    return texture;
+    return trackTexture(std::move(texture));
 }
 
 void OpenGLDevice::setDepthTest(bool enable) {
@@ -3099,7 +3125,7 @@ OpenGLDevice::createCubemapTexture(const std::string& crossPath) {
     glGetTexLevelParameteriv(GL_TEXTURE_CUBE_MAP_POSITIVE_X, 0,
                              GL_TEXTURE_HEIGHT, &height);
     glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
-    return std::make_unique<OpenGLTexture>(handle, width, height);
+    return trackTexture(std::make_unique<OpenGLTexture>(handle, width, height));
 }
 
 std::unique_ptr<Texture>
@@ -3114,7 +3140,7 @@ OpenGLDevice::createCubemapTexture(const std::vector<std::string>& facePaths) {
     glGetTexLevelParameteriv(GL_TEXTURE_CUBE_MAP_POSITIVE_X, 0,
                              GL_TEXTURE_HEIGHT, &height);
     glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
-    return std::make_unique<OpenGLTexture>(handle, width, height);
+    return trackTexture(std::make_unique<OpenGLTexture>(handle, width, height));
 }
 
 } // namespace Backend

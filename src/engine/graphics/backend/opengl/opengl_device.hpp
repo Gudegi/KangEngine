@@ -10,6 +10,7 @@
 #include <glad/glad.h>
 #include <memory>
 #include <thread>
+#include <unordered_set>
 #ifdef KANGENGINE_USE_CUDA_GL_INTEROP
 #include <cuda_gl_interop.h>
 #endif
@@ -19,6 +20,7 @@
 namespace KE {
 namespace Backend {
 class OpenGLTimestampPool;
+class OpenGLDevice;
 
 class OpenGLBuffer : public Buffer {
   private:
@@ -70,8 +72,11 @@ class OpenGLShader {
 };
 
 class OpenGLTexture : public Texture {
+    friend class OpenGLDevice;
+
   private:
     GLuint _textureID;
+    OpenGLDevice* _device = nullptr;
     GLenum _target = GL_TEXTURE_2D;
     int _width, _height, _channels;
     TextureFormat _format = TextureFormat::Undefined;
@@ -82,6 +87,8 @@ class OpenGLTexture : public Texture {
     TextureDimension _dimension = TextureDimension::D2;
     bool _portableResource = false;
     float _warpParam, _filterMinParam, _filterMaxParam;
+
+    void release();
 
   public:
     OpenGLTexture(const TextureDesc& desc);
@@ -276,6 +283,8 @@ class OpenGLFramebuffer : public Framebuffer {
 };
 
 class OpenGLDevice : public GraphicsDevice {
+    friend class OpenGLTexture;
+
   private:
     bool _initialized;
     GLFWwindow* _window = nullptr;
@@ -285,6 +294,11 @@ class OpenGLDevice : public GraphicsDevice {
     std::vector<ProfileQueryResult> _retiredProfileResults;
     bool _timestampSupported = false;
     uint64_t _profileFrameIndex = 0;
+    // Borrowed texture wrappers may outlive the device and its window.
+    std::unordered_set<OpenGLTexture*> _textures;
+
+    std::unique_ptr<Texture>
+    trackTexture(std::unique_ptr<OpenGLTexture> texture);
 
     // 6 individual face images: +X, -X, +Y, -Y, +Z, -Z(OpenGL Y up frame)
     GLuint loadCubemap(const std::vector<std::string>& paths);
