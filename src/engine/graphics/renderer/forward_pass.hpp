@@ -50,7 +50,6 @@ class ForwardPass : public RenderPassBase {
     };
     struct PreparedDraws {
         std::vector<PreparedDraw> draws;
-        std::vector<std::unique_ptr<Backend::BindGroup>> ownedBindGroups;
     };
 
     Backend::BindGroupLayout*
@@ -165,6 +164,9 @@ class ForwardPass : public RenderPassBase {
         _texturedColorResources;
     std::unordered_map<const PhongMaterial*, PhongResources> _phongResources;
     std::unordered_map<const PBRMaterial*, PbrResources> _pbrResources;
+    // A batch keeps its bone buffer until releaseBatch().
+    std::unordered_map<const MeshInstancer*, std::unique_ptr<Backend::BindGroup>>
+        _skinBindGroups;
 };
 
 } // namespace KE

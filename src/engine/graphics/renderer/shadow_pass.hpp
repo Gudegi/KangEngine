@@ -5,6 +5,7 @@
 
 #include <array>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace KE {
@@ -38,6 +39,7 @@ class ShadowPass : public RenderPassBase {
                              ShaderLibrary& shaderLibrary);
     PreparedDraws prepare(const std::vector<MeshInstancer*>& casters,
                           Backend::Texture* whiteTexture);
+    void releaseBatch(const MeshInstancer& inst);
     void record(Backend::RenderPassEncoder& pass,
                 const PreparedDraws& prepared) const;
     void initializeSampling();
@@ -86,6 +88,9 @@ class ShadowPass : public RenderPassBase {
         _cascadeDepthViews;
     std::array<std::unique_ptr<Backend::RenderTarget>, MaxCascades>
         _cascadeDepthTargets;
+    // A batch keeps its bone buffer until releaseBatch().
+    std::unordered_map<const MeshInstancer*, std::unique_ptr<Backend::BindGroup>>
+        _skinBindGroups;
 };
 
 } // namespace KE

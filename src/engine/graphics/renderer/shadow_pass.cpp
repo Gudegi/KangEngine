@@ -209,19 +209,25 @@ ShadowPass::prepare(const std::vector<MeshInstancer*>& casters,
             draw.alphaBindGroup = prepared.ownedBindGroups.back().get();
         }
         if (draw.skinned) {
-            Backend::BindGroupDesc bindDesc;
-            bindDesc.layout = _skinGroupLayout.get();
-            bindDesc.label = "shadow_skin_bind_group";
-            bindDesc.entries = {{0, inst->boneMatricesBuffer(), 0,
-                                 sizeof(glm::mat4) * Scene::MaxSkinningBones,
-                                 nullptr, nullptr}};
-            prepared.ownedBindGroups.push_back(
-                _device->createBindGroup(bindDesc));
-            draw.skinBindGroup = prepared.ownedBindGroups.back().get();
+            auto& group = _skinBindGroups[inst];
+            if (!group) {
+                Backend::BindGroupDesc bindDesc;
+                bindDesc.layout = _skinGroupLayout.get();
+                bindDesc.label = "shadow_skin_bind_group";
+                bindDesc.entries = {{0, inst->boneMatricesBuffer(), 0,
+                                     sizeof(glm::mat4) * Scene::MaxSkinningBones,
+                                     nullptr, nullptr}};
+                group = _device->createBindGroup(bindDesc);
+            }
+            draw.skinBindGroup = group.get();
         }
         prepared.draws.push_back(draw);
     }
     return prepared;
+}
+
+void ShadowPass::releaseBatch(const MeshInstancer& inst) {
+    _skinBindGroups.erase(&inst);
 }
 
 void ShadowPass::record(Backend::RenderPassEncoder& pass,

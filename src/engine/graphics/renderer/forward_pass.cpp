@@ -352,6 +352,7 @@ ForwardPass::updatePbrMaterial(PBRMaterial& material, const MeshInstancer& inst,
 }
 
 void ForwardPass::releaseBatch(const MeshInstancer& inst) {
+    _skinBindGroups.erase(&inst);
     _unlitResources.erase(&inst);
     _texturedColorResources.erase(&inst);
     const Material* material = inst.material();
@@ -481,7 +482,6 @@ ForwardPass::prepare(const std::vector<MeshInstancer*>& drawables,
                      bool transparent, bool wireframeEdges) {
     PreparedDraws prepared;
     prepared.draws.reserve(drawables.size());
-    prepared.ownedBindGroups.reserve(drawables.size());
     for (MeshInstancer* inst : drawables) {
         if (wireframeEdges)
             inst->prepareWireframe();
@@ -501,16 +501,17 @@ ForwardPass::prepare(const std::vector<MeshInstancer*>& drawables,
         draw.pipeline = pipelineFor(*inst, transparent, input, wireframeEdges);
 
         if (inst->hasSkinning()) {
-            Backend::BindGroupDesc skinDesc;
-            skinDesc.layout = _skinGroupLayout;
-            skinDesc.label = transparent ? "transparent_skin_bind_group"
-                                         : "forward_skin_bind_group";
-            skinDesc.entries = {{0, inst->boneMatricesBuffer(), 0,
-                                 inst->boneMatricesBuffer()->getSize(), nullptr,
-                                 nullptr}};
-            prepared.ownedBindGroups.push_back(
-                _device->createBindGroup(skinDesc));
-            draw.skinBindGroup = prepared.ownedBindGroups.back().get();
+            auto& group = _skinBindGroups[inst];
+            if (!group) {
+                Backend::BindGroupDesc skinDesc;
+                skinDesc.layout = _skinGroupLayout;
+                skinDesc.label = "forward_skin_bind_group";
+                skinDesc.entries = {{0, inst->boneMatricesBuffer(), 0,
+                                     inst->boneMatricesBuffer()->getSize(),
+                                     nullptr, nullptr}};
+                group = _device->createBindGroup(skinDesc);
+            }
+            draw.skinBindGroup = group.get();
 
             if (input.unlit) {
                 draw.kind = DrawKind::SkinnedMaterial;
