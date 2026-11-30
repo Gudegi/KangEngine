@@ -297,10 +297,10 @@ class GraphicsDevice {
     virtual std::unique_ptr<RenderTarget>
     createRenderTarget(const RenderPassDesc& desc) = 0;
     // Null when no drawable is available. Defaults to preserving its contents.
+    // Its dimensions come from the drawable, which can change during resize.
     // The target and its commands must be consumed before endFrame().
     virtual std::unique_ptr<RenderTarget>
-    createPresentationTarget(uint32_t width, uint32_t height,
-                             LoadOp loadOp = LoadOp::Load,
+    createPresentationTarget(LoadOp loadOp = LoadOp::Load,
                              ClearColor clearValue = {}) {
         throw std::runtime_error("presentation targets are unsupported");
     }

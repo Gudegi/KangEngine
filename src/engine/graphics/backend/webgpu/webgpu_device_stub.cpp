@@ -34,7 +34,7 @@ void WebGPUDevice::setValidationEnabled(bool enabled) {
 }
 TextureView* WebGPUDevice::currentSurfaceView() const { return nullptr; }
 std::unique_ptr<RenderTarget>
-WebGPUDevice::createPresentationTarget(uint32_t, uint32_t, LoadOp, ClearColor) {
+WebGPUDevice::createPresentationTarget(LoadOp, ClearColor) {
     throwBackendUnavailable("createPresentationTarget");
 }
 std::string WebGPUDevice::adapterName() const { return {}; }

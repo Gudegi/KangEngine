@@ -964,20 +964,15 @@ OpenGLRenderTarget::OpenGLRenderTarget(uint32_t width, uint32_t height,
 }
 
 std::unique_ptr<RenderTarget>
-OpenGLDevice::createPresentationTarget(uint32_t width, uint32_t height,
-                                       LoadOp loadOp, ClearColor clearValue) {
+OpenGLDevice::createPresentationTarget(LoadOp loadOp, ClearColor clearValue) {
     if (!_window)
         return nullptr;
     int framebufferWidth, framebufferHeight;
     glfwGetFramebufferSize(_window, &framebufferWidth, &framebufferHeight);
     if (framebufferWidth <= 0 || framebufferHeight <= 0)
         return nullptr;
-    if (width != static_cast<uint32_t>(framebufferWidth) ||
-        height != static_cast<uint32_t>(framebufferHeight))
-        throw std::invalid_argument(
-            "presentation extent differs from window framebuffer");
-    return std::make_unique<OpenGLRenderTarget>(width, height, loadOp,
-                                                clearValue);
+    return std::make_unique<OpenGLRenderTarget>(
+        framebufferWidth, framebufferHeight, loadOp, clearValue);
 }
 
 OpenGLRenderTarget::~OpenGLRenderTarget() {

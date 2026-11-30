@@ -1062,7 +1062,7 @@ void App::executeFrame(bool update) {
         auto gpuClear =
             _graphicsDevice->profileExternalScope("render/ui_clear");
         auto target = _graphicsDevice->createPresentationTarget(
-            _width, _height, Backend::LoadOp::Clear, {0.1f, 0.1f, 0.13f, 1.0f});
+            Backend::LoadOp::Clear, {0.1f, 0.1f, 0.13f, 1.0f});
         if (target) {
             auto encoder = _graphicsDevice->createCommandEncoder();
             auto pass = encoder->beginRenderPass(target.get());

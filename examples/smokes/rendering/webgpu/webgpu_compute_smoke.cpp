@@ -140,9 +140,10 @@ void checkImageSamplers(GraphicsDevice& device) {
 
 int main(int argc, char** argv) {
     try {
-        const bool windowed = argc > 1 && std::string(argv[1]) == "--windowed";
+        const bool extended = argc > 1 && std::string(argv[1]) == "--extended";
         Window window;
-        window.init(256, 256, !windowed, BackendType::WebGPU);
+        // Vulkan presentation after resize needs a mapped X11 window.
+        window.init(256, 256, false, BackendType::WebGPU);
         require(glfwGetWindowAttrib(window.getGlfwWindow(), GLFW_CLIENT_API) ==
                     GLFW_NO_API,
                 "smoke accidentally created an OpenGL context");
@@ -299,19 +300,42 @@ int main(int argc, char** argv) {
             pass->end();
         };
         // Diagnostic copies occur after draw, never between compute and draw.
-        const int frames = windowed ? 120 : 4;
+        const int frames = extended ? 120 : 4;
         for (int frame = 0; frame < frames; ++frame) {
             device.setValidationEnabled(frame % 2 == 0);
             require(device.isValidationEnabled() == (frame % 2 == 0),
                     "validation state does not match the requested setting");
             profile->beginFrame(2, frame, BackendType::WebGPU);
             glfwPollEvents();
-            if (frame == 2)
+            if (frame == 2) {
                 glfwSetWindowSize(window.getGlfwWindow(), 320, 240);
+                // X11 resize requests complete asynchronously.
+                const double deadline = glfwGetTime() + 2.0;
+                for (;;) {
+                    glfwPollEvents();
+                    int width, height;
+                    glfwGetWindowSize(window.getGlfwWindow(), &width, &height);
+                    if (width == 320 && height == 240)
+                        break;
+                    require(glfwGetTime() < deadline,
+                            "window resize timed out");
+                    glfwWaitEventsTimeout(0.01);
+                }
+            }
             const float y = frame % 2 ? 0.25f : -0.25f;
             const std::array<float, 4> parameters{y, 0, 0, 0};
             motion->setData(parameters.data(), sizeof(parameters));
-            webgpu.beginFrame();
+            // A resized surface may temporarily have no drawable.
+            const double acquireDeadline = glfwGetTime() + 2.0;
+            for (;;) {
+                webgpu.beginFrame();
+                if (webgpu.currentSurfaceView())
+                    break;
+                webgpu.endFrame();
+                require(glfwGetTime() < acquireDeadline,
+                        "surface did not recover after resize");
+                glfwWaitEventsTimeout(0.01);
+            }
             if (frame == 0) {
                 auto abandoned = device.createCommandEncoder();
                 draw(*abandoned, target.get(), pipeline.get());

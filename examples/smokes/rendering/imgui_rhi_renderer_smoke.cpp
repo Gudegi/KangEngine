@@ -48,7 +48,7 @@ int main(int argc, char** argv) {
             auto offscreenDevice = GraphicsFactory::createDevice(backend);
             offscreenDevice->initialize();
             offscreenDevice->beginFrame();
-            require(!offscreenDevice->createPresentationTarget(128, 128),
+            require(!offscreenDevice->createPresentationTarget(),
                     "device without a presentation window returned a target");
             offscreenDevice->endFrame();
         }
@@ -159,6 +159,18 @@ int main(int argc, char** argv) {
                                               StoreOp::Store,
                                               {.2f, .2f, .2f, 1}}};
                 auto target = device->createRenderTarget(passDesc);
+                if (frame == 0) {
+                    data->FramebufferScale.x *= 0.5f;
+                    bool rejected = false;
+                    try {
+                        ui.render(data, target.get());
+                    } catch (const std::invalid_argument&) {
+                        rejected = true;
+                    }
+                    data->FramebufferScale.x *= 2.0f;
+                    require(rejected,
+                            "explicit UI target mismatch was accepted");
+                }
                 ui.render(data, target.get());
                 const auto pixels = device->readTexture(outputView.get());
                 checkPixel(pixels, webgpu, 10, 10, 1, 0, 0);
@@ -185,19 +197,16 @@ int main(int argc, char** argv) {
             int width, height;
             glfwGetFramebufferSize(window.getGlfwWindow(), &width, &height);
             auto& io = ImGui::GetIO();
-            io.DisplaySize = ImVec2(float(width), float(height));
+            // Simulate UI data captured before the window reached its new size.
+            io.DisplaySize = ImVec2(float(width) / 2, float(height) / 2);
             io.DisplayFramebufferScale = ImVec2(1, 1);
             device->beginFrame();
-            bool rejectedExtent = false;
-            try {
-                device->createPresentationTarget(width + 1, height);
-            } catch (const std::invalid_argument&) {
-                rejectedExtent = true;
-            }
-            require(rejectedExtent, "invalid presentation extent was accepted");
-            auto presentation = device->createPresentationTarget(
-                width, height, LoadOp::Clear, {0, 0, 1, 1});
+            auto presentation =
+                device->createPresentationTarget(LoadOp::Clear, {0, 0, 1, 1});
             require(presentation != nullptr, "presentation image unavailable");
+            require(presentation->getWidth() == width &&
+                        presentation->getHeight() == height,
+                    "presentation target did not use the drawable dimensions");
             auto encoder = device->createCommandEncoder();
             auto pass = encoder->beginRenderPass(presentation.get());
             pass->end();
@@ -206,8 +215,8 @@ int main(int argc, char** argv) {
             ui.newFrame();
             ImGui::NewFrame();
             ImGui::GetBackgroundDrawList()->AddRectFilled(
-                {float(width / 4), float(height / 4)},
-                {float(width * 3 / 4), float(height * 3 / 4)},
+                {io.DisplaySize.x / 4, io.DisplaySize.y / 4},
+                {io.DisplaySize.x * 3 / 4, io.DisplaySize.y * 3 / 4},
                 IM_COL32(0, 255, 0, 255));
             ImGui::Render();
             ui.render(ImGui::GetDrawData());

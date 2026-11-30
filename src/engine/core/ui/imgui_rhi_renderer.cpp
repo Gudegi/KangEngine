@@ -176,22 +176,27 @@ void ImGuiRhiRenderer::render(ImDrawData* data, RenderTarget* target) {
     if (!data || data->DisplaySize.x <= 0 || data->DisplaySize.y <= 0 ||
         data->TotalVtxCount <= 0 || data->TotalIdxCount <= 0)
         return;
-    const int width = int(data->DisplaySize.x * data->FramebufferScale.x);
-    const int height = int(data->DisplaySize.y * data->FramebufferScale.y);
+    int width = int(data->DisplaySize.x * data->FramebufferScale.x);
+    int height = int(data->DisplaySize.y * data->FramebufferScale.y);
     if (width <= 0 || height <= 0)
         return;
 
     // Explicit targets share the same draw path as the acquired window image.
     std::unique_ptr<RenderTarget> presentation;
     if (!target) {
-        presentation = _device.createPresentationTarget(width, height);
+        presentation = _device.createPresentationTarget();
         target = presentation.get();
         if (!target)
             return;
+        width = target->getWidth();
+        height = target->getHeight();
     }
     if (target->getWidth() != width || target->getHeight() != height)
         throw std::invalid_argument(
             "UI draw data and target dimensions differ");
+    // Window resize can occur after ImGui captured its display dimensions.
+    const ImVec2 clipScale(float(width) / data->DisplaySize.x,
+                           float(height) / data->DisplaySize.y);
 
     // Concatenate draw lists while keeping their index and base-vertex offsets.
     const size_t vertexBytes = size_t(data->TotalVtxCount) * sizeof(ImDrawVert);
@@ -257,22 +262,18 @@ void ImGuiRhiRenderer::render(ImDrawData* data, RenderTarget* target) {
                 continue;
             }
             const ImVec4 clip = command.ClipRect;
-            const int x0 =
-                std::clamp(int(std::floor((clip.x - data->DisplayPos.x) *
-                                          data->FramebufferScale.x)),
-                           0, width);
-            const int y0 =
-                std::clamp(int(std::floor((clip.y - data->DisplayPos.y) *
-                                          data->FramebufferScale.y)),
-                           0, height);
-            const int x1 =
-                std::clamp(int(std::ceil((clip.z - data->DisplayPos.x) *
-                                         data->FramebufferScale.x)),
-                           0, width);
-            const int y1 =
-                std::clamp(int(std::ceil((clip.w - data->DisplayPos.y) *
-                                         data->FramebufferScale.y)),
-                           0, height);
+            const int x0 = std::clamp(
+                int(std::floor((clip.x - data->DisplayPos.x) * clipScale.x)), 0,
+                width);
+            const int y0 = std::clamp(
+                int(std::floor((clip.y - data->DisplayPos.y) * clipScale.y)), 0,
+                height);
+            const int x1 = std::clamp(
+                int(std::ceil((clip.z - data->DisplayPos.x) * clipScale.x)), 0,
+                width);
+            const int y1 = std::clamp(
+                int(std::ceil((clip.w - data->DisplayPos.y) * clipScale.y)), 0,
+                height);
             if (!command.ElemCount || x1 <= x0 || y1 <= y0)
                 continue;
             const Image* image = nullptr;

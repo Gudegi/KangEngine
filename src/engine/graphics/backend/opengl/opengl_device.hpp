@@ -362,8 +362,7 @@ class OpenGLDevice : public GraphicsDevice {
     std::unique_ptr<RenderTarget>
     createRenderTarget(const RenderPassDesc& desc) override;
     std::unique_ptr<RenderTarget>
-    createPresentationTarget(uint32_t width, uint32_t height,
-                             LoadOp loadOp = LoadOp::Load,
+    createPresentationTarget(LoadOp loadOp = LoadOp::Load,
                              ClearColor clearValue = {}) override;
     std::unique_ptr<GraphicsPipeline>
     createGraphicsPipeline(const GraphicsPipelineDesc& desc) override;

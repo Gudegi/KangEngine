@@ -860,15 +860,10 @@ void WebGPUDevice::shutdown() {
 }
 
 std::unique_ptr<RenderTarget>
-WebGPUDevice::createPresentationTarget(uint32_t width, uint32_t height,
-                                       LoadOp loadOp, ClearColor clearValue) {
+WebGPUDevice::createPresentationTarget(LoadOp loadOp, ClearColor clearValue) {
     auto* view = currentSurfaceView();
     if (!view)
         return nullptr;
-    if (width != static_cast<uint32_t>(view->getTexture()->getWidth()) ||
-        height != static_cast<uint32_t>(view->getTexture()->getHeight()))
-        throw std::invalid_argument(
-            "presentation extent differs from acquired image");
     RenderPassDesc desc;
     desc.label = "presentation";
     desc.colorAttachments = {
@@ -926,8 +921,7 @@ void WebGPUDevice::beginFrame() {
         throw std::runtime_error("Dawn surface acquisition failed");
 
     TextureResourceDesc desc;
-    desc.extent = {static_cast<uint32_t>(width), static_cast<uint32_t>(height),
-                   1};
+    desc.extent = {current.texture.GetWidth(), current.texture.GetHeight(), 1};
     desc.format = _impl->config.format == wgpu::TextureFormat::BGRA8Unorm
                       ? TextureFormat::BGRA8Unorm
                       : TextureFormat::RGBA8Unorm;
