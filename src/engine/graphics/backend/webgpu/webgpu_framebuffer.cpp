@@ -68,7 +68,7 @@ class WebGPUFramebuffer final : public Framebuffer {
     }
 
     void blitToScreen(int, int) override {
-        if (auto* view = _device.currentSurfaceView())
+        if (auto* view = _device.acquireSurfaceView())
             copyTo(view);
     }
 

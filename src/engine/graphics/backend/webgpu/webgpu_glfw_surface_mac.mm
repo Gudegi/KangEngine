@@ -9,6 +9,11 @@
 
 namespace KE::Backend {
 
+bool isGlfwSurfaceVisible(GLFWwindow* window) {
+    NSWindow* nativeWindow = glfwGetCocoaWindow(window);
+    return (nativeWindow.occlusionState & NSWindowOcclusionStateVisible) != 0;
+}
+
 wgpu::Surface createGlfwSurface(const wgpu::Instance& instance,
                                 GLFWwindow* window) {
     @autoreleasepool {
@@ -16,6 +21,8 @@ wgpu::Surface createGlfwSurface(const wgpu::Instance& instance,
         NSView* view = [nativeWindow contentView];
         CAMetalLayer* layer = [CAMetalLayer layer];
         layer.contentsScale = [nativeWindow backingScaleFactor];
+        // Double buffering limits the number of queued presentation frames.
+        layer.maximumDrawableCount = 2;
         [view setWantsLayer:YES];
         [view setLayer:layer];
         wgpu::SurfaceSourceMetalLayer source;

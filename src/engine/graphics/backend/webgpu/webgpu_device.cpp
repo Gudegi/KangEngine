@@ -56,7 +56,6 @@ struct WebGPUContext {
     }
 
     void check() {
-        instance.ProcessEvents();
         std::lock_guard<std::mutex> lock(errors->mutex);
         if (!errors->error.empty()) {
             auto message = std::exchange(errors->error, {});
@@ -711,6 +710,9 @@ struct WebGPUDevice::Impl {
     wgpu::SurfaceConfiguration config;
     wgpu::PresentMode unsynchronizedMode = wgpu::PresentMode::Fifo;
     bool presentationDirty = false;
+    bool frameActive = false;
+    bool surfaceAcquisitionAttempted = false;
+    bool surfaceWasVisible = false;
     std::unique_ptr<WebGPUTexture> currentSurfaceTexture;
     std::unique_ptr<WebGPUTextureView> currentSurfaceView;
     std::string adapter;
@@ -864,7 +866,7 @@ void WebGPUDevice::shutdown() {
 
 std::unique_ptr<RenderTarget>
 WebGPUDevice::createPresentationTarget(LoadOp loadOp, ClearColor clearValue) {
-    auto* view = currentSurfaceView();
+    auto* view = acquireSurfaceView();
     if (!view)
         return nullptr;
     RenderPassDesc desc;
@@ -890,14 +892,34 @@ TextureView* WebGPUDevice::currentSurfaceView() const {
 
 void WebGPUDevice::beginFrame() {
     checkError();
-    if (!_impl->surface)
-        return;
-    if (_impl->currentSurfaceView)
+    if (_impl->frameActive)
         throw std::logic_error("WebGPU frame is already active");
+    _impl->frameActive = true;
+    _impl->surfaceAcquisitionAttempted = false;
+}
+
+TextureView* WebGPUDevice::acquireSurfaceView() {
+    checkError();
+    if (!_impl->frameActive)
+        throw std::logic_error("WebGPU presentation requires an active frame");
+    if (_impl->surfaceAcquisitionAttempted)
+        return currentSurfaceView();
+    _impl->surfaceAcquisitionAttempted = true;
+    if (!_impl->surface)
+        return nullptr;
+
+    // Previously visible Metal drawables can stall while their window is
+    // occluded. Preserve initial hidden-window rendering for offscreen callers.
+    // See https://github.com/gfx-rs/wgpu/issues/8309.
+    if (isGlfwSurfaceVisible(_impl->window))
+        _impl->surfaceWasVisible = true;
+    else if (_impl->surfaceWasVisible)
+        return nullptr;
+
     int width, height;
     glfwGetFramebufferSize(_impl->window, &width, &height);
     if (width <= 0 || height <= 0)
-        return;
+        return nullptr;
 
     if (_impl->presentationDirty ||
         _impl->config.width != static_cast<uint32_t>(width) ||
@@ -914,11 +936,11 @@ void WebGPUDevice::beginFrame() {
         _impl->surface.GetCurrentTexture(&current);
     }
     if (current.status == wgpu::SurfaceGetCurrentTextureStatus::Timeout)
-        return;
+        return nullptr;
     if (current.status == wgpu::SurfaceGetCurrentTextureStatus::Outdated ||
         current.status == wgpu::SurfaceGetCurrentTextureStatus::Lost) {
         _impl->surface.Configure(&_impl->config);
-        return;
+        return nullptr;
     }
     if (current.status !=
             wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal &&
@@ -936,6 +958,7 @@ void WebGPUDevice::beginFrame() {
         _impl->context, desc, std::move(current.texture));
     _impl->currentSurfaceView = std::make_unique<WebGPUTextureView>(
         *_impl->currentSurfaceTexture, TextureViewDesc{});
+    return currentSurfaceView();
 }
 
 void WebGPUDevice::endFrame() {
@@ -945,10 +968,22 @@ void WebGPUDevice::endFrame() {
         _impl->currentSurfaceView.reset();
         _impl->currentSurfaceTexture.reset();
     }
+    _impl->frameActive = false;
+
+    // ProcessEvents can flush Metal uploads; poll after presentation instead
+    // of splitting uploads after every RHI operation.
+    {
+        auto scope = profileContext()->cpuScope("webgpu/process_events");
+        _impl->context->instance.ProcessEvents();
+    }
+    checkError();
 }
 
 void WebGPUDevice::abortFrame() noexcept {
-    if (!_impl || !_impl->currentSurfaceTexture)
+    if (!_impl)
+        return;
+    _impl->frameActive = false;
+    if (!_impl->currentSurfaceTexture)
         return;
     _impl->currentSurfaceView.reset();
     _impl->currentSurfaceTexture.reset();

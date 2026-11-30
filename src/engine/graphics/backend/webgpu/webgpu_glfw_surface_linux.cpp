@@ -8,6 +8,11 @@
 
 namespace KE::Backend {
 
+bool isGlfwSurfaceVisible(GLFWwindow* window) {
+    return glfwGetWindowAttrib(window, GLFW_VISIBLE) &&
+           !glfwGetWindowAttrib(window, GLFW_ICONIFIED);
+}
+
 wgpu::Surface createGlfwSurface(const wgpu::Instance& instance,
                                 GLFWwindow* window) {
     if (glfwGetPlatform() != GLFW_PLATFORM_X11)

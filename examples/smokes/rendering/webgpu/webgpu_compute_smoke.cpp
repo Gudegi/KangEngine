@@ -329,7 +329,9 @@ int main(int argc, char** argv) {
             const double acquireDeadline = glfwGetTime() + 2.0;
             for (;;) {
                 webgpu.beginFrame();
-                if (webgpu.currentSurfaceView())
+                require(!webgpu.currentSurfaceView(),
+                        "surface was acquired before screen rendering");
+                if (webgpu.acquireSurfaceView())
                     break;
                 webgpu.endFrame();
                 require(glfwGetTime() < acquireDeadline,

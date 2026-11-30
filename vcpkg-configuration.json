@@ -7,7 +7,7 @@
   "registries": [
     {
       "kind": "git",
-      "baseline": "502154139ddf315552a9e7dd27d8edcb5c9f7bd4",
+      "baseline": "7ab5b49ce68147038eb450831d57b1ca66811d67",
       "repository": "https://github.com/microsoft/vcpkg",
       "packages": ["dawn"]
     },

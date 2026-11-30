@@ -204,6 +204,8 @@ CASES = (
     Case(CPP + "rendering/window_initial_size_smoke.cpp", ("render",), ("opengl",)),
     Case(CPP + "rendering/webgpu/webgpu_compute_smoke.cpp",
          ("webgpu",), ("webgpu", "native-window"), timeout=60),
+    Case(CPP + "rendering/webgpu/webgpu_presentation_smoke.cpp",
+         ("webgpu",), ("webgpu", "native-window"), timeout=10),
     Case(CPP + "rendering/webgpu/webgpu_app_smoke.cpp",
          ("webgpu",), ("webgpu", "native-window"), timeout=60),
     Case(CPP + "rendering/webgpu/webgpu_app_smoke.cpp",

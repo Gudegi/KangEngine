@@ -33,8 +33,10 @@ class WebGPUDevice : public GraphicsDevice {
     createComputePipeline(const ComputePipelineDesc& desc) override;
     std::vector<uint8_t> readBuffer(Buffer* buffer, size_t size,
                                     size_t offset = 0) override;
-    // Borrowed until endFrame; null without a surface or when acquisition
-    // skips.
+    // Acquire at most once per frame, immediately before drawing to the screen.
+    // Borrowed until endFrame; null when presentation is unavailable.
+    TextureView* acquireSurfaceView();
+    // Null until acquireSurfaceView() succeeds in the current frame.
     TextureView* currentSurfaceView() const;
     std::string adapterName() const;
 

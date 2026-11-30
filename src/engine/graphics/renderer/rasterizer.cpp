@@ -1004,6 +1004,9 @@ void Rasterizer::renderOpaquePass(Backend::Texture* shadowTexture,
         }
         drawables.push_back(&inst);
     }
+    if (drawables.empty())
+        return;
+
     const bool nativeWireframe = _graphicsDevice->supportsWireframe();
     auto prepared = _forwardPass.prepare(drawables, false,
                                          _wireframeEnabled && !nativeWireframe);
@@ -1060,6 +1063,9 @@ void Rasterizer::renderTransparentPass(Backend::Texture* shadowTexture,
         if (inst.hasTransparent() && inst.visibleCount() > 0)
             drawables.push_back(&inst);
     }
+    if (drawables.empty())
+        return;
+
     const bool nativeWireframe = _graphicsDevice->supportsWireframe();
     auto prepared = _forwardPass.prepare(drawables, true,
                                          _wireframeEnabled && !nativeWireframe);
