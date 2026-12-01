@@ -601,6 +601,22 @@ class Renderer:
         - texture_pixels_input: create textures from CPU pixel arrays.
         - cpu_instance_transforms_input: submit CPU instance transform arrays.
         - cuda_image_output: return rendered images through CUDA handles.
+        - async_image_readback: bounded nonblocking RGB8 capture.
+        """
+        ...
+    def request_image(self, flip_y: bool = True) -> int | None:
+        """Capture the completed scene frame on the App thread.
+
+        Returns a request ID, or None if all three slots are occupied.
+        True returns top-down rows. Unsupported backends raise RuntimeError.
+        """
+        ...
+    def poll_image(self) -> tuple[int, Any] | None:
+        """Return (request_id, owned RGB uint8 [H, W, 3]) without waiting.
+
+        Call on the App thread, including while rendering is paused. Results
+        arrive in request order and retain the size at submission. None means
+        no result is ready. Arrays remain valid after resize and close.
         """
         ...
     def supports_view_mode(self, mode: RenderViewMode) -> bool:

@@ -29,6 +29,10 @@ void WebGPUDevice::initialize() {
 void WebGPUDevice::initialize(GLFWwindow*) { initialize(); }
 void WebGPUDevice::shutdown() {}
 bool WebGPUDevice::supportsCompute() const { return false; }
+bool WebGPUDevice::supportsImageReadback() const { return false; }
+std::unique_ptr<ImageReadback> WebGPUDevice::createImageReadback() {
+    throwBackendUnavailable("createImageReadback");
+}
 void WebGPUDevice::setValidationEnabled(bool enabled) {
     _validationEnabled = enabled;
 }

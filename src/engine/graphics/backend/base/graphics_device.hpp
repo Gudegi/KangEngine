@@ -193,6 +193,26 @@ class CommandEncoder;
 class CommandBuffer;
 class Framebuffer;
 
+struct ImageReadbackResult {
+    uint64_t requestId = 0;
+    int width = 0, height = 0;
+    std::vector<uint8_t> pixels;
+};
+
+// Bounded RGB8 capture queue, used only on its creating thread. Requests copy
+// mip/layer zero of a single-sample RGBA8/BGRA8 CopySrc texture. Results own
+// packed RGB bytes; flipY=true means top-down rows. Destruction cancels work.
+class ImageReadback {
+  public:
+    virtual ~ImageReadback() = default;
+    // False means full; never wait for a free slot. Source may be released
+    // after submission. Results retain their original size across resize.
+    virtual bool request(Texture* source, uint64_t requestId, bool flipY) = 0;
+    // Return the oldest completed request, or nullopt without waiting.
+    // Drives completion without requiring another rendered frame.
+    virtual std::optional<ImageReadbackResult> poll() = 0;
+};
+
 class GraphicsDevice {
   public:
     const std::shared_ptr<ProfileContext>& profileContext() const {
@@ -313,6 +333,10 @@ class GraphicsDevice {
     virtual std::unique_ptr<BindGroup>
     createBindGroup(const BindGroupDesc& desc) = 0;
     virtual TextureReadback readTexture(TextureView* view) = 0;
+    virtual bool supportsImageReadback() const { return false; }
+    virtual std::unique_ptr<ImageReadback> createImageReadback() {
+        throw std::runtime_error("Asynchronous image readback is unsupported");
+    }
     virtual std::unique_ptr<CommandEncoder> createCommandEncoder() = 0;
     virtual void submit(CommandBuffer& commandBuffer) = 0;
 

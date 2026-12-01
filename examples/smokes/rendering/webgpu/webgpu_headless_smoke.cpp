@@ -22,6 +22,62 @@ class HeadlessApp : public App {
             throw std::runtime_error("Rejected headless frame");
     }
 };
+
+RenderImageCapture waitForImage(Renderer& renderer) {
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (auto result = renderer.pollImage())
+            return std::move(*result);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    throw std::runtime_error("Asynchronous image did not complete");
+}
+
+void checkAsyncCapture(App& app) {
+    auto& renderer = app.getRenderer();
+    require(renderer.capabilities().asyncImageReadback,
+            "WebGPU did not report asynchronous capture support");
+    require(!renderer.pollImage(), "empty capture queue returned an image");
+    const auto expected = renderer.readImage(true);
+    const auto first = renderer.requestImage();
+    require(first && renderer.requestImage() && renderer.requestImage(),
+            "capture queue rejected its first three requests");
+    require(!renderer.requestImage(), "capture queue did not enforce capacity");
+
+    // Submitted copies must survive replacement of the source framebuffer.
+    app.resizeHeadless(37, 23);
+    for (uint64_t offset = 0; offset < 3; ++offset) {
+        auto capture = waitForImage(renderer);
+        require(capture.requestId == *first + offset &&
+                    capture.image.width == expected.width &&
+                    capture.image.height == expected.height &&
+                    capture.image.pixels == expected.pixels,
+                "pending image changed after source resize");
+    }
+    app.drawFrame();
+    const auto resized = renderer.readImage(true);
+    require(resized.width == 37 && resized.height == 23,
+            "resized frame dimensions are incorrect");
+    const auto next = renderer.requestImage();
+    auto capture = waitForImage(renderer);
+    require(next && capture.requestId == *next &&
+                capture.image.pixels == resized.pixels,
+            "capture slot reuse failed after resize");
+
+    bool rejected = false;
+    std::thread wrongThread([&] {
+        try {
+            renderer.pollImage();
+        } catch (const std::runtime_error&) {
+            rejected = true;
+        }
+    });
+    wrongThread.join();
+    require(rejected, "capture accepted a non-owner thread");
+    app.resizeHeadless(64, 48);
+    app.drawFrame();
+}
 } // namespace
 
 int main() {
@@ -67,6 +123,10 @@ int main() {
             app.rejectFrame = false;
             app.drawFrame();
             app.checkError();
+            checkAsyncCapture(app);
+            // Closing with an outstanding map must not leave a dangling callback.
+            require(app.getRenderer().requestImage().has_value(),
+                    "capture before close was rejected");
             app.requestClose();
             require(app.shouldClose(), "headless close request was ignored");
             app.close();

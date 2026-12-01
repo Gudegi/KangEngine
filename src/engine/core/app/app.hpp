@@ -189,6 +189,8 @@ class App {
     int getRenderHeight() const { return _renderHeight; }
     int getLogicalWidth() { return _logicalWidth; }
     int getLogicalHeight() { return _logicalHeight; }
+    // Resize a windowless session between frames; camera aspect follows size.
+    void resizeHeadless(int width, int height);
     const UIScale& getUiScale() const { return _uiScale; }
     UIScale& getUiScale() { return _uiScale; }
 

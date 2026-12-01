@@ -1658,6 +1658,14 @@ class App(_NativeApp):
             raise ValueError("vec3 value expected 3 elements")
         return _ke.Vec3(float(value[0]), float(value[1]), float(value[2]))
 
+    def resize_headless(self, *, width: int, height: int) -> None:
+        """Resize a windowless App between frames on its creating thread.
+
+        Camera aspect follows the new pixel dimensions. Pending captures keep
+        their original size. Native WebGPU requires headless=True, hide_ui=True.
+        """
+        super().resize_headless(width, height)
+
     def set_camera_view(self, position, target):
         camera = self.get_camera()
         camera.set_camera_pos(self.as_vec3(position))

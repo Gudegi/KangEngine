@@ -1643,6 +1643,10 @@ void bind_viewer(py::module& m) {
              "Return the current camera view matrix.")
         .def("get_projection_matrix", &App::getProjectionMatrix,
              "Return the current camera projection matrix.")
+        .def("resize_headless", &App::resizeHeadless,
+             py::arg("width"), py::arg("height"),
+             py::call_guard<py::gil_scoped_release>(),
+             "Resize a windowless App between frames; update camera aspect.")
         .def("get_width", &App::getWidth,
              "Return the window framebuffer width in pixels.")
         .def("get_height", &App::getHeight,

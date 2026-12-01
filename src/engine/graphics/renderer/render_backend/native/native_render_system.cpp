@@ -56,6 +56,8 @@ RenderPickHit NativeRenderSystem::raycast(
 }
 
 void NativeRenderSystem::initialize(int width, int height) {
+    if (_device.supportsImageReadback())
+        _imageReadback = _device.createImageReadback();
     _width = width;
     _height = height;
     Backend::FramebufferDesc sceneFramebufferDesc;
@@ -639,6 +641,28 @@ Backend::Framebuffer* NativeRenderSystem::previewFramebuffer() const {
 
 RenderImage NativeRenderSystem::readImage(bool flipY) {
     return readFramebuffer(_output, flipY);
+}
+
+std::optional<uint64_t> NativeRenderSystem::requestImage(bool flipY) {
+    if (!_imageReadback)
+        return RenderBackend::requestImage(flipY);
+    if (!_output)
+        throw std::runtime_error("No completed scene frame is available");
+    if (!_imageReadback->request(_output->getColorTexture(),
+                                _nextImageRequestId, flipY))
+        return std::nullopt;
+    return _nextImageRequestId++;
+}
+
+std::optional<RenderImageCapture> NativeRenderSystem::pollImage() {
+    if (!_imageReadback)
+        return RenderBackend::pollImage();
+    auto result = _imageReadback->poll();
+    if (!result)
+        return std::nullopt;
+    return RenderImageCapture{
+        result->requestId,
+        {result->width, result->height, std::move(result->pixels)}};
 }
 
 RenderImage NativeRenderSystem::readImageResized(int width, int height,

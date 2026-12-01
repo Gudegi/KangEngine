@@ -121,6 +121,10 @@ class Renderer {
     // bottom-up.
     RenderImage readImage(bool flipY = true);
     RenderImage readImageResized(int width, int height, bool flipY = true);
+    // Queue a GPU image copy; return its ID, or nullopt if the queue is full.
+    std::optional<uint64_t> requestImage(bool flipY = true);
+    // Take the oldest ready capture, or return nullopt without waiting or rendering.
+    std::optional<RenderImageCapture> pollImage();
 
     // External GPU output (currently ovrtx) for App's image presenter.
     const CudaRenderImage* cudaImage() const;

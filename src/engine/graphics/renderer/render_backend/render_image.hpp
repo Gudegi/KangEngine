@@ -24,4 +24,9 @@ struct RenderImage {
     std::vector<uint8_t> pixels;
 };
 
+struct RenderImageCapture {
+    uint64_t requestId = 0;
+    RenderImage image;
+};
+
 } // namespace KE

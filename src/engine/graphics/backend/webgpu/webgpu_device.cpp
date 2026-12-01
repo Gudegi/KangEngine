@@ -7,6 +7,7 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <iostream>
 #include <limits>
@@ -14,6 +15,7 @@
 #include <mutex>
 #include <map>
 #include <utility>
+#include <thread>
 #include "utils/asset_path.hpp"
 
 namespace KE::Backend {
@@ -701,6 +703,157 @@ std::vector<uint8_t> mappedBytes(WebGPUContext& ctx, const wgpu::Buffer& buffer,
     return bytes;
 }
 
+class WebGPUImageReadback final : public ImageReadback {
+  public:
+    explicit WebGPUImageReadback(std::shared_ptr<WebGPUContext> context)
+        : _context(std::move(context)) {}
+
+    ~WebGPUImageReadback() override {
+        // Cancel pending maps. Callbacks retain only their completion storage,
+        // so late cancellation cannot access this queue or the source texture.
+        for (auto& slot : _slots)
+            if (slot.buffer)
+                slot.buffer.Destroy();
+    }
+
+    bool request(Texture* source, uint64_t requestId, bool flipY) override {
+        requireOwnerThread();
+        _context->check();
+        if (_pending == _slots.size())
+            return false;
+        auto& texture = requireWebGPUObject<WebGPUTexture>(source, _context);
+        const auto format = texture.getFormat();
+        const bool bgra = format == TextureFormat::BGRA8Unorm ||
+                          format == TextureFormat::BGRA8UnormSrgb;
+        if ((!bgra && format != TextureFormat::RGBA8Unorm &&
+             format != TextureFormat::RGBA8UnormSrgb) ||
+            texture.getSampleCount() != 1 ||
+            texture.getDimension() != TextureDimension::D2 ||
+            !hasFlag(texture.getUsage(), TextureUsage::CopySrc))
+            throw std::invalid_argument(
+                "Image readback requires a single-sample RGBA8/BGRA8 CopySrc texture");
+
+        auto& slot = _slots[_write];
+        // WebGPU texture-to-buffer copies require 256-byte row alignment.
+        const uint64_t pitch =
+            (uint64_t(texture.getWidth()) * 4 + 255) & ~uint64_t(255);
+        if (pitch > UINT32_MAX)
+            throw std::invalid_argument("Image readback row pitch overflow");
+        const uint64_t size = pitch * texture.getHeight();
+        if (!slot.buffer || slot.size != size) {
+            wgpu::BufferDescriptor desc;
+            desc.size = size;
+            desc.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead;
+            slot.buffer = _context->device.CreateBuffer(&desc);
+            slot.size = size;
+        }
+        slot.width = texture.getWidth();
+        slot.height = texture.getHeight();
+        slot.pitch = static_cast<uint32_t>(pitch);
+        slot.requestId = requestId;
+        slot.flipY = flipY;
+        slot.bgra = bgra;
+        slot.completion->status = wgpu::MapAsyncStatus::Error;
+        slot.completion->message.clear();
+
+        wgpu::TexelCopyTextureInfo origin;
+        origin.texture = texture.handle;
+        wgpu::TexelCopyBufferInfo destination;
+        destination.buffer = slot.buffer;
+        destination.layout.bytesPerRow = slot.pitch;
+        destination.layout.rowsPerImage = slot.height;
+        wgpu::Extent3D extent{uint32_t(slot.width), uint32_t(slot.height), 1};
+        auto encoder = _context->device.CreateCommandEncoder();
+        encoder.CopyTextureToBuffer(&origin, &destination, &extent);
+        auto commands = encoder.Finish();
+        _context->queue.Submit(1, &commands);
+        slot.future = slot.buffer.MapAsync(
+            wgpu::MapMode::Read, 0, size, wgpu::CallbackMode::WaitAnyOnly,
+            [completion = slot.completion](wgpu::MapAsyncStatus status,
+                                            wgpu::StringView reason) {
+                completion->status = status;
+                completion->message = stringOf(reason);
+            });
+        _write = (_write + 1) % _slots.size();
+        ++_pending;
+        return true;
+    }
+
+    std::optional<ImageReadbackResult> poll() override {
+        requireOwnerThread();
+        _context->check();
+        if (!_pending)
+            return std::nullopt;
+        auto& slot = _slots[_read];
+        // A zero-timeout future poll drives map completion without waiting for
+        // GPU work or processing unrelated instance callbacks each frame.
+        const auto status = _context->instance.WaitAny(slot.future, 0);
+        if (status == wgpu::WaitStatus::TimedOut)
+            return std::nullopt;
+        if (status != wgpu::WaitStatus::Success)
+            throw std::runtime_error("WebGPU image readback poll failed");
+        if (slot.completion->status != wgpu::MapAsyncStatus::Success) {
+            const auto message = slot.completion->message;
+            consume(slot);
+            throw std::runtime_error("WebGPU image readback failed: " + message);
+        }
+        const auto* bytes = static_cast<const uint8_t*>(
+            slot.buffer.GetConstMappedRange(0, slot.size));
+        if (!bytes) {
+            consume(slot);
+            throw std::runtime_error("WebGPU mapped image is empty");
+        }
+
+        ImageReadbackResult result;
+        result.requestId = slot.requestId;
+        result.width = slot.width;
+        result.height = slot.height;
+        result.pixels.resize(size_t(slot.width) * slot.height * 3);
+        // Strip row padding and alpha, packing either source format as RGB8.
+        for (int y = 0; y < slot.height; ++y) {
+            const int sourceY = slot.flipY ? y : slot.height - 1 - y;
+            const auto* row = bytes + size_t(sourceY) * slot.pitch;
+            auto* output = result.pixels.data() + size_t(y) * slot.width * 3;
+            for (int x = 0; x < slot.width; ++x) {
+                output[x * 3] = row[x * 4 + (slot.bgra ? 2 : 0)];
+                output[x * 3 + 1] = row[x * 4 + 1];
+                output[x * 3 + 2] = row[x * 4 + (slot.bgra ? 0 : 2)];
+            }
+        }
+        consume(slot);
+        return result;
+    }
+
+  private:
+    struct Completion {
+        wgpu::MapAsyncStatus status = wgpu::MapAsyncStatus::Error;
+        std::string message;
+    };
+    struct Slot {
+        wgpu::Buffer buffer;
+        wgpu::Future future;
+        // Reuse after completion; pending callbacks retain it if the queue dies.
+        std::shared_ptr<Completion> completion = std::make_shared<Completion>();
+        uint64_t size = 0, requestId = 0;
+        int width = 0, height = 0;
+        uint32_t pitch = 0;
+        bool flipY = true, bgra = false;
+    };
+    void consume(Slot& slot) {
+        slot.buffer.Unmap();
+        _read = (_read + 1) % _slots.size();
+        --_pending;
+    }
+    void requireOwnerThread() const {
+        if (std::this_thread::get_id() != _ownerThread)
+            throw std::runtime_error("Image readback must use its creating thread");
+    }
+    std::shared_ptr<WebGPUContext> _context;
+    const std::thread::id _ownerThread = std::this_thread::get_id();
+    std::array<Slot, 3> _slots;
+    size_t _read = 0, _write = 0, _pending = 0;
+};
+
 } // namespace
 
 struct WebGPUDevice::Impl {
@@ -877,6 +1030,11 @@ WebGPUDevice::createPresentationTarget(LoadOp loadOp, ClearColor clearValue) {
 }
 
 bool WebGPUDevice::supportsCompute() const { return true; }
+bool WebGPUDevice::supportsImageReadback() const { return true; }
+std::unique_ptr<ImageReadback> WebGPUDevice::createImageReadback() {
+    checkError();
+    return std::make_unique<WebGPUImageReadback>(_impl->context);
+}
 void WebGPUDevice::setValidationEnabled(bool enabled) {
     _validationEnabled = enabled;
     if (_impl)

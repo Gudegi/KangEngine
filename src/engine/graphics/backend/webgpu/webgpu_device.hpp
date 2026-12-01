@@ -96,6 +96,8 @@ class WebGPUDevice : public GraphicsDevice {
     std::unique_ptr<BindGroup>
     createBindGroup(const BindGroupDesc& desc) override;
     TextureReadback readTexture(TextureView* view) override;
+    bool supportsImageReadback() const override;
+    std::unique_ptr<ImageReadback> createImageReadback() override;
     std::unique_ptr<CommandEncoder> createCommandEncoder() override;
     void submit(CommandBuffer& commandBuffer) override;
 

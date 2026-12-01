@@ -1241,6 +1241,23 @@ double App::getDroppedWallTime() const {
     return _fixedStepClock.getDroppedWallTime();
 }
 
+void App::resizeHeadless(int width, int height) {
+    requireOwnerThread();
+    if (!_initialized || _window.getGlfwWindow() || _inFrame)
+        throw std::runtime_error(
+            "resize_headless requires a windowless App between frames");
+    if (width <= 0 || height <= 0)
+        throw std::invalid_argument("Render dimensions must be positive");
+    if (_width == width && _height == height)
+        return;
+    // Windowless sessions have no GLFW resize callback to update these values.
+    _renderer.resizeFrame(width, height);
+    _width = _logicalWidth = _renderWidth = width;
+    _height = _logicalHeight = _renderHeight = height;
+    _camera.updateProjMatrix(width, height);
+    _sceneCamera.updateProjMatrix(width, height);
+}
+
 RenderImage App::readImage(bool flipY) {
     requireOwnerThread();
     return _renderer.readImage(flipY);

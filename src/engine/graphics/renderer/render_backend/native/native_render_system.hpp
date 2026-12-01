@@ -22,7 +22,8 @@ class NativeRenderSystem final : public RenderBackend {
     NativeRenderSystem& operator=(const NativeRenderSystem&) = delete;
 
     RenderBackendCapabilities capabilities() const override {
-        return {true, true, true, true, true, true, true, false, true, true};
+        return {true, true, true, true, true, true, true, false, true, true,
+                _device.supportsImageReadback()};
     }
     void initialize(int width, int height) override;
     bool supportsViewMode(RenderViewMode mode) const override;
@@ -91,6 +92,8 @@ class NativeRenderSystem final : public RenderBackend {
     Backend::Framebuffer* previewFramebuffer() const;
     RenderImage readImage(bool flipY) override;
     RenderImage readImageResized(int width, int height, bool flipY) override;
+    std::optional<uint64_t> requestImage(bool flipY) override;
+    std::optional<RenderImageCapture> pollImage() override;
     RenderImage readCameraPreview(bool flipY);
     int sampleCount() const;
     void rebuildSceneRenderTarget();
@@ -101,6 +104,8 @@ class NativeRenderSystem final : public RenderBackend {
     void present();
     Backend::GraphicsDevice& _device;
     Renderer& _renderer;
+    std::unique_ptr<Backend::ImageReadback> _imageReadback;
+    uint64_t _nextImageRequestId = 1;
     struct SceneBatch {
         Scene::RenderMeshData mesh;
         std::shared_ptr<const Scene::RenderGeometryData> geometry;

@@ -42,6 +42,7 @@ struct RenderBackendCapabilities {
     // CPU transform arrays through the ExternalBuffer batch API.
     bool cpuInstanceTransformsInput = false;
     bool skinning = false;
+    bool asyncImageReadback = false;
 };
 
 struct SceneBatchState {
@@ -182,6 +183,14 @@ class RenderBackend {
     // Synchronous owned RGB8; flipY=true is top-down, false is bottom-up.
     virtual RenderImage readImage(bool flipY) = 0;
     virtual RenderImage readImageResized(int width, int height, bool flipY) = 0;
+    // Capture the completed scene frame. Nullopt means the bounded queue is
+    // full. Unsupported backends throw instead of falling back to a wait.
+    virtual std::optional<uint64_t> requestImage(bool) {
+        throw std::runtime_error("Asynchronous image readback is unsupported");
+    }
+    virtual std::optional<RenderImageCapture> pollImage() {
+        throw std::runtime_error("Asynchronous image readback is unsupported");
+    }
     // Borrowed GPU output; Native exposes its texture through Renderer instead.
     virtual const CudaRenderImage* cudaImage() const { return nullptr; }
 };

@@ -582,10 +582,43 @@ void bind_render(py::module& m) {
                 result["texture_pixels_input"] = caps.texturePixelsInput;
                 result["screen_picking"] = caps.screenPicking;
                 result["cuda_image_output"] = caps.cudaImageOutput;
+                result["async_image_readback"] = caps.asyncImageReadback;
                 result["native_extensions"] = renderer.rasterizer() != nullptr;
                 return result;
             },
             "Return supported frame features and availability of Native extensions.")
+        .def("request_image", &Renderer::requestImage,
+             py::arg("flip_y") = true,
+             py::call_guard<py::gil_scoped_release>(),
+             "Request RGB8 capture of the completed scene frame. Returns a "
+             "request ID, or None when all three slots are occupied. Use on "
+             "the App thread; flip_y=True returns top-down rows.")
+        .def("poll_image", [](Renderer& renderer) -> py::object {
+            std::optional<RenderImageCapture> capture;
+            {
+                py::gil_scoped_release release;
+                capture = renderer.pollImage();
+            }
+            if (!capture)
+                return py::none();
+            auto& image = capture->image;
+            if (image.pixels.size() != size_t(image.width) * image.height * 3)
+                throw std::runtime_error("Invalid asynchronous RGB readback size");
+            // Let NumPy own the captured bytes without another pixel copy.
+            auto pixels = std::make_unique<std::vector<uint8_t>>(
+                std::move(image.pixels));
+            py::capsule owner(pixels.get(), [](void* data) {
+                delete static_cast<std::vector<uint8_t>*>(data);
+            });
+            const auto* data = pixels.release()->data();
+            py::array_t<uint8_t> array(
+                {image.height, image.width, 3},
+                {py::ssize_t(image.width) * 3, py::ssize_t(3), py::ssize_t(1)},
+                data, owner);
+            return py::make_tuple(capture->requestId, std::move(array));
+        }, "Return (request_id, RGB uint8 [H, W, 3]) or None without waiting. "
+           "Use on the App thread. The array survives later captures and close; "
+           "polling does not render or advance simulation.")
         .def("set_exposure", &Renderer::setExposure, py::arg("exposure"),
              "Set a linear brightness multiplier before tone mapping; "
              "1 is unchanged.")
