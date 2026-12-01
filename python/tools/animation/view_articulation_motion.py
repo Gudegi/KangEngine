@@ -48,8 +48,8 @@ class ArticulationMotionViewer(ke.App):
     def setup(self) -> None:
         self.set_ui_layout_mode(ke.UILayoutMode.EDITOR)
         self.set_camera_view([4.5, -7.0, 3.0], [0.0, 0.0, 1.0])
-        self.materials = self.create_standard_materials()
-        self.scene.add_ground(scale=20.0, material=self.materials.ground)
+        materials = self.create_standard_materials()
+        self.scene.add_ground(scale=20.0, material=materials.ground)
 
         data = ke.asset.MJCFLoader.load(str(self.mjcf_path), order="DFS")
         layout = ke.animation.ArticulationCoordinateLayout.from_data(
@@ -97,7 +97,7 @@ class ArticulationMotionViewer(ke.App):
             str(self.mjcf_path),
             path="/ArticulationMotion",
             order="DFS",
-            material=self.materials.pbr,
+            material=materials.pbr,
         )
 
         self.frame = 0
@@ -125,7 +125,7 @@ class ArticulationMotionViewer(ke.App):
             source_state = self._source_state_at(0.0)
             self.source_visual = ke.visual.SkeletalVisual.define(
                 app=self,
-                material=self.materials.common,
+                material=materials.common,
                 path="/SourceBVH",
                 state=source_state,
                 config=ke.visual.SkeletalVisualConfig(

@@ -151,8 +151,8 @@ class IKRetargetConfigEditor(ke.App):
     def setup(self) -> None:
         self.set_ui_layout_mode(ke.UILayoutMode.EDITOR)
         self.set_camera_view([5.0, -8.0, 3.0], [0.0, 0.0, 1.0])
-        self.materials = self.create_standard_materials()
-        self.scene.add_ground(scale=20.0, material=self.materials.ground)
+        materials = self.create_standard_materials()
+        self.scene.add_ground(scale=20.0, material=materials.ground)
 
         if self.config_path_text:
             self._try_load_config()
@@ -162,7 +162,7 @@ class IKRetargetConfigEditor(ke.App):
             return
         self.source_visual = RetargetMotionPreview(
             self,
-            self.materials.common,
+            self.standard_materials.pbr,
             "/IKCalibration/Source/Skeleton",
             self.source_motion,
             offset=(-1.25, 0.0, 0.0),
@@ -240,16 +240,14 @@ class IKRetargetConfigEditor(ke.App):
             str(self.mjcf_path),
             path="/IKCalibration/Target",
             order="DFS",
-            material=self.materials.pbr,
+            material=self.standard_materials.pbr,
         )
         self._apply_target_pose()
         self._apply_view_mode()
 
     def _source_loader(self) -> RetargetSourceLoader:
         source_path = Path(self.source_path_text).expanduser()
-        profile_name = (
-            None if self.config is None else self.config.source_profile.name
-        )
+        profile_name = None if self.config is None else self.config.source_profile.name
         profile = self.source_settings.profile(source_path, name=profile_name)
         if self.config is None:
             return RetargetSourceLoader(
@@ -275,9 +273,7 @@ class IKRetargetConfigEditor(ke.App):
         self.source_path_text = str(source_path)
         self.source_motion = motion
         self.frame = 0
-        self.sequencer.set_motions(
-            ["Source"], [motion.num_frames()], [motion.fps()]
-        )
+        self.sequencer.set_motions(["Source"], [motion.num_frames()], [motion.fps()])
         self.sequencer.set_current_time(0.0)
         self.sequencer.set_playing(False)
         self._target_preview_key = None
@@ -565,9 +561,7 @@ class IKRetargetConfigEditor(ke.App):
             preview_motion = ke.animation.scale_skeleton_motion(
                 self.source_motion, scale_ratio
             )
-            targets = build_ik_target_motion(
-                preview_motion, preview_config
-            )
+            targets = build_ik_target_motion(preview_motion, preview_config)
             self._target_preview_positions = np.asarray(
                 targets.positions, dtype=np.float32
             )
@@ -629,7 +623,10 @@ class IKRetargetConfigEditor(ke.App):
                 source.num_frames(),
                 self.detect_contacts,
             )
-            if request_key == self._solved_request_key and self.solve_result is not None:
+            if (
+                request_key == self._solved_request_key
+                and self.solve_result is not None
+            ):
                 self.status = (
                     f"Reused solved {self.solve_result.motion.num_frames()} frame(s)."
                 )
