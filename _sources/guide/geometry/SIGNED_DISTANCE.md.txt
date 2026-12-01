@@ -1,0 +1,2 @@
+```{include} ../../../../docs/geometry/SIGNED_DISTANCE.md
+```

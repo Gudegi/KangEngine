@@ -264,6 +264,7 @@
 </li>
 <li class="toctree-l2"><a class="reference internal" href="guide/NEWTON.html">Newton Viewer</a></li>
 <li class="toctree-l2"><a class="reference internal" href="guide/MIMICKIT.html">RL With MimicKit</a></li>
+<li class="toctree-l2"><a class="reference internal" href="guide/OVRTX.html">OVRTX Renderer</a></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="guide/integrations/MCP.html">MCP</a><input aria-label="Toggle navigation of MCP" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="guide/integrations/mcp/WORKFLOWS.html">Scene editing, capture and recording</a></li>
 <li class="toctree-l3"><a class="reference internal" href="guide/integrations/mcp/REFERENCE.html">MCP tool reference</a></li>
@@ -739,8 +740,12 @@
         </ul></li>
         <li><a href="api/rendering.html#kangengine.render.TextureRole.BASE_COLOR">BASE_COLOR (kangengine.render.TextureRole attribute)</a>
 </li>
-        <li><a href="api/material.html#kangengine.material.PBRMaterial.base_color_texture">base_color_texture (kangengine.material.PBRMaterial property)</a>
+        <li><a href="api/material.html#kangengine.material.ColorMaterial.base_color_texture">base_color_texture (kangengine.material.ColorMaterial property)</a>
+
+        <ul>
+          <li><a href="api/material.html#kangengine.material.PBRMaterial.base_color_texture">(kangengine.material.PBRMaterial property)</a>
 </li>
+        </ul></li>
         <li><a href="api/visual.html#kangengine.visual.sim.VisualArticulationSceneGraph.base_colors">base_colors (kangengine.visual.sim.VisualArticulationSceneGraph attribute)</a>
 </li>
         <li><a href="api/utils.html#kangengine.utils.BatchFSM">BatchFSM (class in kangengine.utils)</a>
@@ -748,6 +753,8 @@
         <li><a href="api/python.html#kangengine.imgui.begin">begin() (in module kangengine.imgui)</a>
 </li>
         <li><a href="api/python.html#kangengine.imgui.begin_child">begin_child() (in module kangengine.imgui)</a>
+</li>
+        <li><a href="api/python.html#kangengine.imgui.begin_disabled">begin_disabled() (in module kangengine.imgui)</a>
 </li>
         <li><a href="api/asset.html#kangengine.asset.AMASSInfo.betas">betas (kangengine.asset.AMASSInfo attribute)</a>
 </li>
@@ -917,6 +924,8 @@
 </li>
         <li><a href="api/asset.html#kangengine.asset.USDImportResult.cameras">cameras (kangengine.asset.USDImportResult property)</a>
 </li>
+        <li><a href="api/rendering.html#kangengine.render.Renderer.capabilities">capabilities (kangengine.render.Renderer property)</a>
+</li>
         <li><a href="api/python.html#kangengine.App.capture_frame">capture_frame() (kangengine.App method)</a>
 </li>
         <li><a href="api/material.html#kangengine.material.PBRMaterialType.CARROT">CARROT (kangengine.material.PBRMaterialType attribute)</a>
@@ -989,6 +998,8 @@
 </li>
         <li><a href="api/asset.html#kangengine.asset.FBXImportResult.clips">clips (kangengine.asset.FBXImportResult property)</a>
 </li>
+        <li><a href="api/material.html#kangengine.material.Material.clone">clone() (kangengine.material.Material method)</a>
+</li>
         <li><a href="api/python.html#kangengine.App.close">close() (kangengine.App method)</a>
 
         <ul>
@@ -996,6 +1007,8 @@
 </li>
         </ul></li>
         <li><a href="api/python.html#kangengine.imgui.close_file_dialog">close_file_dialog() (in module kangengine.imgui)</a>
+</li>
+        <li><a href="api/python.html#kangengine.imgui.collapsing_header">collapsing_header() (in module kangengine.imgui)</a>
 </li>
         <li><a href="api/asset.html#kangengine.asset.ArticulationDesc.collision_geoms">collision_geoms (kangengine.asset.ArticulationDesc property)</a>
 </li>
@@ -1030,6 +1043,10 @@
         <li><a href="api/python.html#kangengine.imgui.colored_button">colored_button() (in module kangengine.imgui)</a>
 </li>
         <li><a href="api/rendering.html#kangengine.ColorLibrary">ColorLibrary (class in kangengine)</a>
+</li>
+        <li><a href="api/material.html#kangengine.material.ColorMaterial">ColorMaterial (class in kangengine.material)</a>
+</li>
+        <li><a href="api/scene.html#kangengine.scene.MeshData.colors">colors (kangengine.scene.MeshData property)</a>
 </li>
         <li><a href="api/asset.html#kangengine.asset.InertialDesc.com">com (kangengine.asset.InertialDesc property)</a>
 </li>
@@ -1091,10 +1108,10 @@
           <li><a href="api/simulation.html#kangengine.sim.ContactSensorData.contact_count">(kangengine.sim.ContactSensorData attribute)</a>
 </li>
         </ul></li>
-        <li><a href="api/physics.html#kangengine.physics.ArticulationConfig.contact_offset">contact_offset (kangengine.physics.ArticulationConfig property)</a>
-</li>
     </ul></td>
     <td style="width: 33%; vertical-align: top;"><ul>
+        <li><a href="api/physics.html#kangengine.physics.ArticulationConfig.contact_offset">contact_offset (kangengine.physics.ArticulationConfig property)</a>
+</li>
         <li><a href="api/physics.html#kangengine.physics.PhysicsGpuStateViews.contact_pair_body_refs">contact_pair_body_refs (kangengine.physics.PhysicsGpuStateViews property)</a>
 </li>
         <li><a href="api/physics.html#kangengine.physics.PhysicsGpuStateViews.contact_pair_count">contact_pair_count (kangengine.physics.PhysicsGpuStateViews property)</a>
@@ -1122,6 +1139,8 @@
         <li><a href="api/simulation.html#kangengine.sim.ContactSensor">ContactSensor (class in kangengine.sim)</a>
 </li>
         <li><a href="api/simulation.html#kangengine.sim.ContactSensorData">ContactSensorData (class in kangengine.sim)</a>
+</li>
+        <li><a href="api/python.html#kangengine.imgui.content_region_avail">content_region_avail() (in module kangengine.imgui)</a>
 </li>
         <li><a href="api/simulation.html#kangengine.sim.ControlMode">ControlMode (class in kangengine.sim)</a>
 </li>
@@ -1181,6 +1200,8 @@
           <li><a href="api/scene.html#kangengine.scene.Prim.create_capsule_data">(kangengine.scene.Prim static method)</a>
 </li>
         </ul></li>
+        <li><a href="api/python.html#kangengine.App.create_color_material">create_color_material() (kangengine.App method)</a>
+</li>
         <li><a href="api/geometry.html#kangengine.geometry.create_cone_data">create_cone_data() (in module kangengine.geometry)</a>
 </li>
         <li><a href="api/geometry.html#kangengine.geometry.create_cube_data">create_cube_data() (in module kangengine.geometry)</a>
@@ -1249,8 +1270,12 @@
 </li>
         <li><a href="api/physics.html#kangengine.physics.PhysicsWorld.create_static_convex_compound">create_static_convex_compound() (kangengine.physics.PhysicsWorld method)</a>
 </li>
-        <li><a href="api/rendering.html#kangengine.render.GraphicsDevice.create_texture">create_texture() (kangengine.render.GraphicsDevice method)</a>
+        <li><a href="api/python.html#kangengine.App.create_texture">create_texture() (kangengine.App method)</a>
+
+        <ul>
+          <li><a href="api/rendering.html#kangengine.render.GraphicsDevice.create_texture">(kangengine.render.GraphicsDevice method)</a>
 </li>
+        </ul></li>
         <li><a href="api/python.html#kangengine.App.create_vertex_color_material">create_vertex_color_material() (kangengine.App method)</a>
 </li>
         <li><a href="api/asset.html#kangengine.asset.SMPLBody.create_visual">create_visual() (kangengine.asset.SMPLBody method)</a>
@@ -1399,11 +1424,17 @@
 </li>
         <li><a href="api/terrain.html#kangengine.terrain.discrete_obstacles_terrain">discrete_obstacles_terrain() (in module kangengine.terrain)</a>
 </li>
+        <li><a href="api/scene.html#kangengine.scene.RenderComponent.display_color">display_color (kangengine.scene.RenderComponent property)</a>
+</li>
         <li><a href="api/python.html#kangengine.imgui.display_file_dialog">display_file_dialog() (in module kangengine.imgui)</a>
 </li>
         <li><a href="api/scene.html#kangengine.scene.ResourceComponent.display_name">display_name (kangengine.scene.ResourceComponent property)</a>
 </li>
         <li><a href="api/python.html#kangengine.RayPickResult.distance">distance (kangengine.RayPickResult property)</a>
+</li>
+        <li><a href="api/python.html#kangengine.imgui.dock_window">dock_window() (in module kangengine.imgui)</a>
+</li>
+        <li><a href="api/python.html#kangengine.imgui.dock_window_below">dock_window_below() (in module kangengine.imgui)</a>
 </li>
         <li><a href="api/simulation.html#kangengine.sim.ArticulationStateView.dof_pos">dof_pos (kangengine.sim.ArticulationStateView attribute)</a>
 </li>
@@ -1502,6 +1533,8 @@
         <li><a href="api/python.html#kangengine.imgui.end">end() (in module kangengine.imgui)</a>
 </li>
         <li><a href="api/python.html#kangengine.imgui.end_child">end_child() (in module kangengine.imgui)</a>
+</li>
+        <li><a href="api/python.html#kangengine.imgui.end_disabled">end_disabled() (in module kangengine.imgui)</a>
 </li>
         <li><a href="api/asset.html#kangengine.asset.FBXAnimationClipInfo.end_time">end_time (kangengine.asset.FBXAnimationClipInfo property)</a>
 </li>
@@ -1853,6 +1886,8 @@
 </li>
         <li><a href="api/scene.html#kangengine.scene.Prim.get_children">get_children() (kangengine.scene.Prim method)</a>
 </li>
+        <li><a href="api/physics.html#kangengine.physics.PhysicsWorld.get_collision_geometry">get_collision_geometry() (kangengine.physics.PhysicsWorld method)</a>
+</li>
         <li><a href="api/physics.html#kangengine.physics.Articulation.get_collision_materials">get_collision_materials() (kangengine.physics.Articulation method)</a>
 
         <ul>
@@ -2130,6 +2165,8 @@
         <li><a href="api/physics.html#kangengine.physics.PhysicsWorld.get_simulation_statistics">get_simulation_statistics() (kangengine.physics.PhysicsWorld method)</a>
 </li>
         <li><a href="api/scene.html#kangengine.scene.Prim.get_spot_light">get_spot_light() (kangengine.scene.Prim method)</a>
+</li>
+        <li><a href="api/physics.html#kangengine.physics.PhysicsWorld.get_static_collision_geometry">get_static_collision_geometry() (kangengine.physics.PhysicsWorld method)</a>
 </li>
         <li><a href="api/scene.html#kangengine.scene.Camera.get_target_pos">get_target_pos() (kangengine.scene.Camera method)</a>
 </li>
@@ -2409,6 +2446,8 @@
           <li><a href="api/scene.html#kangengine.scene.SpotLight.intensity">(kangengine.scene.SpotLight property)</a>
 </li>
         </ul></li>
+        <li><a href="api/python.html#kangengine.imgui.interval_track">interval_track() (in module kangengine.imgui)</a>
+</li>
         <li><a href="api/scene.html#kangengine.scene.SceneResourceManager.invalidate_usage_cache">invalidate_usage_cache() (kangengine.scene.SceneResourceManager method)</a>
 </li>
         <li><a href="api/asset.html#kangengine.asset.FBXSkinnedMeshInfo.inverse_bind_matrices">inverse_bind_matrices (kangengine.asset.FBXSkinnedMeshInfo property)</a>
@@ -2626,8 +2665,6 @@
           <li><a href="api/material.html#kangengine.material.PhongMaterial.load_from_preset">(kangengine.material.PhongMaterial method)</a>
 </li>
         </ul></li>
-    </ul></td>
-    <td style="width: 33%; vertical-align: top;"><ul>
         <li><a href="api/scene.html#kangengine.scene.SceneBackend.load_mesh">load_mesh() (kangengine.scene.SceneBackend method)</a>
 </li>
         <li><a href="api/asset.html#kangengine.asset.FBXLoader.load_meshes">load_meshes() (kangengine.asset.FBXLoader static method)</a>
@@ -2636,6 +2673,8 @@
           <li><a href="api/asset.html#kangengine.asset.USDLoader.load_meshes">(kangengine.asset.USDLoader static method)</a>
 </li>
         </ul></li>
+    </ul></td>
+    <td style="width: 33%; vertical-align: top;"><ul>
         <li><a href="api/simulation.html#kangengine.sim.KangSimWorld.load_mjcf">load_mjcf() (kangengine.sim.KangSimWorld method)</a>
 </li>
         <li><a href="api/asset.html#kangengine.asset.AMASSLoader.load_motion">load_motion() (kangengine.asset.AMASSLoader static method)</a>
@@ -2646,6 +2685,10 @@
           <li><a href="api/asset.html#kangengine.asset.FBXLoader.load_motion">(kangengine.asset.FBXLoader static method)</a>
 </li>
         </ul></li>
+        <li><a href="api/asset.html#kangengine.asset.load_obj">load_obj() (in module kangengine.asset)</a>
+</li>
+        <li><a href="api/asset.html#kangengine.asset.load_ply">load_ply() (in module kangengine.asset)</a>
+</li>
         <li><a href="api/scene.html#kangengine.scene.SceneBackend.load_scene">load_scene() (kangengine.scene.SceneBackend method)</a>
 </li>
         <li><a href="api/asset.html#kangengine.asset.BVHLoader.load_skeleton">load_skeleton() (kangengine.asset.BVHLoader static method)</a>
@@ -2656,7 +2699,11 @@
         </ul></li>
         <li><a href="api/asset.html#kangengine.asset.FBXLoader.load_skinned_meshes">load_skinned_meshes() (kangengine.asset.FBXLoader static method)</a>
 </li>
+        <li><a href="api/asset.html#kangengine.asset.load_stl">load_stl() (in module kangengine.asset)</a>
+</li>
         <li><a href="api/python.html#kangengine.App.load_texture">load_texture() (kangengine.App method)</a>
+</li>
+        <li><a href="api/python.html#kangengine.App.load_ui_texture">load_ui_texture() (kangengine.App method)</a>
 </li>
         <li><a href="api/simulation.html#kangengine.sim.KangSimWorld.load_urdf">load_urdf() (kangengine.sim.KangSimWorld method)</a>
 </li>
@@ -2997,8 +3044,12 @@
 </li>
         <li><a href="api/material.html#kangengine.material.PhongMaterial.normal_map">normal_map (kangengine.material.PhongMaterial property)</a>
 </li>
-        <li><a href="api/material.html#kangengine.material.PBRMaterial.normal_texture">normal_texture (kangengine.material.PBRMaterial property)</a>
+        <li><a href="api/material.html#kangengine.material.ColorMaterial.normal_texture">normal_texture (kangengine.material.ColorMaterial property)</a>
+
+        <ul>
+          <li><a href="api/material.html#kangengine.material.PBRMaterial.normal_texture">(kangengine.material.PBRMaterial property)</a>
 </li>
+        </ul></li>
         <li><a href="api/asset.html#kangengine.asset.FBXMaterialInfo.normal_texture_path">normal_texture_path (kangengine.asset.FBXMaterialInfo property)</a>
 
         <ul>
@@ -3007,10 +3058,10 @@
         </ul></li>
         <li><a href="api/animation.html#kangengine.animation.MotionMatchingBatchSearch.normalize">normalize() (kangengine.animation.MotionMatchingBatchSearch method)</a>
 </li>
-        <li><a href="api/utils.html#kangengine.utils.normalize_joint_name">normalize_joint_name() (in module kangengine.utils)</a>
-</li>
     </ul></td>
     <td style="width: 33%; vertical-align: top;"><ul>
+        <li><a href="api/utils.html#kangengine.utils.normalize_joint_name">normalize_joint_name() (in module kangengine.utils)</a>
+</li>
         <li><a href="api/utils.html#kangengine.utils.math.normalize_vector">normalize_vector() (in module kangengine.utils.math)</a>
 </li>
         <li><a href="api/motion.html#kangengine.motion_module.MotionPlayer.normalized_time">normalized_time (kangengine.motion_module.MotionPlayer property)</a>
@@ -3237,6 +3288,8 @@
           <li><a href="api/python.html#kangengine.SimulationTimingConfig.physics_hz">(kangengine.SimulationTimingConfig attribute)</a>
 </li>
         </ul></li>
+        <li><a href="api/python.html#kangengine.App.physics_inspector">physics_inspector (kangengine.App property)</a>
+</li>
         <li><a href="api/asset.html#kangengine.asset.CollisionGeomDesc.physics_material">physics_material (kangengine.asset.CollisionGeomDesc property)</a>
 </li>
         <li><a href="api/physics.html#kangengine.physics.PhysicsBridge">PhysicsBridge (class in kangengine.physics)</a>
@@ -3329,6 +3382,8 @@
           <li><a href="api/visual.html#kangengine.visual.SkinnedSurface.prim">(kangengine.visual.SkinnedSurface property)</a>
 </li>
         </ul></li>
+        <li><a href="api/visual.html#kangengine.visual.sim.VisualArticulationSceneGraph.prim_body_ids">prim_body_ids (kangengine.visual.sim.VisualArticulationSceneGraph attribute)</a>
+</li>
         <li><a href="api/asset.html#kangengine.asset.USDMeshInfo.prim_path">prim_path (kangengine.asset.USDMeshInfo property)</a>
 </li>
         <li><a href="api/asset.html#kangengine.asset.FBXMeshInfo.primary_material_index">primary_material_index (kangengine.asset.FBXMeshInfo property)</a>
@@ -3393,10 +3448,10 @@
 </li>
         <li><a href="api/utils.html#kangengine.utils.math.quat_wxyz_to_xyzw">quat_wxyz_to_xyzw() (in module kangengine.utils.math)</a>
 </li>
-    </ul></td>
-    <td style="width: 33%; vertical-align: top;"><ul>
         <li><a href="api/utils.html#kangengine.utils.math.quat_wxyz_twist_angle">quat_wxyz_twist_angle() (in module kangengine.utils.math)</a>
 </li>
+    </ul></td>
+    <td style="width: 33%; vertical-align: top;"><ul>
         <li><a href="api/asset.html#kangengine.asset.VisualGeomDesc.quat_xyzw">quat_xyzw (kangengine.asset.VisualGeomDesc property)</a>
 </li>
         <li><a href="api/utils.html#kangengine.utils.math.quat_xyzw_conjugate">quat_xyzw_conjugate() (in module kangengine.utils.math)</a>
@@ -3408,6 +3463,8 @@
         <li><a href="api/utils.html#kangengine.utils.math.quat_xyzw_normalize">quat_xyzw_normalize() (in module kangengine.utils.math)</a>
 </li>
         <li><a href="api/utils.html#kangengine.utils.math.quat_xyzw_rotate">quat_xyzw_rotate() (in module kangengine.utils.math)</a>
+</li>
+        <li><a href="api/physics.html#kangengine.physics.PhysicsWorld.query_collisions">query_collisions() (kangengine.physics.PhysicsWorld method)</a>
 </li>
     </ul></td>
   </tr></table>
@@ -3480,6 +3537,10 @@
         <li><a href="api/scene.html#kangengine.scene.SceneResourceManager.register_shader_source">register_shader_source() (kangengine.scene.SceneResourceManager method)</a>
 </li>
         <li><a href="api/scene.html#kangengine.scene.SceneResourceManager.register_texture">register_texture() (kangengine.scene.SceneResourceManager method)</a>
+</li>
+        <li><a href="api/scene.html#kangengine.scene.SceneResourceManager.register_texture_image">register_texture_image() (kangengine.scene.SceneResourceManager method)</a>
+</li>
+        <li><a href="api/scene.html#kangengine.scene.SceneResourceManager.register_texture_source">register_texture_source() (kangengine.scene.SceneResourceManager method)</a>
 </li>
         <li><a href="api/physics.html#kangengine.physics.Articulation.release">release() (kangengine.physics.Articulation method)</a>
 
@@ -3593,10 +3654,10 @@
 </li>
         <li><a href="api/visual.html#kangengine.visual.ArticulationVisual.render_prims">render_prims() (kangengine.visual.ArticulationVisual method)</a>
 </li>
-        <li><a href="api/python.html#kangengine.RenderablePrimView">RenderablePrimView (class in kangengine)</a>
-</li>
     </ul></td>
     <td style="width: 33%; vertical-align: top;"><ul>
+        <li><a href="api/python.html#kangengine.RenderablePrimView">RenderablePrimView (class in kangengine)</a>
+</li>
         <li><a href="api/scene.html#kangengine.scene.RenderComponent">RenderComponent (class in kangengine.scene)</a>
 </li>
         <li><a href="api/rendering.html#kangengine.render.Renderer">Renderer (class in kangengine.render)</a>
@@ -3889,7 +3950,13 @@
           <li><a href="api/python.html#kangengine.RenderablePrimView.set_base_color">(kangengine.RenderablePrimView method)</a>
 </li>
         </ul></li>
-        <li><a href="api/material.html#kangengine.material.PBRMaterial.set_base_color_texture">set_base_color_texture() (kangengine.material.PBRMaterial method)</a>
+        <li><a href="api/material.html#kangengine.material.ColorMaterial.set_base_color_texture">set_base_color_texture() (kangengine.material.ColorMaterial method)</a>
+
+        <ul>
+          <li><a href="api/material.html#kangengine.material.PBRMaterial.set_base_color_texture">(kangengine.material.PBRMaterial method)</a>
+</li>
+        </ul></li>
+        <li><a href="api/python.html#kangengine.RenderablePrimView.set_batch_texture">set_batch_texture() (kangengine.RenderablePrimView method)</a>
 </li>
         <li><a href="api/scene.html#kangengine.scene.ArticulationBindingComponent.set_binding">set_binding() (kangengine.scene.ArticulationBindingComponent method)</a>
 </li>
@@ -4067,6 +4134,8 @@
           <li><a href="api/physics.html#kangengine.physics.D6Joint.set_enabled">(kangengine.physics.D6Joint method)</a>
 </li>
         </ul></li>
+        <li><a href="api/rendering.html#kangengine.render.Renderer.set_exposure">set_exposure() (kangengine.render.Renderer method)</a>
+</li>
         <li><a href="api/scene.html#kangengine.scene.Camera.set_far_plane">set_far_plane() (kangengine.scene.Camera method)</a>
 </li>
         <li><a href="api/scene.html#kangengine.scene.Camera.set_fov">set_fov() (kangengine.scene.Camera method)</a>
@@ -4201,8 +4270,12 @@
 </li>
         <li><a href="api/material.html#kangengine.material.PhongMaterial.set_normal_map">set_normal_map() (kangengine.material.PhongMaterial method)</a>
 </li>
-        <li><a href="api/material.html#kangengine.material.PBRMaterial.set_normal_texture">set_normal_texture() (kangengine.material.PBRMaterial method)</a>
+        <li><a href="api/material.html#kangengine.material.ColorMaterial.set_normal_texture">set_normal_texture() (kangengine.material.ColorMaterial method)</a>
+
+        <ul>
+          <li><a href="api/material.html#kangengine.material.PBRMaterial.set_normal_texture">(kangengine.material.PBRMaterial method)</a>
 </li>
+        </ul></li>
         <li><a href="api/material.html#kangengine.material.PBRMaterial.set_opacity_texture">set_opacity_texture() (kangengine.material.PBRMaterial method)</a>
 </li>
         <li><a href="api/material.html#kangengine.material.PBRMaterial.set_orm_texture">set_orm_texture() (kangengine.material.PBRMaterial method)</a>
@@ -4315,7 +4388,7 @@
 </li>
         <li><a href="api/rendering.html#kangengine.render.Renderer.set_spot_lights">set_spot_lights() (kangengine.render.Renderer method)</a>
 </li>
-        <li><a href="api/material.html#kangengine.material.VertexColorMaterial.set_style">set_style() (kangengine.material.VertexColorMaterial method)</a>
+        <li><a href="api/material.html#kangengine.material.ColorMaterial.set_style">set_style() (kangengine.material.ColorMaterial method)</a>
 </li>
         <li><a href="api/physics.html#kangengine.physics.D6Batch.set_swing_limit">set_swing_limit() (kangengine.physics.D6Batch method)</a>
 
@@ -4343,11 +4416,15 @@
           <li><a href="api/physics.html#kangengine.physics.D6Joint.set_twist_limit">(kangengine.physics.D6Joint method)</a>
 </li>
         </ul></li>
+        <li><a href="api/material.html#kangengine.material.Material.set_unlit">set_unlit() (kangengine.material.Material method)</a>
+</li>
         <li><a href="api/python.html#kangengine.App.set_video_recording_dir">set_video_recording_dir() (kangengine.App method)</a>
 </li>
         <li><a href="api/python.html#kangengine.App.set_video_recording_fps">set_video_recording_fps() (kangengine.App method)</a>
 </li>
         <li><a href="api/python.html#kangengine.App.set_video_recording_resolution">set_video_recording_resolution() (kangengine.App method)</a>
+</li>
+        <li><a href="api/rendering.html#kangengine.render.Renderer.set_view_mode">set_view_mode() (kangengine.render.Renderer method)</a>
 </li>
         <li><a href="api/python.html#kangengine.DebugOverlay.set_visible">set_visible() (kangengine.DebugOverlay method)</a>
 
@@ -4543,6 +4620,8 @@
 </li>
         <li><a href="api/python.html#kangengine.imgui.slider_float">slider_float() (in module kangengine.imgui)</a>
 </li>
+        <li><a href="api/python.html#kangengine.imgui.slider_int">slider_int() (in module kangengine.imgui)</a>
+</li>
         <li><a href="api/terrain.html#kangengine.terrain.sloped_terrain">sloped_terrain() (in module kangengine.terrain)</a>
 </li>
         <li><a href="api/asset.html#kangengine.asset.SMPLBody">SMPLBody (class in kangengine.asset)</a>
@@ -4639,9 +4718,11 @@
 </li>
         <li><a href="api/rendering.html#kangengine.render.ExternalBufferDesc.stride_bytes">stride_bytes (kangengine.render.ExternalBufferDesc property)</a>
 </li>
-        <li><a href="api/material.html#kangengine.material.VertexColorMaterial.style">style (kangengine.material.VertexColorMaterial property)</a>
+        <li><a href="api/material.html#kangengine.material.ColorMaterial.style">style (kangengine.material.ColorMaterial property)</a>
 </li>
         <li><a href="api/terrain.html#kangengine.terrain.SubTerrain">SubTerrain (class in kangengine.terrain)</a>
+</li>
+        <li><a href="api/rendering.html#kangengine.render.Renderer.supports_view_mode">supports_view_mode() (kangengine.render.Renderer method)</a>
 </li>
         <li><a href="api/asset.html#kangengine.asset.SMPLBody.surface_asset">surface_asset (kangengine.asset.SMPLBody attribute)</a>
 </li>
@@ -4699,6 +4780,10 @@
 </li>
         <li><a href="api/python.html#kangengine.imgui.text_disabled">text_disabled() (in module kangengine.imgui)</a>
 </li>
+        <li><a href="api/python.html#kangengine.imgui.text_heading">text_heading() (in module kangengine.imgui)</a>
+</li>
+        <li><a href="api/python.html#kangengine.imgui.text_wrapped">text_wrapped() (in module kangengine.imgui)</a>
+</li>
         <li><a href="api/rendering.html#kangengine.render.TextAlignment">TextAlignment (class in kangengine.render)</a>
 </li>
         <li><a href="api/rendering.html#kangengine.render.TextDepthMode">TextDepthMode (class in kangengine.render)</a>
@@ -4708,6 +4793,8 @@
         <li><a href="api/scene.html#kangengine.scene.SceneResourceManager.texture">texture() (kangengine.scene.SceneResourceManager method)</a>
 </li>
         <li><a href="api/material.html#kangengine.material.Material.texture_paths">texture_paths (kangengine.material.Material property)</a>
+</li>
+        <li><a href="api/material.html#kangengine.material.Material.texture_resources">texture_resources (kangengine.material.Material property)</a>
 </li>
         <li><a href="api/material.html#kangengine.material.Material.texture_srgb">texture_srgb (kangengine.material.Material property)</a>
 </li>
@@ -4727,10 +4814,10 @@
           <li><a href="api/terrain.html#kangengine.terrain.TerrainGrid.to_mesh">(kangengine.terrain.TerrainGrid method)</a>
 </li>
         </ul></li>
-        <li><a href="api/asset.html#kangengine.asset.CollisionGeomDesc.to_pos">to_pos (kangengine.asset.CollisionGeomDesc property)</a>
-</li>
     </ul></td>
     <td style="width: 33%; vertical-align: top;"><ul>
+        <li><a href="api/asset.html#kangengine.asset.CollisionGeomDesc.to_pos">to_pos (kangengine.asset.CollisionGeomDesc property)</a>
+</li>
         <li><a href="api/scene.html#kangengine.scene.CollisionShapeComponent.to_position">to_position (kangengine.scene.CollisionShapeComponent property)</a>
 </li>
         <li><a href="api/python.html#kangengine.App.toggle_video_recording">toggle_video_recording() (kangengine.App method)</a>
@@ -4814,6 +4901,8 @@
         <li><a href="api/rendering.html#kangengine.render.Texture.unbind">unbind() (kangengine.render.Texture method)</a>
 </li>
         <li><a href="api/rendering.html#kangengine.render.BufferUsage.UNIFORM">UNIFORM (kangengine.render.BufferUsage attribute)</a>
+</li>
+        <li><a href="api/material.html#kangengine.material.Material.unlit">unlit (kangengine.material.Material property)</a>
 </li>
         <li><a href="api/rendering.html#kangengine.render.Renderer.unmap_renderable_cuda_transform_buffers">unmap_renderable_cuda_transform_buffers() (kangengine.render.Renderer method)</a>
 </li>
@@ -4999,8 +5088,6 @@
           <li><a href="api/asset.html#kangengine.asset.USDMeshInfo.vertex_count">(kangengine.asset.USDMeshInfo property)</a>
 </li>
         </ul></li>
-        <li><a href="api/material.html#kangengine.material.VertexColorMaterial">VertexColorMaterial (class in kangengine.material)</a>
-</li>
         <li><a href="api/terrain.html#kangengine.terrain.SubTerrain.vertical_scale">vertical_scale (kangengine.terrain.SubTerrain attribute)</a>
 </li>
         <li><a href="api/asset.html#kangengine.asset.FBXSkinnedMeshInfo.vertices">vertices (kangengine.asset.FBXSkinnedMeshInfo property)</a>
@@ -5015,6 +5102,8 @@
           <li><a href="api/visual.html#kangengine.visual.SkinnedSurface.view">(kangengine.visual.SkinnedSurface property)</a>
 </li>
         </ul></li>
+        <li><a href="api/rendering.html#kangengine.render.Renderer.view_mode">view_mode (kangengine.render.Renderer property)</a>
+</li>
         <li><a href="api/visual.html#kangengine.visual.ArticulatedSurface.views">views (kangengine.visual.ArticulatedSurface property)</a>
 
         <ul>

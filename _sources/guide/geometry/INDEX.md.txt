@@ -1,0 +1,9 @@
+```{include} ../../../../docs/geometry/INDEX.md
+```
+
+```{toctree}
+:maxdepth: 1
+:hidden:
+
+SIGNED_DISTANCE
+```

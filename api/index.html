@@ -268,6 +268,7 @@
 </li>
 <li class="toctree-l2"><a class="reference internal" href="../guide/NEWTON.html">Newton Viewer</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../guide/MIMICKIT.html">RL With MimicKit</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/OVRTX.html">OVRTX Renderer</a></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../guide/integrations/MCP.html">MCP</a><input aria-label="Toggle navigation of MCP" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../guide/integrations/mcp/WORKFLOWS.html">Scene editing, capture and recording</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../guide/integrations/mcp/REFERENCE.html">MCP tool reference</a></li>
@@ -386,10 +387,10 @@ while specialized APIs are grouped by domain under modules such as <code class="
 <td><p>Base class for Python KangEngine apps.</p></td>
 </tr>
 <tr class="row-even"><td><p><a class="reference internal" href="python.html#kangengine.DebugGeometry" title="kangengine.DebugGeometry"><code class="xref py py-obj docutils literal notranslate"><span class="pre">DebugGeometry</span></code></a></p></td>
-<td><p>Mesh-based debug geometry owned by the SceneGraph.</p></td>
+<td><p>Scene-registered debug meshes driven by external world transforms.</p></td>
 </tr>
 <tr class="row-odd"><td><p><a class="reference internal" href="python.html#kangengine.DebugOverlay" title="kangengine.DebugOverlay"><code class="xref py py-obj docutils literal notranslate"><span class="pre">DebugOverlay</span></code></a></p></td>
-<td><p>Persistent debug batches; repeat a draw call at the same path to replace data.</p></td>
+<td><p>Persistent Native/OVRTX debug batches; repeat a path to replace its data.</p></td>
 </tr>
 <tr class="row-even"><td><p><a class="reference internal" href="python.html#kangengine.WorldText" title="kangengine.WorldText"><code class="xref py py-obj docutils literal notranslate"><span class="pre">WorldText</span></code></a></p></td>
 <td><p>Persistent screen-aligned text anchored at world-space positions.</p></td>
@@ -441,8 +442,8 @@ while specialized APIs are grouped by domain under modules such as <code class="
 <tr class="row-odd"><td><p><a class="reference internal" href="material.html#kangengine.material.Material" title="kangengine.material.Material"><code class="xref py py-obj docutils literal notranslate"><span class="pre">Material</span></code></a></p></td>
 <td><p>Base facade wrapping a native renderer material.</p></td>
 </tr>
-<tr class="row-even"><td><p><a class="reference internal" href="material.html#kangengine.material.VertexColorMaterial" title="kangengine.material.VertexColorMaterial"><code class="xref py py-obj docutils literal notranslate"><span class="pre">VertexColorMaterial</span></code></a></p></td>
-<td><p>Material using vertex/display colors and an optional built-in style.</p></td>
+<tr class="row-even"><td><p><a class="reference internal" href="material.html#kangengine.material.ColorMaterial" title="kangengine.material.ColorMaterial"><code class="xref py py-obj docutils literal notranslate"><span class="pre">ColorMaterial</span></code></a></p></td>
+<td><p>Use instance color and optional vertex RGB.</p></td>
 </tr>
 <tr class="row-odd"><td><p><a class="reference internal" href="material.html#kangengine.material.PhongMaterial" title="kangengine.material.PhongMaterial"><code class="xref py py-obj docutils literal notranslate"><span class="pre">PhongMaterial</span></code></a></p></td>
 <td><p>Blinn-Phong material with factors and optional texture maps.</p></td>
