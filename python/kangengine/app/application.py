@@ -1926,6 +1926,10 @@ class App(_NativeApp):
     ):
         """Initialize the selected renderer; Native with OpenGL is the default.
 
+        Native WebGPU with ``headless=True, hide_ui=True`` renders without
+        GLFW or a window surface. OpenGL and headless UI sessions still use
+        a hidden window and require a desktop session.
+
         ovrtx supports skinning, CPU deformation, CPU/CUDA instances, picking,
         and built-in Color/Phong/PBR materials with unlit and alpha masking.
         Standard checker ground uses a filtered texture; Phong ground and grid

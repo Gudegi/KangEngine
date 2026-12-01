@@ -9,7 +9,7 @@ import kangengine as ke
 from kangengine._core import _ke
 
 
-def check_frame_retry(graphics_backend_type):
+def check_frame_retry(graphics_backend_type, *, hide_ui=False):
     class RetryApp(ke.App):
         rejected_stage = ""
 
@@ -27,7 +27,7 @@ def check_frame_retry(graphics_backend_type):
 
     app = RetryApp()
     try:
-        app.initialize(width=128, height=96, hide_ui=False, headless=True,
+        app.initialize(width=128, height=96, hide_ui=hide_ui, headless=True,
                        graphics_backend_type=graphics_backend_type)
         for stage in ("post_render", "render", "pre_render"):
             app.rejected_stage = stage
@@ -46,10 +46,7 @@ def check_frame_retry(graphics_backend_type):
         app.close()
 
 
-def main():
-    print(f"Extension: {_ke.__file__}")
-    check_frame_retry(ke.render.BackendType.WEBGPU)
-    check_frame_retry(ke.render.BackendType.OPENGL)
+def check_headless_rendering():
     app = ke.App()
     app.initialize(
         width=128,
@@ -60,6 +57,9 @@ def main():
     )
     try:
         renderer = app.get_renderer()
+        renderer.set_profiler_enabled(enabled=True)
+        app.set_vsync(enabled=True)
+        assert not app.get_vsync()
         assert app.graphics_backend_type == ke.render.BackendType.WEBGPU
         assert renderer.capabilities["screen_picking"]
         assert renderer.capabilities["selection_outline"]
@@ -94,11 +94,25 @@ def main():
         app.debug.screen_text.remove_all()
         app.draw_frame()
         np.testing.assert_array_equal(empty, app.read_rgb_pixels())
+        paths = [sample.path for sample in renderer.latest_frame_profile().samples]
+        assert "device/end_frame" in paths
+        assert "webgpu/process_events" in paths
+        assert "webgpu/acquire_surface" not in paths and "present" not in paths
         print(
             "PASS: Python WebGPU App, scene resources, materials, capture, debug/text and removal"
         )
     finally:
         app.close()
+
+
+def main(*, headless_only=False):
+    print(f"Extension: {_ke.__file__}")
+    check_frame_retry(ke.render.BackendType.WEBGPU, hide_ui=True)
+    check_headless_rendering()
+    if headless_only:
+        return
+    check_frame_retry(ke.render.BackendType.WEBGPU)
+    check_frame_retry(ke.render.BackendType.OPENGL)
 
     # Reuse the ownership, deformation, and UI contracts on WebGPU.
     skin_smoke = (
@@ -114,4 +128,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--headless-only", action="store_true")
+    main(headless_only=parser.parse_args().headless_only)

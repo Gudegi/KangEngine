@@ -196,7 +196,7 @@ void App::requireOwnerThread() const {
 }
 
 double App::currentTimeSeconds() const {
-    if (_graphicsDevice)
+    if (_window.getGlfwWindow())
         return glfwGetTime();
     return std::chrono::duration<double>(
                std::chrono::steady_clock::now().time_since_epoch())
@@ -293,6 +293,10 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
     if (width <= 0 || height <= 0)
         throw std::invalid_argument("App dimensions must be positive");
     const bool customBackend = static_cast<bool>(renderBackend);
+    // OpenGL still needs a window context; WebGPU can render without a surface.
+    const bool needsWindow =
+        !headless || !hideUI ||
+        (!customBackend && graphicsBackendType != Backend::BackendType::WebGPU);
     if (customBackend && (!headless || !hideUI) &&
         graphicsBackendType != Backend::BackendType::OpenGL)
         throw std::invalid_argument(
@@ -304,6 +308,8 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
             "Windowed render backend requires screen presentation or CUDA images");
     _width = width;
     _height = height;
+    _logicalWidth = width;
+    _logicalHeight = height;
     _hideUI = hideUI;
     _upAxis = upAxis;
 
@@ -318,31 +324,29 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
     if (customBackend)
         _renderer.initialize(std::move(renderBackend), _width, _height);
 
-    if (!customBackend || !headless || !hideUI) {
+    if (!customBackend || needsWindow) {
         _graphicsDevice =
             Backend::GraphicsFactory::createDevice(graphicsBackendType);
         if (!_graphicsDevice)
             throw std::runtime_error("Failed to create graphics device");
-        _window.init(_width, _height, headless, graphicsBackendType);
-        if (_window.getGlfwWindow() == nullptr) {
-            std::cerr << "Failed to initialize window" << std::endl;
-            return;
-        }
+        if (needsWindow) {
+            _window.init(_width, _height, headless, graphicsBackendType);
+            if (_window.getGlfwWindow() == nullptr) {
+                std::cerr << "Failed to initialize window" << std::endl;
+                return;
+            }
 
-        _logicalWidth = _window.getLogicalWidth();
-        _logicalHeight = _window.getLogicalHeight();
-        registerCallbacks();
-        glfwGetFramebufferSize(_window.getGlfwWindow(), &_width, &_height);
-        glfwGetWindowSize(_window.getGlfwWindow(), &_logicalWidth,
-                          &_logicalHeight);
-        _uiScale.update(_window.getGlfwWindow());
+            registerCallbacks();
+            glfwGetFramebufferSize(_window.getGlfwWindow(), &_width, &_height);
+            glfwGetWindowSize(_window.getGlfwWindow(), &_logicalWidth,
+                              &_logicalHeight);
+            _uiScale.update(_window.getGlfwWindow());
+        }
 
         _graphicsDevice->initialize(getWindow());
         _vsync = _graphicsDevice->setVSync(_vsync);
         _profileContext = _graphicsDevice->profileContext();
     } else {
-        _logicalWidth = _width;
-        _logicalHeight = _height;
         _profileContext = std::make_shared<Backend::ProfileContext>();
     }
 
@@ -361,7 +365,7 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
     _fpsWindowStart = currentTimeSeconds();
     _fpsWindowFrames = 0;
     _measuredRenderFPS = 0.0f;
-    if (_graphicsDevice) {
+    if (_window.getGlfwWindow()) {
         _panelManager.init(this->getWindow(), _graphicsDevice.get());
         _panelManager.loadFont(KE::getAssetPath("fonts/godoFont/GodoM.ttf"),
                                true);
@@ -380,7 +384,9 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
         _panelManager.addPanel(std::make_unique<PerformancePanel>(this));
         _panelManager.addPanel(std::make_unique<RendererDebugPanel>(this));
         _panelManager.addPanel(std::make_unique<InspectorPanel>(this));
+    }
 
+    if (_graphicsDevice) {
         if (customBackend) {
             _renderer.resizeFrame(_width, _height);
             _renderer.profiler().bind(_profileContext, _graphicsDevice.get());
@@ -1043,7 +1049,7 @@ void App::executeFrame(bool update) {
     _renderer.endFrame(_renderer.capabilities().selectionOutline
                            ? _interaction.selection()
                            : RayPickResult{},
-                       !editorViewportMode &&
+                       window && !editorViewportMode &&
                            _renderer.capabilities().screenPresentation);
 
     // Copy external GPU output before the viewport samples it; no CPU readback.
@@ -1107,8 +1113,8 @@ void App::executeFrame(bool update) {
     // End the ordered GL interval before swap/VSync.
     gpuFrame.reset();
 
-    if (window) {
-        auto scope = profile.cpuScope("present");
+    if (_graphicsDevice) {
+        auto scope = profile.cpuScope(window ? "present" : "device/end_frame");
         _graphicsDevice->endFrame();
         frameGuard.device = nullptr;
     }

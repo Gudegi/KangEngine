@@ -996,7 +996,7 @@ void WebGPUDevice::abortFrame() noexcept {
 bool WebGPUDevice::setVSync(bool enabled) {
     checkError();
     if (!_impl->surface)
-        return enabled;
+        return false;
     const auto mode =
         enabled ? wgpu::PresentMode::Fifo : _impl->unsynchronizedMode;
     if (_impl->config.presentMode != mode) {
