@@ -1,4 +1,7 @@
 #include "engine/core/window/window.hpp"
+#ifdef __APPLE__
+#include "engine/core/app/app.hpp"
+#endif
 #include "engine/graphics/backend/webgpu/webgpu_device.hpp"
 #include "engine/graphics/backend/webgpu/webgpu_glfw_surface.hpp"
 #include <iostream>
@@ -50,6 +53,62 @@ void presentFrame(WebGPUDevice& device, GLFWwindow* window) {
     device.checkError();
     glfwWaitEventsTimeout(0.05);
 }
+
+#ifdef __APPLE__
+class PacingApp final : public App {
+    void postRender() override {
+        // Each transition takes effect on the next frame in the same App loop.
+        switch (_frameIndex) {
+        case 11:
+            setVSync(false);
+            break;
+        case 15:
+            setVSync(true);
+            setRenderHz(60.0f);
+            break;
+        case 19:
+            setRenderHz(0.0f);
+            glfwHideWindow(getWindow());
+            waitForVisibility(getWindow(), false);
+            break;
+        case 23:
+            glfwShowWindow(getWindow());
+            waitForVisibility(getWindow(), true);
+            break;
+        case 35:
+            requestClose();
+            break;
+        }
+    }
+};
+
+void checkAppDisplayPacing() {
+    if (__builtin_available(macOS 14.0, *)) {
+        PacingApp app;
+        app.initialize(160, 120, true, UpAxis::Y, BackendType::WebGPU);
+        waitForVisibility(app.getWindow(), true);
+        app.getRenderer().setProfilerEnabled(true);
+        app.start(false);
+
+        const auto history = app.getRenderer().frameProfileHistory();
+        require(history.size() == 36, "paced App did not reach its close request");
+        bool pacedBefore = false;
+        bool pacedAfter = false;
+        for (const auto& frame : history) {
+            const bool paced = frame->metadata.count("frame_pacing") != 0;
+            if (frame->frameIndex <= 11)
+                pacedBefore |= paced;
+            else if (frame->frameIndex <= 23)
+                require(!paced, "display link overrode a fallback frame");
+            else
+                pacedAfter |= paced;
+        }
+        require(pacedBefore && pacedAfter,
+                "App did not pace visible VSync frames before and after restore");
+        app.close();
+    }
+}
+#endif
 } // namespace
 
 int main() {
@@ -96,6 +155,11 @@ int main() {
         glfwWaitEventsTimeout(0.05);
         glfwPollEvents();
         presentFrame(device, handle);
+#ifdef __APPLE__
+        device.shutdown();
+        window.close();
+        checkAppDisplayPacing();
+#endif
         std::cout << "PASS: deferred surface acquisition, hidden window, resize and abort recovery\n";
         return 0;
     } catch (const std::exception& error) {

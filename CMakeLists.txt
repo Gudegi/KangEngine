@@ -255,7 +255,11 @@ if(USE_WEBGPU)
     if(APPLE)
         enable_language(OBJCXX)
         target_sources(engine_core PRIVATE
+            ${SRC_DIR}/engine/core/window/mac_display_link.mm
             ${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_glfw_surface_mac.mm)
+        set_source_files_properties(
+            ${SRC_DIR}/engine/core/window/mac_display_link.mm
+            PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
         set_source_files_properties(
             ${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_glfw_surface_mac.mm
             PROPERTIES COMPILE_OPTIONS "-std=c++20")

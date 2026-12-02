@@ -392,7 +392,7 @@ class App {
     bool isKeyboardInputCaptured() const;
 
   private:
-    void executeFrame(bool update);
+    void executeFrame(bool update, bool displayPaced = false);
     double _lastUpdateTime = -1.0;
     double _lastEventTime = -1.0;
     float _eventDeltaTime = 0.0f;

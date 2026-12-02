@@ -13,6 +13,9 @@
 #include "engine/scene/scene_backend.hpp"
 #include "engine/scene/debug_draw.hpp"
 #include "engine/core/ui/base_panel.hpp"
+#if defined(__APPLE__) && defined(KANGENGINE_USE_WEBGPU)
+#include "engine/core/window/mac_display_link.hpp"
+#endif
 #include "utils/glm_utils.hpp"
 #include "utils/print_debug.hpp"
 #include "utils/asset_path.hpp"
@@ -632,7 +635,32 @@ void App::start(bool closeOnExit) {
         _lastUpdateTime = -1.0;
         _lastEventTime = -1.0;
         _fixedStepClock.reset();
+#if defined(__APPLE__) && defined(KANGENGINE_USE_WEBGPU)
+        std::optional<MacDisplayLink> displayLink;
+        if (getWindow() && _graphicsDevice &&
+            _graphicsDevice->getBackendType() == Backend::BackendType::WebGPU)
+            displayLink.emplace(getWindow());
+#endif
+
         while (!shouldClose()) {
+#if defined(__APPLE__) && defined(KANGENGINE_USE_WEBGPU)
+            // Let the display schedule VSync frames unless the caller set a render rate.
+            if (displayLink && _vsync && _renderHz == 0.0f) {
+                const auto tick = displayLink->waitForTick();
+                if (shouldClose())
+                    break;
+                if (tick == MacDisplayLink::Tick::Pending) {
+                    glfwPollEvents();
+                    continue;
+                }
+                if (tick == MacDisplayLink::Tick::Ready) {
+                    executeFrame(true, true);
+                    continue;
+                }
+            } else if (displayLink) {
+                displayLink->pause();
+            }
+#endif
             const double currentFrame = currentTimeSeconds();
             const double deltaTime =
                 _renderVariable->lastFrameTime > 0.0
@@ -774,7 +802,7 @@ void App::updateAndDraw() { executeFrame(true); }
 
 void App::drawFrame() { executeFrame(false); }
 
-void App::executeFrame(bool update) {
+void App::executeFrame(bool update, bool displayPaced) {
     requireOwnerThread();
     if (_closed || !_initialized)
         throw std::runtime_error(
@@ -842,6 +870,8 @@ void App::executeFrame(bool update) {
         profile.setMetadata("pacing_coverage", "outside_frame_excluded");
         profile.setMetadata("frame_execution",
                             update ? "update_and_draw" : "draw_frame");
+        if (displayPaced)
+            profile.setMetadata("frame_pacing", "display_link");
         if (getRasterizer()) {
             profile.setMetadata("tone_map_mode",
                                 std::to_string(static_cast<int>(
