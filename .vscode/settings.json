@@ -3,6 +3,7 @@
         "CMAKE_TOOLCHAIN_FILE": "${HOME}/vcpkg/scripts/buildsystems/vcpkg.cmake"
     },
     "python.defaultInterpreterPath": "${workspaceFolder}/python/.venv/bin/python",
+    "python.analysis.extraPaths": ["./python"],
     "files.associations": {
         "functional": "cpp",
         "stdexcept": "cpp",
@@ -99,6 +100,14 @@
         "--compile-commands-dir=build/release"
     ],
     "editor.formatOnSave": true,
+    "ruff.configurationPreference": "filesystemFirst",
+    "ruff.configuration": {
+        "respect-gitignore": false
+    },
+    "[python]": {
+        "editor.defaultFormatter": "charliermarsh.ruff",
+        "editor.formatOnSave": true
+    },
     "[cpp]": {
         "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd"
     },
