@@ -4,8 +4,10 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><link rel="index" title="Index" href="#"><link rel="search" title="Search" href="search.html">
         <link rel="canonical" href="https://gudegi.github.io/KangEngine/genindex.html">
+        <link rel="prefetch" href="_static/logo.svg" as="image">
+        <link rel="prefetch" href="_static/logo-dark.svg" as="image">
 
-    <!-- Generated with Sphinx 9.1.0 and Furo 2025.12.19 --><title>Index - KangEngine</title>
+    <link rel="shortcut icon" href="_static/favicon.ico"><!-- Generated with Sphinx 9.1.0 and Furo 2025.12.19 --><title>Index - KangEngine</title>
 <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="_static/copybutton.css?v=76b2166b" />
@@ -185,8 +187,11 @@
     <div class="sidebar-container">
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="index.html">
+  <div class="sidebar-logo-container">
+    <img class="sidebar-logo only-light" src="_static/logo.svg" alt="Light Logo"/>
+    <img class="sidebar-logo only-dark" src="_static/logo-dark.svg" alt="Dark Logo"/>
+  </div>
   
-  <span class="sidebar-brand-text">KangEngine</span>
   
 </a><form class="sidebar-search-container" method="get" action="search.html" role="search">
   <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
@@ -249,6 +254,7 @@
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="guide/advanced/INDEX.html">Advanced Topics</a><input aria-label="Toggle navigation of Advanced Topics" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="guide/advanced/BUILD_FROM_SOURCE.html">Build Guide</a></li>
+<li class="toctree-l3"><a class="reference internal" href="guide/advanced/WEBGPU.html">WebGPU</a></li>
 <li class="toctree-l3"><a class="reference internal" href="guide/advanced/RUNTIME_ARCHITECTURE.html">Runtime Architecture</a></li>
 <li class="toctree-l3"><a class="reference internal" href="guide/advanced/CUSTOM_GRAPHICS_PIPELINES.html">Custom Graphics Pipelines</a></li>
 <li class="toctree-l3"><a class="reference internal" href="guide/advanced/PHYSX_GPU.html">PhysX GPU Simulation</a></li>
@@ -2815,6 +2821,8 @@
         </ul></li>
         <li><a href="api/motion.html#kangengine.motion_module.MotionSampleData.matrices">matrices (kangengine.motion_module.MotionSampleData attribute)</a>
 </li>
+        <li><a href="api/utils.html#kangengine.utils.batched_rotations.matrix_to_rotation_6d">matrix_to_rotation_6d() (in module kangengine.utils.batched_rotations)</a>
+</li>
         <li><a href="api/physics.html#kangengine.physics.ArticulationConfig.max_angular_velocity">max_angular_velocity (kangengine.physics.ArticulationConfig property)</a>
 </li>
         <li><a href="api/simulation.html#kangengine.sim.SimulationTimingConfig.max_catch_up_steps">max_catch_up_steps (kangengine.sim.SimulationTimingConfig attribute)</a>
@@ -3330,6 +3338,8 @@
 </li>
     </ul></td>
     <td style="width: 33%; vertical-align: top;"><ul>
+        <li><a href="api/rendering.html#kangengine.render.Renderer.poll_image">poll_image() (kangengine.render.Renderer method)</a>
+</li>
         <li><a href="api/asset.html#kangengine.asset.CollisionGeomDesc.pos">pos (kangengine.asset.CollisionGeomDesc property)</a>
 
         <ul>
@@ -3446,6 +3456,8 @@
         </ul></li>
         <li><a href="api/utils.html#kangengine.utils.math.quat_wxyz_to_matrix_numpy">quat_wxyz_to_matrix_numpy() (in module kangengine.utils.math)</a>
 </li>
+        <li><a href="api/utils.html#kangengine.utils.batched_rotations.quat_wxyz_to_rotation_6d">quat_wxyz_to_rotation_6d() (in module kangengine.utils.batched_rotations)</a>
+</li>
         <li><a href="api/utils.html#kangengine.utils.math.quat_wxyz_to_xyzw">quat_wxyz_to_xyzw() (in module kangengine.utils.math)</a>
 </li>
         <li><a href="api/utils.html#kangengine.utils.math.quat_wxyz_twist_angle">quat_wxyz_twist_angle() (in module kangengine.utils.math)</a>
@@ -3463,6 +3475,8 @@
         <li><a href="api/utils.html#kangengine.utils.math.quat_xyzw_normalize">quat_xyzw_normalize() (in module kangengine.utils.math)</a>
 </li>
         <li><a href="api/utils.html#kangengine.utils.math.quat_xyzw_rotate">quat_xyzw_rotate() (in module kangengine.utils.math)</a>
+</li>
+        <li><a href="api/utils.html#kangengine.utils.batched_rotations.quat_xyzw_to_rotation_6d">quat_xyzw_to_rotation_6d() (in module kangengine.utils.batched_rotations)</a>
 </li>
         <li><a href="api/physics.html#kangengine.physics.PhysicsWorld.query_collisions">query_collisions() (kangengine.physics.PhysicsWorld method)</a>
 </li>
@@ -3654,15 +3668,17 @@
 </li>
         <li><a href="api/visual.html#kangengine.visual.ArticulationVisual.render_prims">render_prims() (kangengine.visual.ArticulationVisual method)</a>
 </li>
-    </ul></td>
-    <td style="width: 33%; vertical-align: top;"><ul>
         <li><a href="api/python.html#kangengine.RenderablePrimView">RenderablePrimView (class in kangengine)</a>
 </li>
         <li><a href="api/scene.html#kangengine.scene.RenderComponent">RenderComponent (class in kangengine.scene)</a>
 </li>
+    </ul></td>
+    <td style="width: 33%; vertical-align: top;"><ul>
         <li><a href="api/rendering.html#kangengine.render.Renderer">Renderer (class in kangengine.render)</a>
 </li>
         <li><a href="api/rendering.html#kangengine.render.RenderHookPhase">RenderHookPhase (class in kangengine.render)</a>
+</li>
+        <li><a href="api/rendering.html#kangengine.render.Renderer.request_image">request_image() (kangengine.render.Renderer method)</a>
 </li>
         <li><a href="api/simulation.html#kangengine.sim.ContactSensor.requires_contact_data">requires_contact_data (kangengine.sim.ContactSensor attribute)</a>
 </li>
@@ -3681,6 +3697,8 @@
         <li><a href="api/visual.html#kangengine.visual.SkinnedSurface.reset_bind_geometry">reset_bind_geometry() (kangengine.visual.SkinnedSurface method)</a>
 </li>
         <li><a href="api/visual.html#kangengine.visual.ArticulationVisual.reset_to_zero_pose">reset_to_zero_pose() (kangengine.visual.ArticulationVisual method)</a>
+</li>
+        <li><a href="api/python.html#kangengine.App.resize_headless">resize_headless() (kangengine.App method)</a>
 </li>
         <li><a href="api/utils.html#kangengine.utils.tensor.resolve_device">resolve_device() (in module kangengine.utils.tensor)</a>
 </li>
@@ -3811,6 +3829,8 @@
         <li><a href="api/motion.html#kangengine.motion_module.RootTrajectoryModule">RootTrajectoryModule (class in kangengine.motion_module)</a>
 </li>
         <li><a href="api/animation.html#kangengine.animation.Transform.rotation">rotation (kangengine.animation.Transform property)</a>
+</li>
+        <li><a href="api/utils.html#kangengine.utils.batched_rotations.rotation_6d_to_matrix">rotation_6d_to_matrix() (in module kangengine.utils.batched_rotations)</a>
 </li>
         <li><a href="api/asset.html#kangengine.asset.USDMeshInfo.roughness">roughness (kangengine.asset.USDMeshInfo property)</a>
 

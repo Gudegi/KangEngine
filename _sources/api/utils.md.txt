@@ -71,6 +71,20 @@ handling state changes.
 .. autofunction:: quat_wxyz_twist_angle
 ```
 
+## Batched Rotation Encodings
+
+```{eval-rst}
+.. currentmodule:: kangengine.utils.batched_rotations
+
+.. autofunction:: quat_wxyz_to_rotation_6d
+
+.. autofunction:: quat_xyzw_to_rotation_6d
+
+.. autofunction:: matrix_to_rotation_6d
+
+.. autofunction:: rotation_6d_to_matrix
+```
+
 ## Tensor Helpers
 
 ```{eval-rst}
