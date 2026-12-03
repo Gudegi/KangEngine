@@ -40,6 +40,9 @@ void DebugRenderer::init(Backend::GraphicsDevice* device,
     for (size_t i = 0; i < _reservedGroupLayouts.size(); ++i) {
         Backend::BindGroupLayoutDesc desc;
         desc.label = "debug_reserved_group_" + std::to_string(i + 1);
+        if (i == 0)
+            desc.entries = {{0, Backend::BindingType::UniformBuffer,
+                             Backend::ShaderStageVisibility::Vertex}};
         _reservedGroupLayouts[i] = _device->createBindGroupLayout(desc);
     }
     Backend::PipelineLayoutDesc layoutDesc;
@@ -48,6 +51,15 @@ void DebugRenderer::init(Backend::GraphicsDevice* device,
         frameGroupLayout, _reservedGroupLayouts[0].get(),
         _reservedGroupLayouts[1].get(), _reservedGroupLayouts[2].get()};
     _pipelineLayout = _device->createPipelineLayout(layoutDesc);
+    Backend::BufferDesc buffer;
+    buffer.size = sizeof(glm::vec4);
+    buffer.usage =
+        Backend::BufferUsage::Uniform | Backend::BufferUsage::CopyDst;
+    _viewportBuffer = _device->createBuffer(buffer);
+    Backend::BindGroupDesc group;
+    group.layout = _reservedGroupLayouts[0].get();
+    group.entries = {{0, _viewportBuffer.get(), 0, buffer.size}};
+    _viewportBindGroup = _device->createBindGroup(group);
 
     Backend::BlendState blend;
     blend.color.srcFactor = Backend::BlendFactorValue::SrcAlpha;
@@ -55,21 +67,23 @@ void DebugRenderer::init(Backend::GraphicsDevice* device,
     blend.alpha.srcFactor = Backend::BlendFactorValue::SrcAlpha;
     blend.alpha.dstFactor = Backend::BlendFactorValue::OneMinusSrcAlpha;
     Backend::VertexBufferLayout lineLayout;
-    lineLayout.arrayStride = sizeof(LineVertex);
+    lineLayout.arrayStride = sizeof(LineVertex) * 2;
+    lineLayout.stepMode = Backend::VertexStepMode::Instance;
     lineLayout.attributes = {
         {Backend::VertexFormat::Float32x3, offsetof(LineVertex, position), 0},
-        {Backend::VertexFormat::Float32x4, offsetof(LineVertex, color), 1}};
+        {Backend::VertexFormat::Float32x4, offsetof(LineVertex, color), 1},
+        {Backend::VertexFormat::Float32x3,
+         sizeof(LineVertex) + offsetof(LineVertex, position), 2},
+        {Backend::VertexFormat::Float32, offsetof(LineVertex, width), 3}};
     Backend::GraphicsPipelineDesc desc;
     desc.label = "debug_line_pipeline";
-    desc.shader.name = "debug_line_rhi";
-    desc.shader.stages = {
-        {shaderLibrary->load(KE::getAssetPath("shaders/rhi/debug.vs")),
-         Backend::ShaderType::Vertex, "main"},
-        {shaderLibrary->load(KE::getAssetPath("shaders/rhi/debug_line.fs")),
-         Backend::ShaderType::Fragment, "main"}};
+    desc.shader = shaderLibrary->loadGraphics(
+        _device->getBackendType(), KE::getAssetPath("shaders/rhi/gl/debug.vs"),
+        KE::getAssetPath("shaders/rhi/gl/debug_line.fs"),
+        KE::getAssetPath("shaders/rhi/webgpu/debug.wgsl"));
     desc.pipelineLayout = _pipelineLayout.get();
     desc.vertexBuffers = {lineLayout};
-    desc.primitive.topology = Backend::PrimitiveTopology::LineList;
+    desc.primitive.topology = Backend::PrimitiveTopology::TriangleList;
     desc.primitive.cullMode = Backend::CullMode::None;
     desc.depthStencil =
         Backend::DepthStencilState{Backend::TextureFormat::Depth24Stencil8,
@@ -86,17 +100,17 @@ void DebugRenderer::init(Backend::GraphicsDevice* device,
 
     Backend::VertexBufferLayout pointLayout;
     pointLayout.arrayStride = sizeof(PointVertex);
+    pointLayout.stepMode = Backend::VertexStepMode::Instance;
     pointLayout.attributes = {
         {Backend::VertexFormat::Float32x3, offsetof(PointVertex, position), 0},
         {Backend::VertexFormat::Float32x4, offsetof(PointVertex, color), 1},
         {Backend::VertexFormat::Float32, offsetof(PointVertex, size), 2}};
     desc.label = "debug_point_pipeline";
-    desc.shader.name = "debug_point_rhi";
-    desc.shader.stages[1] = {
-        shaderLibrary->load(KE::getAssetPath("shaders/rhi/debug_point.fs")),
-        Backend::ShaderType::Fragment, "main"};
+    desc.shader = shaderLibrary->loadGraphics(
+        _device->getBackendType(), KE::getAssetPath("shaders/rhi/gl/debug.vs"),
+        KE::getAssetPath("shaders/rhi/gl/debug_point.fs"),
+        KE::getAssetPath("shaders/rhi/webgpu/debug.wgsl"), {"KE_POINTS"});
     desc.vertexBuffers = {pointLayout};
-    desc.primitive.topology = Backend::PrimitiveTopology::PointList;
     _pointPipeline = _device->createGraphicsPipeline(desc);
     desc.label = "debug_point_overlay_pipeline";
     desc.depthStencil->depthWriteEnabled = false;
@@ -150,14 +164,13 @@ void DebugRenderer::setLines(const std::string& path,
     auto& batch = _lineBatches[path];
     batch.vertices.clear();
     batch.vertices.reserve(starts.size() * 2);
-    batch.width = width;
     batch.hidden = hidden;
     batch.overlay = overlay;
 
     for (size_t i = 0; i < starts.size(); ++i) {
         const glm::vec4 color = pickColor(colors, i);
-        batch.vertices.push_back({starts[i], color});
-        batch.vertices.push_back({ends[i], color});
+        batch.vertices.push_back({starts[i], color, width});
+        batch.vertices.push_back({ends[i], color, width});
     }
 
     ensureLineBatchGpu(batch);
@@ -223,6 +236,13 @@ bool DebugRenderer::hasDraws() const {
     return hasRenderable;
 }
 
+void DebugRenderer::prepare(int width, int height) {
+    if (_viewportBuffer && hasDraws()) {
+        const glm::vec4 size{std::max(width, 1), std::max(height, 1), 0, 0};
+        _viewportBuffer->setData(&size, sizeof(size));
+    }
+}
+
 void DebugRenderer::record(Backend::RenderPassEncoder& pass) const {
     // Editor guides draw last without testing or changing scene depth.
     for (bool overlay : {false, true}) {
@@ -233,9 +253,9 @@ void DebugRenderer::record(Backend::RenderPassEncoder& pass) const {
             pass.setPipeline(overlay ? _lineOverlayPipeline.get()
                                      : _linePipeline.get());
             pass.setBindGroup(0, _frameBindGroup);
-            pass.setLineWidth(batch.width);
             pass.setVertexBuffer(0, batch.vertexBuffer.get());
-            pass.draw(static_cast<uint32_t>(batch.vertices.size()));
+            pass.setBindGroup(1, _viewportBindGroup.get());
+            pass.draw(6, static_cast<uint32_t>(batch.vertices.size() / 2));
         }
         for (const auto& [path, batch] : _pointBatches) {
             if (batch.overlay != overlay || batch.hidden ||
@@ -245,7 +265,8 @@ void DebugRenderer::record(Backend::RenderPassEncoder& pass) const {
                                      : _pointPipeline.get());
             pass.setBindGroup(0, _frameBindGroup);
             pass.setVertexBuffer(0, batch.vertexBuffer.get());
-            pass.draw(static_cast<uint32_t>(batch.vertices.size()));
+            pass.setBindGroup(1, _viewportBindGroup.get());
+            pass.draw(6, static_cast<uint32_t>(batch.vertices.size()));
         }
     }
 }

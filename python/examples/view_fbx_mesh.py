@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine import asset, imgui, scene
 
 FBX_ROOT_PATH = "/fbx_static"
@@ -222,7 +222,7 @@ def main():
         raise FileNotFoundError(fbx_file)
 
     app = FBXMeshViewer(fbx_file, args.scale, not args.no_ground)
-    app.initialize(args.width, args.height, False, ke.UpAxis.Y, renderer=args.renderer)
+    app.initialize(args.width, args.height, False, ke.UpAxis.Y, **app_options(args))
     app.start()
 
 

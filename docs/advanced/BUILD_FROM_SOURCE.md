@@ -6,10 +6,16 @@ This guide contains the detailed build setup for KangEngine. The root README kee
 
 - CMake
 - Ninja or a compatible build tool
-- A C++17 compiler
+- A C++20-capable compiler for the default WebGPU build; OpenGL-only builds require C++17
 - vcpkg
 - PhysX under `$HOME/Physics/PhysX` (see platform-specific versions and build options below)
 - Python 3.12 for Python bindings
+
+Pass `-DUSE_WEBGPU=OFF` when configuring an OpenGL build without the experimental
+Dawn dependency. CMake enables that dependency by default.
+The default application renderer uses OpenGL.
+Dawn integration sources use C++20; the rest of KangEngine uses C++17.
+See [WebGPU](WEBGPU.md) for runtime requirements and usage.
 
 ## vcpkg
 

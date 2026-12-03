@@ -19,6 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+remote-viewer = ["websockets>=14", "pillow>=10"]
 mcp = ["mcp>=2.3,<3"]
 motion-matching = ["scipy>=1.13"]
 terrain = ["warp-lang>=1.16,<2.0"]
@@ -58,6 +59,7 @@ include = ["kangengine*"]
 [tool.setuptools.package-data]
 kangengine = [
     "_kangengine.so",
+    "_build_config.json",
     "_native/lib/*.dylib",
     "_native/lib/*.so*",
     "_native/lib/usd/**/*",
@@ -65,6 +67,7 @@ kangengine = [
     "**/*.pyi",
     "py.typed",
     "assets/**/*",
+    "app/remote_ui.html",
 ]
 
 [tool.setuptools.exclude-package-data]

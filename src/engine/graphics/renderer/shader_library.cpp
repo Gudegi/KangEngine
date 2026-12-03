@@ -2,8 +2,103 @@
 #include "engine/graphics/backend/base/shader_preprocessor.hpp"
 
 #include <stdexcept>
+#include <sstream>
+#include <unordered_set>
 
 namespace KE {
+
+namespace {
+// WGSL has no preprocessor. Renderer variants need only named flags, with
+// imports already expanded by the shared dependency-tracking loader.
+std::string specializeWGSL(const std::string& source,
+                           const std::vector<std::string>& defines) {
+    std::unordered_set<std::string> flags(defines.begin(), defines.end());
+    struct Branch {
+        bool parent;
+        bool condition;
+        bool hasElse;
+    };
+    std::vector<Branch> branches;
+    bool active = true;
+    std::istringstream input(source);
+    std::ostringstream output;
+    std::string line;
+    while (std::getline(input, line)) {
+        std::istringstream tokens(line);
+        std::string directive, name;
+        tokens >> directive >> name;
+        if (directive == "#ifdef" || directive == "#ifndef") {
+            if (name.empty())
+                throw std::runtime_error("Shader conditional requires a flag");
+            const bool condition =
+                (flags.count(name) != 0) == (directive == "#ifdef");
+            branches.push_back({active, condition, false});
+            active = active && condition;
+        } else if (directive == "#else") {
+            if (branches.empty() || branches.back().hasElse)
+                throw std::runtime_error("Unmatched shader #else");
+            auto& branch = branches.back();
+            branch.hasElse = true;
+            active = branch.parent && !branch.condition;
+        } else if (directive == "#endif") {
+            if (branches.empty())
+                throw std::runtime_error("Unmatched shader #endif");
+            active = branches.back().parent;
+            branches.pop_back();
+        } else if (directive == "#define") {
+            if (active) {
+                std::string value;
+                if (name.empty() || (tokens >> value))
+                    throw std::runtime_error(
+                        "WGSL variants support flag definitions only");
+                flags.insert(name);
+            }
+        } else if (active) {
+            if (!directive.empty() && directive.front() == '#')
+                throw std::runtime_error("Unsupported WGSL directive: " +
+                                         directive);
+            output << line << '\n';
+        }
+    }
+    if (!branches.empty())
+        throw std::runtime_error("Unterminated shader conditional");
+    return output.str();
+}
+} // namespace
+
+Backend::ShaderDesc ShaderLibrary::loadGraphics(
+    Backend::BackendType backend, const std::string& glVertexPath,
+    const std::string& glFragmentPath, const std::string& wgslPath,
+    const std::vector<std::string>& defines) {
+    Backend::ShaderDesc shader;
+    if (backend == Backend::BackendType::WebGPU) {
+        const std::string source = specializeWGSL(load(wgslPath), defines);
+        shader.name = std::filesystem::path(wgslPath).stem().string();
+        shader.stages = {{source, Backend::ShaderType::Vertex, "vs"},
+                         {source, Backend::ShaderType::Fragment, "fs"}};
+        return shader;
+    }
+    if (backend != Backend::BackendType::OpenGL)
+        throw std::invalid_argument(
+            "ShaderLibrary graphics backend is unsupported");
+    shader.name = std::filesystem::path(glFragmentPath).stem().string();
+    shader.stages = {
+        {load(glVertexPath), Backend::ShaderType::Vertex, "main"},
+        {load(glFragmentPath), Backend::ShaderType::Fragment, "main"}};
+    for (auto& stage : shader.stages) {
+        if (!defines.empty()) {
+            std::string prefix;
+            for (const auto& flag : defines)
+                prefix += "#define " + flag + "\n";
+            const auto version = stage.source.find("#version");
+            const auto end = version == std::string::npos
+                                 ? std::string::npos
+                                 : stage.source.find('\n', version);
+            stage.source.insert(end == std::string::npos ? 0 : end + 1, prefix);
+        }
+    }
+    return shader;
+}
 
 std::string ShaderLibrary::canonicalKey(const std::string& path) {
     if (path.empty())

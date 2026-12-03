@@ -30,7 +30,11 @@ class BundledLicenseTests(unittest.TestCase):
             (self.source / name).write_text("source metadata")
         (self.source / "kangengine/__init__.py").write_text("")
         (self.source / "kangengine/licenses/openfbx.txt").write_text("wrong build")
+        (self.source / "kangengine/_build_config.json").write_text(
+            '{"webgpu_backend": "vulkan"}'
+        )
         (self.compiled / "_kangengine.so").write_bytes(b"selected extension")
+        (self.compiled / "_build_config.json").write_text('{"webgpu_backend": ""}')
         self.notices = {
             "openfbx/LICENSE": b"selected OpenFBX notice \n",
             "tbb/LICENSE": b"selected TBB notice\n",
@@ -51,6 +55,10 @@ class BundledLicenseTests(unittest.TestCase):
             stage_project(self.source, self.destination,
                           extension=self.compiled / "_kangengine.so")
         licenses = self.destination / "kangengine/licenses"
+        self.assertEqual(
+            json.loads((self.destination / "kangengine/_build_config.json").read_text()),
+            {"webgpu_backend": ""},
+        )
         self.assertEqual({p.name for p in licenses.iterdir()}, {INVENTORY, BUNDLE})
         with zipfile.ZipFile(licenses / BUNDLE) as archive:
             self.assertEqual(set(archive.namelist()), set(self.notices))
@@ -64,7 +72,7 @@ class BundledLicenseTests(unittest.TestCase):
             stage_project(self.source, self.destination,
                           extension=self.compiled / "_kangengine.so")
 
-    def wheel(self, projects, binaries=(), *, damaged=None):
+    def wheel(self, projects, binaries=(), *, damaged=None, backend=""):
         sources = {}
         for project in projects:
             path = self.root / f"{project}.txt"
@@ -78,6 +86,8 @@ class BundledLicenseTests(unittest.TestCase):
                     archive.writestr(name, content)
         wheel = self.root / "fixture.whl"
         with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr("kangengine/_build_config.json",
+                             json.dumps({"webgpu_backend": backend}))
             for name in (INVENTORY, BUNDLE):
                 archive.write(bundle / name, f"kangengine/licenses/{name}")
             for binary in binaries:
@@ -115,6 +125,18 @@ class BundledLicenseTests(unittest.TestCase):
         wheel = self.wheel({"OpenUSD"}, ["kangengine/_native/lib/libusd_usd.so"])
         with zipfile.ZipFile(wheel) as archive, self.assertRaisesRegex(AssertionError, "tbb"):
             inspect_license_bundle(archive, "kangengine")
+
+    def test_webgpu_static_notices_are_required_by_build_config(self):
+        for backend in ("metal", "vulkan"):
+            with self.subTest(backend=backend):
+                wheel = self.wheel({"openfbx"}, backend=backend)
+                with zipfile.ZipFile(wheel) as archive, self.assertRaisesRegex(
+                    AssertionError, "Dawn"
+                ):
+                    inspect_license_bundle(archive, "kangengine")
+                wheel = self.wheel({"dawn"}, backend=backend)
+                with zipfile.ZipFile(wheel) as archive:
+                    inspect_license_bundle(archive, "kangengine")
 
 
 if __name__ == "__main__":

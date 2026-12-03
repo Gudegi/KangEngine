@@ -155,6 +155,70 @@ running App update callbacks.
 
 ## Record RGB frames directly
 
+### Capture without waiting for the GPU
+
+Native WebGPU supports asynchronous scene capture with post-processing (including tone mapping and gamma correction), excluding UI.
+Check `renderer.capabilities["async_image_readback"]`;
+unsupported backends raise `RuntimeError`.
+
+```python
+renderer: ke.render.Renderer = app.get_renderer()
+
+app.draw_frame()
+request_id = renderer.request_image(flip_y=True)
+
+# In subsequent iterations of the application's loop:
+capture = renderer.poll_image()
+if capture is not None:
+    completed_id, rgb_frame = capture
+    # Encode or display rgb_frame.
+```
+
+`request_image()` returns an ID, or `None` when all three slots are occupied.
+`poll_image()` returns results in request order, or `None` if not ready. Neither
+waits for GPU completion. Keep polling while drawing is paused; it does not
+advance simulation or render frames.
+
+Call both methods on the App's creating thread. Results are owned `uint8` RGB
+arrays shaped `[height, width, 3]`, with top-down rows when `flip_y=True`.
+They retain their captured size and remain valid after resize or App closure;
+closing cancels pending requests. Encoding can run on another thread.
+
+For windowless Native WebGPU (`headless=True, hide_ui=True`), call
+`app.resize_headless(width=640, height=480)` between frames to update size and
+camera aspect.
+
+For previews, skip captures when full and bound the encoding queue. To record
+every simulation step, use the synchronous recording path above.
+
+### Preview in a browser
+
+Web viewing requires a WebGPU-enabled Linux server build. Install the browser
+preview dependencies in the same Python environment:
+
+```bash
+uv pip install websockets pillow
+python python/examples/view_fbx_character2.py --renderer native --viewer web
+```
+
+Open `http://<server>:8080` to use the existing panels. One browser controls the
+app at a time.
+
+Keyboard control is off by default. Enable `Keyboard control` in
+the web header, then click the remote view. Leaving the view's focus releases
+held keys. IME, clipboard sharing, and local file dialogs are unsupported.
+
+Use `--port` to select another port. The default `--viewer local` keeps the desktop
+window. Web viewing requires Native WebGPU; OVRTX, Newton's viewer loop, and
+CUDA–OpenGL visuals are not supported. Rendering and updates wait while no client
+is connected.
+
+For your own `ke.App` subclass, pass `viewer="web"` to `initialize()`, then call
+`start()`. Its existing `setup()`, update, and panel callbacks are reused.
+Use `web_host` and `web_port` to change the listening address.
+
+### Encode RGB arrays
+
 `VideoRecorder` can also encode `uint8` RGB arrays shaped
 `[height, width, 3]` without an `App`. Its constructor's `fps` sets playback FPS
 and defaults to **30 FPS**, independently of App settings:

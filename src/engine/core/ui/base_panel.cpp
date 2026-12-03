@@ -1457,7 +1457,6 @@ void RendererDebugPanel::buildPanel() {
     Renderer& renderer = _app->getRenderer();
     RendererSettings& rendererSettings = renderer.settings();
     Rasterizer* rasterizer = renderer.rasterizer();
-
     if (ImGui::CollapsingHeader("Controls", defaultOpen)) {
         if (renderer.capabilities().wireframe)
             ImGui::Checkbox("Wireframe", &_app->_renderWireframe);
@@ -1545,7 +1544,8 @@ void RendererDebugPanel::buildPanel() {
         }
     }
 
-    if (rasterizer && ImGui::CollapsingHeader("Selection")) {
+    if (renderer.capabilities().selectionOutline &&
+        ImGui::CollapsingHeader("Selection")) {
         if (SelectionOutlineProcessor* outline =
                 _app->getRenderer().selectionOutline()) {
             SelectionOutlineConfig& config = outline->config();
@@ -1665,8 +1665,9 @@ void RendererDebugPanel::buildPanel() {
                     ImGui::Text("Cascade %d %dx%d", i, depthTex->getWidth(),
                                 depthTex->getHeight());
                     ImGui::Image(
-                        (ImTextureID)(uintptr_t)depthTex->getNativeHandle(),
-                        ImVec2(128, 128), ImVec2(0, 1), ImVec2(1, 0));
+                        _app->uiTextureId(depthTex), ImVec2(128, 128),
+                        ImVec2(0, _app->presentedImageTopDown() ? 0 : 1),
+                        ImVec2(1, _app->presentedImageTopDown() ? 1 : 0));
                 }
                 ImGui::EndTable();
             }
@@ -1678,8 +1679,9 @@ void RendererDebugPanel::buildPanel() {
                     ImGui::Text("Shadow Map %dx%d", depthTex->getWidth(),
                                 depthTex->getHeight());
                     ImGui::Image(
-                        (ImTextureID)(uintptr_t)depthTex->getNativeHandle(),
-                        ImVec2(128, 128), ImVec2(0, 1), ImVec2(1, 0));
+                        _app->uiTextureId(depthTex), ImVec2(128, 128),
+                        ImVec2(0, _app->presentedImageTopDown() ? 0 : 1),
+                        ImVec2(1, _app->presentedImageTopDown() ? 1 : 0));
                 }
             }
         }
@@ -2309,11 +2311,10 @@ void ViewportPanel::buildPanel() {
         }
 
         ImGui::SetCursorScreenPos(_imageMin);
-        // ovrtx uploads use top-down rows; Native textures use bottom-up rows.
-        ImGui::Image((ImTextureID)(uintptr_t)texture->getNativeHandle(),
-                     _imageSize,
-                     _app->presentedImageTopDown() ? ImVec2(0, 0) : ImVec2(0, 1),
-                     _app->presentedImageTopDown() ? ImVec2(1, 1) : ImVec2(1, 0));
+        ImGui::Image(
+            _app->uiTextureId(texture), _imageSize,
+            _app->presentedImageTopDown() ? ImVec2(0, 0) : ImVec2(0, 1),
+            _app->presentedImageTopDown() ? ImVec2(1, 1) : ImVec2(1, 0));
     }
 
     ImGui::SetCursorScreenPos(_contentMin);
@@ -2618,13 +2619,17 @@ void CameraViewPanel::buildPanel() {
             captureWidth, captureHeight, captureAspect);
         _lastSaveStatus = saved ? "Saved Camera View screenshot"
                                 : "Failed to save screenshot";
+        // Capturing at a different resolution replaces the preview texture.
+        texture =
+            _app->renderActiveSceneCameraPreview(width, height, aspectOverride);
     }
 
     _imageMin = imageMin;
     _imageSize = imageSize;
     ImGui::SetCursorScreenPos(_imageMin);
-    ImGui::Image((ImTextureID)(uintptr_t)texture->getNativeHandle(), _imageSize,
-                 ImVec2(0, 1), ImVec2(1, 0));
+    ImGui::Image(_app->uiTextureId(texture), _imageSize,
+                 _app->presentedImageTopDown() ? ImVec2(0, 0) : ImVec2(0, 1),
+                 _app->presentedImageTopDown() ? ImVec2(1, 1) : ImVec2(1, 0));
 
     ImGui::SetCursorScreenPos(
         ImVec2(_imageMin.x + ImGui::GetStyle().ItemSpacing.x,

@@ -1,5 +1,6 @@
 #include "engine/core/window/window.hpp"
 #include "engine/graphics/backend/opengl/opengl_device.hpp"
+#include "engine/graphics/backend/graphics_factory.hpp"
 #include "engine/graphics/renderer/selection_outline_processor.hpp"
 
 #include <algorithm>
@@ -94,11 +95,15 @@ void verifyOutput(GraphicsDevice& device, SelectionOutlineProcessor& outline,
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const auto backend = argc > 1 && std::string(argv[1]) == "--webgpu"
+                             ? BackendType::WebGPU
+                             : BackendType::OpenGL;
     Window window;
-    window.init(32, 32, true);
+    window.init(32, 32, true, backend);
     require(window.getGlfwWindow() != nullptr, "hidden window creation failed");
-    OpenGLDevice device;
+    auto ownedDevice = GraphicsFactory::createDevice(backend);
+    auto& device = *ownedDevice;
     device.initialize();
     device.setValidationEnabled(true);
 

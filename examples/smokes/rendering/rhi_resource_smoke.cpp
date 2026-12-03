@@ -18,6 +18,31 @@ void require(bool condition, const char* message) {
         throw std::runtime_error(message);
 }
 
+void checkTextureLifetime() {
+    Window window;
+    window.init(64, 64, true);
+    auto device = std::make_unique<OpenGLDevice>();
+    device->initialize(window.getGlfwWindow());
+    const std::array<uint8_t, 4> pixel{32, 64, 128, 255};
+    const TextureDesc desc{1, 1, 4, pixel.data(), "lifetime"};
+    auto oldTexture = device->createTexture(desc);
+    const auto oldHandle = static_cast<GLuint>(oldTexture->getNativeHandle());
+    device->shutdown();
+    require(oldTexture->getNativeHandle() == 0 && !glIsTexture(oldHandle),
+            "device shutdown left a live texture allocation");
+
+    device->initialize(window.getGlfwWindow());
+    auto texture = device->createTexture(desc);
+    oldTexture.reset();
+    require(glIsTexture(static_cast<GLuint>(texture->getNativeHandle())),
+            "old texture destruction affected the new allocation");
+    device.reset();
+    require(texture->getNativeHandle() == 0,
+            "device destruction did not release a retained texture");
+    window.close();
+    texture.reset();
+}
+
 void expectInternalFormat(Texture* texture, GLint expected) {
     auto* glTexture = dynamic_cast<OpenGLTexture*>(texture);
     require(glTexture != nullptr, "texture is not an OpenGL texture");
@@ -98,6 +123,7 @@ void expectSample(OpenGLTexture* texture, OpenGLSampler* sampler,
 } // namespace
 
 int main() {
+    checkTextureLifetime();
     Window window;
     window.init(64, 64, true);
     require(window.getGlfwWindow() != nullptr,

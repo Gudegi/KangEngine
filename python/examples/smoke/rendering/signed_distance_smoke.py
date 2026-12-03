@@ -15,7 +15,7 @@ from kangengine.utils._example_args import render_example_parser
 
 
 def main():
-    args = render_example_parser(description=__doc__).parse_args()
+    args = render_example_parser(description=__doc__, web_viewer=False).parse_args()
     vertices, faces = wall_mesh()
     sdf = ke.geometry.SignedDistanceMesh(vertices, faces)
     points = np.random.default_rng(27).uniform([-1.5, 0, -1.2], [1.5, 2.8, 1.2], (500, 3))

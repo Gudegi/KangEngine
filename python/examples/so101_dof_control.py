@@ -11,7 +11,7 @@ import torch
 
 from mjcf_dof_control import MjcfDofControlApp
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine import imgui
 from kangengine.lbfgs_ik import MJCFLBFGSIK
 
@@ -460,7 +460,7 @@ def main():
         robot_send_hz=args.robot_send_hz,
         send_on_start=args.send_on_start,
     )
-    app.initialize(args.width, args.height, False, ke.UpAxis.Z, renderer=args.renderer)
+    app.initialize(args.width, args.height, False, ke.UpAxis.Z, **app_options(args))
     app.start()
 
 

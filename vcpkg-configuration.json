@@ -6,6 +6,12 @@
   },
   "registries": [
     {
+      "kind": "git",
+      "baseline": "7ab5b49ce68147038eb450831d57b1ca66811d67",
+      "repository": "https://github.com/microsoft/vcpkg",
+      "packages": ["dawn"]
+    },
+    {
       "kind": "artifact",
       "location": "https://github.com/microsoft/vcpkg-ce-catalog/archive/refs/heads/main.zip",
       "name": "microsoft"

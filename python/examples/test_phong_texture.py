@@ -5,15 +5,16 @@ Shows the same diffuse texture twice:
 - left: white material diffuse, so the texture is shown unchanged
 - right: red-tinted material diffuse, so the texture is multiplied by diffuse
 
-Useful after changing ``assets/shaders/phong.fs`` because this exercises the
-Material-owned diffuse_map path rather than the legacy ``view.set_texture``
+Useful after changing ``assets/shaders/rhi/gl/legacy/phong.fs`` because this
+exercises the Material-owned diffuse_map path rather than the legacy
+``view.set_texture``
 path used by commonTex.fs examples.
 """
 
 from __future__ import annotations
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine import imgui
 
 
@@ -82,7 +83,7 @@ def main():
     args = parser.parse_args()
 
     app = PhongTextureViewer()
-    app.initialize(900, 500, False, ke.UpAxis.Z, renderer=args.renderer)
+    app.initialize(900, 500, False, ke.UpAxis.Z, **app_options(args))
     app.start()
 
 

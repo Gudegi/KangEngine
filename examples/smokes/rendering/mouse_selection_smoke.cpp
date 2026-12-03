@@ -40,7 +40,14 @@ int main() {
     };
     resetCamera();
     app.drawFrame();
+    int logicalWidth, logicalHeight;
+    glfwGetWindowSize(app.getWindow(), &logicalWidth, &logicalHeight);
+    // Fixture positions use a 640x480 grid; GLFW and ImGui consume logical units.
+    const double cursorScaleX = logicalWidth / 640.0;
+    const double cursorScaleY = logicalHeight / 480.0;
     auto move = [&](double x, double y) {
+        x *= cursorScaleX;
+        y *= cursorScaleY;
         glfwSetCursorPos(app.getWindow(), x, y);
         app.cursorPositionCallback(app.getWindow(), x, y);
     };
@@ -140,7 +147,8 @@ int main() {
     ImGui::GetIO().IniFilename = nullptr;
     auto uiMove = [&](float x, float y) {
         move(x, y);
-        ImGui::GetIO().AddMousePosEvent(x, y);
+        ImGui::GetIO().AddMousePosEvent(float(x * cursorScaleX),
+                                       float(y * cursorScaleY));
         app.drawFrame();
     };
     app.selectPrim(prim);

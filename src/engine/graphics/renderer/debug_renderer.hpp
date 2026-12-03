@@ -24,6 +24,7 @@ class DebugRenderer : public RenderDebugDraw {
     struct LineVertex {
         glm::vec3 position;
         glm::vec4 color;
+        float width;
     };
 
     struct PointVertex {
@@ -36,7 +37,6 @@ class DebugRenderer : public RenderDebugDraw {
         std::unique_ptr<Backend::Buffer> vertexBuffer;
         std::vector<LineVertex> vertices;
         size_t allocatedVertices = 0;
-        float width = 1.0f;
         bool hidden = false;
         bool overlay = false;
     };
@@ -50,6 +50,8 @@ class DebugRenderer : public RenderDebugDraw {
     };
 
     Backend::GraphicsDevice* _device = nullptr;
+    std::unique_ptr<Backend::Buffer> _viewportBuffer;
+    std::unique_ptr<Backend::BindGroup> _viewportBindGroup;
     std::map<std::string, LineBatch> _lineBatches;
     std::map<std::string, PointBatch> _pointBatches;
     Backend::BindGroup* _frameBindGroup = nullptr;
@@ -90,6 +92,7 @@ class DebugRenderer : public RenderDebugDraw {
     void remove(const std::string& path) override;
     void removeAll() override;
     bool hasDraws() const;
+    void prepare(int width, int height);
     void record(Backend::RenderPassEncoder& pass) const;
 };
 

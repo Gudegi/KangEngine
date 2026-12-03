@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/graphics/backend/base/graphics_device.hpp"
+#include "engine/graphics/renderer/shader_library.hpp"
 #include <array>
 #include <memory>
 
@@ -44,6 +45,7 @@ class PostProcessor {
     void resize(int width, int height);
 
   private:
+    ShaderLibrary _shaders;
     struct alignas(16) ToneMapParams {
         // x: gamma, y: tone-map mode, z: tone-map exposure, w: linear exposure
         glm::vec4 values{1.0f, 0.0f, 1.0f, 1.0f};

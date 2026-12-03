@@ -86,12 +86,14 @@ def stage_project(
             "external",
             "_native",
             "licenses",
+            "_build_config.json",
             "*.so",
             "*.dylib",
         ),
     )
     compiled = extension if extension is not None else source / "kangengine/_kangengine.so"
     shutil.copy2(compiled, destination / "kangengine" / "_kangengine.so")
+    shutil.copy2(compiled.parent / "_build_config.json", destination / "kangengine")
     # Use the selected build's notices, never stale files from the source package.
     licenses = compiled.parent / "licenses"
     manifest = licenses / "manifest.txt"

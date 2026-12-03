@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine import asset, imgui, visual
 
 
@@ -110,7 +110,8 @@ def parse_args():
 def main():
     args = parse_args()
     app = BVHCharacterViewer(args.bvh, args.scale)
-    app.initialize(args.width, args.height, False, ke.UpAxis.Y, renderer=args.renderer)
+    app.initialize(args.width, args.height, False, ke.UpAxis.Y,
+                   **app_options(args))
     app.start()
 
 

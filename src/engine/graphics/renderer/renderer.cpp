@@ -297,6 +297,14 @@ RenderImage Renderer::readImage(bool flipY) {
     return renderBackend().readImage(flipY);
 }
 
+std::optional<uint64_t> Renderer::requestImage(bool flipY) {
+    return renderBackend().requestImage(flipY);
+}
+
+std::optional<RenderImageCapture> Renderer::pollImage() {
+    return renderBackend().pollImage();
+}
+
 RenderImage Renderer::readImageResized(int width, int height, bool flipY) {
     if (width <= 0 || height <= 0)
         throw std::invalid_argument(

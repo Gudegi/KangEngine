@@ -1,5 +1,6 @@
 #include "engine/core/window/window.hpp"
 #include "engine/graphics/backend/opengl/opengl_device.hpp"
+#include "engine/graphics/backend/graphics_factory.hpp"
 #include "engine/graphics/renderer/rasterizer.hpp"
 #include "engine/scene/component/selection_component.hpp"
 #include "engine/scene/native/native_scene.hpp"
@@ -21,10 +22,14 @@ void require(bool condition, const char* message) {
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const auto backend = argc > 1 && std::string(argv[1]) == "--webgpu"
+                             ? Backend::BackendType::WebGPU
+                             : Backend::BackendType::OpenGL;
     Window window;
-    window.init(128, 128, true);
-    Backend::OpenGLDevice device;
+    window.init(128, 128, true, backend);
+    auto ownedDevice = Backend::GraphicsFactory::createDevice(backend);
+    auto& device = *ownedDevice;
     device.initialize();
     device.setValidationEnabled(true);
     Scene::NativeScene scene;
@@ -270,47 +275,48 @@ int main() {
                 "hidden selection retained the previous frame's outline");
 
 #ifdef KANGENGINE_USE_CUDA_GL_INTEROP
-    auto checkCuda = [](cudaError_t status) {
-        if (status != cudaSuccess)
-            throw std::runtime_error(cudaGetErrorString(status));
-    };
-    void* cudaTransforms = nullptr;
-    checkCuda(
-        cudaMalloc(&cudaTransforms, transforms.size() * sizeof(glm::mat4)));
-    auto releaseCuda = [](void* pointer) { cudaFree(pointer); };
-    std::unique_ptr<void, decltype(releaseCuda)> allocation(cudaTransforms,
-                                                            releaseCuda);
-    checkCuda(cudaMemcpy(cudaTransforms, transforms.data(),
-                         transforms.size() * sizeof(glm::mat4),
-                         cudaMemcpyHostToDevice));
-    Sim::GpuArrayView gpuView;
-    gpuView.data = cudaTransforms;
-    gpuView.memoryType = Sim::SimMemoryType::CUDADevice;
-    gpuView.deviceId = 0;
-    raster.setRenderableExternalBuffer(
-        externalHandle, makeExternalMat4BufferDesc(gpuView, 300));
-    sync();
-    hit = pick(-2, -1);
-    require(hit.handle == externalHandle && hit.instanceIndex == 299,
-            "CUDA transform buffer was not picked");
-    require(!raster.raycast({{-2, -1, 6}, {0, 0, -1}}).hit,
-            "CPU ray query used stale GPU instance transforms");
-    glm::mat4 unavailable;
-    require(!raster.getRenderableInstanceTransform(externalHandle, 299,
-                                                   unavailable),
-            "GPU picking unexpectedly populated CPU transforms");
-    auto mask = device.createFramebuffer({128, 128, false, false, 0});
-    raster.renderSelectionMaskPass(hit, mask.get(), 128, 128);
-    auto maskView = device.createTextureView(mask->getColorTexture(), {});
-    const auto maskPixels = device.readTexture(maskView.get());
-    bool foundMask = false;
-    for (size_t i = 0; i < maskPixels.values.size(); i += 4)
-        foundMask |= maskPixels.values[i] > 0.5f;
-    require(foundMask, "CUDA instance selection mask is empty");
-    raster.removePrim(externalHandle, external);
+    if (backend == Backend::BackendType::OpenGL) {
+        auto checkCuda = [](cudaError_t status) {
+            if (status != cudaSuccess)
+                throw std::runtime_error(cudaGetErrorString(status));
+        };
+        void* cudaTransforms = nullptr;
+        checkCuda(
+            cudaMalloc(&cudaTransforms, transforms.size() * sizeof(glm::mat4)));
+        auto releaseCuda = [](void* pointer) { cudaFree(pointer); };
+        std::unique_ptr<void, decltype(releaseCuda)> allocation(cudaTransforms,
+                                                                releaseCuda);
+        checkCuda(cudaMemcpy(cudaTransforms, transforms.data(),
+                             transforms.size() * sizeof(glm::mat4),
+                             cudaMemcpyHostToDevice));
+        Sim::GpuArrayView gpuView;
+        gpuView.data = cudaTransforms;
+        gpuView.memoryType = Sim::SimMemoryType::CUDADevice;
+        gpuView.deviceId = 0;
+        raster.setRenderableExternalBuffer(
+            externalHandle, makeExternalMat4BufferDesc(gpuView, 300));
+        sync();
+        hit = pick(-2, -1);
+        require(hit.handle == externalHandle && hit.instanceIndex == 299,
+                "CUDA transform buffer was not picked");
+        require(!raster.raycast({{-2, -1, 6}, {0, 0, -1}}).hit,
+                "CPU ray query used stale GPU instance transforms");
+        glm::mat4 unavailable;
+        require(!raster.getRenderableInstanceTransform(externalHandle, 299,
+                                                       unavailable),
+                "GPU picking unexpectedly populated CPU transforms");
+        auto mask = device.createFramebuffer({128, 128, false, false, 0});
+        raster.renderSelectionMaskPass(hit, mask.get(), 128, 128);
+        auto maskView = device.createTextureView(mask->getColorTexture(), {});
+        const auto maskPixels = device.readTexture(maskView.get());
+        bool foundMask = false;
+        for (size_t i = 0; i < maskPixels.values.size(); i += 4)
+            foundMask |= maskPixels.values[i] > 0.5f;
+        require(foundMask, "CUDA instance selection mask is empty");
+        raster.removePrim(externalHandle, external);
+    }
 #endif
-    require(glGetError() == GL_NO_ERROR,
-            "GPU picking produced an OpenGL error");
+    device.checkError();
 
     std::cout
         << "PASS: GPU surface picking, skinning, depth, alpha, visibility, "

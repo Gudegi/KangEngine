@@ -16,7 +16,7 @@ from kangengine.adapters.newton import NewtonViewer
 
 
 def main():
-    parser = render_example_parser()
+    parser = render_example_parser(web_viewer=False)
     parser.add_argument("--width", type=int, default=1600)
     parser.add_argument("--height", type=int, default=900)
     parser.add_argument("--headless", action="store_true")

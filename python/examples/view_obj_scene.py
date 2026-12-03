@@ -20,7 +20,7 @@ import math
 from pathlib import Path
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine import imgui
 
 CRYTEK_SPONZA_OBJ = (
@@ -318,7 +318,7 @@ def main():
         )
     app.initialize(
         args.width, args.height, False, parse_up_axis(args.up_axis),
-        renderer=args.renderer,
+        **app_options(args),
     )
     app.start()
 

@@ -121,11 +121,13 @@ def create_validation_environment(
     run(
         validation_python, "-I", "-c",
         (
-            "import sys; from pathlib import Path; import kangengine, numpy, torch; "
+            "import os, sys; from pathlib import Path; import kangengine, numpy, torch; "
             "root = Path(sys.prefix); "
             "assert sys.prefix != sys.base_prefix; "
             "assert all(Path(m.__file__).resolve().is_relative_to(root) "
             "for m in (kangengine, numpy, torch)); "
+            "assets = Path(os.environ['KANGENGINE_ASSETS_ROOT']).resolve(); "
+            "assert assets.is_relative_to(root) and assets.is_dir(), assets; "
             "print('PASS: engine and dependencies imported from fresh venv', root)"
         ),
         cwd=directory.parent, env=environment,
@@ -144,6 +146,8 @@ def main() -> None:
     parser.add_argument("--render-smoke", action="store_true",
                         help="Run rendering checks; requires a working OpenGL display. "
                              "Combine with --gpu-smoke to check CUDA/OpenGL interop")
+    parser.add_argument("--webgpu-smoke", action="store_true",
+                        help="Run windowless WebGPU checks; requires Vulkan/Metal hardware")
     args = parser.parse_args()
     if args.gpu_smoke and sys.platform != "linux":
         parser.error("--gpu-smoke requires Linux")
@@ -173,6 +177,10 @@ def main() -> None:
         )
         cuda_runtime_version = re.match(r"nvidia-cuda-runtime==([^; ]+)", dependency)[1]
     inspect_wheel(wheel, args.expect_usd, cuda_runtime_version, runtime_version)
+    with zipfile.ZipFile(wheel) as archive:
+        webgpu_backend = json.loads(archive.read("kangengine/_build_config.json"))["webgpu_backend"]
+    if args.webgpu_smoke and not webgpu_backend:
+        parser.error("--webgpu-smoke requires a WebGPU-enabled wheel")
 
     python_executable = os.path.abspath(args.python)
     smoke = Path(__file__).resolve().parents[2] / "examples" / "smoke"
@@ -264,6 +272,16 @@ def main() -> None:
                 run(python_executable, "-I", str(smoke / script), cwd=temp, env=environment)
         else:
             print("SKIP: rendering checks (enable with --render-smoke)")
+        if args.webgpu_smoke or (args.render_smoke and webgpu_backend):
+            run(
+                python_executable, "-I",
+                str(smoke / "rendering/webgpu/webgpu_app_smoke.py"), "--headless-only",
+                cwd=temp,
+                env={k: v for k, v in environment.items()
+                     if k not in ("DISPLAY", "WAYLAND_DISPLAY")},
+            )
+        elif webgpu_backend:
+            print("SKIP: WebGPU checks (enable with --webgpu-smoke or --render-smoke)")
         if args.gpu_smoke:
             run(
                 python_executable, "-I", str(smoke / "sim/mimickit_engine_gpu_reset_smoke.py"),

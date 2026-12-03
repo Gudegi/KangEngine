@@ -88,7 +88,8 @@ void main() { outColor = vec4(0.15, 0.8, 1.0, 1.0); }
 
 def main():
     app = SceneHookSmoke()
-    app.initialize(320, 180, True, ke.UpAxis.Y, headless=True)
+    app.initialize(320, 180, True, ke.UpAxis.Y, headless=True,
+                   graphics_backend_type=ke.render.BackendType.OPENGL)
     app.start()
     if app.records < 2:
         raise AssertionError("Python render hook did not record draws")

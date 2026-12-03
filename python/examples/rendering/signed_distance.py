@@ -10,7 +10,7 @@ import numpy as np
 
 import kangengine as ke
 from kangengine import imgui
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 
 
 WALL_CENTER = np.array([0.0, 1.4, 0.0])
@@ -263,7 +263,7 @@ def main():
     args = render_example_parser(description=__doc__).parse_args()
     app: SignedDistanceApp = SignedDistanceApp()
     try:
-        app.initialize(width=1280, height=850, up_axis=ke.UpAxis.Y, renderer=args.renderer)
+        app.initialize(width=1280, height=850, up_axis=ke.UpAxis.Y, **app_options(args))
         app.start()
     finally:
         app.close()

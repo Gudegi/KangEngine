@@ -47,7 +47,7 @@ class SelectionMaskPass : public RenderPassBase {
     std::unique_ptr<Backend::Sampler> _alphaSampler;
     std::unique_ptr<Backend::TextureView> _outputView;
     std::unique_ptr<Backend::RenderTarget> _outputTarget;
-    uintptr_t _outputHandle = 0;
+    uint64_t _outputTextureId = 0;
     int _outputWidth = 0;
     int _outputHeight = 0;
 };

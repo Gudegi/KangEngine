@@ -3,27 +3,47 @@
 
 #include "../base/graphics_device.hpp"
 
+struct GLFWwindow;
+
 namespace KE {
 namespace Backend {
 
-// Minimal WebGPU backend placeholder.
-//
-// This keeps BackendType::WebGPU represented by a real GraphicsDevice while
-// resource creation and drawing are still intentionally unimplemented.
+// Owns Dawn device/queue and an optional native surface behind the common RHI.
 class WebGPUDevice : public GraphicsDevice {
   private:
-    bool _initialized = false;
+    struct Impl;
+    std::unique_ptr<Impl> _impl;
+    bool _validationEnabled = false;
+    void generateMipmaps(Texture* texture);
 
   public:
-    WebGPUDevice() = default;
+    WebGPUDevice();
     ~WebGPUDevice() override;
 
     void initialize() override;
+    // The no-API GLFW window must outlive this device and its surface.
+    void initialize(GLFWwindow* window) override;
     void shutdown() override;
     BackendType getBackendType() const override { return BackendType::WebGPU; }
+    bool supportsCompute() const override;
+    void setValidationEnabled(bool enabled) override;
+    bool isValidationEnabled() const override { return _validationEnabled; }
+    bool renderTargetTopDown() const override { return true; }
+    std::unique_ptr<ComputePipeline>
+    createComputePipeline(const ComputePipelineDesc& desc) override;
+    std::vector<uint8_t> readBuffer(Buffer* buffer, size_t size,
+                                    size_t offset = 0) override;
+    // Acquire at most once per frame, immediately before drawing to the screen.
+    // Borrowed until endFrame; null when presentation is unavailable.
+    TextureView* acquireSurfaceView();
+    // Null until acquireSurfaceView() succeeds in the current frame.
+    TextureView* currentSurfaceView() const;
+    std::string adapterName() const;
 
     void beginFrame() override;
     void endFrame() override;
+    void abortFrame() noexcept override;
+    bool setVSync(bool enabled) override;
     void clear(float r, float g, float b, float a) override;
     void setViewport(int x, int y, int width, int height) override;
     void drawIndexed(size_t indexCount) override;
@@ -52,6 +72,8 @@ class WebGPUDevice : public GraphicsDevice {
                                          const void* data = nullptr) override;
     void bindUniformBuffer(Buffer* buffer, int slot) override;
     std::unique_ptr<Texture> createTexture(const TextureDesc& desc) override;
+    std::unique_ptr<Texture> createTexture(const TextureDesc& desc,
+                                           const SamplerDesc& sampler) override;
     std::unique_ptr<Texture>
     createTexture(const TextureResourceDesc& desc,
                   const TextureInitialData* initialData = nullptr) override;
@@ -62,6 +84,9 @@ class WebGPUDevice : public GraphicsDevice {
     createSampler(const SamplerDesc& desc = {}) override;
     std::unique_ptr<RenderTarget>
     createRenderTarget(const RenderPassDesc& desc) override;
+    std::unique_ptr<RenderTarget>
+    createPresentationTarget(LoadOp loadOp = LoadOp::Load,
+                             ClearColor clearValue = {}) override;
     std::unique_ptr<GraphicsPipeline>
     createGraphicsPipeline(const GraphicsPipelineDesc& desc) override;
     std::unique_ptr<BindGroupLayout>
@@ -71,13 +96,16 @@ class WebGPUDevice : public GraphicsDevice {
     std::unique_ptr<BindGroup>
     createBindGroup(const BindGroupDesc& desc) override;
     TextureReadback readTexture(TextureView* view) override;
+    bool supportsImageReadback() const override;
+    std::unique_ptr<ImageReadback> createImageReadback() override;
     std::unique_ptr<CommandEncoder> createCommandEncoder() override;
     void submit(CommandBuffer& commandBuffer) override;
 
     std::unique_ptr<Texture> createTexture(const std::string path,
                                            bool flip = false) override;
     std::unique_ptr<Texture> createTexture(const std::string path, bool flip,
-                                           const SamplerDesc& sampler, bool srgb = false) override;
+                                           const SamplerDesc& sampler,
+                                           bool srgb = false) override;
     std::unique_ptr<Texture> createTexture(const std::string path, bool flip,
                                            float warpParam,
                                            float minFilferParam,
@@ -85,6 +113,10 @@ class WebGPUDevice : public GraphicsDevice {
 
     std::unique_ptr<Framebuffer>
     createFramebuffer(const FramebufferDesc& desc) override;
+    std::unique_ptr<Texture>
+    createCubemapTexture(const std::string& path) override;
+    std::unique_ptr<Texture>
+    createCubemapTexture(const std::vector<std::string>& paths) override;
 };
 
 } // namespace Backend

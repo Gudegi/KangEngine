@@ -1,6 +1,7 @@
 recursive-include kangengine/assets *
 prune kangengine/assets/external
 include kangengine/_kangengine.so
+include kangengine/_build_config.json
 recursive-include kangengine/licenses *
 recursive-include kangengine *.pyi
 include kangengine/py.typed

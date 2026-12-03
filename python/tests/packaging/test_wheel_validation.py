@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stdout
 import io
+from itertools import product
 import json
 from pathlib import Path
 import sys
@@ -24,24 +25,27 @@ class WheelValidationTests(unittest.TestCase):
                 "platform": "linux", "wheels": [wheel, runtime],
             }))
             with zipfile.ZipFile(root / wheel, "w") as archive:
+                archive.writestr("kangengine/_build_config.json",
+                                 '{"webgpu_backend": "vulkan"}')
                 archive.writestr(
                     "kangengine-0.3.0.dist-info/METADATA",
                     "Requires-Dist: nvidia-cuda-runtime==13.0.0\n",
                 )
 
-            for gpu, render in ((False, False), (True, False),
-                                (False, True), (True, True)):
+            for gpu, render, webgpu in product((False, True), repeat=3):
                 args = ["validate_wheel.py", "--wheel-dir", directory]
                 if gpu:
                     args.append("--gpu-smoke")
                 if render:
                     args.append("--render-smoke")
-                with self.subTest(gpu=gpu, render=render), \
+                if webgpu:
+                    args.append("--webgpu-smoke")
+                with self.subTest(gpu=gpu, render=render, webgpu=webgpu), \
                         patch.object(sys, "argv", args), \
                         patch.object(sys, "platform", "linux"), \
                         patch.object(validate_wheel, "inspect_wheel"), \
                         patch.object(validate_wheel, "create_validation_environment",
-                                     return_value=(sys.executable, {})), \
+                                     return_value=(sys.executable, {"DISPLAY": ":1"})), \
                         patch.object(validate_wheel, "run") as run, \
                         redirect_stdout(io.StringIO()) as output:
                     validate_wheel.main()
@@ -64,6 +68,11 @@ class WheelValidationTests(unittest.TestCase):
                         self.assertEqual(name in scripts, render, name)
                     self.assertEqual("mimickit_engine_gpu_reset_smoke.py" in scripts, gpu)
                     self.assertEqual("cuda_gl_visual_smoke.py" in scripts, gpu and render)
+                    self.assertEqual("webgpu_app_smoke.py" in scripts, render or webgpu)
+                    for call in run.call_args_list:
+                        if call.args[2].endswith("webgpu_app_smoke.py"):
+                            self.assertIn("--headless-only", call.args)
+                            self.assertNotIn("DISPLAY", call.kwargs["env"])
                     self.assertEqual("SKIP: rendering checks" in output.getvalue(), not render)
 
 

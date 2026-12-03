@@ -2,6 +2,7 @@
 #define _SELECTION_OUTLINE_PROCESSOR_HPP_
 
 #include "engine/graphics/backend/base/graphics_device.hpp"
+#include "engine/graphics/renderer/shader_library.hpp"
 #include <array>
 #include <glm/vec4.hpp>
 #include <memory>
@@ -29,6 +30,7 @@ class SelectionOutlineProcessor {
     void setOutlineRadius(float radius) { _config.radius = radius; }
 
   private:
+    ShaderLibrary _shaders;
     struct alignas(16) OutlineParams {
         glm::vec4 texelSizeAndRadius{0.0f};
         glm::vec4 color{1.0f};

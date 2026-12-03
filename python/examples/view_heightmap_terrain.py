@@ -14,7 +14,7 @@ import math
 from pathlib import Path
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine import imgui
 
 
@@ -346,7 +346,7 @@ def main():
         test_radius=args.test_radius,
         title=args.title,
     )
-    app.initialize(args.width, args.height, False, up_axis, renderer=args.renderer)
+    app.initialize(args.width, args.height, False, up_axis, **app_options(args))
     app.start()
 
 

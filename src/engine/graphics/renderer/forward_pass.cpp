@@ -6,6 +6,7 @@
 #include "engine/graphics/renderer/shader_library.hpp"
 #include "engine/scene/render/scene_render_bridge.hpp"
 #include "utils/asset_path.hpp"
+#include "skinning_vertex_layout.hpp"
 
 #include <array>
 #include <cstdint>
@@ -13,6 +14,30 @@
 #include <string>
 
 namespace KE {
+
+namespace {
+const char* forwardShaderName(RasterPipelineFamily family) {
+    switch (family) {
+    case RasterPipelineFamily::Color:
+        return "forward_vertex_color";
+    case RasterPipelineFamily::UnlitColor:
+        return "forward_unlit";
+    case RasterPipelineFamily::TexturedColor:
+        return "forward_textured_vertex_color";
+    case RasterPipelineFamily::GroundPhong:
+        return "forward_ground_phong";
+    case RasterPipelineFamily::GroundPbr:
+        return "forward_ground_pbr";
+    case RasterPipelineFamily::DebugChecker:
+        return "forward_debug_checker";
+    case RasterPipelineFamily::Phong:
+        return "forward_phong";
+    case RasterPipelineFamily::Pbr:
+        return "forward_pbr";
+    }
+    throw std::logic_error("Unknown forward shader family");
+}
+} // namespace
 
 Backend::BindGroupLayout*
 ForwardPass::createBindGroupLayout(const Backend::BindGroupLayoutDesc& desc) {
@@ -70,9 +95,7 @@ void ForwardPass::registerPipeline(RasterPipelineKey key,
         key.family = RasterPipelineFamily::UnlitColor;
         auto unlitDesc = desc;
         unlitDesc.label += "_unlit";
-        unlitDesc.shader.name += "_unlit";
-        unlitDesc.shader.stages[1].source = _shaderLibrary->load(
-            KE::getAssetPath("shaders/rhi/forward_unlit.fs"));
+
         auto*& layout = _unlitPipelineLayouts[key.skinned ? 1 : 0];
         if (!layout) {
             auto layoutDesc = desc.pipelineLayout->getDesc();
@@ -87,7 +110,8 @@ void ForwardPass::registerPipeline(RasterPipelineKey key,
 
 Backend::GraphicsPipeline*
 ForwardPass::pipelineFor(const MeshInstancer& inst, bool transparent,
-                         const Scene::RenderMaterialData& input) {
+                         const Scene::RenderMaterialData& input,
+                         bool wireframeEdges) {
     RasterPipelineKey key;
     if (!_passSignature)
         throw std::logic_error(
@@ -127,11 +151,16 @@ ForwardPass::pipelineFor(const MeshInstancer& inst, bool transparent,
     }
 
     const auto descriptorKey = key;
+    if (wireframeEdges)
+        key.pass.topology = Backend::PrimitiveTopology::LineList;
     key.hasVertexColors = inst.hasVertexColors();
     if (auto* pipeline = _pipelines.find(key))
         return pipeline;
     return _pipelines.getOrCreate(key, [&] {
         auto desc = _pipelineDescs.at(descriptorKey);
+        desc.primitive.topology = key.pass.topology;
+        if (wireframeEdges)
+            desc.primitive.cullMode = Backend::CullMode::None;
         if (key.hasVertexColors) {
             Backend::VertexBufferLayout colors;
             colors.arrayStride = sizeof(glm::vec3);
@@ -141,15 +170,28 @@ ForwardPass::pipelineFor(const MeshInstancer& inst, bool transparent,
             desc.vertexBuffers.resize(slot + 1);
             desc.vertexBuffers[slot] = colors;
             desc.label += "_vertex_colors";
-            desc.shader.name += "_vertex_colors";
-            for (auto& stage : desc.shader.stages) {
-                if (stage.type == Backend::ShaderType::Vertex) {
-                    // GLSL requires #version to remain the first directive.
-                    stage.source.insert(stage.source.find('\n') + 1,
-                                        "#define KE_HAS_VERTEX_COLORS\n");
-                }
-            }
         }
+        std::vector<std::string> defines;
+        if (key.hasVertexColors)
+            defines.push_back("KE_HAS_VERTEX_COLORS");
+        if (key.skinned)
+            defines.push_back("KE_SKINNED");
+        const std::string program = forwardShaderName(key.family);
+        const bool colorOnly = key.family == RasterPipelineFamily::Color;
+        const char* vertex =
+            colorOnly ? (key.skinned ? "forward_skinned_vertex_color.vs"
+                                     : "forward_vertex_color.vs")
+                      : (key.skinned ? "forward_skinned_material.vs"
+                                     : "forward_material.vs");
+        desc.shader = _shaderLibrary->loadGraphics(
+            _device->getBackendType(),
+            KE::getAssetPath(std::string("shaders/rhi/gl/") + vertex),
+            KE::getAssetPath("shaders/rhi/gl/" + program + ".fs"),
+            KE::getAssetPath("shaders/rhi/webgpu/" + program + ".wgsl"),
+            defines);
+        desc.shader.name = desc.label;
+        if (key.skinned)
+            setInterleavedSkinningLayout(desc);
         return _device->createGraphicsPipeline(desc);
     });
 }
@@ -203,14 +245,15 @@ ForwardPass::updatePhongMaterial(PhongMaterial& material,
         material.specularMap ? material.specularMap : _whiteTexture,
         material.alphaMap ? material.alphaMap : _whiteTexture,
         material.normalMap ? material.normalMap : _normalTexture};
-    std::array<uintptr_t, 4> handles{};
+    std::array<uint64_t, 4> textureIds{};
     for (size_t i = 0; i < textures.size(); ++i)
-        handles[i] = textures[i]->getNativeHandle();
-    if (!resources.bindGroup || handles != resources.textureHandles) {
+        textureIds[i] = textures[i]->resourceId();
+    if (!resources.bindGroup || textureIds != resources.textureIds) {
         resources.bindGroup.reset();
         for (size_t i = 0; i < textures.size(); ++i) {
             Backend::TextureViewDesc viewDesc;
             viewDesc.label = "phong_material_view_" + std::to_string(i);
+            viewDesc.mipLevelCount = textures[i]->getMipLevelCount();
             resources.views[i] =
                 _device->createTextureView(textures[i], viewDesc);
         }
@@ -226,7 +269,7 @@ ForwardPass::updatePhongMaterial(PhongMaterial& material,
             {5, nullptr, 0, 0, nullptr, _materialSampler},
         };
         resources.bindGroup = _device->createBindGroup(desc);
-        resources.textureHandles = handles;
+        resources.textureIds = textureIds;
     }
     return resources.bindGroup.get();
 }
@@ -280,14 +323,15 @@ ForwardPass::updatePbrMaterial(PBRMaterial& material, const MeshInstancer& inst,
         material.ormTexture ? material.ormTexture : _whiteTexture,
         material.emissiveTexture ? material.emissiveTexture : _whiteTexture,
         material.opacityTexture ? material.opacityTexture : _whiteTexture};
-    std::array<uintptr_t, 9> handles{};
+    std::array<uint64_t, 9> textureIds{};
     for (size_t i = 0; i < textures.size(); ++i)
-        handles[i] = textures[i]->getNativeHandle();
-    if (!resources.bindGroup || handles != resources.textureHandles) {
+        textureIds[i] = textures[i]->resourceId();
+    if (!resources.bindGroup || textureIds != resources.textureIds) {
         resources.bindGroup.reset();
         for (size_t i = 0; i < textures.size(); ++i) {
             Backend::TextureViewDesc viewDesc;
             viewDesc.label = "pbr_material_view_" + std::to_string(i);
+            viewDesc.mipLevelCount = textures[i]->getMipLevelCount();
             resources.views[i] =
                 _device->createTextureView(textures[i], viewDesc);
         }
@@ -302,12 +346,13 @@ ForwardPass::updatePbrMaterial(PBRMaterial& material, const MeshInstancer& inst,
                                     nullptr});
         desc.entries.push_back({10, nullptr, 0, 0, nullptr, _materialSampler});
         resources.bindGroup = _device->createBindGroup(desc);
-        resources.textureHandles = handles;
+        resources.textureIds = textureIds;
     }
     return resources.bindGroup.get();
 }
 
 void ForwardPass::releaseBatch(const MeshInstancer& inst) {
+    _skinBindGroups.erase(&inst);
     _unlitResources.erase(&inst);
     _texturedColorResources.erase(&inst);
     const Material* material = inst.material();
@@ -344,13 +389,14 @@ ForwardPass::updateTexturedColorMaterial(const MeshInstancer& inst) {
     std::array<Backend::Texture*, 2> textures{baseColor ? baseColor
                                                         : _whiteTexture,
                                               normal ? normal : _normalTexture};
-    const std::array<const Backend::Texture*, 2> identities{textures[0],
-                                                            textures[1]};
-    if (!resources.bindGroup || resources.textures != identities) {
+    const std::array<uint64_t, 2> textureIds{textures[0]->resourceId(),
+                                             textures[1]->resourceId()};
+    if (!resources.bindGroup || resources.textureIds != textureIds) {
         resources.bindGroup.reset();
         for (size_t i = 0; i < textures.size(); ++i) {
             Backend::TextureViewDesc viewDesc;
             viewDesc.label = "textured_vertex_color_view_" + std::to_string(i);
+            viewDesc.mipLevelCount = textures[i]->getMipLevelCount();
             resources.views[i] =
                 _device->createTextureView(textures[i], viewDesc);
         }
@@ -364,7 +410,7 @@ ForwardPass::updateTexturedColorMaterial(const MeshInstancer& inst) {
             {3, resources.params.get(), 0, sizeof(glm::vec4), nullptr, nullptr},
         };
         resources.bindGroup = _device->createBindGroup(desc);
-        resources.textures = identities;
+        resources.textureIds = textureIds;
     }
     return resources.bindGroup.get();
 }
@@ -407,13 +453,14 @@ Backend::BindGroup* ForwardPass::updateUnlitMaterial(
     const std::array<Backend::Texture*, 2> textures{
         baseTexture ? baseTexture : _whiteTexture,
         opacityTexture ? opacityTexture : _whiteTexture};
-    const std::array<uintptr_t, 2> handles{textures[0]->getNativeHandle(),
-                                          textures[1]->getNativeHandle()};
-    if (!resources.bindGroup || resources.textureHandles != handles) {
+    const std::array<uint64_t, 2> textureIds{textures[0]->resourceId(),
+                                             textures[1]->resourceId()};
+    if (!resources.bindGroup || resources.textureIds != textureIds) {
         resources.bindGroup.reset();
         for (size_t i = 0; i < textures.size(); ++i) {
             Backend::TextureViewDesc viewDesc;
             viewDesc.label = "unlit_material_view_" + std::to_string(i);
+            viewDesc.mipLevelCount = textures[i]->getMipLevelCount();
             resources.views[i] = _device->createTextureView(textures[i], viewDesc);
         }
         Backend::BindGroupDesc desc;
@@ -425,18 +472,19 @@ Backend::BindGroup* ForwardPass::updateUnlitMaterial(
             {2, nullptr, 0, 0, resources.views[1].get(), nullptr},
             {3, nullptr, 0, 0, nullptr, _materialSampler}};
         resources.bindGroup = _device->createBindGroup(desc);
-        resources.textureHandles = handles;
+        resources.textureIds = textureIds;
     }
     return resources.bindGroup.get();
 }
 
 ForwardPass::PreparedDraws
 ForwardPass::prepare(const std::vector<MeshInstancer*>& drawables,
-                     bool transparent) {
+                     bool transparent, bool wireframeEdges) {
     PreparedDraws prepared;
     prepared.draws.reserve(drawables.size());
-    prepared.ownedBindGroups.reserve(drawables.size());
     for (MeshInstancer* inst : drawables) {
+        if (wireframeEdges)
+            inst->prepareWireframe();
         Material* material = inst->material();
         const auto input = Scene::SceneRenderBridge::materialData(*material);
         const bool colorMaterial =
@@ -450,19 +498,20 @@ ForwardPass::prepare(const std::vector<MeshInstancer*>& drawables,
 
         PreparedDraw draw;
         draw.instancer = inst;
-        draw.pipeline = pipelineFor(*inst, transparent, input);
+        draw.pipeline = pipelineFor(*inst, transparent, input, wireframeEdges);
 
         if (inst->hasSkinning()) {
-            Backend::BindGroupDesc skinDesc;
-            skinDesc.layout = _skinGroupLayout;
-            skinDesc.label = transparent ? "transparent_skin_bind_group"
-                                         : "forward_skin_bind_group";
-            skinDesc.entries = {{0, inst->boneMatricesBuffer(), 0,
-                                 inst->boneMatricesBuffer()->getSize(), nullptr,
-                                 nullptr}};
-            prepared.ownedBindGroups.push_back(
-                _device->createBindGroup(skinDesc));
-            draw.skinBindGroup = prepared.ownedBindGroups.back().get();
+            auto& group = _skinBindGroups[inst];
+            if (!group) {
+                Backend::BindGroupDesc skinDesc;
+                skinDesc.layout = _skinGroupLayout;
+                skinDesc.label = "forward_skin_bind_group";
+                skinDesc.entries = {{0, inst->boneMatricesBuffer(), 0,
+                                     inst->boneMatricesBuffer()->getSize(),
+                                     nullptr, nullptr}};
+                group = _device->createBindGroup(skinDesc);
+            }
+            draw.skinBindGroup = group.get();
 
             if (input.unlit) {
                 draw.kind = DrawKind::SkinnedMaterial;
@@ -529,18 +578,23 @@ void ForwardPass::record(Backend::RenderPassEncoder& pass,
         if (draw.materialBindGroup)
             pass.setBindGroup(3, draw.materialBindGroup);
 
+        const bool wireframeEdges =
+            draw.pipeline->getDesc().primitive.topology ==
+            Backend::PrimitiveTopology::LineList;
         switch (draw.kind) {
         case DrawKind::Forward:
-            draw.instancer->recordForwardDraw(pass);
+            draw.instancer->recordForwardDraw(pass, wireframeEdges);
             break;
         case DrawKind::Material:
-            draw.instancer->recordMaterialDraw(pass, true, draw.normalMapped);
+            draw.instancer->recordMaterialDraw(pass, true, draw.normalMapped,
+                                               false, wireframeEdges);
             break;
         case DrawKind::SkinnedForward:
-            draw.instancer->recordSkinnedForwardDraw(pass);
+            draw.instancer->recordSkinnedForwardDraw(pass, wireframeEdges);
             break;
         case DrawKind::SkinnedMaterial:
-            draw.instancer->recordSkinnedMaterialDraw(pass, draw.normalMapped);
+            draw.instancer->recordSkinnedMaterialDraw(pass, draw.normalMapped,
+                                                      wireframeEdges);
             break;
         }
     }
@@ -625,15 +679,7 @@ void ForwardPass::initializeResources(
 
     Backend::GraphicsPipelineDesc pipelineDesc;
     pipelineDesc.label = "forward_vertex_color_pipeline";
-    pipelineDesc.shader.name = "forward_vertex_color_rhi";
-    pipelineDesc.shader.stages = {
-        {_shaderLibrary->load(
-             KE::getAssetPath("shaders/rhi/forward_vertex_color.vs")),
-         Backend::ShaderType::Vertex, "main"},
-        {_shaderLibrary->load(
-             KE::getAssetPath("shaders/rhi/forward_vertex_color.fs")),
-         Backend::ShaderType::Fragment, "main"},
-    };
+
     pipelineDesc.pipelineLayout = _forwardPipelineLayout;
     pipelineDesc.vertexBuffers = {position, transform, normal, empty, color};
     pipelineDesc.primitive.cullMode = Backend::CullMode::Back;
@@ -669,11 +715,7 @@ void ForwardPass::initializeResources(
     boneWeights.attributes = {
         {Backend::VertexFormat::Float32x4, 0, RendererAttribute::BoneWeights}};
     pipelineDesc.label = "forward_skinned_vertex_color_pipeline";
-    pipelineDesc.shader.name = "forward_skinned_vertex_color_rhi";
-    pipelineDesc.shader.stages[0] = {
-        _shaderLibrary->load(
-            KE::getAssetPath("shaders/rhi/forward_skinned_vertex_color.vs")),
-        Backend::ShaderType::Vertex, "main"};
+
     pipelineDesc.pipelineLayout = _skinPipelineLayout;
     pipelineDesc.vertexBuffers = {position,    transform,  normal,
                                   empty,       color,      empty,
@@ -778,12 +820,8 @@ void ForwardPass::initializeResources(
     texturedAlphaBlend.alpha.srcFactor = Backend::BlendFactorValue::SrcAlpha;
     texturedAlphaBlend.alpha.dstFactor =
         Backend::BlendFactorValue::OneMinusSrcAlpha;
-    const std::string texturedFs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/forward_textured_vertex_color.fs"));
+
     for (size_t skin = 0; skin < 2; ++skin) {
-        const std::string texturedVs = _shaderLibrary->load(
-            KE::getAssetPath(skin ? "shaders/rhi/forward_skinned_material.vs"
-                                  : "shaders/rhi/forward_material.vs"));
         for (size_t transparent = 0; transparent < 2; ++transparent) {
             for (size_t doubleSided = 0; doubleSided < 2; ++doubleSided) {
                 Backend::GraphicsPipelineDesc desc;
@@ -792,10 +830,7 @@ void ForwardPass::initializeResources(
                              "textured_vertex_color_" +
                              (transparent ? "transparent_" : "opaque_") +
                              (doubleSided ? "double_sided" : "back_face");
-                desc.shader.name = desc.label + "_rhi";
-                desc.shader.stages = {
-                    {texturedVs, Backend::ShaderType::Vertex, "main"},
-                    {texturedFs, Backend::ShaderType::Fragment, "main"}};
+
                 desc.pipelineLayout = _texturedColorPipelineLayouts[skin];
                 desc.vertexBuffers = {position, transform, normal,
                                       texCoord, color,     tangent};
@@ -845,23 +880,15 @@ void ForwardPass::initializeResources(
     _groundBindGroup = createBindGroup(groundGroupDesc);
     setBackgroundSettings(BackgroundSettings{});
 
-    const std::string groundVs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/forward_material.vs"));
     const auto createGroundPipelines = [&](RasterPipelineFamily family,
-                                           const char* shaderPath,
                                            const char* familyLabel) {
-        const std::string groundFs =
-            _shaderLibrary->load(KE::getAssetPath(shaderPath));
         for (size_t transparent = 0; transparent < 2; ++transparent) {
             for (size_t doubleSided = 0; doubleSided < 2; ++doubleSided) {
                 Backend::GraphicsPipelineDesc desc;
                 desc.label = std::string("forward_") + familyLabel + "_" +
                              (transparent ? "transparent_" : "opaque_") +
                              (doubleSided ? "double_sided" : "back_face");
-                desc.shader.name = desc.label + "_rhi";
-                desc.shader.stages = {
-                    {groundVs, Backend::ShaderType::Vertex, "main"},
-                    {groundFs, Backend::ShaderType::Fragment, "main"}};
+
                 desc.pipelineLayout = _groundPipelineLayout;
                 desc.vertexBuffers = {position, transform, normal,
                                       texCoord, color,     tangent};
@@ -880,20 +907,11 @@ void ForwardPass::initializeResources(
         }
     };
     createGroundPipelines(RasterPipelineFamily::GroundPhong,
-                          "shaders/rhi/forward_ground_phong.fs",
                           "ground_phong");
-    createGroundPipelines(RasterPipelineFamily::GroundPbr,
-                          "shaders/rhi/forward_ground_pbr.fs", "ground_pbr");
+    createGroundPipelines(RasterPipelineFamily::GroundPbr, "ground_pbr");
 
     pipelineDesc.label = "forward_phong_pipeline";
-    pipelineDesc.shader.name = "forward_phong_rhi";
-    pipelineDesc.shader.stages = {
-        {_shaderLibrary->load(
-             KE::getAssetPath("shaders/rhi/forward_material.vs")),
-         Backend::ShaderType::Vertex, "main"},
-        {_shaderLibrary->load(KE::getAssetPath("shaders/rhi/forward_phong.fs")),
-         Backend::ShaderType::Fragment, "main"},
-    };
+
     pipelineDesc.pipelineLayout = _phongPipelineLayout;
     pipelineDesc.vertexBuffers = {position, transform, normal,
                                   texCoord, color,     tangent};
@@ -926,10 +944,7 @@ void ForwardPass::initializeResources(
                                       _pbrMaterialGroupLayout};
     _pbrPipelineLayout = createPipelineLayout(pbrLayoutDesc);
     pipelineDesc.label = "forward_pbr_pipeline";
-    pipelineDesc.shader.name = "forward_pbr_rhi";
-    pipelineDesc.shader.stages[1] = {
-        _shaderLibrary->load(KE::getAssetPath("shaders/rhi/forward_pbr.fs")),
-        Backend::ShaderType::Fragment, "main"};
+
     pipelineDesc.pipelineLayout = _pbrPipelineLayout;
     pipelineDesc.primitive.cullMode = Backend::CullMode::Back;
     registerPipeline({RasterPipelineFamily::Pbr, false, false, false},
@@ -946,15 +961,11 @@ void ForwardPass::initializeResources(
     alphaBlend.alpha.dstFactor = Backend::BlendFactorValue::OneMinusSrcAlpha;
     auto createTransparentVariants =
         [&](RasterPipelineFamily family, bool skinned, const char* label,
-            Backend::PipelineLayout* layout, const std::string& vertexSource,
-            const std::string& fragmentSource,
+            Backend::PipelineLayout* layout,
             std::vector<Backend::VertexBufferLayout> buffers) {
             Backend::GraphicsPipelineDesc desc;
             desc.label = std::string(label) + "_pipeline";
-            desc.shader.name = std::string(label) + "_rhi";
-            desc.shader.stages = {
-                {vertexSource, Backend::ShaderType::Vertex, "main"},
-                {fragmentSource, Backend::ShaderType::Fragment, "main"}};
+
             desc.pipelineLayout = layout;
             desc.vertexBuffers = std::move(buffers);
             desc.depthStencil = Backend::DepthStencilState{
@@ -969,39 +980,23 @@ void ForwardPass::initializeResources(
             desc.primitive.cullMode = Backend::CullMode::None;
             registerPipeline({family, skinned, true, true}, desc);
         };
-    const std::string vertexColorVs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/forward_vertex_color.vs"));
-    const std::string skinnedVertexColorVs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/forward_skinned_vertex_color.vs"));
-    const std::string materialVs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/forward_material.vs"));
-    const std::string vertexColorFs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/forward_vertex_color.fs"));
-    const std::string phongFs =
-        _shaderLibrary->load(KE::getAssetPath("shaders/rhi/forward_phong.fs"));
-    const std::string pbrFs =
-        _shaderLibrary->load(KE::getAssetPath("shaders/rhi/forward_pbr.fs"));
+
     createTransparentVariants(
         RasterPipelineFamily::Color, false, "transparent_vertex_color",
-        _forwardPipelineLayout, vertexColorVs, vertexColorFs,
-        {position, transform, normal, empty, color});
+        _forwardPipelineLayout, {position, transform, normal, empty, color});
     createTransparentVariants(RasterPipelineFamily::Color, true,
                               "transparent_skinned_vertex_color",
-                              _skinPipelineLayout, skinnedVertexColorVs,
-                              vertexColorFs,
+                              _skinPipelineLayout,
                               {position, transform, normal, empty, color, empty,
                                boneIndices, boneWeights});
     createTransparentVariants(
         RasterPipelineFamily::Phong, false, "transparent_phong",
-        _phongPipelineLayout, materialVs, phongFs,
+        _phongPipelineLayout,
         {position, transform, normal, texCoord, color, tangent});
     createTransparentVariants(
         RasterPipelineFamily::Pbr, false, "transparent_pbr", _pbrPipelineLayout,
-        materialVs, pbrFs,
         {position, transform, normal, texCoord, color, tangent});
 
-    const std::string skinnedMaterialVs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/forward_skinned_material.vs"));
     for (size_t model = 0; model < 2; ++model) {
         Backend::PipelineLayoutDesc skinnedLayoutDesc;
         skinnedLayoutDesc.label = model == 0
@@ -1019,11 +1014,7 @@ void ForwardPass::initializeResources(
                 (model == 0 ? "phong" : "pbr") +
                 (transparent ? "_transparent" : "_opaque");
             desc.label = baseLabel + "_pipeline";
-            desc.shader.name = baseLabel + "_rhi";
-            desc.shader.stages = {
-                {skinnedMaterialVs, Backend::ShaderType::Vertex, "main"},
-                {model == 0 ? phongFs : pbrFs, Backend::ShaderType::Fragment,
-                 "main"}};
+
             desc.pipelineLayout = _skinnedMaterialPipelineLayouts[model];
             desc.vertexBuffers = {position,    transform,  normal,
                                   texCoord,    color,      tangent,
@@ -1049,8 +1040,6 @@ void ForwardPass::initializeResources(
         }
     }
 
-    const std::string debugCheckerFs = _shaderLibrary->load(
-        KE::getAssetPath("shaders/rhi/forward_debug_checker.fs"));
     for (size_t skin = 0; skin < 2; ++skin) {
         for (size_t transparent = 0; transparent < 2; ++transparent) {
             Backend::GraphicsPipelineDesc desc;
@@ -1058,11 +1047,7 @@ void ForwardPass::initializeResources(
                 std::string("forward_") + (skin ? "skinned_" : "") +
                 "debug_checker_" + (transparent ? "transparent" : "opaque");
             desc.label = baseLabel + "_pipeline";
-            desc.shader.name = baseLabel + "_rhi";
-            desc.shader.stages = {
-                {skin ? skinnedMaterialVs : materialVs,
-                 Backend::ShaderType::Vertex, "main"},
-                {debugCheckerFs, Backend::ShaderType::Fragment, "main"}};
+
             desc.pipelineLayout =
                 skin ? _skinPipelineLayout : _forwardPipelineLayout;
             desc.vertexBuffers = {position, transform, normal, texCoord, color,

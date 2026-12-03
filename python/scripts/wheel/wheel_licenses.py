@@ -1,6 +1,7 @@
 """Bundle third-party notices and check native wheel coverage."""
 
 import csv
+import json
 from fnmatch import fnmatch
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -32,6 +33,10 @@ LIBRARY_PROJECTS = {
     "libMaterialX*": {"MaterialX"},
     "libosdCPU*": {"OpenSubdiv"},
     "libosdGPU*": {"OpenSubdiv"},
+    # Dawn's combined notice includes Tint and its bundled dependencies.
+    "libwebgpu_dawn*": {"dawn"},
+    "libabsl*": {"dawn"},
+    "libSPIRV-Tools*": {"dawn"},
 }
 
 
@@ -80,6 +85,13 @@ def inspect_license_bundle(archive: zipfile.ZipFile, package: str) -> set[str]:
         for project in projects:
             if f"{project}/LICENSE" not in listed:
                 raise AssertionError(f"Missing LICENSE for {project}")
+
+    if package == "kangengine":
+        backend = json.loads(archive.read(f"{package}/_build_config.json"))["webgpu_backend"]
+        if backend not in ("", "metal", "vulkan"):
+            raise AssertionError(f"Unknown packaged WebGPU backend: {backend}")
+        if backend and "dawn" not in projects:
+            raise AssertionError("Missing combined Dawn license")
 
     for path in names:
         name = Path(path).name

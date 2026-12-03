@@ -1,4 +1,10 @@
 cmake_minimum_required(VERSION 3.16)
+
+option(USE_WEBGPU "Enable the Dawn implementation of WebGPUDevice" ON)
+# vcpkg resolves optional dependencies during project().
+if(USE_WEBGPU)
+    list(APPEND VCPKG_MANIFEST_FEATURES webgpu)
+endif()
 project(KangEngine)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -199,6 +205,8 @@ endif()
 
 ###### core libs ######
 file(GLOB_RECURSE SOURCE_FILES "${SRC_DIR}/*.cpp")
+list(REMOVE_ITEM SOURCE_FILES
+    "${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_glfw_surface_linux.cpp")
 add_library(engine_core STATIC ${SOURCE_FILES})
 target_sources(engine_core PRIVATE
     ${THIRDPARTY_DIR}/ImGuiFileDialog/ImGuiFileDialog.cpp
@@ -232,6 +240,34 @@ target_link_libraries(engine_core PUBLIC
 target_link_libraries(engine_core PUBLIC pre_compiled_ext)
 find_package(Threads REQUIRED)
 target_link_libraries(engine_core PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+if(USE_WEBGPU)
+    if(NOT APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "The native WebGPU backend currently supports macOS and Linux")
+    endif()
+    find_package(Dawn CONFIG REQUIRED)
+    target_compile_definitions(engine_core PUBLIC KANGENGINE_USE_WEBGPU)
+    target_link_libraries(engine_core PRIVATE dawn::webgpu_dawn)
+    # Dawn's C++ headers use C++20; keep the rest of the engine on C++17.
+    set_source_files_properties(
+        ${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_device.cpp
+        ${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_glfw_surface_linux.cpp
+        PROPERTIES COMPILE_OPTIONS "-std=c++20")
+    if(APPLE)
+        enable_language(OBJCXX)
+        target_sources(engine_core PRIVATE
+            ${SRC_DIR}/engine/core/window/mac_display_link.mm
+            ${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_glfw_surface_mac.mm)
+        set_source_files_properties(
+            ${SRC_DIR}/engine/core/window/mac_display_link.mm
+            PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+        set_source_files_properties(
+            ${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_glfw_surface_mac.mm
+            PROPERTIES COMPILE_OPTIONS "-std=c++20")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_sources(engine_core PRIVATE
+            ${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_glfw_surface_linux.cpp)
+    endif()
+endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # NVML is optional and loaded at runtime: CPU/RAM monitoring and rendering
     # remain available without the toolkit header or NVIDIA driver library.
@@ -282,11 +318,19 @@ file(GLOB MAIN_FILE "${MAIN_DIR}/physics/physx_mjcf_articulation_gallery.cpp")
 add_executable(${PROJECT_NAME} ${MAIN_FILE})
 target_link_libraries(${PROJECT_NAME} PRIVATE engine_core)
 
+if(USE_WEBGPU)
+    add_executable(webgpu_wave EXCLUDE_FROM_ALL examples/rendering/webgpu_wave.cpp)
+    target_link_libraries(webgpu_wave PRIVATE engine_core)
+endif()
+
 if(KANGENGINE_BUILD_SMOKES)
     file(GLOB_RECURSE KANGENGINE_SMOKE_SOURCES CONFIGURE_DEPENDS
         "${MAIN_DIR}/smokes/*.cpp")
     foreach(SMOKE_SOURCE IN LISTS KANGENGINE_SMOKE_SOURCES)
         get_filename_component(SMOKE_TARGET "${SMOKE_SOURCE}" NAME_WE)
+        if(SMOKE_TARGET MATCHES "^webgpu_" AND NOT USE_WEBGPU)
+            continue()
+        endif()
         if((SMOKE_TARGET STREQUAL "cuda_gl_buffer_interop_smoke" OR
             SMOKE_TARGET STREQUAL "physx_gpu_step_smoke") AND
            NOT KANGENGINE_HAS_CUDA)
@@ -367,6 +411,18 @@ if(IS_PYTHON_LIB)
     if(USE_PHYSX)
         list(APPEND KANGENGINE_LICENSE_PROJECTS PhysX)
     endif()
+    set(KANGENGINE_WEBGPU_BACKEND "")
+    if(USE_WEBGPU)
+        list(APPEND KANGENGINE_LICENSE_PROJECTS dawn)
+        if(APPLE)
+            set(KANGENGINE_WEBGPU_BACKEND "metal")
+        else()
+            set(KANGENGINE_WEBGPU_BACKEND "vulkan")
+        endif()
+    endif()
+    # Record optional static dependencies for wheel validation.
+    file(WRITE "${PYTHON_DL_DIR}/_build_config.json"
+        "{\"webgpu_backend\": \"${KANGENGINE_WEBGPU_BACKEND}\"}\n")
     set(KANGENGINE_LICENSE_FILES)
     foreach(dependency IN LISTS KANGENGINE_LICENSE_PROJECTS)
         set(notice_dir "${CMAKE_SOURCE_DIR}/licenses/${dependency}")

@@ -1,4 +1,5 @@
 #include "panel_manager.hpp"
+#include "imgui_rhi_renderer.hpp"
 #include <IconsFontAwesome7.h>
 #include <ImGuizmo.h>
 #include <GLFW/glfw3.h>
@@ -16,8 +17,7 @@ void PanelManager::shutdown() {
     _panels.clear();
     if (!_initialized)
         return;
-    if (ImGui::GetIO().BackendRendererUserData)
-        ImGui_ImplOpenGL3_Shutdown();
+    _renderer.reset();
     if (ImGui::GetIO().BackendPlatformUserData)
         ImGui_ImplGlfw_Shutdown();
     ImPlot::DestroyContext();
@@ -25,7 +25,7 @@ void PanelManager::shutdown() {
     _initialized = false;
 }
 
-void PanelManager::init(GLFWwindow* window) {
+void PanelManager::init(GLFWwindow* window, Backend::GraphicsDevice* device) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImPlot::CreateContext();
@@ -41,12 +41,17 @@ void PanelManager::init(GLFWwindow* window) {
     // ImGui::StyleColorsClassic();
     draculaTheme();
 
-    ImGui_ImplGlfw_InitForOpenGL(window, true);
-    ImGui_ImplOpenGL3_Init("#version 410");
-    scaleDPI(window);
+    if (!device)
+        throw std::invalid_argument("PanelManager requires a graphics device");
+    if (window)
+        ImGui_ImplGlfw_InitForOther(window, true);
+    else
+        io.IniFilename = nullptr;
+    _renderer = std::make_unique<ImGuiRhiRenderer>(*device);
+    if (window)
+        scaleDPI(window);
 
     // Load default font
-    float dpiScale = getDPIScale(window);
 #ifdef __APPLE__
     // TODO: improve me.
     _fontSize = 13.0f;
@@ -84,6 +89,7 @@ bool PanelManager::loadFont(const std::string& fontPath, bool loadKorean) {
 bool PanelManager::loadFont(const std::string& fontPath, float fontSize,
                             bool loadKorean) {
     ImGuiIO& io = ImGui::GetIO();
+    _renderer->invalidateFontAtlas();
     io.Fonts->Clear();
 
     ImFontConfig config;
@@ -128,6 +134,7 @@ bool PanelManager::mergeIconFont(const std::string& fontPath) {
     }
 
     io.Fonts->Build();
+    _renderer->invalidateFontAtlas();
     return true;
 }
 
@@ -180,9 +187,16 @@ void PanelManager::setPanelOpen(const char* name, bool open) {
 
 void PanelManager::resetLayout() { _layoutInitialized = false; }
 
-void PanelManager::preRender() {
-    ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplGlfw_NewFrame();
+void PanelManager::preRender(int width, int height, float deltaTime) {
+    _renderer->newFrame();
+    if (ImGui::GetIO().BackendPlatformUserData) {
+        ImGui_ImplGlfw_NewFrame();
+    } else {
+        auto& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(float(width), float(height));
+        io.DisplayFramebufferScale = ImVec2(1, 1);
+        io.DeltaTime = deltaTime > 0 ? deltaTime : 1.0f / 60.0f;
+    }
     ImGui::NewFrame();
     ImGuizmo::BeginFrame();
 
@@ -254,9 +268,13 @@ void PanelManager::render() {
     }
 }
 
-void PanelManager::postRender() {
+void PanelManager::postRender(Backend::RenderTarget* target) {
     ImGui::Render();
-    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    _renderer->render(ImGui::GetDrawData(), target);
+}
+
+ImTextureID PanelManager::textureId(Backend::Texture* texture) {
+    return _renderer->textureId(texture);
 }
 
 void PanelManager::draculaTheme() {

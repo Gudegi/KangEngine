@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 import torch
 from kangengine import imgui, keys
 
@@ -464,7 +464,7 @@ class MixedGpuBatchViewer(ke.App):
 
 
 def parse_args():
-    parser = render_example_parser(description=__doc__)
+    parser = render_example_parser(description=__doc__, web_viewer=False)
     parser.add_argument("--num-envs", type=int, default=10)
     parser.add_argument("--steps", type=int, default=240)
     parser.add_argument("--substeps", type=int, default=2)
@@ -511,7 +511,7 @@ def main():
         app = MixedGpuBatchViewer(args)
         app.initialize(
             args.width, args.height, False, ke.UpAxis.Z,
-            renderer=args.renderer,
+            **app_options(args),
         )
         app.start()
     else:

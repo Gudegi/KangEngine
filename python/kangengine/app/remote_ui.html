@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KangEngine web viewer</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #1a1a21; color: #eee; font: 14px sans-serif; }
+    body { display: flex; flex-direction: column; }
+    header { padding: 8px 12px; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; background: #292935; }
+    label { display: flex; align-items: center; gap: 6px; }
+    #keyboard-state { color: #b9bac8; }
+    #status { margin-left: auto; }
+    main { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    canvas { max-width: 100%; max-height: 100%; object-fit: contain; touch-action: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>KangEngine</strong>
+    <label><input id="keyboard" type="checkbox">Keyboard control</label>
+    <span id="keyboard-state" role="status">Off</span>
+    <label>Resolution
+      <select id="resolution">
+        <option value="auto" selected>Auto</option>
+        <option value="1920x1080">FHD</option>
+        <option value="2560x1440">QHD</option>
+        <option value="3840x2160">4K</option>
+      </select>
+    </label>
+    <span id="resolution-size"></span>
+    <span id="status">Connecting…</span>
+  </header>
+  <main><canvas tabindex="0" aria-label="Interactive KangEngine viewport and panels" width="1280" height="720"></canvas></main>
+  <script>
+    const canvas = document.querySelector('canvas');
+    const area = document.querySelector('main');
+    const status = document.querySelector('#status');
+    const keyboard = document.querySelector('#keyboard');
+    const keyboardState = document.querySelector('#keyboard-state');
+    const resolution = document.querySelector('#resolution');
+    const resolutionSize = document.querySelector('#resolution-size');
+    let keyboardActive = false;
+    const heldKeys = new Set();
+    const context = canvas.getContext('2d');
+    const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    socket.binaryType = 'blob';
+    function send(event) {
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(event));
+    }
+    function setKeyboardActive(active) {
+      if (keyboardActive !== active) {
+        keyboardActive = active;
+        heldKeys.clear();
+        send({type: 'keyboard', enabled: active});
+      }
+      keyboardState.textContent = active ? 'Active' : keyboard.checked ? 'Click view to activate' : 'Off';
+    }
+    keyboard.onchange = () => setKeyboardActive(false);
+    canvas.onblur = () => setKeyboardActive(false);
+    function fitCanvas() {
+      const scale = Math.min(area.clientWidth / canvas.width, area.clientHeight / canvas.height);
+      canvas.style.width = `${canvas.width * scale}px`;
+      canvas.style.height = `${canvas.height * scale}px`;
+    }
+    function resize() {
+      let width, height;
+      if (resolution.value === 'auto') {
+        const scale = Math.min(1, 1920 / area.clientWidth, 1080 / area.clientHeight);
+        width = Math.round(area.clientWidth * scale);
+        height = Math.round(area.clientHeight * scale);
+      } else {
+        [width, height] = resolution.value.split('x').map(Number);
+      }
+      send({type: 'resize', width, height});
+      fitCanvas();
+    }
+    resolution.onchange = resize;
+    socket.onopen = () => {
+      keyboard.checked = false;
+      setKeyboardActive(false);
+      status.textContent = 'Connected';
+      resize();
+    };
+    socket.onclose = event => {
+      setKeyboardActive(false);
+      status.textContent = event.reason || 'Disconnected — reload to reconnect';
+    };
+    socket.onerror = () => { status.textContent = 'Connection failed'; };
+    socket.onmessage = async event => {
+      try {
+        const image = await createImageBitmap(event.data);
+        if (canvas.width !== image.width || canvas.height !== image.height) {
+          canvas.width = image.width;
+          canvas.height = image.height;
+        }
+        fitCanvas();
+        resolutionSize.textContent = `${image.width} × ${image.height}`;
+        context.drawImage(image, 0, 0);
+        image.close();
+      } finally {
+        send({type: 'frame'});
+      }
+    };
+    function pointer(event, buttons = event.buttons, wheel = 0) {
+      const rect = canvas.getBoundingClientRect();
+      const clamp = value => Math.max(-1, Math.min(2, value));
+      send({type: 'pointer', x: clamp((event.clientX - rect.left) / rect.width),
+            y: clamp((event.clientY - rect.top) / rect.height), buttons: buttons & 7,
+            wheel, motion: event.type === 'pointermove'});
+    }
+    canvas.onpointerdown = event => {
+      canvas.focus({preventScroll: true});
+      setKeyboardActive(keyboard.checked);
+      canvas.setPointerCapture(event.pointerId);
+      pointer(event);
+      event.preventDefault();
+    };
+    canvas.onpointermove = event => pointer(event);
+    canvas.onpointerup = event => {
+      pointer(event);
+      canvas.releasePointerCapture(event.pointerId);
+    };
+    const release = () => { setKeyboardActive(false); send({type: 'reset'}); };
+    canvas.onpointercancel = release;
+    canvas.onpointerleave = event => {
+      if (!event.buttons) send({type: 'pointer', x: -1, y: -1, buttons: 0, wheel: 0});
+    };
+    canvas.oncontextmenu = event => event.preventDefault();
+    canvas.addEventListener('wheel', event => {
+      event.preventDefault();
+      const units = event.deltaMode === 1 ? 3 : event.deltaMode === 2 ? 1 : 100;
+      pointer(event, event.buttons, Math.max(-10, Math.min(10, -event.deltaY / units)));
+    }, {passive: false});
+    window.addEventListener('blur', release);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
+    canvas.addEventListener('keydown', event => {
+      if (!keyboardActive || !keyboard.checked || event.isComposing) return;
+      // Keep browser navigation available even while remote control is active.
+      const browserShortcut = ['F5', 'F11', 'F12'].includes(event.code) ||
+        ((event.ctrlKey || event.metaKey) && ['KeyL', 'KeyT', 'KeyW', 'KeyN', 'KeyR', 'KeyF'].includes(event.code));
+      if (browserShortcut) { setKeyboardActive(false); return; }
+      if (event.key === 'Process' || event.key === 'Dead') return;
+      event.preventDefault();
+      if (!heldKeys.has(event.code)) {
+        heldKeys.add(event.code);
+        send({type: 'key', code: event.code, down: true});
+      }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && [...event.key].length === 1)
+        send({type: 'text', text: event.key});
+    });
+    canvas.addEventListener('keyup', event => {
+      if (!heldKeys.delete(event.code)) return;
+      event.preventDefault();
+      send({type: 'key', code: event.code, down: false});
+    });
+    new ResizeObserver(resize).observe(area);
+  </script>
+</body>
+</html>

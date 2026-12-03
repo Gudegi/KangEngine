@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine import asset, imgui, visual
 from kangengine.asset.smpl import SMPLXModel, repository_smplx_model_path
 
@@ -262,7 +262,7 @@ def main():
         height=args.height,
         hide_ui=False,
         up_axis=ke.UpAxis.Y,
-        renderer=args.renderer,
+        **app_options(args),
     )
     app.start()
 

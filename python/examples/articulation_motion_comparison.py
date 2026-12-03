@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine import imgui, keys, visual
 
 
@@ -252,7 +252,7 @@ def main():
     app = ArticulationMotionComparison(
         args.mjcf.resolve(), args.motion.resolve(), args.separation
     )
-    app.initialize(args.width, args.height, False, ke.UpAxis.Z, renderer=args.renderer)
+    app.initialize(args.width, args.height, False, ke.UpAxis.Z, **app_options(args))
     app.start()
 
 

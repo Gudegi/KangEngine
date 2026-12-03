@@ -9,7 +9,7 @@ kp in code for active pose holding.
 import os
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine import asset, imgui, keys, visual
 
 
@@ -198,5 +198,5 @@ if __name__ == "__main__":
 
     args = render_example_parser(description=__doc__).parse_args()
     app = RagdollApp()
-    app.initialize(1920, 1080, False, ke.UpAxis.Z, renderer=args.renderer)
+    app.initialize(1920, 1080, False, ke.UpAxis.Z, **app_options(args))
     app.start()

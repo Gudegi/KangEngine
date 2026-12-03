@@ -42,7 +42,7 @@ def build_scene(image_path):
 
 
 def main():
-    parser = render_example_parser(description=__doc__)
+    parser = render_example_parser(description=__doc__, web_viewer=False)
     parser.add_argument("--output", type=Path, default=Path("tmp/scene-renderer.png"))
     args = parser.parse_args()
     image_path = Path(ke.__file__).parent / "assets/textures/awesomeface.png"

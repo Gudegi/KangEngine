@@ -235,7 +235,7 @@ def run(renderer, gpu):
 
 
 if __name__ == "__main__":
-    parser = render_example_parser(description=__doc__)
+    parser = render_example_parser(description=__doc__, web_viewer=False)
     parser.add_argument("--gpu", action="store_true")
     args = parser.parse_args()
     run(args.renderer, args.gpu)

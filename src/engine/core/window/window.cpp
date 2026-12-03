@@ -24,7 +24,12 @@ void Window::close() {
     glfwTerminate();
 }
 
-void Window::init(int width, int height, bool headless) {
+void Window::init(int width, int height, bool headless,
+                  Backend::BackendType graphicsBackend) {
+    if (_window && _graphicsBackend != graphicsBackend)
+        throw std::logic_error(
+            "close the window before changing graphics backend");
+    _graphicsBackend = graphicsBackend;
     _width = width;
     _height = height;
     if (!_window)
@@ -51,9 +56,10 @@ void Window::init(int width, int height, bool headless) {
             glfwTerminate();
             throw std::runtime_error("Failed to create GLFW window");
         }
-        glfwMakeContextCurrent(_window);
-        initGlad();
-        setVSync(_vsync);
+        if (_graphicsBackend == Backend::BackendType::OpenGL) {
+            makeContextCurrent();
+            initGlad();
+        }
     } else {
         glfwSetWindowSize(_window, windowWidth, windowHeight);
     }
@@ -64,7 +70,11 @@ void Window::init(int width, int height, bool headless) {
     // Read back actual logical size (differ due to DPI scaling)
     glfwGetWindowSize(_window, &_logicalWidth, &_logicalHeight);
     glfwGetFramebufferSize(_window, &_width, &_height);
-    glViewport(0, 0, _width, _height); // TODO: Remove OpenGL dependency
+}
+
+void Window::makeContextCurrent() {
+    if (_window && _graphicsBackend == Backend::BackendType::OpenGL)
+        glfwMakeContextCurrent(_window);
 }
 
 void Window::initGlfw() {
@@ -84,19 +94,18 @@ void Window::initGlfw() {
             fmt::println(stderr, "Failed to load gamepad mappings");
         }
     }
+    glfwDefaultWindowHints();
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    if (_graphicsBackend != Backend::BackendType::OpenGL) {
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+        return;
+    }
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
 #ifdef __APPLE__
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 #endif
-}
-
-void Window::setVSync(bool enabled) {
-    _vsync = enabled;
-    if (_window)
-        glfwSwapInterval(enabled ? 1 : 0);
 }
 
 void Window::initGlad() {

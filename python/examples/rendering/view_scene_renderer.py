@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 
 
 def rgba(preset):
@@ -471,7 +471,8 @@ def main():
     app = SceneRendererApp()
     app.hdri_path = args.hdri_path
     try:
-        app.initialize(width=1280, height=800, up_axis=ke.UpAxis.Y, renderer=args.renderer)
+        app.initialize(width=1280, height=800, up_axis=ke.UpAxis.Y,
+                       **app_options(args))
         app.start()
     finally:
         app.close()

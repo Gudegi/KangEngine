@@ -29,6 +29,7 @@ class SkyboxPass : public RenderPassBase {
     ShaderLibrary* _shaderLibrary = nullptr;
     std::unique_ptr<Backend::BindGroupLayout> _passGroupLayout;
     std::unique_ptr<Backend::BindGroupLayout> _textureGroupLayout;
+    std::unique_ptr<Backend::BindGroupLayout> _reservedGroupLayout;
     std::unique_ptr<Backend::PipelineLayout> _pipelineLayout;
     std::unique_ptr<Backend::GraphicsPipeline> _pipeline;
     std::unique_ptr<Backend::Buffer> _vertexBuffer;

@@ -56,6 +56,8 @@ RenderPickHit NativeRenderSystem::raycast(
 }
 
 void NativeRenderSystem::initialize(int width, int height) {
+    if (_device.supportsImageReadback())
+        _imageReadback = _device.createImageReadback();
     _width = width;
     _height = height;
     Backend::FramebufferDesc sceneFramebufferDesc;
@@ -78,7 +80,8 @@ void NativeRenderSystem::initialize(int width, int height) {
     _previewPostWidth = _width;
     _previewPostHeight = _height;
     _selectionOutlineProcessor = std::make_unique<SelectionOutlineProcessor>();
-    _selectionOutlineProcessor->init(&_device, _width, _height);
+    if (capabilities().selectionOutline)
+        _selectionOutlineProcessor->init(&_device, _width, _height);
     _renderer.bind(&_device, _rasterizer.get(), _postProcessor.get(),
                    _selectionOutlineProcessor.get());
     _renderer.setViewportSize(_width, _height);
@@ -95,13 +98,14 @@ void NativeRenderSystem::resize(int width, int height) {
     _previewPostProcessor->resize(width, height);
     _previewPostWidth = width;
     _previewPostHeight = height;
-    _selectionOutlineProcessor->resize(width, height);
+    if (capabilities().selectionOutline)
+        _selectionOutlineProcessor->resize(width, height);
     _renderer.setViewportSize(width, height);
 }
 
 void NativeRenderSystem::prepareFrame(Camera& camera, UpAxis upAxis) {
     if (_viewSettings.mode == RenderViewMode::RGB)
-        _rasterizer->renderShadowMap(camera, upAxis, _width, _height);
+        _rasterizer->renderShadowMap(camera, upAxis);
 }
 
 bool NativeRenderSystem::supportsViewMode(RenderViewMode mode) const {
@@ -568,7 +572,8 @@ void NativeRenderSystem::endFrame(const RenderPickHit& selection,
 
     Backend::Texture* finalSource = _framebuffer->getColorTexture();
 
-    if (_selectionOutlineProcessor->config().enabled && selection.hit &&
+    if (capabilities().selectionOutline &&
+        _selectionOutlineProcessor->config().enabled && selection.hit &&
         selection.handle != InvalidHandle && selection.instanceIndex >= 0) {
         _rasterizer->renderSelectionMaskPass(
             selection, _selectionMaskFramebuffer.get(), _width, _height);
@@ -627,7 +632,6 @@ Backend::Texture* NativeRenderSystem::renderCameraPreview(
                                    settings.gamma, settings.toneMapMode,
                                    settings.toneMapExposure, settings.bloom,
                                    settings.exposure);
-    _device.setViewport(0, 0, _width, _height);
     return _previewPostProcessor->getResult();
 }
 
@@ -637,6 +641,28 @@ Backend::Framebuffer* NativeRenderSystem::previewFramebuffer() const {
 
 RenderImage NativeRenderSystem::readImage(bool flipY) {
     return readFramebuffer(_output, flipY);
+}
+
+std::optional<uint64_t> NativeRenderSystem::requestImage(bool flipY) {
+    if (!_imageReadback)
+        return RenderBackend::requestImage(flipY);
+    if (!_output)
+        throw std::runtime_error("No completed scene frame is available");
+    if (!_imageReadback->request(_output->getColorTexture(),
+                                _nextImageRequestId, flipY))
+        return std::nullopt;
+    return _nextImageRequestId++;
+}
+
+std::optional<RenderImageCapture> NativeRenderSystem::pollImage() {
+    if (!_imageReadback)
+        return RenderBackend::pollImage();
+    auto result = _imageReadback->poll();
+    if (!result)
+        return std::nullopt;
+    return RenderImageCapture{
+        result->requestId,
+        {result->width, result->height, std::move(result->pixels)}};
 }
 
 RenderImage NativeRenderSystem::readImageResized(int width, int height,

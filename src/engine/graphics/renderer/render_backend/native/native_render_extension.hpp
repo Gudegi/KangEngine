@@ -3,6 +3,7 @@
 // Native-only access and GPU resources for custom draws and offscreen targets.
 
 #include "engine/graphics/renderer/renderer.hpp"
+#include "engine/graphics/renderer/shader_library.hpp"
 
 namespace KE {
 
@@ -30,6 +31,7 @@ class NativeRenderExtension {
                                   int height, bool clear);
 
   private:
+    ShaderLibrary _shaders;
     void ensureOffscreenSceneTarget(Backend::Framebuffer* target, int width,
                                     int height);
     void ensureOffscreenClearTarget(const glm::vec4& clearColor);

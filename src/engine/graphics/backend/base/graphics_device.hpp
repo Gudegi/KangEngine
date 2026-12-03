@@ -11,11 +11,14 @@
 #include "sim/gpu_array_view.hpp"
 #include "utils/types.hpp"
 #include <glm/glm.hpp>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+struct GLFWwindow;
 
 namespace KE {
 namespace Backend {
@@ -23,8 +26,6 @@ namespace Backend {
 using std::string;
 using std::unique_ptr;
 using std::vector;
-
-enum class BackendType { OpenGL, Vulkan, WebGPU };
 
 enum class ShaderType { Vertex, Fragment, Geometry, Compute };
 
@@ -144,6 +145,12 @@ struct GraphicsPipelineDesc {
     std::string label;
 };
 
+struct ComputePipelineDesc {
+    ShaderStage shader{{}, ShaderType::Compute};
+    PipelineLayout* pipelineLayout = nullptr;
+    std::string label;
+};
+
 // Legacy image-upload descriptor. New portable allocations use
 // TextureResourceDesc with explicit format and usage.
 struct TextureDesc {
@@ -179,10 +186,32 @@ class TextureView;
 class Sampler;
 class RenderTarget;
 class GraphicsPipeline;
+class ComputePipeline;
+class ComputePassEncoder;
 class BindGroup;
 class CommandEncoder;
 class CommandBuffer;
 class Framebuffer;
+
+struct ImageReadbackResult {
+    uint64_t requestId = 0;
+    int width = 0, height = 0;
+    std::vector<uint8_t> pixels;
+};
+
+// Bounded RGB8 capture queue, used only on its creating thread. Requests copy
+// mip/layer zero of a single-sample RGBA8/BGRA8 CopySrc texture. Results own
+// packed RGB bytes; flipY=true means top-down rows. Destruction cancels work.
+class ImageReadback {
+  public:
+    virtual ~ImageReadback() = default;
+    // False means full; never wait for a free slot. Source may be released
+    // after submission. Results retain their original size across resize.
+    virtual bool request(Texture* source, uint64_t requestId, bool flipY) = 0;
+    // Return the oldest completed request, or nullopt without waiting.
+    // Drives completion without requiring another rendered frame.
+    virtual std::optional<ImageReadbackResult> poll() = 0;
+};
 
 class GraphicsDevice {
   public:
@@ -207,14 +236,33 @@ class GraphicsDevice {
     }
 
     virtual void initialize() = 0;
+    // The presentation window must outlive the device. Null means offscreen.
+    virtual void initialize(GLFWwindow* window) = 0;
     virtual void shutdown() = 0;
     virtual BackendType getBackendType() const = 0;
+    virtual bool supportsCompute() const { return false; }
+    // Native polygon-line rasterization; scene rendering may emulate edges.
+    virtual bool supportsWireframe() const { return false; }
+    // Texture coordinates (0, 0) address the top row of rendered attachments.
+    virtual bool renderTargetTopDown() const = 0;
+    virtual std::unique_ptr<ComputePipeline>
+    createComputePipeline(const ComputePipelineDesc&);
+    // Explicit synchronous diagnostic copy. Normal compute/draw stays on GPU.
+    virtual std::vector<uint8_t> readBuffer(Buffer*, size_t, size_t = 0) {
+        throw std::runtime_error("buffer readback is unsupported");
+    }
+    // Extra RHI diagnostics; mandatory backend validation remains enabled.
     virtual void setValidationEnabled(bool) {}
     virtual bool isValidationEnabled() const { return false; }
 
     // Rendering
     virtual void beginFrame() = 0;
     virtual void endFrame() = 0;
+    // Release an acquired image without presenting after a frame failure.
+    virtual void abortFrame() noexcept {}
+    // Returns the applied setting; FIFO-only surfaces keep VSync enabled.
+    // A change during a frame takes effect on the next acquisition.
+    virtual bool setVSync(bool enabled) = 0;
     virtual void clear(float r, float g, float b, float a) = 0;
     virtual void setViewport(int x, int y, int width, int height) = 0;
     virtual void drawIndexed(size_t indexCount) = 0;
@@ -268,6 +316,14 @@ class GraphicsDevice {
     createSampler(const SamplerDesc& desc = {}) = 0;
     virtual std::unique_ptr<RenderTarget>
     createRenderTarget(const RenderPassDesc& desc) = 0;
+    // Null when no drawable is available. Defaults to preserving its contents.
+    // Its dimensions come from the drawable, which can change during resize.
+    // The target and its commands must be consumed before endFrame().
+    virtual std::unique_ptr<RenderTarget>
+    createPresentationTarget(LoadOp loadOp = LoadOp::Load,
+                             ClearColor clearValue = {}) {
+        throw std::runtime_error("presentation targets are unsupported");
+    }
     virtual std::unique_ptr<GraphicsPipeline>
     createGraphicsPipeline(const GraphicsPipelineDesc& desc) = 0;
     virtual std::unique_ptr<BindGroupLayout>
@@ -277,6 +333,10 @@ class GraphicsDevice {
     virtual std::unique_ptr<BindGroup>
     createBindGroup(const BindGroupDesc& desc) = 0;
     virtual TextureReadback readTexture(TextureView* view) = 0;
+    virtual bool supportsImageReadback() const { return false; }
+    virtual std::unique_ptr<ImageReadback> createImageReadback() {
+        throw std::runtime_error("Asynchronous image readback is unsupported");
+    }
     virtual std::unique_ptr<CommandEncoder> createCommandEncoder() = 0;
     virtual void submit(CommandBuffer& commandBuffer) = 0;
 
@@ -326,14 +386,15 @@ class Buffer {
     virtual size_t getSize() const = 0;
 };
 
-// Command recording is CPU-only. Referenced resources must outlive submission.
-// Backend objects are touched only by GraphicsDevice::submit on its render
-// thread, leaving recording suitable for future worker/Taskflow tasks.
+// GPU execution starts at submit; referenced resources must outlive submission.
+// Recording thread support is backend-specific. OpenGL defers native calls to
+// submit, while WebGPU records native command objects immediately.
 class RenderPassEncoder {
   public:
     virtual ~RenderPassEncoder() = default;
     virtual void setViewport(float x, float y, float width, float height,
                              float minDepth = 0.0f, float maxDepth = 1.0f) = 0;
+    // Framebuffer pixels, with a top-left origin on every backend.
     virtual void setScissor(uint32_t x, uint32_t y, uint32_t width,
                             uint32_t height) = 0;
     // Optional wide-line state for debug rendering. Portable production
@@ -362,9 +423,33 @@ class CommandBuffer {
     virtual ~CommandBuffer() = default;
 };
 
+class ComputePipeline {
+  public:
+    virtual ~ComputePipeline() = default;
+    virtual const ComputePipelineDesc& getDesc() const = 0;
+};
+
+inline std::unique_ptr<ComputePipeline>
+GraphicsDevice::createComputePipeline(const ComputePipelineDesc&) {
+    throw std::runtime_error("compute pipelines are unsupported");
+}
+
+class ComputePassEncoder {
+  public:
+    virtual ~ComputePassEncoder() = default;
+    virtual void setPipeline(ComputePipeline* pipeline) = 0;
+    virtual void setBindGroup(uint32_t index, BindGroup* group) = 0;
+    // Counts workgroups, not individual shader invocations.
+    virtual void dispatch(uint32_t x, uint32_t y = 1, uint32_t z = 1) = 0;
+    virtual void end() = 0;
+};
+
 class CommandEncoder {
   public:
     virtual ~CommandEncoder() = default;
+    virtual std::unique_ptr<ComputePassEncoder> beginComputePass() {
+        throw std::runtime_error("compute passes are unsupported");
+    }
     virtual std::unique_ptr<RenderPassEncoder>
     beginRenderPass(RenderTarget* target) = 0;
     virtual std::unique_ptr<RenderPassEncoder>
@@ -395,8 +480,18 @@ class Framebuffer {
 };
 
 class Texture {
+  private:
+    inline static std::atomic<uint64_t> _nextResourceId{1};
+    const uint64_t _resourceId =
+        _nextResourceId.fetch_add(1, std::memory_order_relaxed);
+
   public:
+    Texture() = default;
+    Texture(const Texture&) = delete;
+    Texture& operator=(const Texture&) = delete;
     virtual ~Texture() = default;
+    // Independent of native handle reuse; valid for this resource's lifetime.
+    uint64_t resourceId() const { return _resourceId; }
     virtual void bind(int slot = 0) = 0;
     virtual void unbind() = 0;
     virtual int getWidth() const = 0;
@@ -430,6 +525,12 @@ class RenderTarget {
     virtual int getWidth() const = 0;
     virtual int getHeight() const = 0;
     virtual uint32_t getSampleCount() const = 0;
+    virtual TextureFormat getColorFormat(uint32_t index) const {
+        return getDesc()
+            .colorAttachments.at(index)
+            .view->getTexture()
+            ->getFormat();
+    }
 };
 
 class GraphicsPipeline {

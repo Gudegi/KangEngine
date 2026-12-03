@@ -34,6 +34,8 @@ def parse_args(
         help="Compare Python/native search correctness and timing, then exit without opening a viewer",
     )
     args = parser.parse_args(argv)
+    if args.benchmark_search and args.viewer == "web":
+        parser.error("--benchmark-search runs without a viewer")
     args.dataset = args.dataset.expanduser().resolve()
     return args
 

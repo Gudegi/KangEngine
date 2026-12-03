@@ -11,6 +11,8 @@ commands, and resource lifetime.
 Examples on this page assume `import kangengine as ke` and run inside an `App`
 subclass after graphics initialization.
 
+The example below uses OpenGL GLSL.
+
 ## Minimal triangle
 
 Create a GPU vertex buffer containing three clip-space positions:

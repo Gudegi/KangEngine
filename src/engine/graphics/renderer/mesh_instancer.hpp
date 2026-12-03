@@ -75,6 +75,8 @@ class MeshInstancer {
     std::vector<std::unique_ptr<Backend::Buffer>> _vbos;
     std::unique_ptr<Backend::Buffer> _vertexColors;
     std::unique_ptr<Backend::Buffer> _indexBuffer;
+    std::unique_ptr<Backend::Buffer> _wireframeIndexBuffer;
+    std::vector<unsigned int> _wireframeTriangleIds;
     std::unique_ptr<Backend::Buffer> _overrideTransformVBO;
     std::unique_ptr<Backend::Buffer> _boneMatricesUBO;
     std::unique_ptr<Backend::Buffer> _alphaParamsUBO;
@@ -130,6 +132,8 @@ class MeshInstancer {
         return usesSceneData() && !_colorsDirty ? _sceneInstances->colors : _colors;
     }
 
+    void _recordForwardIndices(Backend::RenderPassEncoder& pass,
+                               bool wireframeEdges) const;
     void _initMeshData(const Scene::MeshData& mesh);
     void _setupSkinningAttribs(const Scene::SkinnedMeshData& skinnedMesh);
     void _initOverrideInstanceData();
@@ -232,16 +236,20 @@ class MeshInstancer {
     void recordDraw(Backend::RenderPassEncoder& pass,
                     bool includeTexCoord = false,
                     bool includeSkinning = false) const;
-    void recordForwardDraw(Backend::RenderPassEncoder& pass) const;
-    void recordSkinnedForwardDraw(Backend::RenderPassEncoder& pass) const;
+    void prepareWireframe();
+    void recordForwardDraw(Backend::RenderPassEncoder& pass,
+                           bool wireframeEdges = false) const;
+    void recordSkinnedForwardDraw(Backend::RenderPassEncoder& pass,
+                                  bool wireframeEdges = false) const;
     // Full static material geometry used by Phong/PBR pipelines. In addition
     // to the common forward inputs this records UV and tangent streams.
     void recordMaterialDraw(Backend::RenderPassEncoder& pass,
-                            bool requireTexCoord,
-                            bool requireTangent,
-                            bool includeSkinning = false) const;
+                            bool requireTexCoord, bool requireTangent,
+                            bool includeSkinning = false,
+                            bool wireframeEdges = false) const;
     void recordSkinnedMaterialDraw(Backend::RenderPassEncoder& pass,
-                                   bool requireTangent) const;
+                                   bool requireTangent,
+                                   bool wireframeEdges = false) const;
     // Record the same one-instance geometry draw through the RHI. The caller's
     // pipeline must use MeshVertexBufferSlot::Position and
     // MeshVertexBufferSlot::InstanceTransform. The transform buffer provides

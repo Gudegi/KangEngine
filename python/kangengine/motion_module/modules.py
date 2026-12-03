@@ -433,78 +433,61 @@ class TrackingModule(MotionModule):
         if indices[-1] != hi:
             indices.append(hi)
 
-        trail_starts = []
-        trail_ends = []
-        trail_colors = []
-        points = []
-        point_colors = []
-        current_points = []
-        current_colors = []
-        velocity_starts = []
-        velocity_ends = []
-        velocity_colors = []
-
-        for joint_slot in range(self._positions.shape[1]):
-            base_color = self._joint_color(joint_slot)
-            for a, b in zip(indices[:-1], indices[1:]):
-                ratio = 0.0 if hi == lo else (a - lo) / float(hi - lo)
-                alpha = 0.25 + 0.65 * ratio
-                trail_starts.append(self._positions[a, joint_slot].tolist())
-                trail_ends.append(self._positions[b, joint_slot].tolist())
-                trail_colors.append([*base_color[:3], alpha])
-
-            for index in indices:
-                points.append(self._positions[index, joint_slot].tolist())
-                point_colors.append([*base_color[:3], 0.55])
-
-            current_pos = self._positions[current, joint_slot]
-            current_points.append(current_pos.tolist())
-            current_colors.append([*base_color[:3], 1.0])
-
-            velocity = self._velocities[current, joint_slot]
-            vertical_offset = np.array([0.0, 0.035, 0.0], dtype=np.float32)
-            velocity_starts.append((current_pos + vertical_offset).tolist())
-            velocity_ends.append(
-                (
-                    current_pos + vertical_offset + velocity * self.velocity_scale
-                ).tolist()
+        # Group samples by joint so adjacent trail vertices belong to the same joint.
+        points = self._positions[indices].swapaxes(0, 1)
+        current_points = self._positions[current]
+        joint_colors = np.asarray(
+            [self._joint_color(slot) for slot in range(len(current_points))],
+            dtype=np.float32,
+        )
+        if self.draw_trails and len(indices) > 1:
+            trail_colors = np.repeat(
+                joint_colors[:, None, :], len(indices) - 1, axis=1
             )
-            velocity_colors.append([*base_color[:3], 0.8])
-
-        if self.draw_trails and trail_starts:
+            ratio = (np.asarray(indices[:-1]) - lo) / (hi - lo)
+            trail_colors[:, :, 3] = 0.25 + 0.65 * ratio
             self.app.log_debug_lines(
                 f"{self.path}/trails",
-                np.asarray(trail_starts, dtype=np.float32),
-                np.asarray(trail_ends, dtype=np.float32),
-                np.asarray(trail_colors, dtype=np.float32),
+                points[:, :-1].reshape(-1, 3),
+                points[:, 1:].reshape(-1, 3),
+                trail_colors.reshape(-1, 4),
                 self.line_width,
             )
         else:
             self.app.clear_debug_lines(f"{self.path}/trails")
 
-        if self.draw_points and points:
+        if self.draw_points:
+            point_colors = np.repeat(joint_colors, len(indices), axis=0)
+            point_colors[:, 3] = 0.55
             self.app.log_debug_points(
                 f"{self.path}/points",
-                np.asarray(points, dtype=np.float32),
-                np.asarray(point_colors, dtype=np.float32),
+                points.reshape(-1, 3),
+                point_colors,
                 self.point_size,
             )
             self.app.log_debug_points(
                 f"{self.path}/current",
-                np.asarray(current_points, dtype=np.float32),
-                np.asarray(current_colors, dtype=np.float32),
+                current_points,
+                joint_colors,
                 self.point_size * 1.6,
             )
         else:
             self.app.clear_debug_points(f"{self.path}/points")
             self.app.clear_debug_points(f"{self.path}/current")
 
-        if self.draw_velocities and velocity_starts:
+        if self.draw_velocities:
+            velocity_starts = current_points.copy()
+            velocity_starts[:, 1] += 0.035
+            velocity_ends = (
+                velocity_starts + self._velocities[current] * self.velocity_scale
+            )
+            velocity_colors = joint_colors.copy()
+            velocity_colors[:, 3] = 0.8
             self.app.log_debug_lines(
                 f"{self.path}/velocities",
-                np.asarray(velocity_starts, dtype=np.float32),
-                np.asarray(velocity_ends, dtype=np.float32),
-                np.asarray(velocity_colors, dtype=np.float32),
+                velocity_starts,
+                velocity_ends,
+                velocity_colors,
                 max(self.line_width * 0.7, 1.0),
             )
         else:

@@ -11,6 +11,7 @@
 namespace KE::Backend {
 
 class TextureView;
+enum class BackendType { OpenGL, Vulkan, WebGPU };
 
 enum class BufferUsage : uint32_t {
     None = 0,
@@ -19,6 +20,7 @@ enum class BufferUsage : uint32_t {
     Uniform = 1u << 2,
     CopySrc = 1u << 3,
     CopyDst = 1u << 4,
+    Storage = 1u << 5,
 };
 
 enum class TextureUsage : uint32_t {
@@ -86,6 +88,8 @@ enum class TextureFormat : uint8_t {
     RGBA16Float,
     Depth24Stencil8,
     Depth32Float,
+    BGRA8Unorm,
+    BGRA8UnormSrgb,
 };
 
 enum class TextureDimension : uint8_t { D1, D2, D3 };
@@ -113,6 +117,7 @@ enum class VertexFormat : uint8_t {
     Float32x3,
     Float32x4,
     Sint32x4,
+    Unorm8x4,
 };
 enum class VertexStepMode : uint8_t { Vertex, Instance };
 enum class FrontFace : uint8_t { CCW, CW };
@@ -147,7 +152,13 @@ constexpr ShaderStageVisibility operator|(ShaderStageVisibility lhs,
                                           ShaderStageVisibility rhs) {
     return enumOr(lhs, rhs);
 }
-enum class BindingType : uint8_t { UniformBuffer, SampledTexture, Sampler };
+enum class BindingType : uint8_t {
+    UniformBuffer,
+    SampledTexture,
+    Sampler,
+    StorageBuffer,
+    ReadOnlyStorageBuffer
+};
 enum class TextureSampleType : uint8_t { Float, Depth };
 
 struct BindGroupLayoutEntry {

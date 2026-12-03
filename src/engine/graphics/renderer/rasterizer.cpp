@@ -22,15 +22,30 @@
 #include <memory>
 #include <vector>
 
-constexpr int CAMERA_UBO_BIND_SLOT = 0;
-
-constexpr int LIGHT_UBO_BIND_SLOT = 1;
-constexpr int SHADOW_UBO_BIND_SLOT = 2;
-constexpr int SHADOW_TEXTURE_SLOT_BASE = KE::RendererTextureSlot::Shadow0;
-constexpr size_t LIGHT_UBO_VEC4_COUNT =
-    3 + KE::MaxPointLights * 2 + KE::MaxSpotLights * 3 + 1 + KE::MaxRectLights * 4;
-
 namespace {
+
+// Match the std140/WGSL frame layouts; upload each block in one write.
+struct LightUniforms {
+    glm::vec4 direction, color, ambient;
+    std::array<glm::vec4, KE::MaxPointLights> pointPositionRange, pointColor;
+    std::array<glm::vec4, KE::MaxSpotLights> spotPositionRange;
+    std::array<glm::vec4, KE::MaxSpotLights> spotDirectionInner, spotColorOuter;
+    glm::ivec4 counts;
+    std::array<glm::vec4, KE::MaxRectLights> rectCenter, rectEdgeX, rectEdgeY;
+    std::array<glm::vec4, KE::MaxRectLights> rectRadiance;
+};
+static_assert(sizeof(LightUniforms) ==
+              sizeof(glm::vec4) *
+                  (3 + KE::MaxPointLights * 2 + KE::MaxSpotLights * 3 + 1 +
+                   KE::MaxRectLights * 4));
+
+struct ShadowUniforms {
+    std::array<glm::mat4, KE::Rasterizer::MaxShadowCascades> matrices;
+    glm::vec4 splits, orthoHalfSizes, mapSizes, params, info;
+};
+static_assert(sizeof(ShadowUniforms) ==
+              KE::Rasterizer::MaxShadowCascades * sizeof(glm::mat4) +
+                  5 * sizeof(glm::vec4));
 
 void appendAABBLines(const KE::Geometry::AABB& box,
                      std::vector<glm::vec3>& starts,
@@ -120,19 +135,12 @@ Rasterizer::Rasterizer(Backend::GraphicsDevice* graphicsDevice) {
         Backend::BufferUsage::Uniform | Backend::BufferUsage::CopyDst;
     uniformDesc.label = "camera_uniforms";
     _cameraUBO = _graphicsDevice->createBuffer(uniformDesc);
-    _graphicsDevice->bindUniformBuffer(_cameraUBO.get(), CAMERA_UBO_BIND_SLOT);
-    uniformDesc.size = LIGHT_UBO_VEC4_COUNT * sizeof(glm::vec4);
+    uniformDesc.size = sizeof(LightUniforms);
     uniformDesc.label = "light_uniforms";
     _lightUBO = _graphicsDevice->createBuffer(uniformDesc);
-    _graphicsDevice->bindUniformBuffer(_lightUBO.get(), LIGHT_UBO_BIND_SLOT);
-    // std140 shadow data: mat4[4] cascade matrices, vec4 cascade splits,
-    // vec4 cascade ortho half-sizes, vec4 cascade map sizes, vec4 params,
-    // vec4 info.
-    uniformDesc.size =
-        MaxShadowCascades * sizeof(glm::mat4) + 5 * sizeof(glm::vec4);
+    uniformDesc.size = sizeof(ShadowUniforms);
     uniformDesc.label = "shadow_uniforms";
     _shadowUBO = _graphicsDevice->createBuffer(uniformDesc);
-    _graphicsDevice->bindUniformBuffer(_shadowUBO.get(), SHADOW_UBO_BIND_SLOT);
 
     _shadowFbo = _graphicsDevice->createFramebuffer(
         {_shadowMapWH, _shadowMapWH, true, false, 0}); // depth-only, no MSAA
@@ -145,9 +153,9 @@ Rasterizer::Rasterizer(Backend::GraphicsDevice* graphicsDevice) {
     _selectionMaskPass.initializeResources(_cameraUBO.get(), _shaderLibrary);
     initShadowRhi();
     initForwardRhi();
-    _skyboxPass.initializeResources(_forwardPass.frameLayout(), _shaderLibrary);
     _debugRenderer.init(_graphicsDevice, _forwardPass.frameLayout(),
                         _forwardPass.frameBindGroup(), &_shaderLibrary);
+    _skyboxPass.initializeResources(_forwardPass.frameLayout(), _shaderLibrary);
     _textRenderer.init(
         _graphicsDevice,
         FontAtlasData::loadAscii(KE::getAssetPath("fonts/godoFont/GodoM.ttf")),
@@ -383,6 +391,7 @@ void Rasterizer::removeSceneBatch(RenderableHandle handle) {
     const auto key = it->first;
     auto* instancer = _handleTable[handle];
     _forwardPass.releaseBatch(*instancer);
+    _shadowPass.releaseBatch(*instancer);
     _sceneBridges.erase(instancer);
     _legacySceneBridges.erase(instancer);
     _handleTable[handle] = nullptr;
@@ -397,8 +406,10 @@ void Rasterizer::removeSceneBatch(RenderableHandle handle) {
 }
 
 void Rasterizer::invalidateSceneBatch(RenderableHandle handle) {
-    if (handle < _handleTable.size() && _handleTable[handle])
+    if (handle < _handleTable.size() && _handleTable[handle]) {
         _forwardPass.releaseBatch(*_handleTable[handle]);
+        _shadowPass.releaseBatch(*_handleTable[handle]);
+    }
 }
 
 void Rasterizer::removePrim(RenderableHandle handle, Scene::Prim* prim) {
@@ -814,41 +825,28 @@ void Rasterizer::updateDebugRenderAABB() {
 void Rasterizer::updateFrameData(const glm::mat4& view, const glm::mat4& proj) {
     _viewFrustum = Geometry::Frustum::fromViewProjection(proj * view);
 
-    // Upload camera UBO once per frame
-    _cameraUBO->setData(&view, sizeof(view));
-    _cameraUBO->setData(&proj, sizeof(proj), sizeof(glm::mat4));
+    const std::array<glm::mat4, 2> camera{view, proj};
+    _cameraUBO->setData(camera.data(), sizeof(camera));
 
-    // Shaders consume surface-to-light vectors; public direction follows emitted rays.
-    glm::vec4 viewDir =
+    LightUniforms lights{};
+    // Shaders consume surface-to-light vectors; public direction follows
+    // emitted rays.
+    lights.direction =
         glm::vec4(glm::normalize(glm::mat3(view) * -_light.direction), 0.f);
-    _lightUBO->setData(&viewDir, sizeof(glm::vec4), 0 * sizeof(glm::vec4));
+    lights.color = glm::vec4(_light.color * _light.intensity, 1.f);
+    lights.ambient = glm::vec4(_light.ambient + _domeRadiance, 0.f);
 
-    // std140 layout keeps legacy fields first:
-    // vec4 directional dir | vec4 directional color | vec4 ambient
-    // vec4 point position+range[4] | vec4 point color+intensity[4]
-    // vec4 spot position+range[2] | vec4 spot direction+innerCos[2]
-    // vec4 spot color+outerCos[2] | ivec4 counts
-    glm::vec4 lightColor = glm::vec4(_light.color * _light.intensity, 1.f);
-    glm::vec4 ambient = glm::vec4(_light.ambient + _domeRadiance, 0.f);
-    _lightUBO->setData(&lightColor, sizeof(glm::vec4), 1 * sizeof(glm::vec4));
-    _lightUBO->setData(&ambient, sizeof(glm::vec4), 2 * sizeof(glm::vec4));
-
-    std::array<glm::vec4, MaxPointLights> pointPositionRange{};
-    std::array<glm::vec4, MaxPointLights> pointColorIntensity{};
     const size_t pointCount =
         std::min(_pointLights.size(), static_cast<size_t>(MaxPointLights));
     for (size_t i = 0; i < pointCount; ++i) {
         const PointLight& light = _pointLights[i];
         const glm::vec3 viewPos =
             glm::vec3(view * glm::vec4(light.position, 1.0f));
-        pointPositionRange[i] =
+        lights.pointPositionRange[i] =
             glm::vec4(viewPos, std::max(light.range, 0.0001f));
-        pointColorIntensity[i] = glm::vec4(light.color * light.intensity, 1.0f);
+        lights.pointColor[i] = glm::vec4(light.color * light.intensity, 1.0f);
     }
 
-    std::array<glm::vec4, MaxSpotLights> spotPositionRange{};
-    std::array<glm::vec4, MaxSpotLights> spotDirectionInner{};
-    std::array<glm::vec4, MaxSpotLights> spotColorOuter{};
     const size_t spotCount =
         std::min(_spotLights.size(), static_cast<size_t>(MaxSpotLights));
     for (size_t i = 0; i < spotCount; ++i) {
@@ -863,21 +861,13 @@ void Rasterizer::updateFrameData(const glm::mat4& view, const glm::mat4& proj) {
             std::min(light.innerConeAngle, light.outerConeAngle);
         const float outerAngle =
             std::max(light.innerConeAngle, light.outerConeAngle);
-        spotPositionRange[i] =
+        lights.spotPositionRange[i] =
             glm::vec4(viewPos, std::max(light.range, 0.0001f));
-        spotDirectionInner[i] = glm::vec4(viewDir, std::cos(innerAngle));
-        spotColorOuter[i] =
+        lights.spotDirectionInner[i] = glm::vec4(viewDir, std::cos(innerAngle));
+        lights.spotColorOuter[i] =
             glm::vec4(light.color * light.intensity, std::cos(outerAngle));
     }
 
-    constexpr size_t pointPositionOffset = 3;
-    constexpr size_t pointColorOffset = pointPositionOffset + MaxPointLights;
-    constexpr size_t spotPositionOffset = pointColorOffset + MaxPointLights;
-    constexpr size_t spotDirectionOffset = spotPositionOffset + MaxSpotLights;
-    constexpr size_t spotColorOffset = spotDirectionOffset + MaxSpotLights;
-    constexpr size_t countOffset = spotColorOffset + MaxSpotLights;
-
-    std::array<glm::vec4, MaxRectLights> rectCenter{}, rectEdgeX{}, rectEdgeY{}, rectRadiance{};
     for (size_t i = 0; i < _rectLights.size(); ++i) {
         const auto& instance = _rectLights[i];
         const auto& light = instance.light;
@@ -887,34 +877,20 @@ void Rasterizer::updateFrameData(const glm::mat4& view, const glm::mat4& proj) {
         const float area = glm::length(glm::cross(edgeX, edgeY));
         // A zero-area transformed light emits no power; never divide by it.
         const glm::vec3 radiance = area > 1e-10f
-            ? Scene::emittedRadiance(light) / (light.normalize ? area : 1.0f)
-            : glm::vec3(0);
-        rectCenter[i] = glm::vec4(glm::vec3(transform[3]),
+                                       ? Scene::emittedRadiance(light) /
+                                             (light.normalize ? area : 1.0f)
+                                       : glm::vec3(0);
+        lights.rectCenter[i] = glm::vec4(
+            glm::vec3(transform[3]),
             glm::determinant(glm::mat3(transform)) < 0 ? -1.0f : 1.0f);
-        rectEdgeX[i] = glm::vec4(edgeX, light.diffuse);
-        rectEdgeY[i] = glm::vec4(edgeY, light.specular);
-        rectRadiance[i] = glm::vec4(radiance, 0);
+        lights.rectEdgeX[i] = glm::vec4(edgeX, light.diffuse);
+        lights.rectEdgeY[i] = glm::vec4(edgeY, light.specular);
+        lights.rectRadiance[i] = glm::vec4(radiance, 0);
     }
-    constexpr size_t rectOffset = countOffset + 1;
-    _lightUBO->setData(rectCenter.data(), sizeof(rectCenter), rectOffset * sizeof(glm::vec4));
-    _lightUBO->setData(rectEdgeX.data(), sizeof(rectEdgeX), (rectOffset + MaxRectLights) * sizeof(glm::vec4));
-    _lightUBO->setData(rectEdgeY.data(), sizeof(rectEdgeY), (rectOffset + MaxRectLights * 2) * sizeof(glm::vec4));
-    _lightUBO->setData(rectRadiance.data(), sizeof(rectRadiance), (rectOffset + MaxRectLights * 3) * sizeof(glm::vec4));
-
-    _lightUBO->setData(pointPositionRange.data(), sizeof(pointPositionRange),
-                       pointPositionOffset * sizeof(glm::vec4));
-    _lightUBO->setData(pointColorIntensity.data(), sizeof(pointColorIntensity),
-                       pointColorOffset * sizeof(glm::vec4));
-    _lightUBO->setData(spotPositionRange.data(), sizeof(spotPositionRange),
-                       spotPositionOffset * sizeof(glm::vec4));
-    _lightUBO->setData(spotDirectionInner.data(), sizeof(spotDirectionInner),
-                       spotDirectionOffset * sizeof(glm::vec4));
-    _lightUBO->setData(spotColorOuter.data(), sizeof(spotColorOuter),
-                       spotColorOffset * sizeof(glm::vec4));
-    glm::ivec4 lightCounts(static_cast<int>(pointCount),
-                           static_cast<int>(spotCount), static_cast<int>(_rectLights.size()), 0);
-    _lightUBO->setData(&lightCounts, sizeof(lightCounts),
-                       countOffset * sizeof(glm::vec4));
+    lights.counts =
+        glm::ivec4(static_cast<int>(pointCount), static_cast<int>(spotCount),
+                   static_cast<int>(_rectLights.size()), 0);
+    _lightUBO->setData(&lights, sizeof(lights));
     _lightDirty = false;
 
     // Update all instancers (must run before shadow pass AND scene pass)
@@ -933,7 +909,6 @@ void Rasterizer::render(const glm::mat4& view, const glm::mat4& proj,
 
     Backend::Texture* shadowTexture = activeShadowTexture();
     rebuildShadowSamplingBindings(shadowTexture);
-    bindShadowTextures(shadowTexture);
     renderOpaquePass(shadowTexture, sceneDrawTarget);
     recordRenderHooks(RenderHookPhase::AfterOpaque, sceneDrawTarget);
     renderSkyboxPass(view, proj, sceneDrawTarget);
@@ -998,20 +973,6 @@ Backend::Texture* Rasterizer::activeShadowTexture() const {
     return hasShadow ? _shadowMap : fallbackShadowTexture;
 }
 
-void Rasterizer::bindShadowTextures(Backend::Texture* shadowTexture) {
-    if (!shadowTexture)
-        return;
-
-    const bool hasShadow = (_shadowMap != nullptr && _shadowDistance > 0.0f);
-    for (int i = 0; i < MaxShadowCascades; ++i) {
-        Backend::Texture* cascadeTexture =
-            (_useCsm && hasShadow && _cascadeMaps[static_cast<size_t>(i)])
-                ? _cascadeMaps[static_cast<size_t>(i)]
-                : shadowTexture;
-        cascadeTexture->bind(SHADOW_TEXTURE_SLOT_BASE + i);
-    }
-}
-
 // -------------------------------------------------------------------------
 // Opaque Scene Pipeline
 // -------------------------------------------------------------------------
@@ -1043,15 +1004,21 @@ void Rasterizer::renderOpaquePass(Backend::Texture* shadowTexture,
         }
         drawables.push_back(&inst);
     }
-    auto prepared = _forwardPass.prepare(drawables, false);
+    if (drawables.empty())
+        return;
+
+    const bool nativeWireframe = _graphicsDevice->supportsWireframe();
+    auto prepared = _forwardPass.prepare(drawables, false,
+                                         _wireframeEnabled && !nativeWireframe);
 
     auto encoder = _graphicsDevice->createCommandEncoder();
     auto pass = encoder->beginRenderPass(
         sceneDrawTarget, _graphicsDevice->profilePass("render/scene/opaque"));
     pass->setViewport(0.0f, 0.0f, static_cast<float>(_viewportWidth),
                       static_cast<float>(_viewportHeight));
-    pass->setPolygonMode(_wireframeEnabled ? Backend::PolygonMode::Line
-                                           : Backend::PolygonMode::Fill);
+    pass->setPolygonMode(_wireframeEnabled && nativeWireframe
+                             ? Backend::PolygonMode::Line
+                             : Backend::PolygonMode::Fill);
     _forwardPass.record(*pass, prepared, _shadowPass.samplingBindGroup());
     pass->end();
     auto commands = encoder->finish();
@@ -1096,7 +1063,12 @@ void Rasterizer::renderTransparentPass(Backend::Texture* shadowTexture,
         if (inst.hasTransparent() && inst.visibleCount() > 0)
             drawables.push_back(&inst);
     }
-    auto prepared = _forwardPass.prepare(drawables, true);
+    if (drawables.empty())
+        return;
+
+    const bool nativeWireframe = _graphicsDevice->supportsWireframe();
+    auto prepared = _forwardPass.prepare(drawables, true,
+                                         _wireframeEnabled && !nativeWireframe);
 
     auto encoder = _graphicsDevice->createCommandEncoder();
     auto pass = encoder->beginRenderPass(
@@ -1104,8 +1076,9 @@ void Rasterizer::renderTransparentPass(Backend::Texture* shadowTexture,
         _graphicsDevice->profilePass("render/scene/transparent"));
     pass->setViewport(0.0f, 0.0f, static_cast<float>(_viewportWidth),
                       static_cast<float>(_viewportHeight));
-    pass->setPolygonMode(_wireframeEnabled ? Backend::PolygonMode::Line
-                                           : Backend::PolygonMode::Fill);
+    pass->setPolygonMode(_wireframeEnabled && nativeWireframe
+                             ? Backend::PolygonMode::Line
+                             : Backend::PolygonMode::Fill);
     _forwardPass.record(*pass, prepared, _shadowPass.samplingBindGroup());
     pass->end();
     auto commands = encoder->finish();
@@ -1119,6 +1092,7 @@ void Rasterizer::renderDebugOverlayPass(
     Backend::RenderTarget* sceneDrawTarget) {
     auto scope = _graphicsDevice->profileContext()->cpuScope("render/debug");
     updateDebugRenderAABB();
+    _debugRenderer.prepare(_viewportWidth, _viewportHeight);
     _textRenderer.prepare(_viewportWidth, _viewportHeight);
     if (!sceneDrawTarget ||
         (!_debugRenderer.hasDraws() && !_textRenderer.hasDraws()))
@@ -1143,8 +1117,8 @@ void Rasterizer::initShadowRhi() {
     // =====================================================================
     _shadowPass.initializeResources(_shadowUBO.get(), _shaderLibrary);
 
-    // ShadowPass owns the RHI views and render targets. Framebuffers remain
-    // here temporarily as the OpenGL shadow-texture allocation boundary.
+    // ShadowPass owns the views and render targets; these RHI framebuffers
+    // retain ownership of the shadow textures.
     std::array<Backend::Framebuffer*, MaxShadowCascades> cascadeFbos{};
     for (size_t i = 0; i < cascadeFbos.size(); ++i)
         cascadeFbos[i] = _cascadeFbos[i].get();
@@ -1282,20 +1256,10 @@ void Rasterizer::updateShadowUBO(float activeOrthoHalfSize) {
                          csmActive ? static_cast<float>(_cascadeCount) : 0.0f,
                          csmActive ? 1.0f : 0.0f, 0.0f};
 
-    size_t offset = 0;
-    _shadowUBO->setData(matrices.data(), sizeof(glm::mat4) * matrices.size(),
-                        offset);
-    offset += sizeof(glm::mat4) * matrices.size();
-    _shadowUBO->setData(&cascadeSplits, sizeof(cascadeSplits), offset);
-    offset += sizeof(glm::vec4);
-    _shadowUBO->setData(&cascadeOrthoHalfSizes, sizeof(cascadeOrthoHalfSizes),
-                        offset);
-    offset += sizeof(glm::vec4);
-    _shadowUBO->setData(&cascadeMapSizes, sizeof(cascadeMapSizes), offset);
-    offset += sizeof(glm::vec4);
-    _shadowUBO->setData(&shadowParams, sizeof(shadowParams), offset);
-    offset += sizeof(glm::vec4);
-    _shadowUBO->setData(&shadowInfo, sizeof(shadowInfo), offset);
+    const ShadowUniforms uniforms{
+        matrices,        cascadeSplits, cascadeOrthoHalfSizes,
+        cascadeMapSizes, shadowParams,  shadowInfo};
+    _shadowUBO->setData(&uniforms, sizeof(uniforms));
 }
 
 void Rasterizer::updateShadowPassUBO(const glm::mat4& lightSpaceMatrix,
@@ -1313,20 +1277,10 @@ void Rasterizer::updateShadowPassUBO(const glm::mat4& lightSpaceMatrix,
     glm::vec4 shadowInfo{static_cast<float>(_shadowPcfSamples), 0.0f, 0.0f,
                          0.0f};
 
-    size_t offset = 0;
-    _shadowUBO->setData(matrices.data(), sizeof(glm::mat4) * matrices.size(),
-                        offset);
-    offset += sizeof(glm::mat4) * matrices.size();
-    _shadowUBO->setData(&cascadeSplits, sizeof(cascadeSplits), offset);
-    offset += sizeof(glm::vec4);
-    _shadowUBO->setData(&cascadeOrthoHalfSizes, sizeof(cascadeOrthoHalfSizes),
-                        offset);
-    offset += sizeof(glm::vec4);
-    _shadowUBO->setData(&cascadeMapSizes, sizeof(cascadeMapSizes), offset);
-    offset += sizeof(glm::vec4);
-    _shadowUBO->setData(&shadowParams, sizeof(shadowParams), offset);
-    offset += sizeof(glm::vec4);
-    _shadowUBO->setData(&shadowInfo, sizeof(shadowInfo), offset);
+    const ShadowUniforms uniforms{
+        matrices,        cascadeSplits, cascadeOrthoHalfSizes,
+        cascadeMapSizes, shadowParams,  shadowInfo};
+    _shadowUBO->setData(&uniforms, sizeof(uniforms));
 }
 
 void Rasterizer::setShadowMap(Backend::Texture* tex,
@@ -1461,8 +1415,7 @@ glm::mat4 Rasterizer::computeLightSpaceMatrix(Camera& camera,
     return lightProj * lightView;
 }
 
-void Rasterizer::renderShadowMap(Camera& camera, UpAxis upAxis,
-                                 int viewportWidth, int viewportHeight) {
+void Rasterizer::renderShadowMap(Camera& camera, UpAxis upAxis) {
     auto scope = _graphicsDevice->profileContext()->cpuScope("render/shadow");
     if (!_shadowPass.singleDepthTarget() || _shadowDistance <= 0.0f) {
         _shadowMap = nullptr;
@@ -1510,7 +1463,6 @@ void Rasterizer::renderShadowMap(Camera& camera, UpAxis upAxis,
         updateShadowPassUBO(_lightSpaceMatrix, _activeShadowOrthoHalfSize);
         drawShadowCasters(_shadowPass.singleDepthTarget(), _shadowMapWH);
     }
-    _graphicsDevice->setViewport(0, 0, viewportWidth, viewportHeight);
 }
 
 void Rasterizer::drawShadowCasters(Backend::RenderTarget* target, int mapSize) {

@@ -13,6 +13,9 @@
 #include "engine/scene/scene_backend.hpp"
 #include "engine/scene/debug_draw.hpp"
 #include "engine/core/ui/base_panel.hpp"
+#if defined(__APPLE__) && defined(KANGENGINE_USE_WEBGPU)
+#include "engine/core/window/mac_display_link.hpp"
+#endif
 #include "utils/glm_utils.hpp"
 #include "utils/print_debug.hpp"
 #include "utils/asset_path.hpp"
@@ -44,6 +47,62 @@
 
 namespace KE {
 namespace {
+
+// GLFW key values keep local and remote App input on the same public API.
+ImGuiKey remoteKey(int key) {
+    if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z)
+        return ImGuiKey(ImGuiKey_A + key - GLFW_KEY_A);
+    if (key >= GLFW_KEY_0 && key <= GLFW_KEY_9)
+        return ImGuiKey(ImGuiKey_0 + key - GLFW_KEY_0);
+    if (key >= GLFW_KEY_F1 && key <= GLFW_KEY_F24)
+        return ImGuiKey(ImGuiKey_F1 + key - GLFW_KEY_F1);
+    if (key >= GLFW_KEY_KP_0 && key <= GLFW_KEY_KP_9)
+        return ImGuiKey(ImGuiKey_Keypad0 + key - GLFW_KEY_KP_0);
+    switch (key) {
+    case GLFW_KEY_SPACE: return ImGuiKey_Space;
+    case GLFW_KEY_ESCAPE: return ImGuiKey_Escape;
+    case GLFW_KEY_ENTER: return ImGuiKey_Enter;
+    case GLFW_KEY_TAB: return ImGuiKey_Tab;
+    case GLFW_KEY_BACKSPACE: return ImGuiKey_Backspace;
+    case GLFW_KEY_INSERT: return ImGuiKey_Insert;
+    case GLFW_KEY_DELETE: return ImGuiKey_Delete;
+    case GLFW_KEY_RIGHT: return ImGuiKey_RightArrow;
+    case GLFW_KEY_LEFT: return ImGuiKey_LeftArrow;
+    case GLFW_KEY_DOWN: return ImGuiKey_DownArrow;
+    case GLFW_KEY_UP: return ImGuiKey_UpArrow;
+    case GLFW_KEY_PAGE_UP: return ImGuiKey_PageUp;
+    case GLFW_KEY_PAGE_DOWN: return ImGuiKey_PageDown;
+    case GLFW_KEY_HOME: return ImGuiKey_Home;
+    case GLFW_KEY_END: return ImGuiKey_End;
+    case GLFW_KEY_APOSTROPHE: return ImGuiKey_Apostrophe;
+    case GLFW_KEY_COMMA: return ImGuiKey_Comma;
+    case GLFW_KEY_MINUS: return ImGuiKey_Minus;
+    case GLFW_KEY_PERIOD: return ImGuiKey_Period;
+    case GLFW_KEY_SLASH: return ImGuiKey_Slash;
+    case GLFW_KEY_SEMICOLON: return ImGuiKey_Semicolon;
+    case GLFW_KEY_EQUAL: return ImGuiKey_Equal;
+    case GLFW_KEY_LEFT_BRACKET: return ImGuiKey_LeftBracket;
+    case GLFW_KEY_BACKSLASH: return ImGuiKey_Backslash;
+    case GLFW_KEY_RIGHT_BRACKET: return ImGuiKey_RightBracket;
+    case GLFW_KEY_GRAVE_ACCENT: return ImGuiKey_GraveAccent;
+    case GLFW_KEY_LEFT_SHIFT: return ImGuiKey_LeftShift;
+    case GLFW_KEY_RIGHT_SHIFT: return ImGuiKey_RightShift;
+    case GLFW_KEY_LEFT_CONTROL: return ImGuiKey_LeftCtrl;
+    case GLFW_KEY_RIGHT_CONTROL: return ImGuiKey_RightCtrl;
+    case GLFW_KEY_LEFT_ALT: return ImGuiKey_LeftAlt;
+    case GLFW_KEY_RIGHT_ALT: return ImGuiKey_RightAlt;
+    case GLFW_KEY_LEFT_SUPER: return ImGuiKey_LeftSuper;
+    case GLFW_KEY_RIGHT_SUPER: return ImGuiKey_RightSuper;
+    case GLFW_KEY_KP_ENTER: return ImGuiKey_KeypadEnter;
+    case GLFW_KEY_KP_DECIMAL: return ImGuiKey_KeypadDecimal;
+    case GLFW_KEY_KP_DIVIDE: return ImGuiKey_KeypadDivide;
+    case GLFW_KEY_KP_MULTIPLY: return ImGuiKey_KeypadMultiply;
+    case GLFW_KEY_KP_SUBTRACT: return ImGuiKey_KeypadSubtract;
+    case GLFW_KEY_KP_ADD: return ImGuiKey_KeypadAdd;
+    case GLFW_KEY_KP_EQUAL: return ImGuiKey_KeypadEqual;
+    default: return ImGuiKey_None;
+    }
+}
 
 constexpr const char* SelectedLightOverlayPath =
     "/__editor__/selected_light_overlay";
@@ -196,7 +255,7 @@ void App::requireOwnerThread() const {
 }
 
 double App::currentTimeSeconds() const {
-    if (_graphicsDevice)
+    if (_window.getGlfwWindow())
         return glfwGetTime();
     return std::chrono::duration<double>(
                std::chrono::steady_clock::now().time_since_epoch())
@@ -218,8 +277,7 @@ void App::close() {
     _physicsInspector = {};
     _physicsInspectorSync = {};
     _physicsInspectorPick = {};
-    if (auto* window = _window.getGlfwWindow())
-        glfwMakeContextCurrent(window);
+    _window.makeContextCurrent();
 
     // Scene registrations and GL owners must be released while the context
     // lives.
@@ -230,6 +288,10 @@ void App::close() {
     _scene.reset();
     _interaction = InteractionController{};
     _panelManager.shutdown();
+    _uiReadback.reset();
+    _uiOutputTarget.reset();
+    _uiOutputView.reset();
+    _uiOutput.reset();
     _editorViewportPanel = nullptr;
     _imagePresenter.reset();
     _renderer.release();
@@ -294,6 +356,14 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
     if (width <= 0 || height <= 0)
         throw std::invalid_argument("App dimensions must be positive");
     const bool customBackend = static_cast<bool>(renderBackend);
+    // OpenGL still needs a window context; WebGPU can render without a surface.
+    const bool needsWindow =
+        !headless || (customBackend && !hideUI) ||
+        (!customBackend && graphicsBackendType != Backend::BackendType::WebGPU);
+    if (customBackend && (!headless || !hideUI) &&
+        graphicsBackendType != Backend::BackendType::OpenGL)
+        throw std::invalid_argument(
+            "External renderer window presentation currently requires OpenGL");
     if (customBackend && (!headless || !hideUI) &&
         !renderBackend->capabilities().screenPresentation &&
         !renderBackend->capabilities().cudaImageOutput)
@@ -301,6 +371,8 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
             "Windowed render backend requires screen presentation or CUDA images");
     _width = width;
     _height = height;
+    _logicalWidth = width;
+    _logicalHeight = height;
     _hideUI = hideUI;
     _upAxis = upAxis;
 
@@ -315,31 +387,29 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
     if (customBackend)
         _renderer.initialize(std::move(renderBackend), _width, _height);
 
-    if (!customBackend || !headless || !hideUI) {
+    if (!customBackend || needsWindow) {
         _graphicsDevice =
             Backend::GraphicsFactory::createDevice(graphicsBackendType);
         if (!_graphicsDevice)
             throw std::runtime_error("Failed to create graphics device");
-        _window.init(_width, _height, headless);
-        if (_window.getGlfwWindow() == nullptr) {
-            std::cerr << "Failed to initialize window" << std::endl;
-            return;
+        if (needsWindow) {
+            _window.init(_width, _height, headless, graphicsBackendType);
+            if (_window.getGlfwWindow() == nullptr) {
+                std::cerr << "Failed to initialize window" << std::endl;
+                return;
+            }
+
+            registerCallbacks();
+            glfwGetFramebufferSize(_window.getGlfwWindow(), &_width, &_height);
+            glfwGetWindowSize(_window.getGlfwWindow(), &_logicalWidth,
+                              &_logicalHeight);
+            _uiScale.update(_window.getGlfwWindow());
         }
 
-        _logicalWidth = _window.getLogicalWidth();
-        _logicalHeight = _window.getLogicalHeight();
-        registerCallbacks();
-        glfwGetFramebufferSize(_window.getGlfwWindow(), &_width, &_height);
-        glfwGetWindowSize(_window.getGlfwWindow(), &_logicalWidth,
-                          &_logicalHeight);
-        _uiScale.update(_window.getGlfwWindow());
-
-        // Initialize graphics device after OpenGL context is created
-        _graphicsDevice->initialize();
+        _graphicsDevice->initialize(getWindow());
+        _vsync = _graphicsDevice->setVSync(_vsync);
         _profileContext = _graphicsDevice->profileContext();
     } else {
-        _logicalWidth = _width;
-        _logicalHeight = _height;
         _profileContext = std::make_shared<Backend::ProfileContext>();
     }
 
@@ -358,8 +428,8 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
     _fpsWindowStart = currentTimeSeconds();
     _fpsWindowFrames = 0;
     _measuredRenderFPS = 0.0f;
-    if (_graphicsDevice) {
-        _panelManager.init(this->getWindow());
+    if (_window.getGlfwWindow() || !hideUI) {
+        _panelManager.init(this->getWindow(), _graphicsDevice.get());
         _panelManager.loadFont(KE::getAssetPath("fonts/godoFont/GodoM.ttf"),
                                true);
         _panelManager.mergeIconFont(
@@ -377,10 +447,14 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
         _panelManager.addPanel(std::make_unique<PerformancePanel>(this));
         _panelManager.addPanel(std::make_unique<RendererDebugPanel>(this));
         _panelManager.addPanel(std::make_unique<InspectorPanel>(this));
+        if (!getWindow()) {
+            _uiReadback = _graphicsDevice->createImageReadback();
+            rebuildUIOutput();
+            _panelManager.setLayoutMode(UILayoutMode::Editor);
+        }
+    }
 
-        _graphicsDevice->setDepthTest(true);
-        _graphicsDevice->setStencilTest(false);
-
+    if (_graphicsDevice) {
         if (customBackend) {
             _renderer.resizeFrame(_width, _height);
             _renderer.profiler().bind(_profileContext, _graphicsDevice.get());
@@ -418,62 +492,115 @@ void App::registerBuiltinRenderResources() {
         const char* name;
         const char* path;
         Backend::ShaderType stage;
+        const char* wgsl;
+        const char* define = nullptr;
     };
     static constexpr BuiltinShader shaders[] = {
-        {"ForwardVertexColorVS", "shaders/rhi/forward_vertex_color.vs",
-         Backend::ShaderType::Vertex},
+        {"ForwardVertexColorVS", "shaders/rhi/gl/forward_vertex_color.vs",
+         Backend::ShaderType::Vertex,
+         "shaders/rhi/webgpu/forward_vertex_color.wgsl"},
         {"ForwardSkinnedVertexColorVS",
-         "shaders/rhi/forward_skinned_vertex_color.vs",
-         Backend::ShaderType::Vertex},
-        {"ForwardMaterialVS", "shaders/rhi/forward_material.vs",
-         Backend::ShaderType::Vertex},
-        {"ForwardSkinnedMaterialVS", "shaders/rhi/forward_skinned_material.vs",
-         Backend::ShaderType::Vertex},
-        {"ForwardVertexColorFS", "shaders/rhi/forward_vertex_color.fs",
-         Backend::ShaderType::Fragment},
+         "shaders/rhi/gl/forward_skinned_vertex_color.vs",
+         Backend::ShaderType::Vertex,
+         "shaders/rhi/webgpu/forward_vertex_color.wgsl", "KE_SKINNED"},
+        {"ForwardMaterialVS", "shaders/rhi/gl/forward_material.vs",
+         Backend::ShaderType::Vertex, "shaders/rhi/webgpu/forward_phong.wgsl"},
+        {"ForwardSkinnedMaterialVS",
+         "shaders/rhi/gl/forward_skinned_material.vs",
+         Backend::ShaderType::Vertex, "shaders/rhi/webgpu/forward_phong.wgsl",
+         "KE_SKINNED"},
+        {"ForwardVertexColorFS", "shaders/rhi/gl/forward_vertex_color.fs",
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/forward_vertex_color.wgsl"},
         {"ForwardTexturedVertexColorFS",
-         "shaders/rhi/forward_textured_vertex_color.fs",
-         Backend::ShaderType::Fragment},
-        {"ForwardGroundPbrFS", "shaders/rhi/forward_ground_pbr.fs",
-         Backend::ShaderType::Fragment},
-        {"ForwardGroundPhongFS", "shaders/rhi/forward_ground_phong.fs",
-         Backend::ShaderType::Fragment},
-        {"ForwardDebugCheckerFS", "shaders/rhi/forward_debug_checker.fs",
-         Backend::ShaderType::Fragment},
-        {"ForwardPhongFS", "shaders/rhi/forward_phong.fs",
-         Backend::ShaderType::Fragment},
-        {"ForwardPBRFS", "shaders/rhi/forward_pbr.fs",
-         Backend::ShaderType::Fragment},
-        {"ShadowVS", "shaders/shadow.vs", Backend::ShaderType::Vertex},
-        {"SkinnedShadowVS", "shaders/skinned_shadow.vs",
-         Backend::ShaderType::Vertex},
-        {"ShadowFS", "shaders/shadow.fs", Backend::ShaderType::Fragment},
-        {"SelectionMaskVS", "shaders/selection_mask.vs",
-         Backend::ShaderType::Vertex},
-        {"SkinnedSelectionMaskVS", "shaders/skinned_selection_mask.vs",
-         Backend::ShaderType::Vertex},
-        {"SelectionMaskFS", "shaders/selection_mask.fs",
-         Backend::ShaderType::Fragment},
-        {"SkyboxVS", "shaders/rhi/skybox.vs", Backend::ShaderType::Vertex},
-        {"SkyboxFS", "shaders/rhi/skybox.fs", Backend::ShaderType::Fragment},
-        {"DebugVS", "shaders/rhi/debug.vs", Backend::ShaderType::Vertex},
-        {"DebugLineFS", "shaders/rhi/debug_line.fs",
-         Backend::ShaderType::Fragment},
-        {"DebugPointFS", "shaders/rhi/debug_point.fs",
-         Backend::ShaderType::Fragment},
-        {"TextVS", "shaders/rhi/text.vs", Backend::ShaderType::Vertex},
-        {"TextFS", "shaders/rhi/text.fs", Backend::ShaderType::Fragment},
+         "shaders/rhi/gl/forward_textured_vertex_color.fs",
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/forward_textured_vertex_color.wgsl"},
+        {"ForwardGroundPbrFS", "shaders/rhi/gl/forward_ground_pbr.fs",
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/forward_ground_pbr.wgsl"},
+        {"ForwardGroundPhongFS", "shaders/rhi/gl/forward_ground_phong.fs",
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/forward_ground_phong.wgsl"},
+        {"ForwardDebugCheckerFS", "shaders/rhi/gl/forward_debug_checker.fs",
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/forward_debug_checker.wgsl"},
+        {"ForwardPhongFS", "shaders/rhi/gl/forward_phong.fs",
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/forward_phong.wgsl"},
+        {"ForwardPBRFS", "shaders/rhi/gl/forward_pbr.fs",
+         Backend::ShaderType::Fragment, "shaders/rhi/webgpu/forward_pbr.wgsl"},
+        {"ShadowVS", "shaders/rhi/gl/shadow.vs", Backend::ShaderType::Vertex,
+         "shaders/rhi/webgpu/shadow.wgsl"},
+        {"SkinnedShadowVS", "shaders/rhi/gl/skinned_shadow.vs",
+         Backend::ShaderType::Vertex, "shaders/rhi/webgpu/shadow.wgsl",
+         "KE_SKINNED"},
+        {"ShadowFS", "shaders/rhi/gl/shadow.fs", Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/shadow.wgsl"},
+        {"SelectionMaskVS", "shaders/rhi/gl/selection_mask.vs",
+         Backend::ShaderType::Vertex, "shaders/rhi/webgpu/selection_mask.wgsl"},
+        {"SkinnedSelectionMaskVS", "shaders/rhi/gl/skinned_selection_mask.vs",
+         Backend::ShaderType::Vertex, "shaders/rhi/webgpu/selection_mask.wgsl",
+         "KE_SKINNED"},
+        {"SelectionMaskFS", "shaders/rhi/gl/selection_mask.fs",
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/selection_mask.wgsl"},
+        {"SkyboxVS", "shaders/rhi/gl/skybox.vs", Backend::ShaderType::Vertex,
+         "shaders/rhi/webgpu/skybox.wgsl"},
+        {"SkyboxFS", "shaders/rhi/gl/skybox.fs", Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/skybox.wgsl"},
+        {"DebugVS", "shaders/rhi/gl/debug.vs", Backend::ShaderType::Vertex,
+         "shaders/rhi/webgpu/debug.wgsl"},
+        {"DebugLineFS", "shaders/rhi/gl/debug_line.fs",
+         Backend::ShaderType::Fragment, "shaders/rhi/webgpu/debug.wgsl"},
+        {"DebugPointFS", "shaders/rhi/gl/debug_point.fs",
+         Backend::ShaderType::Fragment, "shaders/rhi/webgpu/debug.wgsl",
+         "KE_POINTS"},
+        {"TextVS", "shaders/rhi/gl/text.vs", Backend::ShaderType::Vertex,
+         "shaders/rhi/webgpu/text.wgsl"},
+        {"TextFS", "shaders/rhi/gl/text.fs", Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/text.wgsl"},
+        {"DebugPointVS", "shaders/rhi/gl/debug.vs", Backend::ShaderType::Vertex,
+         "shaders/rhi/webgpu/debug.wgsl", "KE_POINTS"},
+        {"FullscreenVS", "shaders/rhi/gl/fullscreen.vs",
+         Backend::ShaderType::Vertex, "shaders/rhi/webgpu/tone_map.wgsl"},
+        {"SelectionOutlineFS", "shaders/rhi/gl/selection_outline.fs",
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/selection_outline.wgsl"},
+        {"BloomExtractFS", "shaders/rhi/gl/bright_extract.fs",
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/bright_extract.wgsl"},
+        {"BloomBlurFS", "shaders/rhi/gl/bloom_blur.fs",
+         Backend::ShaderType::Fragment, "shaders/rhi/webgpu/bloom_blur.wgsl"},
+        {"BloomCompositeFS", "shaders/rhi/gl/bloom_composite.fs",
+         Backend::ShaderType::Fragment,
+         "shaders/rhi/webgpu/bloom_composite.wgsl"},
+        {"ToneMapFS", "shaders/rhi/gl/tone_map.fs",
+         Backend::ShaderType::Fragment, "shaders/rhi/webgpu/tone_map.wgsl"},
     };
 
+    const auto backend = _graphicsDevice->getBackendType();
+    const bool wgsl = backend == Backend::BackendType::WebGPU;
     std::unordered_map<std::string, Scene::ResourceHandle> shaderHandles;
     shaderHandles.reserve(std::size(shaders));
     for (const BuiltinShader& shader : shaders) {
-        const std::string path = KE::getAssetPath(shader.path);
+        const std::string glPath = KE::getAssetPath(shader.path);
+        const std::string wgslPath = KE::getAssetPath(shader.wgsl);
+        const std::vector<std::string> defines =
+            shader.define ? std::vector<std::string>{shader.define}
+                          : std::vector<std::string>{};
+        const auto descriptor = getRasterizer()->shaderLibrary().loadGraphics(
+            backend, glPath, glPath, wgslPath, defines);
+        const auto& stage =
+            descriptor
+                .stages[shader.stage == Backend::ShaderType::Vertex ? 0 : 1];
+        const std::string& path = wgsl ? wgslPath : glPath;
         Scene::ShaderSourceResource resource;
         resource.stage = shader.stage;
-        resource.language = Scene::ShaderLanguage::GLSL;
-        resource.source = getRasterizer()->shaderLibrary().load(path);
-        resource.entryPoint = "main";
+        resource.language =
+            wgsl ? Scene::ShaderLanguage::WGSL : Scene::ShaderLanguage::GLSL;
+        resource.source = stage.source;
+        resource.entryPoint = stage.entryPoint;
         shaderHandles.emplace(shader.name,
                               _sceneResourceManager.registerShaderSource(
                                   shader.name, std::move(resource), path));
@@ -539,19 +666,21 @@ void App::registerBuiltinRenderResources() {
         variants(true, true, true), "selection binary mask");
     addPipeline("Skybox", {"SkyboxVS", "SkyboxFS"}, {"default"},
                 "scene background cubemap");
-    addPipeline("DebugLines", {"DebugVS", "DebugLineFS"}, {"line-list"},
+    addPipeline("DebugLines", {"DebugVS", "DebugLineFS"}, {"instanced-quads"},
                 "debug overlay lines");
-    addPipeline("DebugPoints", {"DebugVS", "DebugPointFS"}, {"point-list"},
-                "debug overlay points");
+    addPipeline("DebugPoints", {"DebugPointVS", "DebugPointFS"},
+                {"instanced-quads"}, "debug overlay points");
     addPipeline("Text", {"TextVS", "TextFS"}, {"world", "screen"},
                 "glyph atlas text");
-    addPipeline("SelectionOutline", {}, {"composite"},
-                "embedded fullscreen selection outline shader");
-    addPipeline("Bloom", {},
-                {"extract", "blur-horizontal", "blur-vertical", "composite"},
-                "embedded fullscreen bloom shaders");
-    addPipeline("FinalOutput", {}, {"tone-map/gamma"},
-                "embedded fullscreen final-output shader");
+    addPipeline("SelectionOutline", {"FullscreenVS", "SelectionOutlineFS"},
+                {"composite"}, "fullscreen selection outline shader");
+    addPipeline(
+        "Bloom",
+        {"FullscreenVS", "BloomExtractFS", "BloomBlurFS", "BloomCompositeFS"},
+        {"extract", "blur-horizontal", "blur-vertical", "composite"},
+        "fullscreen bloom shaders");
+    addPipeline("FinalOutput", {"FullscreenVS", "ToneMapFS"},
+                {"tone-map/gamma"}, "fullscreen final-output shader");
 }
 
 // for entire process in c++
@@ -571,7 +700,32 @@ void App::start(bool closeOnExit) {
         _lastUpdateTime = -1.0;
         _lastEventTime = -1.0;
         _fixedStepClock.reset();
+#if defined(__APPLE__) && defined(KANGENGINE_USE_WEBGPU)
+        std::optional<MacDisplayLink> displayLink;
+        if (getWindow() && _graphicsDevice &&
+            _graphicsDevice->getBackendType() == Backend::BackendType::WebGPU)
+            displayLink.emplace(getWindow());
+#endif
+
         while (!shouldClose()) {
+#if defined(__APPLE__) && defined(KANGENGINE_USE_WEBGPU)
+            // Let the display schedule VSync frames unless the caller set a render rate.
+            if (displayLink && _vsync && _renderHz == 0.0f) {
+                const auto tick = displayLink->waitForTick();
+                if (shouldClose())
+                    break;
+                if (tick == MacDisplayLink::Tick::Pending) {
+                    glfwPollEvents();
+                    continue;
+                }
+                if (tick == MacDisplayLink::Tick::Ready) {
+                    executeFrame(true, true);
+                    continue;
+                }
+            } else if (displayLink) {
+                displayLink->pause();
+            }
+#endif
             const double currentFrame = currentTimeSeconds();
             const double deltaTime =
                 _renderVariable->lastFrameTime > 0.0
@@ -693,9 +847,9 @@ void App::processEvents() {
             "App must be initialized and open before processing events");
     if (shouldClose())
         return;
-    if (!_window.getGlfwWindow())
+    if (!_window.getGlfwWindow() && !_uiReadback)
         return;
-    {
+    if (_window.getGlfwWindow()) {
         auto scope = _profileContext->cpuScope("event_poll");
         glfwPollEvents();
     }
@@ -705,6 +859,8 @@ void App::processEvents() {
     _eventDeltaTime =
         _lastEventTime >= 0.0 ? static_cast<float>(now - _lastEventTime) : 0.0f;
     _lastEventTime = now;
+    if (_uiReadback)
+        return;
     processInput();
     processPlaybackHotkeys();
 }
@@ -713,7 +869,7 @@ void App::updateAndDraw() { executeFrame(true); }
 
 void App::drawFrame() { executeFrame(false); }
 
-void App::executeFrame(bool update) {
+void App::executeFrame(bool update, bool displayPaced) {
     requireOwnerThread();
     if (_closed || !_initialized)
         throw std::runtime_error(
@@ -722,8 +878,16 @@ void App::executeFrame(bool update) {
         throw std::runtime_error("App cannot render a nested frame");
     struct FrameGuard {
         bool& active;
+        Backend::GraphicsDevice* device = nullptr;
+        bool uiFrame = false;
         explicit FrameGuard(bool& value) : active(value) { active = true; }
-        ~FrameGuard() { active = false; }
+        ~FrameGuard() {
+            if (device)
+                device->abortFrame();
+            if (uiFrame)
+                ImGui::EndFrame();
+            active = false;
+        }
     } frameGuard(_inFrame);
 
     auto smoothMetric = [](float& metric, double valueSeconds) {
@@ -773,6 +937,8 @@ void App::executeFrame(bool update) {
         profile.setMetadata("pacing_coverage", "outside_frame_excluded");
         profile.setMetadata("frame_execution",
                             update ? "update_and_draw" : "draw_frame");
+        if (displayPaced)
+            profile.setMetadata("frame_pacing", "display_link");
         if (getRasterizer()) {
             profile.setMetadata("tone_map_mode",
                                 std::to_string(static_cast<int>(
@@ -864,8 +1030,10 @@ void App::executeFrame(bool update) {
     }
 
     // ImGui::NewFrame() must come before any ImGui widget calls
-    if (!_hideUI || _showExitConfirmation) {
-        _panelManager.preRender();
+    if (!_hideUI || _showExitConfirmation || _uiReadback) {
+        _panelManager.preRender(_width, _height,
+                                static_cast<float>(frameDelta));
+        frameGuard.uiFrame = true;
     }
 
     {
@@ -964,6 +1132,10 @@ void App::executeFrame(bool update) {
     _renderer.prepareFrame(frameCamera, _upAxis);
     const double renderStart = currentTimeSeconds();
 
+    if (_graphicsDevice) {
+        frameGuard.device = _graphicsDevice.get();
+        _graphicsDevice->beginFrame();
+    }
     _renderer.beginFrame();
     {
         auto scope = profile.cpuScope("render/scene");
@@ -975,7 +1147,7 @@ void App::executeFrame(bool update) {
     _renderer.endFrame(_renderer.capabilities().selectionOutline
                            ? _interaction.selection()
                            : RayPickResult{},
-                       !editorViewportMode &&
+                       window && !editorViewportMode &&
                            _renderer.capabilities().screenPresentation);
 
     // Copy external GPU output before the viewport samples it; no CPU readback.
@@ -990,11 +1162,18 @@ void App::executeFrame(bool update) {
         }
     }
 
-    if (editorViewportMode) {
+    if (editorViewportMode && !_uiReadback) {
         auto gpuClear =
             _graphicsDevice->profileExternalScope("render/ui_clear");
-        _graphicsDevice->setViewport(0, 0, _width, _height);
-        _graphicsDevice->clear(0.1f, 0.1f, 0.13f, 1.0f);
+        auto target = _graphicsDevice->createPresentationTarget(
+            Backend::LoadOp::Clear, {0.1f, 0.1f, 0.13f, 1.0f});
+        if (target) {
+            auto encoder = _graphicsDevice->createCommandEncoder();
+            auto pass = encoder->beginRenderPass(target.get());
+            pass->end();
+            auto commands = encoder->finish();
+            _graphicsDevice->submit(*commands);
+        }
     }
 
     if (_screenshotRequested) {
@@ -1002,9 +1181,17 @@ void App::executeFrame(bool update) {
         _screenshotRequested = false;
     }
 
-    // default framebuffer
-    if (!_hideUI || _showExitConfirmation) {
+    // Compose panels onto the window or the remote UI target.
+    if (!_hideUI || _showExitConfirmation || _uiReadback) {
         auto uiScope = profile.cpuScope("render/ui");
+        if (_uiReadback && !editorViewportMode) {
+            const bool topDown = presentedImageTopDown();
+            ImGui::GetBackgroundDrawList()->AddImage(
+                uiTextureId(getPresentedTexture()), ImVec2(0, 0),
+                ImVec2(float(_width), float(_height)),
+                topDown ? ImVec2(0, 0) : ImVec2(0, 1),
+                topDown ? ImVec2(1, 1) : ImVec2(1, 0));
+        }
         if (!_hideUI) {
             _panelManager.render();
             renderViewMenu();
@@ -1015,8 +1202,13 @@ void App::executeFrame(bool update) {
                 renderSelectionGizmo();
         }
         renderExitConfirmation();
+        if (_uiReadback)
+            processRemoteInput();
         auto gpuUI = _graphicsDevice->profileExternalScope("render/ui");
-        _panelManager.postRender();
+        _panelManager.postRender(_uiOutputTarget.get());
+        if (_uiReadback)
+            _uiFrameReady = true;
+        frameGuard.uiFrame = false;
     }
     {
         auto scope = profile.cpuScope("render/post_callback");
@@ -1031,9 +1223,10 @@ void App::executeFrame(bool update) {
     // End the ordered GL interval before swap/VSync.
     gpuFrame.reset();
 
-    if (window) {
-        auto scope = profile.cpuScope("present");
-        glfwSwapBuffers(window);
+    if (_graphicsDevice) {
+        auto scope = profile.cpuScope(window ? "present" : "device/end_frame");
+        _graphicsDevice->endFrame();
+        frameGuard.device = nullptr;
     }
     const double frameEnd = currentTimeSeconds();
     ++_frameIndex;
@@ -1053,9 +1246,11 @@ void App::executeFrame(bool update) {
     }
 }
 
-void App::setVSync(bool enabled) { _window.setVSync(enabled); }
+void App::setVSync(bool enabled) {
+    _vsync = _graphicsDevice ? _graphicsDevice->setVSync(enabled) : enabled;
+}
 
-bool App::getVSync() const { return _window.getVSync(); }
+bool App::getVSync() const { return _vsync; }
 
 void App::setRenderHz(float renderHz) {
     _renderHz = (renderHz > 0.0f) ? renderHz : 0.0f;
@@ -1105,17 +1300,15 @@ void App::processPlaybackHotkeys() {
     if (!_simulationHotkeysEnabled && !_playbackToggle)
         return;
 
-    GLFWwindow* window = getWindow();
-    if (window == nullptr)
+    if (!getWindow() && !_uiReadback)
         return;
 
     const bool pauseKeyDown =
-        glfwGetKey(window, GLFW_KEY_ENTER) == GLFW_PRESS ||
-        glfwGetKey(window, GLFW_KEY_KP_ENTER) == GLFW_PRESS;
+        isKeyPressed(GLFW_KEY_ENTER) || isKeyPressed(GLFW_KEY_KP_ENTER);
     const bool pausePressed = pauseKeyDown && !_simulationPauseKeyWasDown;
     _simulationPauseKeyWasDown = pauseKeyDown;
 
-    const bool stepKeyDown = glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
+    const bool stepKeyDown = isKeyPressed(GLFW_KEY_SPACE);
     const bool spacePressed = stepKeyDown && !_simulationStepKeyWasDown;
     _simulationStepKeyWasDown = stepKeyDown;
     if (!pausePressed && !spacePressed)
@@ -1125,7 +1318,7 @@ void App::processPlaybackHotkeys() {
     for (int key :
          {GLFW_KEY_LEFT_CONTROL, GLFW_KEY_RIGHT_CONTROL, GLFW_KEY_LEFT_ALT,
           GLFW_KEY_RIGHT_ALT, GLFW_KEY_LEFT_SUPER, GLFW_KEY_RIGHT_SUPER}) {
-        if (glfwGetKey(window, key) == GLFW_PRESS)
+        if (isKeyPressed(key))
             return;
     }
 
@@ -1154,6 +1347,168 @@ void App::processPlaybackHotkeys() {
 
 double App::getDroppedWallTime() const {
     return _fixedStepClock.getDroppedWallTime();
+}
+
+void App::resizeHeadless(int width, int height) {
+    requireOwnerThread();
+    if (!_initialized || _window.getGlfwWindow() || _inFrame)
+        throw std::runtime_error(
+            "resize_headless requires a windowless App between frames");
+    if (width <= 0 || height <= 0)
+        throw std::invalid_argument("Render dimensions must be positive");
+    if (_width == width && _height == height)
+        return;
+    // Windowless sessions have no GLFW resize callback to update these values.
+    _renderer.resizeFrame(width, height);
+    _width = _logicalWidth = _renderWidth = width;
+    _height = _logicalHeight = _renderHeight = height;
+    _camera.updateProjMatrix(width, height);
+    _sceneCamera.updateProjMatrix(width, height);
+    if (_uiReadback)
+        rebuildUIOutput();
+}
+
+void App::rebuildUIOutput() {
+    _uiFrameReady = false;
+    _uiOutputTarget.reset();
+    _uiOutputView.reset();
+    _uiOutput.reset();
+    Backend::TextureResourceDesc desc;
+    desc.extent = {uint32_t(_width), uint32_t(_height), 1};
+    desc.format = Backend::TextureFormat::RGBA8Unorm;
+    desc.usage = Backend::TextureUsage::RenderAttachment |
+                 Backend::TextureUsage::CopySrc;
+    _uiOutput = _graphicsDevice->createTexture(desc);
+    _uiOutputView = _graphicsDevice->createTextureView(_uiOutput.get());
+    Backend::RenderPassDesc pass;
+    pass.colorAttachments = {{_uiOutputView.get(), nullptr,
+                              Backend::LoadOp::Clear, Backend::StoreOp::Store,
+                              {0.1f, 0.1f, 0.13f, 1.0f}}};
+    _uiOutputTarget = _graphicsDevice->createRenderTarget(pass);
+}
+
+void App::requireRemoteUI() const {
+    requireOwnerThread();
+    if (!_initialized || !_uiReadback || _inFrame)
+        throw std::runtime_error(
+            "Remote UI requires a windowless App with UI enabled, between frames");
+}
+
+std::optional<uint64_t> App::requestUIImage() {
+    requireRemoteUI();
+    if (!_uiFrameReady)
+        throw std::runtime_error("Draw a UI frame before requesting capture");
+    if (!_uiReadback->request(_uiOutput.get(), _nextUICaptureId, true))
+        return std::nullopt;
+    return _nextUICaptureId++;
+}
+
+std::optional<RenderImageCapture> App::pollUIImage() {
+    requireRemoteUI();
+    auto result = _uiReadback->poll();
+    if (!result)
+        return std::nullopt;
+    return RenderImageCapture{
+        result->requestId,
+        {result->width, result->height, std::move(result->pixels)}};
+}
+
+void App::sendPointerEvent(double x, double y, unsigned buttons,
+                           double wheelX, double wheelY) {
+    requireRemoteUI();
+    if (!std::isfinite(float(x)) || !std::isfinite(float(y)) ||
+        !std::isfinite(float(wheelX)) || !std::isfinite(float(wheelY)) ||
+        buttons > 7)
+        throw std::invalid_argument("Invalid remote pointer state");
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(float(x), float(y));
+    const unsigned masks[] = {1, 2, 4};
+    for (int button = 0; button < 3; ++button)
+        io.AddMouseButtonEvent(button, (buttons & masks[button]) != 0);
+    if (wheelX != 0 || wheelY != 0)
+        io.AddMouseWheelEvent(float(wheelX), float(wheelY));
+}
+
+void App::processRemoteInput() {
+    // Match ImGui's event trickling and current panel/gizmo capture state.
+    const auto& io = ImGui::GetIO();
+    cursorPositionCallback(nullptr, io.MousePos.x, io.MousePos.y);
+    const int mods = (io.KeyShift ? GLFW_MOD_SHIFT : 0) |
+                     (io.KeyCtrl ? GLFW_MOD_CONTROL : 0) |
+                     (io.KeyAlt ? GLFW_MOD_ALT : 0) |
+                     (io.KeySuper ? GLFW_MOD_SUPER : 0);
+    unsigned buttons = 0;
+    for (int button = 0; button < 3; ++button) {
+        const unsigned mask = 1u << button;
+        const bool down = io.MouseDown[button];
+        if (down)
+            buttons |= mask;
+        if (down != ((_remoteMouseButtons & mask) != 0))
+            mouseButtonCallback(nullptr, button,
+                                 down ? GLFW_PRESS : GLFW_RELEASE, mods);
+    }
+    _remoteMouseButtons = buttons;
+    if (io.MouseWheelH != 0 || io.MouseWheel != 0)
+        scrollCallback(nullptr, io.MouseWheelH, io.MouseWheel);
+    processInput();
+    processPlaybackHotkeys();
+}
+
+void App::sendKeyEvent(int key, bool down) {
+    requireRemoteUI();
+    const auto translated = remoteKey(key);
+    if (translated == ImGuiKey_None)
+        throw std::invalid_argument("Unsupported remote key");
+    if (down)
+        _remoteKeys.insert(key);
+    else
+        _remoteKeys.erase(key);
+    auto& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiMod_Ctrl, _remoteKeys.count(GLFW_KEY_LEFT_CONTROL) ||
+                                   _remoteKeys.count(GLFW_KEY_RIGHT_CONTROL));
+    io.AddKeyEvent(ImGuiMod_Shift, _remoteKeys.count(GLFW_KEY_LEFT_SHIFT) ||
+                                    _remoteKeys.count(GLFW_KEY_RIGHT_SHIFT));
+    io.AddKeyEvent(ImGuiMod_Alt, _remoteKeys.count(GLFW_KEY_LEFT_ALT) ||
+                                  _remoteKeys.count(GLFW_KEY_RIGHT_ALT));
+    io.AddKeyEvent(ImGuiMod_Super, _remoteKeys.count(GLFW_KEY_LEFT_SUPER) ||
+                                    _remoteKeys.count(GLFW_KEY_RIGHT_SUPER));
+    io.AddKeyEvent(translated, down);
+}
+
+void App::sendTextInput(const std::string& text) {
+    requireRemoteUI();
+    ImGui::GetIO().AddInputCharactersUTF8(text.c_str());
+}
+
+bool App::isKeyPressed(int key) {
+    if (getWindow())
+        return glfwGetKey(getWindow(), key) == GLFW_PRESS;
+    const auto translated = remoteKey(key);
+    return _uiReadback && translated != ImGuiKey_None &&
+           ImGui::IsKeyDown(translated);
+}
+
+void App::resetRemoteInput() {
+    requireRemoteUI();
+    auto& io = ImGui::GetIO();
+    io.ClearEventsQueue();
+    io.ClearInputMouse();
+    io.ClearInputKeys();
+    _remoteKeys.clear();
+    // Cancel the gesture without interpreting a disconnect as a click.
+    _io->leftMouseAction = IO::LeftMouseAction::None;
+    _mousePickRequested = false;
+    _renderer.cancelPick();
+    for (int button = 0; button < 3; ++button)
+        mouseButtonCallback(nullptr, button, GLFW_RELEASE, 0);
+    _remoteMouseButtons = 0;
+    _io->isSHIFTKeyPressed = false;
+    _io->isHKeyPressed = false;
+    _io->isEscKeyPressed = false;
+    _io->isHelpKeyPressed = false;
+    _io->isScreenshotKeyPressed = false;
+    _simulationPauseKeyWasDown = false;
+    _simulationStepKeyWasDown = false;
 }
 
 RenderImage App::readImage(bool flipY) {
@@ -1998,7 +2353,6 @@ void App::framebufferSizeCallback(GLFWwindow* window, int width, int height) {
     _height = height;
     glfwGetWindowSize(window, &_logicalWidth, &_logicalHeight);
     _uiScale.update(window);
-    _graphicsDevice->setViewport(0, 0, _width, _height);
     if (!_imagePresenter) {
         _camera.updateProjMatrix(_width, _height);
         _sceneCamera.updateProjMatrix(_width, _height);
@@ -2062,8 +2416,8 @@ void App::mouseButtonCallback(GLFWwindow* window, int button, int action,
         _io->leftMouseAction = IO::LeftMouseAction::None;
         const bool shiftPressed =
             (mods & GLFW_MOD_SHIFT) != 0 ||
-            glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
-            glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+            isKeyPressed(GLFW_KEY_LEFT_SHIFT) ||
+            isKeyPressed(GLFW_KEY_RIGHT_SHIFT);
         if (!shouldBlockMouseInput()) {
             if (!_hideUI && _interaction.hasEditableSelection() &&
                 (_gizmo.isOver() || _gizmo.isUsing())) {
@@ -2158,34 +2512,37 @@ void App::processInput() {
     _io->deltaMouseX = 0;
     _io->deltaMouseY = 0;
 
-    GLFWwindow* window = this->getWindow();
-    const bool escPressed = glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS;
+    const auto keyDown = [this](int key) {
+        return isKeyPressed(key);
+    };
+    const bool keyboardCaptured = _uiReadback && isKeyboardInputCaptured();
+    const bool escPressed = keyDown(GLFW_KEY_ESCAPE);
     const bool escapePressed = escPressed && !_io->isEscKeyPressed;
     _io->isEscKeyPressed = escPressed;
     if (_showExitConfirmation)
         return;
 
     // Hide UI
-    bool hPressed = glfwGetKey(window, GLFW_KEY_H) == GLFW_PRESS;
-    if (hPressed && !_io->isHKeyPressed)
+    bool hPressed = keyDown(GLFW_KEY_H);
+    if (hPressed && !_io->isHKeyPressed && !keyboardCaptured)
         _hideUI = !_hideUI;
     _io->isHKeyPressed = hPressed;
 
-    bool shiftPressed = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
-                        glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+    bool shiftPressed = keyDown(GLFW_KEY_LEFT_SHIFT) ||
+                        keyDown(GLFW_KEY_RIGHT_SHIFT);
     _io->isSHIFTKeyPressed = shiftPressed;
 
     const bool helpPressed =
-        shiftPressed && glfwGetKey(window, GLFW_KEY_SLASH) == GLFW_PRESS;
-    if (helpPressed && !_io->isHelpKeyPressed) {
+        shiftPressed && keyDown(GLFW_KEY_SLASH);
+    if (helpPressed && !_io->isHelpKeyPressed && !keyboardCaptured) {
         _showShortcutHelp = !_showShortcutHelp;
         if (_showShortcutHelp)
             _hideUI = false;
     }
     _io->isHelpKeyPressed = helpPressed;
 
-    bool screenshotPressed = glfwGetKey(window, GLFW_KEY_T) == GLFW_PRESS;
-    if (screenshotPressed && !_io->isScreenshotKeyPressed) {
+    bool screenshotPressed = keyDown(GLFW_KEY_T);
+    if (screenshotPressed && !_io->isScreenshotKeyPressed && !keyboardCaptured) {
         if (shiftPressed)
             _videoRecordingToggleRequested = true;
         else
@@ -2239,9 +2596,13 @@ void App::processInput() {
     if (_gizmo.isUsing() || _io->leftMouseAction == IO::LeftMouseAction::Gizmo)
         return;
 
+    const bool remoteModifier = _uiReadback &&
+        (ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyAlt || ImGui::GetIO().KeySuper);
+    const bool cameraKeyboard = _cameraKeyboardEnabled && !keyboardCaptured &&
+                                !remoteModifier;
+
     // look at specifc target or // look at forward direction
-    if (_cameraKeyboardEnabled &&
-        glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
+    if (cameraKeyboard && keyDown(GLFW_KEY_W)) {
         if (_io->isMouseLeftClicked == true) {
             glm::vec3 nextCameraPos = cameraPos + cameraSpeed * cameraUp;
             glm::vec3 nextCameraFront =
@@ -2262,8 +2623,7 @@ void App::processInput() {
         }
         _camera.setCameraPos(cameraPos);
     }
-    if (_cameraKeyboardEnabled &&
-        glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
+    if (cameraKeyboard && keyDown(GLFW_KEY_S)) {
         if (_io->isMouseLeftClicked == true) {
             glm::vec3 nextCameraPos = cameraPos - cameraSpeed * cameraUp;
             glm::vec3 nextCameraFront = _camera.getTargetPos() - nextCameraPos;
@@ -2280,8 +2640,7 @@ void App::processInput() {
         }
         _camera.setCameraPos(cameraPos);
     }
-    if (_cameraKeyboardEnabled &&
-        glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) {
+    if (cameraKeyboard && keyDown(GLFW_KEY_A)) {
         if (_io->isMouseLeftClicked == true) {
             cameraPos -= cameraSpeed * cameraRight;
         } else {
@@ -2293,8 +2652,7 @@ void App::processInput() {
         }
         _camera.setCameraPos(cameraPos);
     }
-    if (_cameraKeyboardEnabled &&
-        glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) {
+    if (cameraKeyboard && keyDown(GLFW_KEY_D)) {
         if (_io->isMouseLeftClicked == true) {
             cameraPos += cameraSpeed * cameraRight;
         } else {

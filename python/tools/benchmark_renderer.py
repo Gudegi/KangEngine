@@ -30,6 +30,7 @@ class FixtureApp(ke.App):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--graphics-backend", choices=("opengl", "webgpu"), default="opengl")
     parser.add_argument("--fixture", choices=("static", "external_cpu", "dynamic_geometry"), default="static")
     parser.add_argument("--instances", type=int, default=64)
     parser.add_argument("--warmup", type=int, default=30)
@@ -40,6 +41,9 @@ def main() -> None:
     parser.add_argument("--windowed", action="store_true")
     parser.add_argument("--ui", action="store_true")
     parser.add_argument("--profiler", action="store_true")
+    parser.add_argument("--wait-complete", action="store_true",
+                        help="Read the output at measurement boundaries to include GPU completion.")
+    parser.add_argument("--fit-camera", action="store_true", help="Frame the entire instance grid.")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if min(args.instances, args.samples, args.width, args.height) <= 0 or args.warmup < 0:
@@ -48,8 +52,10 @@ def main() -> None:
         parser.error("native history currently retains at most 240 frames")
 
     app: FixtureApp = FixtureApp()
+    backend = (ke.render.BackendType.WEBGPU if args.graphics_backend == "webgpu"
+               else ke.render.BackendType.OPENGL)
     app.initialize(width=args.width, height=args.height, hide_ui=not args.ui,
-                   headless=not args.windowed)
+                   headless=not args.windowed, graphics_backend_type=backend)
     if app.should_close():
         raise RuntimeError("renderer fixture requires a valid GLFW display/context")
     app.set_vsync(enabled=args.vsync)
@@ -57,6 +63,9 @@ def main() -> None:
     material: ke.material.VertexColorMaterial = app.create_standard_materials().common
     mesh: ke.scene.MeshData = ke.scene.Prim.create_rectangle_data(0.1, 0.1, 0.1)
     side = math.ceil(math.sqrt(args.instances))
+    if args.fit_camera:
+        extent = max(1.0, side * 0.15)
+        app.set_camera_view(position=[extent * 0.6, extent, extent * 0.8], target=[0, 0, 0])
     transforms = np.tile(np.eye(4, dtype=np.float32), (args.instances, 1, 1))
     transforms[:, 3, 0] = (np.arange(args.instances) % side - side / 2) * 0.15
     transforms[:, 3, 2] = (np.arange(args.instances) // side - side / 2) * 0.15
@@ -86,10 +95,17 @@ def main() -> None:
             transform_source=ke.render.TransformSource.EXTERNAL_BUFFER)
         batch.set_transform_buffer(transforms)
 
-    if args.profiler:
-        renderer.set_profiler_enabled(enabled=True)
+    # Capture actual settings outside the timed interval, then warm up normally.
+    renderer.set_profiler_enabled(enabled=True)
+    app.draw_frame()
+    frame_metadata = dict(renderer.latest_frame_profile().metadata)
+    renderer.set_profiler_enabled(enabled=args.profiler)
     elapsed = []
     for i in range(args.warmup + args.samples):
+        if i == args.warmup:
+            if args.wait_complete:
+                app.read_rgb_pixels()
+            interval_start = time.perf_counter()
         app.process_events()
         start = time.perf_counter()
         if batch is not None:
@@ -99,10 +115,16 @@ def main() -> None:
         if i >= args.warmup:
             elapsed.append((time.perf_counter() - start) * 1000)
 
+    # A single final readback drains prior rendering without serializing every frame.
+    drain_start = time.perf_counter()
+    if args.wait_complete:
+        pixels = app.read_rgb_pixels()
+    interval_end = time.perf_counter()
+
     result = {"schema_version": 1, "metadata": vars(args) | {
         "output": str(args.output), "python": platform.python_version(),
         "headless_mode": "hidden_glfw" if not args.windowed else "windowed",
-        "pacing": "direct_draw_frame", "renderer_settings": "engine_defaults",
+        "pacing": "direct_draw_frame", "renderer_settings": frame_metadata,
         "gpu_timing": "pass_timestamps" if renderer.profiler_capabilities.pass_timestamps else "unsupported",
         "gpu_external_timestamps": renderer.profiler_capabilities.external_timestamps,
         "workload": "cube_grid",
@@ -120,7 +142,7 @@ def main() -> None:
     cache = Path(__file__).resolve().parents[2] / "build/release/CMakeCache.txt"
     if cache.is_file():
         settings = {}
-        keys = {"CMAKE_BUILD_TYPE", "USE_USD", "USE_PHYSX", "USE_CUDA_INTEROP", "IS_PYTHON_LIB"}
+        keys = {"CMAKE_BUILD_TYPE", "USE_USD", "USE_PHYSX", "USE_CUDA_INTEROP", "IS_PYTHON_LIB", "USE_WEBGPU"}
         for line in cache.read_text().splitlines():
             if ":" in line and "=" in line and line.split(":", 1)[0] in keys:
                 settings[line.split(":", 1)[0]] = line.split("=", 1)[1]
@@ -149,6 +171,16 @@ def main() -> None:
             result["native_profile"] = json.loads(raw.read_text())
             result["metadata"]["pending_gpu_frames"] = sum(
                 not f["finalized"] for f in result["native_profile"]["frames"])
+    if args.wait_complete:
+        result["completed_interval"] = {
+            "mean_ms": (interval_end - interval_start) * 1000 / args.samples,
+            "fps": args.samples / (interval_end - interval_start),
+            "final_readback_ms": (interval_end - drain_start) * 1000,
+            "coverage": "events_update_draw_and_final_rgb_readback; not_display_latency",
+            "image_shape": list(pixels.shape),
+            "image_std": float(pixels.std()),
+        }
+    app.close()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result["wall_ms"]))
