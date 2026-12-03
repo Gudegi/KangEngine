@@ -40,6 +40,10 @@ from .math import (
 
 if TYPE_CHECKING:
     from .batch_fsm import BatchFSM as BatchFSM, FSMTransition as FSMTransition
+    from .batched_rotations import (
+        quat_wxyz_to_rotation_6d as quat_wxyz_to_rotation_6d,
+        quat_xyzw_to_rotation_6d as quat_xyzw_to_rotation_6d,
+    )
 
 
 class CoordinateSystem(str, Enum):
@@ -94,6 +98,7 @@ _LAZY_IMPORTS = {
     ),
     "quat_wxyz_slerp": (".batched_rotations", "quat_wxyz_slerp"),
     "quat_wxyz_to_matrix": (".batched_rotations", "quat_wxyz_to_matrix"),
+    "quat_wxyz_to_rotation_6d": (".batched_rotations", "quat_wxyz_to_rotation_6d"),
     "quat_wxyz_to_tangent_normal": (
         ".batched_rotations",
         "quat_wxyz_to_tangent_normal",
@@ -124,6 +129,7 @@ _LAZY_IMPORTS = {
         "quat_xyzw_rotate_inverse",
     ),
     "quat_xyzw_to_matrix": (".batched_rotations", "quat_xyzw_to_matrix"),
+    "quat_xyzw_to_rotation_6d": (".batched_rotations", "quat_xyzw_to_rotation_6d"),
     "quat_xyzw_to_tangent_normal": (
         ".batched_rotations",
         "quat_xyzw_to_tangent_normal",
@@ -189,6 +195,7 @@ __all__ = [
     "quat_wxyz_rotate_inverse",
     "quat_wxyz_slerp",
     "quat_wxyz_to_matrix",
+    "quat_wxyz_to_rotation_6d",
     "quat_wxyz_to_tangent_normal",
     "matrix_to_rotation_6d",
     "matrix_to_quat_wxyz",
@@ -200,6 +207,7 @@ __all__ = [
     "quat_xyzw_heading_yz",
     "quat_xyzw_rotate_inverse",
     "quat_xyzw_to_matrix",
+    "quat_xyzw_to_rotation_6d",
     "quat_xyzw_to_tangent_normal",
     "rotation_6d_to_matrix",
     "quat_wxyz_to_xyzw",

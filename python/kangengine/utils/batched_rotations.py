@@ -389,15 +389,97 @@ def quat_xyzw_to_matrix(quat: torch.Tensor) -> torch.Tensor:
     return torch.stack(values, dim=-1).reshape(quat.shape[:-1] + (3, 3))
 
 
-def matrix_to_rotation_6d(matrix: torch.Tensor) -> torch.Tensor:
-    """Return the first two matrix columns as a continuous 6D encoding."""
+def _quat_components_to_rotation_6d(w, x, y, z, axes):
+    # Select the six components before stacking; no 3x3 matrix is allocated.
+    if axes == "xy":
+        values = (
+            1 - 2 * (y * y + z * z), 2 * (x * y + w * z),
+            2 * (x * z - w * y), 2 * (x * y - w * z),
+            1 - 2 * (x * x + z * z), 2 * (y * z + w * x),
+        )
+    elif axes == "xz":
+        values = (
+            1 - 2 * (y * y + z * z), 2 * (x * y + w * z),
+            2 * (x * z - w * y), 2 * (x * z + w * y),
+            2 * (y * z - w * x), 1 - 2 * (x * x + y * y),
+        )
+    elif axes == "yz":
+        values = (
+            2 * (x * y - w * z), 1 - 2 * (x * x + z * z),
+            2 * (y * z + w * x), 2 * (x * z + w * y),
+            2 * (y * z - w * x), 1 - 2 * (x * x + y * y),
+        )
+    else:
+        raise ValueError("axes must be 'xy', 'xz', or 'yz'")
+    return torch.stack(values, dim=-1)
+
+
+def quat_wxyz_to_rotation_6d(
+    quat: torch.Tensor, *, axes: str = "xy"
+) -> torch.Tensor:
+    """Encode WXYZ quaternions directly as two rotation-matrix columns.
+
+    Args:
+        quat: Quaternions shaped [..., 4]. Normalized internally; norms below
+            1e-8 use identity, matching quat_wxyz_to_matrix().
+        axes: "xy", "xz", or "yz". Output stores the first axis's three
+            components followed by the second's; "xz" is tangent + normal.
+
+    Returns:
+        Tensor shaped [..., 6], preserving device, dtype, and gradients.
+    """
+    w, x, y, z = quat_wxyz_normalize(quat).unbind(dim=-1)
+    return _quat_components_to_rotation_6d(w, x, y, z, axes)
+
+
+def quat_xyzw_to_rotation_6d(
+    quat: torch.Tensor, *, axes: str = "xy"
+) -> torch.Tensor:
+    """Encode XYZW quaternions directly as two rotation-matrix columns.
+
+    Args:
+        quat: Quaternions shaped [..., 4]. Normalized internally; norms below
+            1e-8 use identity, matching quat_xyzw_to_matrix().
+        axes: "xy", "xz", or "yz". Output stores the first axis's three
+            components followed by the second's; "xz" is tangent + normal.
+
+    Returns:
+        Tensor shaped [..., 6], preserving device, dtype, and gradients.
+    """
+    x, y, z, w = quat_xyzw_normalize(quat).unbind(dim=-1)
+    return _quat_components_to_rotation_6d(w, x, y, z, axes)
+
+
+def matrix_to_rotation_6d(
+    matrix: torch.Tensor, *, axes: str = "xy"
+) -> torch.Tensor:
+    """Concatenate two columns of [..., 3, 3] rotation matrices into [..., 6].
+
+    ``axes`` selects "xy", "xz", or "yz", in that order. The default retains
+    the original X-then-Y column layout. Pass the same axes when decoding.
+    """
     if matrix.ndim < 2 or matrix.shape[-2:] != (3, 3):
         raise ValueError("matrix must have shape [..., 3, 3]")
-    return matrix[..., :, :2].transpose(-2, -1).reshape(matrix.shape[:-2] + (6,))
+    if axes == "xy":
+        first, second = matrix[..., :, 0], matrix[..., :, 1]
+    elif axes == "xz":
+        first, second = matrix[..., :, 0], matrix[..., :, 2]
+    elif axes == "yz":
+        first, second = matrix[..., :, 1], matrix[..., :, 2]
+    else:
+        raise ValueError("axes must be 'xy', 'xz', or 'yz'")
+    return torch.cat((first, second), dim=-1)
 
 
-def rotation_6d_to_matrix(rotation: torch.Tensor) -> torch.Tensor:
-    """Convert a continuous 6D rotation encoding to an orthonormal matrix."""
+def rotation_6d_to_matrix(
+    rotation: torch.Tensor, *, axes: str = "xy"
+) -> torch.Tensor:
+    """Decode [..., 6] into [..., 3, 3] matrices with columns ordered X, Y, Z.
+
+    ``axes`` selects "xy", "xz", or "yz", matching the encoder. The two
+    vectors are Gram-Schmidt orthogonalized before reconstructing the missing
+    axis. Inputs must contain two nonzero, linearly independent vectors.
+    """
     _require_last_dim(rotation, 6, "rotation")
     a1, a2 = rotation[..., :3], rotation[..., 3:]
     b1 = torch.nn.functional.normalize(a1, dim=-1)
@@ -405,4 +487,12 @@ def rotation_6d_to_matrix(rotation: torch.Tensor) -> torch.Tensor:
         a2 - (b1 * a2).sum(dim=-1, keepdim=True) * b1, dim=-1
     )
     b3 = torch.cross(b1, b2, dim=-1)
-    return torch.stack((b1, b2, b3), dim=-1)
+    if axes == "xy":
+        columns = (b1, b2, b3)
+    elif axes == "xz":
+        columns = (b1, -b3, b2)
+    elif axes == "yz":
+        columns = (b3, b1, b2)
+    else:
+        raise ValueError("axes must be 'xy', 'xz', or 'yz'")
+    return torch.stack(columns, dim=-1)
