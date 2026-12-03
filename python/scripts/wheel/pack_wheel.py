@@ -84,6 +84,7 @@ def stage_project(
             "*.pyc",
             ".*",
             "external",
+            "assets",
             "_native",
             "licenses",
             "_build_config.json",
@@ -94,7 +95,12 @@ def stage_project(
     compiled = extension if extension is not None else source / "kangengine/_kangengine.so"
     shutil.copy2(compiled, destination / "kangengine" / "_kangengine.so")
     shutil.copy2(compiled.parent / "_build_config.json", destination / "kangengine")
-    # Use the selected build's notices, never stale files from the source package.
+    # Assets and notices must match the selected build, not the development tree.
+    shutil.copytree(
+        compiled.parent / "assets",
+        destination / "kangengine/assets",
+        ignore=shutil.ignore_patterns(".*", "__pycache__", "*.pyc", "external"),
+    )
     licenses = compiled.parent / "licenses"
     manifest = licenses / "manifest.txt"
     staged_licenses = destination / "kangengine/licenses"

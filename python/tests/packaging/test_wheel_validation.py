@@ -1,4 +1,4 @@
-"""Keep display-dependent wheel checks opt-in, including CUDA/OpenGL interop."""
+"""Check wheel resources and keep display-dependent validation opt-in."""
 
 from contextlib import redirect_stdout
 import io
@@ -16,6 +16,26 @@ import validate_wheel
 
 
 class WheelValidationTests(unittest.TestCase):
+    def test_wheel_requires_both_icon_files(self):
+        icons = ("favicon-512.png", "KangEngine.desktop")
+        with tempfile.TemporaryDirectory() as directory:
+            wheel = Path(directory) / "kangengine-0.3.0-cp312-cp312-linux_x86_64.whl"
+            for missing in (None, *icons):
+                with self.subTest(missing=missing):
+                    with zipfile.ZipFile(wheel, "w") as archive:
+                        archive.writestr("kangengine/_kangengine.so", b"native fixture")
+                        for name in icons:
+                            if name != missing:
+                                archive.writestr(f"kangengine/assets/branding/{name}",
+                                                 b"icon fixture")
+                    with patch.object(validate_wheel, "inspect_license_bundle",
+                                      return_value=set()):
+                        if missing is None:
+                            validate_wheel.inspect_wheel(wheel, expect_usd=False)
+                        else:
+                            with self.assertRaisesRegex(AssertionError, missing):
+                                validate_wheel.inspect_wheel(wheel, expect_usd=False)
+
     def test_display_checks_require_render_option(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

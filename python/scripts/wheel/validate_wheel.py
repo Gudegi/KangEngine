@@ -69,8 +69,13 @@ def inspect_wheel(
                 raise AssertionError(
                     "CUDA runtime must come from the NVIDIA dependency"
                 )
-        if "kangengine/_kangengine.so" not in names:
-            raise AssertionError("wheel does not contain kangengine/_kangengine.so")
+        for name in (
+            "kangengine/_kangengine.so",
+            "kangengine/assets/branding/favicon-512.png",
+            "kangengine/assets/branding/KangEngine.desktop",
+        ):
+            if name not in names:
+                raise AssertionError(f"wheel does not contain {name}")
         bundled_usd = any(
             name.startswith("kangengine/_native/lib/libusd_") for name in names
         )

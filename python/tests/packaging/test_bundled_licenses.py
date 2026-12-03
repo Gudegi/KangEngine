@@ -1,7 +1,8 @@
-"""Check notice staging and coverage of embedded and repaired wheel libraries."""
+"""Check selected-build staging and bundled dependency notices."""
 
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -35,6 +36,10 @@ class BundledLicenseTests(unittest.TestCase):
         )
         (self.compiled / "_kangengine.so").write_bytes(b"selected extension")
         (self.compiled / "_build_config.json").write_text('{"webgpu_backend": ""}')
+        branding = self.compiled / "assets/branding"
+        branding.mkdir(parents=True)
+        for name in ("favicon-512.png", "KangEngine.desktop"):
+            (branding / name).write_bytes(b"selected build asset")
         self.notices = {
             "openfbx/LICENSE": b"selected OpenFBX notice \n",
             "tbb/LICENSE": b"selected TBB notice\n",
@@ -68,6 +73,39 @@ class BundledLicenseTests(unittest.TestCase):
 
     def test_missing_build_notice_does_not_fall_back_to_source(self):
         (self.compiled / "licenses/openfbx/LICENSE").unlink()
+        with patch("pack_wheel.sys.platform", "darwin"), self.assertRaises(FileNotFoundError):
+            stage_project(self.source, self.destination,
+                          extension=self.compiled / "_kangengine.so")
+
+    def test_assets_are_staged_without_a_development_build(self):
+        external = self.compiled / "assets/external"
+        external.mkdir()
+        (external / "large_asset.bin").write_bytes(b"excluded")
+        with patch("pack_wheel.sys.platform", "darwin"):
+            stage_project(self.source, self.destination,
+                          extension=self.compiled / "_kangengine.so")
+        assets = self.destination / "kangengine/assets"
+        for name in ("favicon-512.png", "KangEngine.desktop"):
+            self.assertEqual((assets / "branding" / name).read_bytes(),
+                             b"selected build asset")
+        self.assertFalse((assets / "external").exists())
+
+    def test_stale_development_assets_are_not_merged(self):
+        assets = self.source / "kangengine/assets"
+        (assets / "branding").mkdir(parents=True)
+        (assets / "branding/favicon-512.png").write_bytes(b"old icon")
+        (assets / "stale.txt").write_text("development only")
+        with patch("pack_wheel.sys.platform", "darwin"):
+            stage_project(self.source, self.destination,
+                          extension=self.compiled / "_kangengine.so")
+        staged = self.destination / "kangengine/assets"
+        self.assertEqual((staged / "branding/favicon-512.png").read_bytes(),
+                         b"selected build asset")
+        self.assertFalse((staged / "stale.txt").exists())
+
+    def test_missing_build_assets_do_not_fall_back_to_source(self):
+        shutil.copytree(self.compiled / "assets", self.source / "kangengine/assets")
+        shutil.rmtree(self.compiled / "assets")
         with patch("pack_wheel.sys.platform", "darwin"), self.assertRaises(FileNotFoundError):
             stage_project(self.source, self.destination,
                           extension=self.compiled / "_kangengine.so")
