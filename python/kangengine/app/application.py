@@ -231,7 +231,9 @@ class RenderablePrimView:
         """Return the per-instance base-color multiplier."""
         return self.prim.get_display_color_alpha()
 
-    def set_batch_texture(self, texture, role_or_slot=render_api.TextureRole.BASE_COLOR):
+    def set_batch_texture(
+        self, texture, role_or_slot=render_api.TextureRole.BASE_COLOR
+    ):
         """Override a Native ColorMaterial texture for the entire render batch."""
         self._render_system.set_batch_texture(
             self.component, unwrap_native(texture), role_or_slot
@@ -519,17 +521,27 @@ class DebugOverlay:
         sides *= lengths[:, None] * 0.08
         other_sides *= lengths[:, None] * 0.08
         line_starts = np.concatenate([starts, ends, ends, ends, ends])
-        line_ends = np.concatenate([
-            ends, bases + sides, bases - sides,
-            bases + other_sides, bases - other_sides,
-        ]).astype(np.float32)
+        line_ends = np.concatenate(
+            [
+                ends,
+                bases + sides,
+                bases - sides,
+                bases + other_sides,
+                bases - other_sides,
+            ]
+        ).astype(np.float32)
         if colors is not None:
             colors = np.asarray(colors, dtype=np.float32)
             if colors.ndim == 2 and len(colors) > 1:
                 colors = np.tile(colors[active], (5, 1))
         return self.lines(
-            path, line_starts, line_ends, colors,
-            width=width, hidden=hidden, overlay=overlay,
+            path,
+            line_starts,
+            line_ends,
+            colors,
+            width=width,
+            hidden=hidden,
+            overlay=overlay,
         )
 
     def points(
@@ -804,7 +816,8 @@ class SceneContext:
             transform_source = render_api.TransformSource.SCENE_GRAPH
         self._app._register_material_resource(material)
         component = self._app._add_scene_renderable(
-            unwrap_native(material), prim, transform_source)
+            unwrap_native(material), prim, transform_source
+        )
         if component is None:
             raise RuntimeError(f"failed to register renderable prim: {prim.get_path()}")
         return RenderablePrimView(self._app, prim, component)
@@ -1321,17 +1334,27 @@ class App(_NativeApp):
         device = self.get_renderer().device()
         if self.render_backend != "native":
             handle = self.resources.register_texture_source(
-                Path(texture_path).name, texture_path, srgb=srgb, flip=flip,
+                Path(texture_path).name,
+                texture_path,
+                srgb=srgb,
+                flip=flip,
             )
             texture = render_api.TextureSource(
-                texture_path, bool(srgb), bool(flip), handle, self.resources,
+                texture_path,
+                bool(srgb),
+                bool(flip),
+                handle,
+                self.resources,
             )
         else:
             texture = device.create_texture(texture_path, bool(flip), srgb=srgb)
             handle = self.resources._register_texture_file(
-                Path(texture_path).name, unwrap_native(texture),
+                Path(texture_path).name,
+                unwrap_native(texture),
                 f"{texture_path}#flip={int(flip)}&srgb={int(srgb)}",
-                texture_path, bool(srgb), bool(flip),
+                texture_path,
+                bool(srgb),
+                bool(flip),
             )
         self.textures.append(texture)
         self._remember_resource_handle(texture, handle)
@@ -1737,7 +1760,9 @@ class App(_NativeApp):
     def get_video_recording_path(self):
         return self._video_capture.output_path
 
-    def register_mcp_scenario_target(self, name: str, target: McpScenarioTarget) -> None:
+    def register_mcp_scenario_target(
+        self, name: str, target: McpScenarioTarget
+    ) -> None:
         """Register an optional MCP extension for scenario playback and capture.
 
         Args:
@@ -1879,7 +1904,9 @@ class App(_NativeApp):
         if self.closed or self._closing:
             return
         if self.in_frame:
-            raise RuntimeError("Cannot close App during a frame; use request_close instead")
+            raise RuntimeError(
+                "Cannot close App during a frame; use request_close instead"
+            )
         self._closing = True
         try:
             if self._automation is not None:
@@ -1950,14 +1977,18 @@ class App(_NativeApp):
         """
         if render_backend is not None:
             if renderer is not None and renderer != render_backend:
-                raise ValueError("renderer and render_backend select different renderers")
+                raise ValueError(
+                    "renderer and render_backend select different renderers"
+                )
             renderer = render_backend
         if renderer is None:
             renderer = "native"
         if renderer not in ("native", "ovrtx"):
             raise ValueError("renderer must be 'native' or 'ovrtx'")
         if renderer != "native" and graphics_backend_type is not None:
-            raise ValueError("ovrtx manages its graphics device; omit graphics_backend_type")
+            raise ValueError(
+                "ovrtx manages its graphics device; omit graphics_backend_type"
+            )
         self.initial_width = width
         self.initial_height = height
         self.hide_ui = hide_ui
@@ -1972,7 +2003,10 @@ class App(_NativeApp):
 
         if renderer == "native":
             if self.graphics_backend_type is None:
-                self.graphics_backend_type = render_api.BackendType.OPENGL
+                self.graphics_backend_type = (
+                    render_api.BackendType.OPENGL
+                    # render_api.BackendType.WEBGPU
+                )
             result = super().initialize(
                 self.initial_width,
                 self.initial_height,
@@ -1987,9 +2021,13 @@ class App(_NativeApp):
 
             self.graphics_backend_type = None
             result = self._initialize_scene_renderer(
-                self.initial_width, self.initial_height, self.up_axis,
-                self.scene_backend_type, OvrtxAppAdapter,
-                hide_ui=self.hide_ui, headless=self.headless,
+                self.initial_width,
+                self.initial_height,
+                self.up_axis,
+                self.scene_backend_type,
+                OvrtxAppAdapter,
+                hide_ui=self.hide_ui,
+                headless=self.headless,
                 gpu_output=not (self.headless and self.hide_ui),
             )
         # Native initialize() recreates the SceneBackend. Keep the resource
