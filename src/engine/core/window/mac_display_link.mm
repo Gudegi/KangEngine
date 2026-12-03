@@ -40,6 +40,7 @@ struct API_AVAILABLE(macos(14.0)) MacDisplayLink::Impl {
     CADisplayLink* link = nil;
     NSInteger refreshRate = 0;
     double waitDeadline = 0.0;
+    double previousTarget = 0.0;
 };
 
 MacDisplayLink::MacDisplayLink(GLFWwindow* window) {
@@ -77,6 +78,7 @@ void MacDisplayLink::pause() {
         if (_impl && !_impl->link.paused) {
             _impl->link.paused = YES;
             _impl->target.targetTime = 0.0;
+            _impl->previousTarget = 0.0;
         }
     }
 }
@@ -109,7 +111,8 @@ MacDisplayLink::Tick MacDisplayLink::waitForTick() {
                 state.waitDeadline = now + MaxTickWaitSeconds;
                 state.link.paused = NO;
             }
-            if (state.target.targetTime <= now && now < state.waitDeadline) {
+            if (!detail::canConsumeDisplayTarget(state.target.targetTime, state.previousTarget, now) &&
+                now < state.waitDeadline) {
                 // Service the display link directly without a GLFW wakeup event.
                 CFRunLoopRunInMode(
                     kCFRunLoopDefaultMode,
@@ -117,11 +120,12 @@ MacDisplayLink::Tick MacDisplayLink::waitForTick() {
                     true);
             }
 
-            // A tick can arrive while drawing. Render only for a future target.
+            // A tick may have arrived while drawing or servicing Cocoa events.
             const double afterWait = CACurrentMediaTime();
             const double target = state.target.targetTime;
             state.target.targetTime = 0.0;
-            if (target > afterWait) {
+            if (detail::canConsumeDisplayTarget(target, state.previousTarget, afterWait)) {
+                state.previousTarget = target;
                 state.waitDeadline = afterWait + MaxTickWaitSeconds;
                 return Tick::Ready;
             }

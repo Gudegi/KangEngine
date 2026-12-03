@@ -1,6 +1,7 @@
 #include "engine/core/window/window.hpp"
 #ifdef __APPLE__
 #include "engine/core/app/app.hpp"
+#include "engine/core/window/mac_display_link.hpp"
 #endif
 #include "engine/graphics/backend/webgpu/webgpu_device.hpp"
 #include "engine/graphics/backend/webgpu/webgpu_glfw_surface.hpp"
@@ -55,6 +56,14 @@ void presentFrame(WebGPUDevice& device, GLFWwindow* window) {
 }
 
 #ifdef __APPLE__
+// A 120 Hz callback can be timely when delivered and slightly late when consumed.
+constexpr double firstTarget = 10.0;
+constexpr double nextTarget = firstTarget + 1.0 / 120.0;
+static_assert(KE::detail::canConsumeDisplayTarget(firstTarget, 0.0, firstTarget - 0.00008));
+static_assert(KE::detail::canConsumeDisplayTarget(nextTarget, firstTarget, nextTarget + 0.00039));
+static_assert(!KE::detail::canConsumeDisplayTarget(nextTarget, nextTarget, nextTarget + 0.00039));
+static_assert(!KE::detail::canConsumeDisplayTarget(firstTarget, 0.0, nextTarget));
+
 class PacingApp final : public App {
     void postRender() override {
         // Each transition takes effect on the next frame in the same App loop.
