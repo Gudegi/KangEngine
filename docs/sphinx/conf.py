@@ -66,10 +66,11 @@ exclude_patterns = [
 
 html_theme = os.environ.get("KANGENGINE_SPHINX_THEME", "furo")
 html_title = "KangEngine"
+html_favicon = "../images/branding/favicon.ico"
 html_baseurl = "https://gudegi.github.io/KangEngine/"
 sitemap_url_scheme = "{link}"
 templates_path = ["_templates"]
-html_static_path = ["_static"]
+html_static_path = ["_static", "../images/branding"]
 html_extra_path = [
     "robots.txt",
     "google90ea93bc97b66e82.html",
@@ -81,6 +82,9 @@ html_context = {
 }
 html_theme_options = {
     "top_of_page_buttons": ["view"],
+    "light_logo": "logo.svg",
+    "dark_logo": "logo-dark.svg",
+    "sidebar_hide_name": True,
 }
 
 myst_enable_extensions = [

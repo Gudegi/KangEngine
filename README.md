@@ -1,5 +1,10 @@
 # KangEngine
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/branding/logo-dark.svg">
+  <img src="docs/images/branding/logo.svg" alt="KangEngine logo" width="400">
+</picture>
+
 **Character animation and GPU-parallel physics simulation in C++ and Python.**<br>
 Built for robot learning, motion workflows, and interactive visualization.
 

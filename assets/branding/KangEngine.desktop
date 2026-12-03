@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=KangEngine
+# Icon identity only: do not relaunch an arbitrary Python host or simulation.
+Exec=true
+Icon=kangengine
+StartupWMClass=KangEngine
+NoDisplay=true
+Terminal=false

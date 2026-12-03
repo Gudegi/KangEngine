@@ -3,6 +3,7 @@
 #include "utils/asset_path.hpp"
 #include <fmt/base.h>
 #include <fstream>
+#include <stb_image.h>
 #include <stdexcept>
 
 namespace KE {
@@ -21,6 +22,7 @@ void Window::close() {
         return;
     glfwDestroyWindow(_window);
     _window = nullptr;
+    _iconAttempted = false;
     glfwTerminate();
 }
 
@@ -65,8 +67,16 @@ void Window::init(int width, int height, bool headless,
     }
     if (headless)
         glfwHideWindow(_window);
-    else
+    else {
+        if (!_iconAttempted) {
+            initIcon();
+            _iconAttempted = true;
+        }
+#if defined(__linux__) || defined(__APPLE__)
+        initDockIcon();
+#endif
         glfwShowWindow(_window);
+    }
     // Read back actual logical size (differ due to DPI scaling)
     glfwGetWindowSize(_window, &_logicalWidth, &_logicalHeight);
     glfwGetFramebufferSize(_window, &_width, &_height);
@@ -96,6 +106,12 @@ void Window::initGlfw() {
     }
     glfwDefaultWindowHints();
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+#ifdef __linux__
+    // Match the desktop entry for both native Wayland and X11 windows.
+    glfwWindowHintString(GLFW_X11_CLASS_NAME, "KangEngine");
+    glfwWindowHintString(GLFW_X11_INSTANCE_NAME, "KangEngine");
+    glfwWindowHintString(GLFW_WAYLAND_APP_ID, "KangEngine");
+#endif
     if (_graphicsBackend != Backend::BackendType::OpenGL) {
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
         return;
@@ -106,6 +122,27 @@ void Window::initGlfw() {
 #ifdef __APPLE__
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 #endif
+}
+
+void Window::initIcon() {
+    // Cocoa and Wayland use application metadata instead of per-window icons.
+    const int platform = glfwGetPlatform();
+    if (platform != GLFW_PLATFORM_X11 && platform != GLFW_PLATFORM_WIN32)
+        return;
+
+    const std::string path = getAssetPath("branding/favicon-512.png");
+    GLFWimage icon{};
+    int channels = 0;
+    // GLFW expects rows starting at the top left, unlike flipped textures.
+    stbi_set_flip_vertically_on_load(false);
+    icon.pixels = stbi_load(path.c_str(), &icon.width, &icon.height, &channels,
+                            STBI_rgb_alpha);
+    if (!icon.pixels) {
+        fmt::println(stderr, "Failed to load window icon: {}", path);
+        return;
+    }
+    glfwSetWindowIcon(_window, 1, &icon);
+    stbi_image_free(icon.pixels);
 }
 
 void Window::initGlad() {

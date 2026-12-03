@@ -16,9 +16,14 @@ class Window
     int _width, _height;               // framebuffer pixels
     int _logicalWidth, _logicalHeight; // screen/logical pixels
     GLFWwindow* _window = nullptr;
+    bool _iconAttempted = false;
     Backend::BackendType _graphicsBackend = Backend::BackendType::OpenGL;
     void initGlfw();
     void initGlad();
+    void initIcon();
+#if defined(__linux__) || defined(__APPLE__)
+    void initDockIcon();
+#endif
 
   public:
     Window();

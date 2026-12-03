@@ -206,6 +206,7 @@ endif()
 ###### core libs ######
 file(GLOB_RECURSE SOURCE_FILES "${SRC_DIR}/*.cpp")
 list(REMOVE_ITEM SOURCE_FILES
+    "${SRC_DIR}/engine/core/window/linux_dock_icon.cpp"
     "${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_glfw_surface_linux.cpp")
 add_library(engine_core STATIC ${SOURCE_FILES})
 target_sources(engine_core PRIVATE
@@ -240,6 +241,18 @@ target_link_libraries(engine_core PUBLIC
 target_link_libraries(engine_core PUBLIC pre_compiled_ext)
 find_package(Threads REQUIRED)
 target_link_libraries(engine_core PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+if(APPLE)
+    enable_language(OBJCXX)
+    target_sources(engine_core PRIVATE
+        ${SRC_DIR}/engine/core/window/mac_dock_icon.mm)
+    set_source_files_properties(
+        ${SRC_DIR}/engine/core/window/mac_dock_icon.mm
+        PROPERTIES COMPILE_OPTIONS "-std=c++17;-fobjc-arc")
+    target_link_libraries(engine_core PRIVATE "-framework AppKit")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(engine_core PRIVATE
+        ${SRC_DIR}/engine/core/window/linux_dock_icon.cpp)
+endif()
 if(USE_WEBGPU)
     if(NOT APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
         message(FATAL_ERROR "The native WebGPU backend currently supports macOS and Linux")
@@ -253,7 +266,6 @@ if(USE_WEBGPU)
         ${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_glfw_surface_linux.cpp
         PROPERTIES COMPILE_OPTIONS "-std=c++20")
     if(APPLE)
-        enable_language(OBJCXX)
         target_sources(engine_core PRIVATE
             ${SRC_DIR}/engine/core/window/mac_display_link.mm
             ${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_glfw_surface_mac.mm)
