@@ -3,7 +3,7 @@
 import numpy as np
 import kangengine as ke
 
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 
 
 class PhysicsInspectorApp(ke.App):
@@ -82,7 +82,7 @@ def main():
     args = render_example_parser(description=__doc__).parse_args()
     app = PhysicsInspectorApp()
     try:
-        app.initialize(width=1280, height=800, renderer=args.renderer)
+        app.initialize(width=1280, height=800, **app_options(args))
         app.start()
     finally:
         app.close()

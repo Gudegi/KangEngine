@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine import imgui, keys
 
 
@@ -103,5 +103,5 @@ class CupComparison(ke.App):
 if __name__ == "__main__":
     args = render_example_parser(description=__doc__).parse_args()
     app = CupComparison()
-    app.initialize(width=1440, height=900, renderer=args.renderer)
+    app.initialize(width=1440, height=900, **app_options(args))
     app.start()

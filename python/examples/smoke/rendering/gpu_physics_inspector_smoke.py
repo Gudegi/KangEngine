@@ -159,5 +159,5 @@ def run(renderer):
 
 
 if __name__ == "__main__":
-    parser = render_example_parser(__doc__)
+    parser = render_example_parser(__doc__, web_viewer=False)
     run(parser.parse_args().renderer)

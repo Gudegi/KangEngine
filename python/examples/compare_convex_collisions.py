@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 import numpy as np
 from kangengine import imgui, keys
 from kangengine.utils.math import quat_xyzw_conjugate, quat_xyzw_rotate
@@ -602,7 +602,7 @@ def main() -> None:
         native_parts,
         metadata,
     )
-    app.initialize(width=args.width, height=args.window_height, renderer=args.renderer)
+    app.initialize(width=args.width, height=args.window_height, **app_options(args))
     app.start()
 
 

@@ -7,7 +7,7 @@ import argparse
 import numpy as np
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine import imgui, keys, terrain
 
 
@@ -326,7 +326,7 @@ def main():
     )
     app.initialize(
         args.window_width, args.window_height, False, ke.UpAxis.Y,
-        renderer=args.renderer,
+        **app_options(args),
     )
     app.start()
 

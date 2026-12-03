@@ -105,4 +105,4 @@ def run(renderer):
 
 
 if __name__ == "__main__":
-    run(render_example_parser(description=__doc__).parse_args().renderer)
+    run(render_example_parser(description=__doc__, web_viewer=False).parse_args().renderer)

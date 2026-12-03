@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine import imgui, keys
 
 
@@ -156,6 +156,8 @@ def main():
     parser.add_argument("--gpu", action="store_true")
     parser.add_argument("--headless", action="store_true")
     args = parser.parse_args()
+    if args.headless and args.viewer == "web":
+        parser.error("--headless runs a physics check without a viewer")
     if args.headless:
         demo = Suspension(args.gpu)
         try:
@@ -200,7 +202,7 @@ def main():
             demo.close()
     else:
         app = SuspensionViewer(args.gpu)
-        app.initialize(1440, 900, False, ke.UpAxis.Z, renderer=args.renderer)
+        app.initialize(1440, 900, False, ke.UpAxis.Z, **app_options(args))
         app.start()
 
 

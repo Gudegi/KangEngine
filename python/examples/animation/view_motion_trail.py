@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine import imgui
 
 
@@ -136,7 +136,7 @@ def main():
     try:
         app.initialize(
             width=1440, height=900, up_axis=ke.UpAxis.Y,
-            renderer=args.renderer,
+            **app_options(args),
         )
         app.start()
     finally:

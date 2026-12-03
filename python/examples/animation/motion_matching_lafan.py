@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 import kangengine as ke
+from kangengine.utils._example_args import app_options
 from kangengine import animation, asset, imgui, visual
 from kangengine.utils.math import quat_wxyz_multiply_numpy
 from motion_matching_common import (
@@ -225,7 +226,7 @@ def main():
         benchmark_search(database)
         return
     app = Viewer(database, args)
-    app.initialize(width=1920, height=1080, up_axis=ke.UpAxis.Y, renderer=args.renderer)
+    app.initialize(width=1920, height=1080, up_axis=ke.UpAxis.Y, **app_options(args))
     app.start()
 
 

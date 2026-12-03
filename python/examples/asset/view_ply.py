@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 
 
 POINT_SIZE = 6.0
@@ -81,7 +81,7 @@ def main():
     app = PlyViewer(args.ply_path, colors_srgb=args.colors_srgb, texture_path=args.texture_path)
     app.initialize(
         up_axis=ke.UpAxis.Y if args.up_axis == "Y" else ke.UpAxis.Z,
-        renderer=args.renderer,
+        **app_options(args),
     )
     app.start()
 

@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine import visual
 
 from kangengine.adapters.physx import PhysXMotionAdapter
@@ -252,7 +252,7 @@ def main() -> None:
     )
     app.initialize(
         args.width, args.height, False, ke.UpAxis.Z, headless=args.headless,
-        renderer=args.renderer,
+        **app_options(args),
     )
     app.start()
 

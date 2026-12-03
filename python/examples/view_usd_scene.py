@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine.utils.math import (
     quat_wxyz_from_rotation_vector_numpy,
     quat_wxyz_multiply_numpy,
@@ -391,7 +391,7 @@ def main():
         height=args.height,
         hide_ui=False,
         up_axis=app.result.up_axis,
-        renderer=args.renderer,
+        **app_options(args),
     )
     app.start()
 

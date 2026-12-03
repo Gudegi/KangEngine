@@ -7,7 +7,7 @@ from pathlib import Path
 import torch
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine import asset, imgui, keys
 
 
@@ -185,7 +185,7 @@ def main():
         args.scale,
         args.line_radius,
     )
-    app.initialize(args.width, args.height, False, ke.UpAxis.Y, renderer=args.renderer)
+    app.initialize(args.width, args.height, False, ke.UpAxis.Y, **app_options(args))
     app.start()
 
 

@@ -198,13 +198,7 @@ preview dependencies in the same Python environment:
 
 ```bash
 uv pip install websockets pillow
-```
-
-For your own `ke.App` subclass, initialize and start the web viewer:
-
-```python
-app.initialize(viewer="web")
-app.start()
+python python/examples/view_fbx_character2.py --renderer native --viewer web
 ```
 
 Open `http://<server>:8080` to use the existing panels. One browser controls the
@@ -214,13 +208,14 @@ Keyboard control is off by default. Enable `Keyboard control` in
 the web header, then click the remote view. Leaving the view's focus releases
 held keys. IME, clipboard sharing, and local file dialogs are unsupported.
 
-Use `web_port` in `initialize()` to select another port. The default
-`viewer="local"` keeps the desktop window. Web viewing requires Native WebGPU; OVRTX, Newton's viewer loop, and
+Use `--port` to select another port. The default `--viewer local` keeps the desktop
+window. Web viewing requires Native WebGPU; OVRTX, Newton's viewer loop, and
 CUDA–OpenGL visuals are not supported. Rendering and updates wait while no client
 is connected.
 
-The existing `setup()`, update, and panel callbacks are reused.
-Use `web_host` in `initialize()` to change the listening address.
+For your own `ke.App` subclass, pass `viewer="web"` to `initialize()`, then call
+`start()`. Its existing `setup()`, update, and panel callbacks are reused.
+Use `web_host` and `web_port` to change the listening address.
 
 ### Encode RGB arrays
 

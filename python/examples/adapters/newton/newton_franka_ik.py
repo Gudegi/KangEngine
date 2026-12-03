@@ -90,7 +90,7 @@ def log_target_axes(
 
 
 def main():
-    parser = render_example_parser()
+    parser = render_example_parser(web_viewer=False)
     parser.add_argument(
         "--device", help="Newton device: cpu or cuda:0 (default: Warp auto-selection)."
     )

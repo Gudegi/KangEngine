@@ -17,7 +17,7 @@ import time
 import numpy as np
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine.adapters.mimickit import load_articulation_motion
 
 
@@ -162,7 +162,7 @@ def _run_ke(mjcf_path: Path, motion, layout, args) -> None:
     app = KangEngineMimicKitMotionApp(mjcf_path, motion, layout, args)
     app.initialize(
         args.width, args.height, False, ke.UpAxis.Z, headless=args.headless,
-        renderer=args.renderer,
+        **app_options(args),
     )
     app.start()
 
@@ -271,6 +271,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.backend != "ke" and args.renderer != "native":
         parser.error("--renderer applies only to --backend ke")
+    if args.backend != "ke" and args.viewer != "local":
+        parser.error("--viewer web applies only to --backend ke")
 
     mimickit_root = args.mimickit_root.expanduser().resolve()
     mjcf_relative, motion_directory, default_motion = _ROBOT_PRESETS[args.robot]

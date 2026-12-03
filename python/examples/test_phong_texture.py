@@ -14,7 +14,7 @@ path used by commonTex.fs examples.
 from __future__ import annotations
 
 import kangengine as ke
-from kangengine.utils._example_args import render_example_parser
+from kangengine.utils._example_args import app_options, render_example_parser
 from kangengine import imgui
 
 
@@ -83,7 +83,7 @@ def main():
     args = parser.parse_args()
 
     app = PhongTextureViewer()
-    app.initialize(900, 500, False, ke.UpAxis.Z, renderer=args.renderer)
+    app.initialize(900, 500, False, ke.UpAxis.Z, **app_options(args))
     app.start()
 
 
