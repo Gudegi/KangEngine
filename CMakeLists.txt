@@ -318,6 +318,11 @@ file(GLOB MAIN_FILE "${MAIN_DIR}/physics/physx_mjcf_articulation_gallery.cpp")
 add_executable(${PROJECT_NAME} ${MAIN_FILE})
 target_link_libraries(${PROJECT_NAME} PRIVATE engine_core)
 
+if(USE_WEBGPU)
+    add_executable(webgpu_wave EXCLUDE_FROM_ALL examples/rendering/webgpu_wave.cpp)
+    target_link_libraries(webgpu_wave PRIVATE engine_core)
+endif()
+
 if(KANGENGINE_BUILD_SMOKES)
     file(GLOB_RECURSE KANGENGINE_SMOKE_SOURCES CONFIGURE_DEPENDS
         "${MAIN_DIR}/smokes/*.cpp")
