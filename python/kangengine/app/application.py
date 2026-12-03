@@ -1977,7 +1977,7 @@ class App(_NativeApp):
 
         ``viewer="web"`` uses Native WebGPU without a window and serves the
         scene and panels when ``start()`` runs. Keyboard control starts off.
-        ``web_host`` and ``web_port`` set the listening address (default: *:8080).
+        ``web_host`` and ``web_port`` set the listening address (default: ``*:8080``).
         OVRTX web viewing is not supported yet.
 
         Native WebGPU with ``headless=True`` renders without GLFW or a window

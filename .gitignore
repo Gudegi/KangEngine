@@ -67,6 +67,7 @@ references
 python/kangengine/assets
 python/kangengine/_native/
 python/kangengine/licenses/
+python/kangengine/_build_config.json
 python/dist/
 assets/external/
 docs/_build/

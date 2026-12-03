@@ -59,6 +59,7 @@ include = ["kangengine*"]
 [tool.setuptools.package-data]
 kangengine = [
     "_kangengine.so",
+    "_build_config.json",
     "_native/lib/*.dylib",
     "_native/lib/*.so*",
     "_native/lib/usd/**/*",

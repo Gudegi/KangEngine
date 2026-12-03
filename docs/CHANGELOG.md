@@ -3,6 +3,13 @@
 <details open>
 <summary><strong>Unreleased</strong></summary>
 
+**WebGPU**
+
+- Add an optional Native graphics backend using Dawn: Vulkan on Linux and Metal on macOS.
+- Support scene rendering, editor panels, picking, debug drawing, and offscreen capture.
+- Add a web viewer with ImGui panels, optional keyboard input, and resolution controls.
+- Add compute pipelines and a CPU/GPU mesh deformation example.
+
 **OVRTX**
 
 - Enable Renderer Debug controls for background, ground, lighting, and exposure.

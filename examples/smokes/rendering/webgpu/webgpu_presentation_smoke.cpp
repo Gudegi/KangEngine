@@ -55,6 +55,18 @@ void presentFrame(WebGPUDevice& device, GLFWwindow* window) {
     glfwWaitEventsTimeout(0.05);
 }
 
+void waitForIconified(GLFWwindow* window, bool iconified) {
+    const double deadline = glfwGetTime() + 3.0;
+    do {
+        glfwPollEvents();
+        if (bool(glfwGetWindowAttrib(window, GLFW_ICONIFIED)) == iconified)
+            return;
+        glfwWaitEventsTimeout(0.05);
+    } while (glfwGetTime() < deadline);
+    throw std::runtime_error(iconified ? "window did not minimize"
+                                       : "window did not restore");
+}
+
 #ifdef __APPLE__
 // A 120 Hz callback can be timely when delivered and slightly late when consumed.
 constexpr double firstTarget = 10.0;
@@ -124,7 +136,7 @@ int main() {
     try {
         // Keep this lifecycle check small and paced; it is not a benchmark.
         Window window;
-        window.init(160, 120, true, BackendType::WebGPU);
+        window.init(160, 120, false, BackendType::WebGPU);
         auto* handle = window.getGlfwWindow();
         WebGPUDevice device;
         device.initialize(handle);
@@ -140,7 +152,6 @@ int main() {
         }
         require(nestedRejected, "nested frame accepted before surface acquisition");
         device.abortFrame();
-        presentFrame(device, handle);
 
         glfwShowWindow(handle);
         waitForVisibility(handle, true);
@@ -164,12 +175,35 @@ int main() {
         glfwWaitEventsTimeout(0.05);
         glfwPollEvents();
         presentFrame(device, handle);
+        for (int i = 0; i < 3; ++i) {
+            std::cout << "Checking minimize/restore cycle " << i + 1
+                      << std::endl;
+            glfwIconifyWindow(handle);
+            waitForIconified(handle, true);
+            device.beginFrame();
+            require(!device.createPresentationTarget(),
+                    "minimized window attempted surface acquisition");
+            require(!device.acquireSurfaceView(),
+                    "minimized frame retried acquisition");
+            device.endFrame();
+
+            // Let the desktop's minimize transition finish before restoring.
+            const double restoreAt = glfwGetTime() + 0.5;
+            while (glfwGetTime() < restoreAt)
+                glfwWaitEventsTimeout(0.05);
+            glfwRestoreWindow(handle);
+            glfwFocusWindow(handle);
+            waitForIconified(handle, false);
+            waitForVisibility(handle, true);
+            presentFrame(device, handle);
+        }
 #ifdef __APPLE__
         device.shutdown();
         window.close();
         checkAppDisplayPacing();
 #endif
-        std::cout << "PASS: deferred surface acquisition, hidden window, resize and abort recovery\n";
+        std::cout << "PASS: deferred surface acquisition, hide/show, "
+                     "minimize/restore, resize and abort recovery\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

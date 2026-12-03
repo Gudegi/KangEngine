@@ -25,6 +25,10 @@ OpenUSD         25.11
 tbb             2022.3.0
 zlib            1.3.1
 libdeflate      1.25
+dawn            20260423.175430 (Dawn and Tint)
+  abseil        20250814.1
+  vulkan-headers 1.4.328.0
+  vulkan-utility-libraries 1.4.328.0
 
 Other sources:
 LBFGSpp: third_party/LBFGSpp/LICENSE.md
@@ -32,3 +36,10 @@ IconFontCppHeaders: third_party/IconFontCppHeaders/licence.txt
 ImGuiFileDialog: third_party/ImGuiFileDialog/LICENSE
 ImViewGuizmo: third_party/ImViewGuizmo/LICENSE
 PhysX: PhysX 5.8.0 SDK root's LICENSE.md
+SPIRV-Headers, SPIRV-Tools: Dawn 20260423.175430 third_party/<project>/src/LICENSE
+Vulkan NOTICE files: corresponding upstream LICENSES/ directory
+
+Dawn scope: linked Dawn/Tint, Abseil, SPIR-V Tools and its generated data;
+Linux also uses Vulkan headers and Vulkan Utility Libraries inline helpers.
+Dawn and dependency notices are combined in dawn/LICENSE, with versions per section.
+RenderDoc's external-debugger API and separate WebGPU-Headers are not packaged.
