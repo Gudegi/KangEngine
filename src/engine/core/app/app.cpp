@@ -48,6 +48,62 @@
 namespace KE {
 namespace {
 
+// GLFW key values keep local and remote App input on the same public API.
+ImGuiKey remoteKey(int key) {
+    if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z)
+        return ImGuiKey(ImGuiKey_A + key - GLFW_KEY_A);
+    if (key >= GLFW_KEY_0 && key <= GLFW_KEY_9)
+        return ImGuiKey(ImGuiKey_0 + key - GLFW_KEY_0);
+    if (key >= GLFW_KEY_F1 && key <= GLFW_KEY_F24)
+        return ImGuiKey(ImGuiKey_F1 + key - GLFW_KEY_F1);
+    if (key >= GLFW_KEY_KP_0 && key <= GLFW_KEY_KP_9)
+        return ImGuiKey(ImGuiKey_Keypad0 + key - GLFW_KEY_KP_0);
+    switch (key) {
+    case GLFW_KEY_SPACE: return ImGuiKey_Space;
+    case GLFW_KEY_ESCAPE: return ImGuiKey_Escape;
+    case GLFW_KEY_ENTER: return ImGuiKey_Enter;
+    case GLFW_KEY_TAB: return ImGuiKey_Tab;
+    case GLFW_KEY_BACKSPACE: return ImGuiKey_Backspace;
+    case GLFW_KEY_INSERT: return ImGuiKey_Insert;
+    case GLFW_KEY_DELETE: return ImGuiKey_Delete;
+    case GLFW_KEY_RIGHT: return ImGuiKey_RightArrow;
+    case GLFW_KEY_LEFT: return ImGuiKey_LeftArrow;
+    case GLFW_KEY_DOWN: return ImGuiKey_DownArrow;
+    case GLFW_KEY_UP: return ImGuiKey_UpArrow;
+    case GLFW_KEY_PAGE_UP: return ImGuiKey_PageUp;
+    case GLFW_KEY_PAGE_DOWN: return ImGuiKey_PageDown;
+    case GLFW_KEY_HOME: return ImGuiKey_Home;
+    case GLFW_KEY_END: return ImGuiKey_End;
+    case GLFW_KEY_APOSTROPHE: return ImGuiKey_Apostrophe;
+    case GLFW_KEY_COMMA: return ImGuiKey_Comma;
+    case GLFW_KEY_MINUS: return ImGuiKey_Minus;
+    case GLFW_KEY_PERIOD: return ImGuiKey_Period;
+    case GLFW_KEY_SLASH: return ImGuiKey_Slash;
+    case GLFW_KEY_SEMICOLON: return ImGuiKey_Semicolon;
+    case GLFW_KEY_EQUAL: return ImGuiKey_Equal;
+    case GLFW_KEY_LEFT_BRACKET: return ImGuiKey_LeftBracket;
+    case GLFW_KEY_BACKSLASH: return ImGuiKey_Backslash;
+    case GLFW_KEY_RIGHT_BRACKET: return ImGuiKey_RightBracket;
+    case GLFW_KEY_GRAVE_ACCENT: return ImGuiKey_GraveAccent;
+    case GLFW_KEY_LEFT_SHIFT: return ImGuiKey_LeftShift;
+    case GLFW_KEY_RIGHT_SHIFT: return ImGuiKey_RightShift;
+    case GLFW_KEY_LEFT_CONTROL: return ImGuiKey_LeftCtrl;
+    case GLFW_KEY_RIGHT_CONTROL: return ImGuiKey_RightCtrl;
+    case GLFW_KEY_LEFT_ALT: return ImGuiKey_LeftAlt;
+    case GLFW_KEY_RIGHT_ALT: return ImGuiKey_RightAlt;
+    case GLFW_KEY_LEFT_SUPER: return ImGuiKey_LeftSuper;
+    case GLFW_KEY_RIGHT_SUPER: return ImGuiKey_RightSuper;
+    case GLFW_KEY_KP_ENTER: return ImGuiKey_KeypadEnter;
+    case GLFW_KEY_KP_DECIMAL: return ImGuiKey_KeypadDecimal;
+    case GLFW_KEY_KP_DIVIDE: return ImGuiKey_KeypadDivide;
+    case GLFW_KEY_KP_MULTIPLY: return ImGuiKey_KeypadMultiply;
+    case GLFW_KEY_KP_SUBTRACT: return ImGuiKey_KeypadSubtract;
+    case GLFW_KEY_KP_ADD: return ImGuiKey_KeypadAdd;
+    case GLFW_KEY_KP_EQUAL: return ImGuiKey_KeypadEqual;
+    default: return ImGuiKey_None;
+    }
+}
+
 constexpr const char* SelectedLightOverlayPath =
     "/__editor__/selected_light_overlay";
 constexpr const char* SelectedCameraOverlayPath =
@@ -232,6 +288,10 @@ void App::close() {
     _scene.reset();
     _interaction = InteractionController{};
     _panelManager.shutdown();
+    _uiReadback.reset();
+    _uiOutputTarget.reset();
+    _uiOutputView.reset();
+    _uiOutput.reset();
     _editorViewportPanel = nullptr;
     _imagePresenter.reset();
     _renderer.release();
@@ -298,7 +358,7 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
     const bool customBackend = static_cast<bool>(renderBackend);
     // OpenGL still needs a window context; WebGPU can render without a surface.
     const bool needsWindow =
-        !headless || !hideUI ||
+        !headless || (customBackend && !hideUI) ||
         (!customBackend && graphicsBackendType != Backend::BackendType::WebGPU);
     if (customBackend && (!headless || !hideUI) &&
         graphicsBackendType != Backend::BackendType::OpenGL)
@@ -368,7 +428,7 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
     _fpsWindowStart = currentTimeSeconds();
     _fpsWindowFrames = 0;
     _measuredRenderFPS = 0.0f;
-    if (_window.getGlfwWindow()) {
+    if (_window.getGlfwWindow() || !hideUI) {
         _panelManager.init(this->getWindow(), _graphicsDevice.get());
         _panelManager.loadFont(KE::getAssetPath("fonts/godoFont/GodoM.ttf"),
                                true);
@@ -387,6 +447,11 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
         _panelManager.addPanel(std::make_unique<PerformancePanel>(this));
         _panelManager.addPanel(std::make_unique<RendererDebugPanel>(this));
         _panelManager.addPanel(std::make_unique<InspectorPanel>(this));
+        if (!getWindow()) {
+            _uiReadback = _graphicsDevice->createImageReadback();
+            rebuildUIOutput();
+            _panelManager.setLayoutMode(UILayoutMode::Editor);
+        }
     }
 
     if (_graphicsDevice) {
@@ -782,9 +847,9 @@ void App::processEvents() {
             "App must be initialized and open before processing events");
     if (shouldClose())
         return;
-    if (!_window.getGlfwWindow())
+    if (!_window.getGlfwWindow() && !_uiReadback)
         return;
-    {
+    if (_window.getGlfwWindow()) {
         auto scope = _profileContext->cpuScope("event_poll");
         glfwPollEvents();
     }
@@ -794,6 +859,8 @@ void App::processEvents() {
     _eventDeltaTime =
         _lastEventTime >= 0.0 ? static_cast<float>(now - _lastEventTime) : 0.0f;
     _lastEventTime = now;
+    if (_uiReadback)
+        return;
     processInput();
     processPlaybackHotkeys();
 }
@@ -963,8 +1030,9 @@ void App::executeFrame(bool update, bool displayPaced) {
     }
 
     // ImGui::NewFrame() must come before any ImGui widget calls
-    if (!_hideUI || _showExitConfirmation) {
-        _panelManager.preRender();
+    if (!_hideUI || _showExitConfirmation || _uiReadback) {
+        _panelManager.preRender(_width, _height,
+                                static_cast<float>(frameDelta));
         frameGuard.uiFrame = true;
     }
 
@@ -1094,7 +1162,7 @@ void App::executeFrame(bool update, bool displayPaced) {
         }
     }
 
-    if (editorViewportMode) {
+    if (editorViewportMode && !_uiReadback) {
         auto gpuClear =
             _graphicsDevice->profileExternalScope("render/ui_clear");
         auto target = _graphicsDevice->createPresentationTarget(
@@ -1113,9 +1181,17 @@ void App::executeFrame(bool update, bool displayPaced) {
         _screenshotRequested = false;
     }
 
-    // default framebuffer
-    if (!_hideUI || _showExitConfirmation) {
+    // Compose panels onto the window or the remote UI target.
+    if (!_hideUI || _showExitConfirmation || _uiReadback) {
         auto uiScope = profile.cpuScope("render/ui");
+        if (_uiReadback && !editorViewportMode) {
+            const bool topDown = presentedImageTopDown();
+            ImGui::GetBackgroundDrawList()->AddImage(
+                uiTextureId(getPresentedTexture()), ImVec2(0, 0),
+                ImVec2(float(_width), float(_height)),
+                topDown ? ImVec2(0, 0) : ImVec2(0, 1),
+                topDown ? ImVec2(1, 1) : ImVec2(1, 0));
+        }
         if (!_hideUI) {
             _panelManager.render();
             renderViewMenu();
@@ -1126,8 +1202,12 @@ void App::executeFrame(bool update, bool displayPaced) {
                 renderSelectionGizmo();
         }
         renderExitConfirmation();
+        if (_uiReadback)
+            processRemoteInput();
         auto gpuUI = _graphicsDevice->profileExternalScope("render/ui");
-        _panelManager.postRender();
+        _panelManager.postRender(_uiOutputTarget.get());
+        if (_uiReadback)
+            _uiFrameReady = true;
         frameGuard.uiFrame = false;
     }
     {
@@ -1220,17 +1300,15 @@ void App::processPlaybackHotkeys() {
     if (!_simulationHotkeysEnabled && !_playbackToggle)
         return;
 
-    GLFWwindow* window = getWindow();
-    if (window == nullptr)
+    if (!getWindow() && !_uiReadback)
         return;
 
     const bool pauseKeyDown =
-        glfwGetKey(window, GLFW_KEY_ENTER) == GLFW_PRESS ||
-        glfwGetKey(window, GLFW_KEY_KP_ENTER) == GLFW_PRESS;
+        isKeyPressed(GLFW_KEY_ENTER) || isKeyPressed(GLFW_KEY_KP_ENTER);
     const bool pausePressed = pauseKeyDown && !_simulationPauseKeyWasDown;
     _simulationPauseKeyWasDown = pauseKeyDown;
 
-    const bool stepKeyDown = glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
+    const bool stepKeyDown = isKeyPressed(GLFW_KEY_SPACE);
     const bool spacePressed = stepKeyDown && !_simulationStepKeyWasDown;
     _simulationStepKeyWasDown = stepKeyDown;
     if (!pausePressed && !spacePressed)
@@ -1240,7 +1318,7 @@ void App::processPlaybackHotkeys() {
     for (int key :
          {GLFW_KEY_LEFT_CONTROL, GLFW_KEY_RIGHT_CONTROL, GLFW_KEY_LEFT_ALT,
           GLFW_KEY_RIGHT_ALT, GLFW_KEY_LEFT_SUPER, GLFW_KEY_RIGHT_SUPER}) {
-        if (glfwGetKey(window, key) == GLFW_PRESS)
+        if (isKeyPressed(key))
             return;
     }
 
@@ -1286,6 +1364,151 @@ void App::resizeHeadless(int width, int height) {
     _height = _logicalHeight = _renderHeight = height;
     _camera.updateProjMatrix(width, height);
     _sceneCamera.updateProjMatrix(width, height);
+    if (_uiReadback)
+        rebuildUIOutput();
+}
+
+void App::rebuildUIOutput() {
+    _uiFrameReady = false;
+    _uiOutputTarget.reset();
+    _uiOutputView.reset();
+    _uiOutput.reset();
+    Backend::TextureResourceDesc desc;
+    desc.extent = {uint32_t(_width), uint32_t(_height), 1};
+    desc.format = Backend::TextureFormat::RGBA8Unorm;
+    desc.usage = Backend::TextureUsage::RenderAttachment |
+                 Backend::TextureUsage::CopySrc;
+    _uiOutput = _graphicsDevice->createTexture(desc);
+    _uiOutputView = _graphicsDevice->createTextureView(_uiOutput.get());
+    Backend::RenderPassDesc pass;
+    pass.colorAttachments = {{_uiOutputView.get(), nullptr,
+                              Backend::LoadOp::Clear, Backend::StoreOp::Store,
+                              {0.1f, 0.1f, 0.13f, 1.0f}}};
+    _uiOutputTarget = _graphicsDevice->createRenderTarget(pass);
+}
+
+void App::requireRemoteUI() const {
+    requireOwnerThread();
+    if (!_initialized || !_uiReadback || _inFrame)
+        throw std::runtime_error(
+            "Remote UI requires a windowless App with UI enabled, between frames");
+}
+
+std::optional<uint64_t> App::requestUIImage() {
+    requireRemoteUI();
+    if (!_uiFrameReady)
+        throw std::runtime_error("Draw a UI frame before requesting capture");
+    if (!_uiReadback->request(_uiOutput.get(), _nextUICaptureId, true))
+        return std::nullopt;
+    return _nextUICaptureId++;
+}
+
+std::optional<RenderImageCapture> App::pollUIImage() {
+    requireRemoteUI();
+    auto result = _uiReadback->poll();
+    if (!result)
+        return std::nullopt;
+    return RenderImageCapture{
+        result->requestId,
+        {result->width, result->height, std::move(result->pixels)}};
+}
+
+void App::sendPointerEvent(double x, double y, unsigned buttons,
+                           double wheelX, double wheelY) {
+    requireRemoteUI();
+    if (!std::isfinite(float(x)) || !std::isfinite(float(y)) ||
+        !std::isfinite(float(wheelX)) || !std::isfinite(float(wheelY)) ||
+        buttons > 7)
+        throw std::invalid_argument("Invalid remote pointer state");
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(float(x), float(y));
+    const unsigned masks[] = {1, 2, 4};
+    for (int button = 0; button < 3; ++button)
+        io.AddMouseButtonEvent(button, (buttons & masks[button]) != 0);
+    if (wheelX != 0 || wheelY != 0)
+        io.AddMouseWheelEvent(float(wheelX), float(wheelY));
+}
+
+void App::processRemoteInput() {
+    // Match ImGui's event trickling and current panel/gizmo capture state.
+    const auto& io = ImGui::GetIO();
+    cursorPositionCallback(nullptr, io.MousePos.x, io.MousePos.y);
+    const int mods = (io.KeyShift ? GLFW_MOD_SHIFT : 0) |
+                     (io.KeyCtrl ? GLFW_MOD_CONTROL : 0) |
+                     (io.KeyAlt ? GLFW_MOD_ALT : 0) |
+                     (io.KeySuper ? GLFW_MOD_SUPER : 0);
+    unsigned buttons = 0;
+    for (int button = 0; button < 3; ++button) {
+        const unsigned mask = 1u << button;
+        const bool down = io.MouseDown[button];
+        if (down)
+            buttons |= mask;
+        if (down != ((_remoteMouseButtons & mask) != 0))
+            mouseButtonCallback(nullptr, button,
+                                 down ? GLFW_PRESS : GLFW_RELEASE, mods);
+    }
+    _remoteMouseButtons = buttons;
+    if (io.MouseWheelH != 0 || io.MouseWheel != 0)
+        scrollCallback(nullptr, io.MouseWheelH, io.MouseWheel);
+    processInput();
+    processPlaybackHotkeys();
+}
+
+void App::sendKeyEvent(int key, bool down) {
+    requireRemoteUI();
+    const auto translated = remoteKey(key);
+    if (translated == ImGuiKey_None)
+        throw std::invalid_argument("Unsupported remote key");
+    if (down)
+        _remoteKeys.insert(key);
+    else
+        _remoteKeys.erase(key);
+    auto& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiMod_Ctrl, _remoteKeys.count(GLFW_KEY_LEFT_CONTROL) ||
+                                   _remoteKeys.count(GLFW_KEY_RIGHT_CONTROL));
+    io.AddKeyEvent(ImGuiMod_Shift, _remoteKeys.count(GLFW_KEY_LEFT_SHIFT) ||
+                                    _remoteKeys.count(GLFW_KEY_RIGHT_SHIFT));
+    io.AddKeyEvent(ImGuiMod_Alt, _remoteKeys.count(GLFW_KEY_LEFT_ALT) ||
+                                  _remoteKeys.count(GLFW_KEY_RIGHT_ALT));
+    io.AddKeyEvent(ImGuiMod_Super, _remoteKeys.count(GLFW_KEY_LEFT_SUPER) ||
+                                    _remoteKeys.count(GLFW_KEY_RIGHT_SUPER));
+    io.AddKeyEvent(translated, down);
+}
+
+void App::sendTextInput(const std::string& text) {
+    requireRemoteUI();
+    ImGui::GetIO().AddInputCharactersUTF8(text.c_str());
+}
+
+bool App::isKeyPressed(int key) {
+    if (getWindow())
+        return glfwGetKey(getWindow(), key) == GLFW_PRESS;
+    const auto translated = remoteKey(key);
+    return _uiReadback && translated != ImGuiKey_None &&
+           ImGui::IsKeyDown(translated);
+}
+
+void App::resetRemoteInput() {
+    requireRemoteUI();
+    auto& io = ImGui::GetIO();
+    io.ClearEventsQueue();
+    io.ClearInputMouse();
+    io.ClearInputKeys();
+    _remoteKeys.clear();
+    // Cancel the gesture without interpreting a disconnect as a click.
+    _io->leftMouseAction = IO::LeftMouseAction::None;
+    _mousePickRequested = false;
+    _renderer.cancelPick();
+    for (int button = 0; button < 3; ++button)
+        mouseButtonCallback(nullptr, button, GLFW_RELEASE, 0);
+    _remoteMouseButtons = 0;
+    _io->isSHIFTKeyPressed = false;
+    _io->isHKeyPressed = false;
+    _io->isEscKeyPressed = false;
+    _io->isHelpKeyPressed = false;
+    _io->isScreenshotKeyPressed = false;
+    _simulationPauseKeyWasDown = false;
+    _simulationStepKeyWasDown = false;
 }
 
 RenderImage App::readImage(bool flipY) {
@@ -2193,8 +2416,8 @@ void App::mouseButtonCallback(GLFWwindow* window, int button, int action,
         _io->leftMouseAction = IO::LeftMouseAction::None;
         const bool shiftPressed =
             (mods & GLFW_MOD_SHIFT) != 0 ||
-            glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
-            glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+            isKeyPressed(GLFW_KEY_LEFT_SHIFT) ||
+            isKeyPressed(GLFW_KEY_RIGHT_SHIFT);
         if (!shouldBlockMouseInput()) {
             if (!_hideUI && _interaction.hasEditableSelection() &&
                 (_gizmo.isOver() || _gizmo.isUsing())) {
@@ -2289,34 +2512,37 @@ void App::processInput() {
     _io->deltaMouseX = 0;
     _io->deltaMouseY = 0;
 
-    GLFWwindow* window = this->getWindow();
-    const bool escPressed = glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS;
+    const auto keyDown = [this](int key) {
+        return isKeyPressed(key);
+    };
+    const bool keyboardCaptured = _uiReadback && isKeyboardInputCaptured();
+    const bool escPressed = keyDown(GLFW_KEY_ESCAPE);
     const bool escapePressed = escPressed && !_io->isEscKeyPressed;
     _io->isEscKeyPressed = escPressed;
     if (_showExitConfirmation)
         return;
 
     // Hide UI
-    bool hPressed = glfwGetKey(window, GLFW_KEY_H) == GLFW_PRESS;
-    if (hPressed && !_io->isHKeyPressed)
+    bool hPressed = keyDown(GLFW_KEY_H);
+    if (hPressed && !_io->isHKeyPressed && !keyboardCaptured)
         _hideUI = !_hideUI;
     _io->isHKeyPressed = hPressed;
 
-    bool shiftPressed = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
-                        glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+    bool shiftPressed = keyDown(GLFW_KEY_LEFT_SHIFT) ||
+                        keyDown(GLFW_KEY_RIGHT_SHIFT);
     _io->isSHIFTKeyPressed = shiftPressed;
 
     const bool helpPressed =
-        shiftPressed && glfwGetKey(window, GLFW_KEY_SLASH) == GLFW_PRESS;
-    if (helpPressed && !_io->isHelpKeyPressed) {
+        shiftPressed && keyDown(GLFW_KEY_SLASH);
+    if (helpPressed && !_io->isHelpKeyPressed && !keyboardCaptured) {
         _showShortcutHelp = !_showShortcutHelp;
         if (_showShortcutHelp)
             _hideUI = false;
     }
     _io->isHelpKeyPressed = helpPressed;
 
-    bool screenshotPressed = glfwGetKey(window, GLFW_KEY_T) == GLFW_PRESS;
-    if (screenshotPressed && !_io->isScreenshotKeyPressed) {
+    bool screenshotPressed = keyDown(GLFW_KEY_T);
+    if (screenshotPressed && !_io->isScreenshotKeyPressed && !keyboardCaptured) {
         if (shiftPressed)
             _videoRecordingToggleRequested = true;
         else
@@ -2370,9 +2596,13 @@ void App::processInput() {
     if (_gizmo.isUsing() || _io->leftMouseAction == IO::LeftMouseAction::Gizmo)
         return;
 
+    const bool remoteModifier = _uiReadback &&
+        (ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyAlt || ImGui::GetIO().KeySuper);
+    const bool cameraKeyboard = _cameraKeyboardEnabled && !keyboardCaptured &&
+                                !remoteModifier;
+
     // look at specifc target or // look at forward direction
-    if (_cameraKeyboardEnabled &&
-        glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
+    if (cameraKeyboard && keyDown(GLFW_KEY_W)) {
         if (_io->isMouseLeftClicked == true) {
             glm::vec3 nextCameraPos = cameraPos + cameraSpeed * cameraUp;
             glm::vec3 nextCameraFront =
@@ -2393,8 +2623,7 @@ void App::processInput() {
         }
         _camera.setCameraPos(cameraPos);
     }
-    if (_cameraKeyboardEnabled &&
-        glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
+    if (cameraKeyboard && keyDown(GLFW_KEY_S)) {
         if (_io->isMouseLeftClicked == true) {
             glm::vec3 nextCameraPos = cameraPos - cameraSpeed * cameraUp;
             glm::vec3 nextCameraFront = _camera.getTargetPos() - nextCameraPos;
@@ -2411,8 +2640,7 @@ void App::processInput() {
         }
         _camera.setCameraPos(cameraPos);
     }
-    if (_cameraKeyboardEnabled &&
-        glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) {
+    if (cameraKeyboard && keyDown(GLFW_KEY_A)) {
         if (_io->isMouseLeftClicked == true) {
             cameraPos -= cameraSpeed * cameraRight;
         } else {
@@ -2424,8 +2652,7 @@ void App::processInput() {
         }
         _camera.setCameraPos(cameraPos);
     }
-    if (_cameraKeyboardEnabled &&
-        glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) {
+    if (cameraKeyboard && keyDown(GLFW_KEY_D)) {
         if (_io->isMouseLeftClicked == true) {
             cameraPos += cameraSpeed * cameraRight;
         } else {

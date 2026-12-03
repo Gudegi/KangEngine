@@ -110,7 +110,7 @@ class PanelManager {
     /// @brief prepare new frames. This should be called on top of main render
     /// loop.
     ///
-    void preRender();
+    void preRender(int width = 0, int height = 0, float deltaTime = 1.0f / 60.0f);
 
     ///
     /// @brief actual render function. This should be called in main render
@@ -122,7 +122,7 @@ class PanelManager {
     /// @brief finalize imgui's render function. This should be called on bottom
     /// of main render loop.
     ///
-    void postRender();
+    void postRender(Backend::RenderTarget* target = nullptr);
 
     ///
     /// @brief Load a font from file path with specified size.

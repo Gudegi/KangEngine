@@ -948,6 +948,10 @@ newton = [
     { name = "usd-core", marker = "python_full_version < '3.14' and platform_machine != 'aarch64'" },
     { name = "usd-exchange", marker = "python_full_version < '3.14' and platform_machine == 'aarch64'" },
 ]
+remote-viewer = [
+    { name = "pillow" },
+    { name = "websockets" },
+]
 terrain = [
     { name = "warp-lang" },
 ]
@@ -981,6 +985,7 @@ requires-dist = [
     { name = "newton-usd-schemas", marker = "extra == 'newton'", specifier = ">=0.5.0" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "nvidia-cuda-runtime", marker = "sys_platform == 'linux'", specifier = "==13.0.96" },
+    { name = "pillow", marker = "extra == 'remote-viewer'", specifier = ">=10" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "scipy", marker = "extra == 'motion-matching'", specifier = ">=1.13" },
     { name = "sphinx", marker = "extra == 'docs'", specifier = ">=8" },
@@ -992,8 +997,9 @@ requires-dist = [
     { name = "usd-core", marker = "python_full_version < '3.14' and platform_machine != 'aarch64' and extra == 'newton'", specifier = "==26.5" },
     { name = "usd-exchange", marker = "python_full_version < '3.14' and platform_machine == 'aarch64' and extra == 'newton'", specifier = ">=2.3,<4" },
     { name = "warp-lang", marker = "extra == 'terrain'", specifier = ">=1.16,<2.0" },
+    { name = "websockets", marker = "extra == 'remote-viewer'", specifier = ">=14" },
 ]
-provides-extras = ["mcp", "motion-matching", "terrain", "newton", "docs", "mimickit", "mimickit-full"]
+provides-extras = ["remote-viewer", "mcp", "motion-matching", "terrain", "newton", "docs", "mimickit", "mimickit-full"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "ruff", specifier = ">=0.16.1" }]

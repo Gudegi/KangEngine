@@ -1029,6 +1029,8 @@ class App(_NativeApp):
         self.scene_backend_type = scene.BackendType.NATIVE
         self.headless = False
         self.render_backend = "native"
+        self._web_viewer_config = None
+        self._web_viewer_started = False
         self.scene = SceneContext(self)
         self.input = input_api.Input(self)
         self.debug_overlay = DebugOverlay(self)
@@ -1685,7 +1687,7 @@ class App(_NativeApp):
         """Resize a windowless App between frames on its creating thread.
 
         Camera aspect follows the new pixel dimensions. Pending captures keep
-        their original size. Native WebGPU requires headless=True, hide_ui=True.
+        their original size. Native WebGPU supports this with headless=True.
         """
         super().resize_headless(width, height)
 
@@ -1889,6 +1891,15 @@ class App(_NativeApp):
                     port=int(os.environ.get("KANGENGINE_MCP_PORT", "8765")),
                     token=os.environ.get("KANGENGINE_MCP_TOKEN"),
                 )
+            if self._web_viewer_config is not None:
+                if self.closed or self._web_viewer_started:
+                    raise RuntimeError(
+                        "App.start requires an open App and can only be called once"
+                    )
+                from .remote_ui import run
+
+                self._web_viewer_started = True
+                return run(self, *self._web_viewer_config)
             return super().start()
         finally:
             self.close()
@@ -1956,14 +1967,22 @@ class App(_NativeApp):
         headless=False,
         *,
         renderer=None,
+        viewer="local",
+        web_host="0.0.0.0",
+        web_port=8080,
         # TODO: Remove the legacy render_backend keyword.
         render_backend=None,
     ):
         """Initialize the selected renderer; Native with OpenGL is the default.
 
-        Native WebGPU with ``headless=True, hide_ui=True`` renders without
-        GLFW or a window surface. OpenGL and headless UI sessions still use
-        a hidden window and require a desktop session.
+        ``viewer="web"`` uses Native WebGPU without a window and serves the
+        scene and panels when ``start()`` runs. Keyboard control starts off.
+        ``web_host`` and ``web_port`` set the listening address (default: *:8080).
+        OVRTX web viewing is not supported yet.
+
+        Native WebGPU with ``headless=True`` renders without GLFW or a window
+        surface. Set ``hide_ui=False`` to capture panels with ``request_ui_image``.
+        Headless OpenGL still uses a hidden window and requires a desktop session.
 
         ovrtx supports skinning, CPU deformation, CPU/CUDA instances, picking,
         and built-in Color/Phong/PBR materials with unlit and alpha masking.
@@ -1985,6 +2004,17 @@ class App(_NativeApp):
             renderer = "native"
         if renderer not in ("native", "ovrtx"):
             raise ValueError("renderer must be 'native' or 'ovrtx'")
+        if viewer not in ("local", "web"):
+            raise ValueError("viewer must be 'local' or 'web'")
+        if viewer == "web":
+            if renderer != "native":
+                raise ValueError("viewer='web' currently requires renderer='native'")
+            if graphics_backend_type not in (None, render_api.BackendType.WEBGPU):
+                raise ValueError("viewer='web' requires WebGPU; omit graphics_backend_type")
+            if hide_ui:
+                raise ValueError("viewer='web' includes panels; omit hide_ui=True")
+            graphics_backend_type = render_api.BackendType.WEBGPU
+            headless = True
         if renderer != "native" and graphics_backend_type is not None:
             raise ValueError(
                 "ovrtx manages its graphics device; omit graphics_backend_type"
@@ -1994,6 +2024,7 @@ class App(_NativeApp):
         self.hide_ui = hide_ui
         self.headless = headless
         self.render_backend = renderer
+        self._web_viewer_config = (web_host, web_port) if viewer == "web" else None
 
         self.up_axis = _ke.UpAxis.Y if up_axis is None else up_axis
         if scene_backend_type is None:
@@ -2038,7 +2069,7 @@ class App(_NativeApp):
 
             mode = (
                 SimulationRunMode.OFFSCREEN_FAST
-                if self.headless
+                if self.headless and viewer != "web"
                 else SimulationRunMode.PACED
             )
             self.configure_run(SimulationRunConfig(mode=mode))

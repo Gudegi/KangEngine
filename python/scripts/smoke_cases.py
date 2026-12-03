@@ -210,6 +210,8 @@ CASES = (
          ("webgpu",), ("webgpu",), timeout=30),
     Case(PY + "rendering/webgpu/webgpu_readback_smoke.py",
          ("webgpu",), ("webgpu",), timeout=30),
+    Case(PY + "rendering/webgpu/remote_ui_smoke.py",
+         ("webgpu",), ("webgpu",), timeout=30),
     Case(CPP + "rendering/webgpu/webgpu_app_smoke.cpp",
          ("webgpu",), ("webgpu", "native-window"), timeout=60),
     Case(CPP + "rendering/webgpu/webgpu_app_smoke.cpp",

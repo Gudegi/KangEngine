@@ -10,6 +10,7 @@
 #include "engine/core/ui/file_dialog.hpp"
 #include "engine/core/ui/imgui_rhi_renderer.hpp"
 #include "py_array_view.hpp"
+#include "py_render_image.hpp"
 #include "py_render_backend.hpp"
 #include "py_texture_source.hpp"
 #include "engine/graphics/renderer/render_backend/native/native_render_extension.hpp"
@@ -1477,11 +1478,7 @@ void bind_viewer(py::module& m) {
         .def("check_error", &App::checkError,
              "Check and report backend graphics errors.")
         .def(
-            "is_key_pressed",
-            [](App& self, int key) {
-                return self.getWindow() &&
-                       glfwGetKey(self.getWindow(), key) == GLFW_PRESS;
-            },
+            "is_key_pressed", &App::isKeyPressed,
             py::arg("key"), "Return true while a keyboard key is pressed.")
         .def(
             "_is_gamepad_connected",
@@ -1647,6 +1644,33 @@ void bind_viewer(py::module& m) {
              py::arg("width"), py::arg("height"),
              py::call_guard<py::gil_scoped_release>(),
              "Resize a windowless App between frames; update camera aspect.")
+        .def("request_ui_image", &App::requestUIImage,
+             py::call_guard<py::gil_scoped_release>(),
+             "Capture a completed windowless UI frame, including panels. "
+             "Return a request ID or None when the queue is full; App thread only.")
+        .def("poll_ui_image", [](App& app) {
+            std::optional<RenderImageCapture> capture;
+            {
+                py::gil_scoped_release release;
+                capture = app.pollUIImage();
+            }
+            return captureArray(std::move(capture));
+        }, "Return (request_id, owned top-down RGB uint8 [H, W, 3]) or None. "
+           "Windowless UI only; use between frames on the App thread.")
+        .def("send_pointer_event", &App::sendPointerEvent,
+             py::arg("x"), py::arg("y"), py::arg("buttons"),
+             py::arg("wheel_x") = 0.0, py::arg("wheel_y") = 0.0,
+             "Send windowless UI pointer input on the App thread. Coordinates "
+             "are top-left pixels; button bits are left=1, right=2, middle=4; "
+             "wheel values are scroll steps. Use reset_remote_input on disconnect.")
+        .def("send_key_event", &App::sendKeyEvent,
+             py::arg("key"), py::arg("down"),
+             "Queue a ke.keys key press/release for windowless UI. App thread only.")
+        .def("send_text_input", &App::sendTextInput, py::arg("text"),
+             "Queue UTF-8 characters for the focused windowless UI field. App thread only.")
+        .def("reset_remote_input", &App::resetRemoteInput,
+             "Cancel windowless UI gestures, held keys, and pending input on focus "
+             "loss or disconnect. App thread only.")
         .def("get_width", &App::getWidth,
              "Return the window framebuffer width in pixels.")
         .def("get_height", &App::getHeight,

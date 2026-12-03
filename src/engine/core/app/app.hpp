@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <functional>
 #include <vector>
+#include <unordered_set>
 
 #include "engine/scene/types/camera.hpp"
 #include "engine/core/ui/panel_manager.hpp"
@@ -116,6 +117,18 @@ class App {
     glm::vec3 _pickLookDir{0.0f};
     std::atomic<bool> _automationRequested{false};
     void requireOwnerThread() const;
+    void rebuildUIOutput();
+    void requireRemoteUI() const;
+    void processRemoteInput();
+    // Allocated only for windowless sessions with UI enabled.
+    std::unique_ptr<Backend::Texture> _uiOutput;
+    std::unique_ptr<Backend::TextureView> _uiOutputView;
+    std::unique_ptr<Backend::RenderTarget> _uiOutputTarget;
+    std::unique_ptr<Backend::ImageReadback> _uiReadback;
+    uint64_t _nextUICaptureId = 1;
+    unsigned _remoteMouseButtons = 0;
+    std::unordered_set<int> _remoteKeys;
+    bool _uiFrameReady = false;
     double currentTimeSeconds() const;
     std::shared_ptr<Backend::ProfileContext> _profileContext;
     std::unique_ptr<Backend::GraphicsDevice> _graphicsDevice;
@@ -191,6 +204,16 @@ class App {
     int getLogicalHeight() { return _logicalHeight; }
     // Resize a windowless session between frames; camera aspect follows size.
     void resizeHeadless(int width, int height);
+    // Windowless UI output includes panels. Scene-only capture stays on Renderer.
+    std::optional<uint64_t> requestUIImage();
+    std::optional<RenderImageCapture> pollUIImage();
+    // Pixel coordinates; button bits: left=1, right=2, middle=4. App thread only.
+    void sendPointerEvent(double x, double y, unsigned buttons,
+                          double wheelX = 0, double wheelY = 0);
+    void sendKeyEvent(int key, bool down);
+    void sendTextInput(const std::string& text);
+    void resetRemoteInput();
+    bool isKeyPressed(int key);
     const UIScale& getUiScale() const { return _uiScale; }
     UIScale& getUiScale() { return _uiScale; }
 

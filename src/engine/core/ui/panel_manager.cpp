@@ -43,12 +43,15 @@ void PanelManager::init(GLFWwindow* window, Backend::GraphicsDevice* device) {
 
     if (!device)
         throw std::invalid_argument("PanelManager requires a graphics device");
-    ImGui_ImplGlfw_InitForOther(window, true);
+    if (window)
+        ImGui_ImplGlfw_InitForOther(window, true);
+    else
+        io.IniFilename = nullptr;
     _renderer = std::make_unique<ImGuiRhiRenderer>(*device);
-    scaleDPI(window);
+    if (window)
+        scaleDPI(window);
 
     // Load default font
-    float dpiScale = getDPIScale(window);
 #ifdef __APPLE__
     // TODO: improve me.
     _fontSize = 13.0f;
@@ -184,9 +187,16 @@ void PanelManager::setPanelOpen(const char* name, bool open) {
 
 void PanelManager::resetLayout() { _layoutInitialized = false; }
 
-void PanelManager::preRender() {
+void PanelManager::preRender(int width, int height, float deltaTime) {
     _renderer->newFrame();
-    ImGui_ImplGlfw_NewFrame();
+    if (ImGui::GetIO().BackendPlatformUserData) {
+        ImGui_ImplGlfw_NewFrame();
+    } else {
+        auto& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(float(width), float(height));
+        io.DisplayFramebufferScale = ImVec2(1, 1);
+        io.DeltaTime = deltaTime > 0 ? deltaTime : 1.0f / 60.0f;
+    }
     ImGui::NewFrame();
     ImGuizmo::BeginFrame();
 
@@ -258,9 +268,9 @@ void PanelManager::render() {
     }
 }
 
-void PanelManager::postRender() {
+void PanelManager::postRender(Backend::RenderTarget* target) {
     ImGui::Render();
-    _renderer->render(ImGui::GetDrawData());
+    _renderer->render(ImGui::GetDrawData(), target);
 }
 
 ImTextureID PanelManager::textureId(Backend::Texture* texture) {

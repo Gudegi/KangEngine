@@ -4,6 +4,7 @@
 
 #include "../src/kangEngine.hpp"
 #include "py_array_view.hpp"
+#include "py_render_image.hpp"
 #include "utils/asset_path.hpp"
 #include "engine/scene/render/render_scene_data.hpp"
 
@@ -599,23 +600,7 @@ void bind_render(py::module& m) {
                 py::gil_scoped_release release;
                 capture = renderer.pollImage();
             }
-            if (!capture)
-                return py::none();
-            auto& image = capture->image;
-            if (image.pixels.size() != size_t(image.width) * image.height * 3)
-                throw std::runtime_error("Invalid asynchronous RGB readback size");
-            // Let NumPy own the captured bytes without another pixel copy.
-            auto pixels = std::make_unique<std::vector<uint8_t>>(
-                std::move(image.pixels));
-            py::capsule owner(pixels.get(), [](void* data) {
-                delete static_cast<std::vector<uint8_t>*>(data);
-            });
-            const auto* data = pixels.release()->data();
-            py::array_t<uint8_t> array(
-                {image.height, image.width, 3},
-                {py::ssize_t(image.width) * 3, py::ssize_t(3), py::ssize_t(1)},
-                data, owner);
-            return py::make_tuple(capture->requestId, std::move(array));
+            return captureArray(std::move(capture));
         }, "Return (request_id, RGB uint8 [H, W, 3]) or None without waiting. "
            "Use on the App thread. The array survives later captures and close; "
            "polling does not render or advance simulation.")

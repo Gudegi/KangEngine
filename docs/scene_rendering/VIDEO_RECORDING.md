@@ -191,15 +191,36 @@ camera aspect.
 For previews, skip captures when full and bound the encoding queue. To record
 every simulation step, use the synchronous recording path above.
 
-### Preview in a browser with Viser
+### Preview in a browser
 
-This example requires a WebGPU-enabled server build and renders without a
-desktop window. Install Viser in the same Python environment:
+Web viewing requires a WebGPU-enabled Linux server build. Install the browser
+preview dependencies in the same Python environment:
 
 ```bash
-uv pip install viser
-python python/examples/rendering/remote_viewer.py --host 0.0.0.0 --port 8080
+uv pip install websockets pillow
 ```
+
+For your own `ke.App` subclass, initialize and start the web viewer:
+
+```python
+app.initialize(viewer="web")
+app.start()
+```
+
+Open `http://<server>:8080` to use the existing panels. One browser controls the
+app at a time.
+
+Keyboard control is off by default. Enable `Keyboard control` in
+the web header, then click the remote view. Leaving the view's focus releases
+held keys. IME, clipboard sharing, and local file dialogs are unsupported.
+
+Use `web_port` in `initialize()` to select another port. The default
+`viewer="local"` keeps the desktop window. Web viewing requires Native WebGPU; OVRTX, Newton's viewer loop, and
+CUDA–OpenGL visuals are not supported. Rendering and updates wait while no client
+is connected.
+
+The existing `setup()`, update, and panel callbacks are reused.
+Use `web_host` in `initialize()` to change the listening address.
 
 ### Encode RGB arrays
 
