@@ -27,6 +27,13 @@ Headless, RTX 4090 + i7-13700K; FPS counts environment control steps.
 Single runs with differing software stacks and simulation implementations.
 [Benchmark details](https://gudegi.github.io/KangEngine/guide/KELAB_BENCHMARKS.html).
 
+## Overview
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture/overview-readme-dark.svg">
+  <img src="docs/images/architecture/overview-readme-light.svg" alt="KELab, motion tools, custom apps, and AI clients via MCP use KangEngine. Assets, animation, and simulation share scene resources, viewers, integrations, and rendering.">
+</picture>
+
 ## Features
 
 - **GPU-parallel simulation:** PhysX rigid bodies and articulated robots across
