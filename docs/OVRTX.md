@@ -1,6 +1,7 @@
 # OVRTX Renderer
 
-KangEngine supports two renderers: **Native** (the default OpenGL renderer) and
+KangEngine supports two renderers: **Native** (the default renderer, using OpenGL
+or WebGPU) and
 **OVRTX** ([NVIDIA Omniverse RTX](https://github.com/nvidia-omniverse/ovrtx)).
 Select a renderer when initializing your App; scene creation, animation, and
 simulation APIs stay the same within the supported features below.
@@ -21,9 +22,9 @@ pip install cuda-bindings  # Optional: CUDA instance inputs
 The same scene, camera, and pose from `view_scene_renderer.py`, captured at
 1000 × 700 with the UI hidden:
 
-| Native | OVRTX |
+| Native (OpenGL) | OVRTX |
 | --- | --- |
-| ![Native scene rendering](images/ovrtx/native.png) | ![OVRTX scene rendering](images/ovrtx/ovrtx.png) |
+| ![Native OpenGL scene rendering](images/ovrtx/native.png) | ![OVRTX scene rendering](images/ovrtx/ovrtx.png) |
 
 Background colors are adjusted to the same displayed gray; scene lighting and
 material inputs are unchanged.
@@ -32,15 +33,15 @@ Sponza from `view_usd_scene.py`, captured at 960 × 540 with the same camera,
 sunlight, ambient, and exposure settings. OVRTX additionally uses an HDRI
 aligned with the sunlight:
 
-| Native | OVRTX |
+| Native (OpenGL) | OVRTX |
 | --- | --- |
-| ![Native Sponza rendering](images/ovrtx/sponza-native.png) | ![OVRTX Sponza rendering](images/ovrtx/sponza-ovrtx.png) |
+| ![Native OpenGL Sponza rendering](images/ovrtx/sponza-native.png) | ![OVRTX Sponza rendering](images/ovrtx/sponza-ovrtx.png) |
 
 Sponza 2022 — [Intel Sample Library](https://www.intel.com/content/www/us/en/developer/topic-technology/graphics-processing-research/samples.html).
 
 | Feature | Native | OVRTX |
 | --- | --- | --- |
-| Rendering | Forward renderer (OpenGL) | Real-time path tracing (RTPT) |
+| Rendering | Forward renderer (OpenGL / WebGPU) | Real-time path tracing (RTPT) |
 | Environment lighting | Uniform diffuse lighting | HDRI-based lighting and reflections |
 | Shadows | Shadow maps | Ray-traced shadows |
 | Image processing | Configurable tone mapping, gamma, and bloom | OVRTX-managed output processing |
@@ -158,19 +159,21 @@ App scene and simulation data reach both renderers through the same rendering
 interface. Each renderer manages its own resources and execution.
 
 ```mermaid
+%%{init: {"theme": "base", "htmlLabels": false, "themeVariables": {"primaryColor": "#ffffff", "primaryTextColor": "#274237", "primaryBorderColor": "#325546", "lineColor": "#7fb39c"}}}%%
 flowchart TD
     S["Scene / animation / simulation"] --> C["Scene registration and updates"]
     E["CPU / CUDA ExternalBuffer inputs"] --> C
     C --> R["Renderer<br/>Common rendering API"]
     R --> B["RenderBackend<br/>Rendering interface"]
-    B --> N["Native<br/>Forward rendering (OpenGL)"]
+    B --> N["Native<br/>Forward rendering (OpenGL / WebGPU)"]
     B --> O["OVRTX<br/>Real-time path tracing (RTPT)"]
     N --> I["Render output"]
     O --> I
     I --> V["App window / image capture"]
 
-    style N fill:#dbeafe,stroke:#2563eb,color:#172554
-    style O fill:#dcfce7,stroke:#16a34a,color:#14532d
+    style B fill:#325546,stroke:#9bc6b4,color:#ffffff
+    style N fill:#eaf0ed,stroke:#325546,color:#274237
+    style O fill:#eaf0ed,stroke:#325546,color:#274237
 ```
 
 This shows the shared contract; internal data paths and supported features differ.

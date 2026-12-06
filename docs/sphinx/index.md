@@ -16,6 +16,19 @@ throughput and measurement details.
 |:---:|:---:|:---:|
 | ![Character animation](../images/Character_animation.png) | ![Parallel simulation](../images/KELAB/demo2.png) | ![KangEngine rendering](../images/Rendering.webp) |
 
+## Overview
+
+Use motion processing, physics simulation, and rendering independently, or
+combine them in an application. KELab builds robot-learning tasks on KangEngine.
+
+```{raw} html
+:file: ../images/architecture/overview-light.svg
+```
+
+```{raw} html
+:file: ../images/architecture/overview-dark.svg
+```
+
 ```{toctree}
 :maxdepth: 2
 :caption: Documentation
