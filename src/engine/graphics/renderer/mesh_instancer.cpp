@@ -222,6 +222,7 @@ void MeshInstancer::_reallocate(int newMax) {
 void MeshInstancer::_updateWorldBounds(
     const std::vector<glm::mat4>& transforms) {
     auto scope = _device->profileContext()->cpuScope("upload/world_bounds");
+    _worldBoundsDirty = false;
     _worldBounds.clear();
     _combinedWorldBounds = Geometry::AABB::empty();
 
@@ -257,6 +258,7 @@ void MeshInstancer::_uploadInstanceData(
     const std::vector<glm::mat4>& transforms,
     const std::vector<glm::vec4>& colors) {
     auto scope = _device->profileContext()->cpuScope("upload/instance_data");
+    _instanceDataCulled = false;
     _visibleCount = static_cast<int>(transforms.size());
     if (_visibleCount == 0)
         return;
@@ -425,8 +427,12 @@ void MeshInstancer::_consumeExternalBuffer() {
             "ExternalSyncPolicy::Event requires ready_event_handle");
 
     if (desc.syncPolicy == ExternalSyncPolicy::Versioned &&
-        _externalBufferLoaded && _externalBufferVersion == view.version)
+        _externalBufferLoaded && _externalBufferVersion == view.version) {
+        // Geometry-only edits reuse CPU poses without an upload.
+        if (_worldBoundsDirty && view.isCpu())
+            _updateWorldBounds(_transforms);
         return;
+    }
 
     int count = desc.count;
     if (count == 0) {
@@ -514,10 +520,20 @@ void MeshInstancer::_consumeExternalBuffer() {
 
 void MeshInstancer::update() {
     if (usesSceneData()) {
+        const bool instancesChanged =
+            _sceneInstances->version == 0 ||
+            _sceneInstanceVersion != _sceneInstances->version;
+        const bool refreshInstanceData = instancesChanged || _colorsDirty;
         _colorsDirty = false;
-        _updateTransparency();
-        _updateWorldBounds(transforms());
-        _uploadInstanceData(transforms(), colors());
+        if (refreshInstanceData)
+            _updateTransparency();
+        if (instancesChanged || _worldBoundsDirty)
+            _updateWorldBounds(transforms());
+
+        // Restore all instances before shadows if the last camera pass culled.
+        if (refreshInstanceData || _instanceDataCulled)
+            _uploadInstanceData(transforms(), colors());
+        _sceneInstanceVersion = _sceneInstances->version;
         return;
     }
     if (_hasDirectCudaTransforms) {
@@ -579,7 +595,6 @@ void MeshInstancer::update() {
 
 void MeshInstancer::updateGeometry(const std::vector<glm::vec3>& positions,
                                    const std::vector<glm::vec3>& normals) {
-    // TODO: Soft-body/deformable meshes need world bounds refresh after this.
     // _vbos[0] = positions (location 0), _vbos[1] = normals (location 1)
     if (positions.size() != _vertexCount)
         throw std::runtime_error(
@@ -595,6 +610,7 @@ void MeshInstancer::updateGeometry(const std::vector<glm::vec3>& positions,
         _vbos[1]->setData(normals.data(), sizeof(glm::vec3) * normals.size());
     _localBounds = Geometry::computeAABB(positions);
     _localSphere = Geometry::computeBoundingSphere(_localBounds);
+    _worldBoundsDirty = true;
 }
 
 void MeshInstancer::updateRenderableSkinningMatrices(
@@ -639,6 +655,7 @@ void MeshInstancer::applyFrustumCulling(const Geometry::Frustum* frustum) {
     }
 
     _uploadInstanceData(_culledTransforms, _culledColors);
+    _instanceDataCulled = _culledTransforms.size() != instanceTransforms.size();
 }
 
 bool MeshInstancer::findRayIntersection(const Geometry::Ray& ray,

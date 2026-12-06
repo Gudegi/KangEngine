@@ -69,6 +69,10 @@
 
 **Fixed**
 
+- Reduce redundant bounds calculations and GPU uploads for unchanged SceneGraph
+  instances in the Native renderer.
+- Refresh world bounds after mesh deformation with unchanged, versioned CPU
+  ExternalBuffer transforms.
 - Use mipmap filtering for Native materials to reduce texture aliasing.
 - Release skinned GPU buffers when their surfaces are removed.
 - Improve registration time for large numbers of static objects.

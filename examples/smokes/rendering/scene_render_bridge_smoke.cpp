@@ -87,13 +87,34 @@ int main() {
                 input.instanceIndex(secondId, 0) == 1,
             "instance index hint changed identity resolution");
     const auto* storage = values.transforms.data();
+    auto version = values.version;
     input.collect();
-    require(storage == values.transforms.data() && firstId == values.ids[0],
-            "unchanged collection replaced storage or instance identity");
+    require(storage == values.transforms.data() && firstId == values.ids[0] &&
+                values.version == version && version != 0,
+            "unchanged collection replaced storage, identity, or revision");
+
+    parent->setLocalTranslation({20, 0, 0});
+    input.collect();
+    require(values.version != version &&
+                glm::vec3(values.transforms[0][3]) == glm::vec3(21, 2, 3) &&
+                glm::vec3(values.transforms[1][3]) == glm::vec3(24, 5, 6),
+            "parent edit left cached child transforms");
+    version = values.version;
+    second->setDisplayColorAlpha({0.2f, 0.4f, 0.6f, 0.5f});
+    input.collect();
+    require(values.version != version &&
+                values.colors[1] == glm::vec4(0.2f, 0.4f, 0.6f, 0.5f),
+            "color-only edit did not invalidate the batch");
+    version = values.version;
+    second->setDisplayColorAlpha({0.2f, 0.4f, 0.6f, 0.5f});
+    input.collect();
+    require(values.version == version,
+            "identical authored values invalidated the batch");
 
     first->setVisible(false);
     input.collect();
-    require(values.ids.size() == 1 && values.ids[0] == secondId,
+    require(values.ids.size() == 1 && values.ids[0] == secondId &&
+                values.version != version,
             "visibility compaction changed surviving instance identity");
     require(input.instanceIndex(secondId, 1) == 0 &&
                 input.instanceIndex(firstId, 0) == -1,
@@ -105,8 +126,10 @@ int main() {
     parent->setActive(true);
     input.collect();
     second->getSelectionComponent()->setPickable(false);
+    version = values.version;
     input.refreshSelection();
-    require(!values.pickable[0], "selection edits required a frame update");
+    require(!values.pickable[0] && values.version == version,
+            "selection edits required rendering or invalidated instance data");
 
     input.remove(*second);
     scene.removePrim("/group/second");

@@ -306,6 +306,132 @@ void checkDynamicBatches(Backend::GraphicsDevice& device) {
     }
 }
 
+void checkSceneBatchReuse(Backend::GraphicsDevice& device) {
+    ColorMaterial material(ColorStyle::Unlit);
+    const auto mesh = Scene::Prim::createCubeData(1);
+    Scene::RenderInstanceData instances;
+    instances.transforms.assign(2, glm::mat4(1));
+    instances.transforms[1][3].x = 100;
+    instances.colors.assign(2, glm::vec4(1));
+    instances.ids = {1, 2};
+    instances.pickable = {1, 1};
+    instances.version = 1;
+    MeshInstancer batch;
+    batch.init(&device, mesh, TransformSource::SceneGraph, &material);
+    batch.setSceneData(instances);
+    auto update = [&] {
+        auto profile = device.profileContext();
+        profile->beginFrame(1, 1, Backend::BackendType::OpenGL);
+        batch.update();
+        return profile->endFrame()->counters.bufferUploadBytes;
+    };
+    require(update() > 0 && update() == 0,
+            "unchanged scene batch uploaded instance data again");
+
+    Camera camera;
+    camera.init({0, 0, 4}, {0, 0, 0}, UpAxis::Y);
+    camera.updateProjMatrix(128, 96);
+    const auto frustum = Geometry::Frustum::fromViewProjection(
+        camera.getProjMatrix() * camera.getViewMatrix());
+    batch.applyFrustumCulling(&frustum);
+    require(batch.visibleCount() == 1, "test camera did not cull one instance");
+    require(update() > 0 && batch.visibleCount() == 2,
+            "cached batch did not restore culled instances before shadows");
+    camera.init({200, 0, 4}, {200, 0, 0}, UpAxis::Y);
+    const auto emptyFrustum = Geometry::Frustum::fromViewProjection(
+        camera.getProjMatrix() * camera.getViewMatrix());
+    batch.applyFrustumCulling(&emptyFrustum);
+    require(batch.visibleCount() == 0 && update() > 0 &&
+                batch.visibleCount() == 2,
+            "fully culled scene batch did not recover");
+
+    instances.colors[1].a = 0.5f;
+    ++instances.version;
+    require(update() > 0 && batch.hasTransparent() && update() == 0,
+            "color-only update lost transparency or prevented reuse");
+    batch.setColors({glm::vec4(1)});
+    require(update() > 0 && batch.hasTransparent(),
+            "temporary color override did not return to scene-owned colors");
+
+    auto positions = mesh.vertices;
+    for (auto& position : positions)
+        position.y += 5;
+    batch.updateGeometry(positions, {});
+    update();
+    require(batch.worldBounds().front().min.y > 4,
+            "unchanged transforms hid a geometry bounds update");
+
+    instances.transforms.clear();
+    instances.colors.clear();
+    ++instances.version;
+    update();
+    require(batch.visibleCount() == 0 && batch.worldBounds().empty(),
+            "empty scene batch retained visible instances or bounds");
+
+    // Existing callers that do not publish revisions must remain live.
+    instances.version = 0;
+    instances.transforms = {glm::mat4(1)};
+    instances.colors = {glm::vec4(1)};
+    require(update() > 0 && update() > 0,
+            "unversioned scene inputs were cached");
+}
+
+void checkExternalGeometryBounds(Backend::GraphicsDevice& device) {
+    ColorMaterial material(ColorStyle::Unlit);
+    const auto mesh = Scene::Prim::createCubeData(1);
+    std::vector<glm::mat4> transforms(1, glm::mat4(1));
+    Sim::GpuArrayView view;
+    view.data = transforms.data();
+    view.version = 1;
+    auto source = makeExternalMat4BufferDesc(view, 1);
+    MeshInstancer batch;
+    batch.init(&device, mesh, TransformSource::ExternalBuffer, &material);
+    batch.setExternalBuffer(source);
+    batch.update();
+
+    auto update = [&] {
+        auto profile = device.profileContext();
+        profile->beginFrame(1, 1, Backend::BackendType::OpenGL);
+        batch.update();
+        return profile->endFrame();
+    };
+    auto boundsUpdates = [](const Backend::FrameProfile& frame) {
+        return std::count_if(frame.samples.begin(), frame.samples.end(),
+                             [](const auto& sample) {
+                                 return sample.path == "upload/world_bounds";
+                             });
+    };
+
+    const auto initialBounds = batch.worldBounds().front();
+    auto positions = mesh.vertices;
+    for (auto& position : positions)
+        position.y += 5;
+    batch.updateGeometry(positions, {});
+    // Unpublished producer edits must not be copied during a bounds refresh.
+    transforms.front()[3].x = 100;
+    const auto refreshed = update();
+    const auto& bounds = batch.worldBounds().front();
+    require(bounds.min.y == initialBounds.min.y + 5 &&
+                bounds.max.y == initialBounds.max.y + 5 &&
+                bounds.min.x == initialBounds.min.x,
+            "geometry-only update used stale bounds or unpublished poses");
+    require(refreshed->counters.bufferUploadBytes == 0 &&
+                refreshed->counters.bufferAllocations == 0 &&
+                boundsUpdates(*refreshed) == 1,
+            "geometry bounds refresh uploaded data or repeated bounds work");
+    const auto idle = update();
+    require(idle->counters.bufferUploadBytes == 0 && boundsUpdates(*idle) == 0,
+            "unchanged external geometry repeated bounds work or uploads");
+
+    ++source.view.version;
+    batch.setExternalBuffer(source);
+    const auto moved = update();
+    require(batch.worldBounds().front().min.x == initialBounds.min.x + 100 &&
+                moved->counters.bufferUploadBytes > 0 &&
+                boundsUpdates(*moved) == 1,
+            "new transform version did not update buffers and bounds");
+}
+
 void checkSceneData(Backend::GraphicsDevice& device) {
     Renderer renderer;
     renderer.initialize(device, 128, 96);
@@ -576,6 +702,8 @@ int main() {
                 "facade retained destroyed Native resources");
     }
     checkSceneData(device);
+    checkSceneBatchReuse(device);
+    checkExternalGeometryBounds(device);
     checkDynamicBatches(device);
     checkMaterialSources(device);
     checkSkinnedBatchRemoval(device);

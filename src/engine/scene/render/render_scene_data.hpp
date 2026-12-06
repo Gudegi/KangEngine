@@ -27,6 +27,8 @@ struct RenderInstanceData {
     std::vector<RenderInstanceId> ids;
     // Refreshed on query; rendering does not need selection policy.
     std::vector<uint8_t> pickable;
+    // Increment when transforms, colors, or IDs change; zero disables reuse.
+    uint64_t version = 0;
 };
 
 // Shared source mesh and its scene-local resource identity.

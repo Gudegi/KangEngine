@@ -163,10 +163,10 @@ void SceneRenderBridge::remove(const Prim& prim) {
 }
 
 void SceneRenderBridge::collect() {
-    _instances.transforms.clear();
-    _instances.colors.clear();
-    _instances.transforms.reserve(_entries.size());
-    _instances.colors.reserve(_entries.size());
+    const size_t previousCount = _instances.transforms.size();
+    bool changed = _instances.version == 0;
+    _instances.transforms.resize(_entries.size());
+    _instances.colors.resize(_entries.size());
     _instances.ids.resize(_entries.size());
     _instances.pickable.resize(_entries.size());
     _instancePrims.resize(_entries.size());
@@ -174,14 +174,28 @@ void SceneRenderBridge::collect() {
     for (const auto& entry : _entries) {
         if (!visible(*entry.prim))
             continue;
-        const auto color = entry.prim->getDisplayColorAlpha();
-        _instances.transforms.push_back(entry.prim->computeModelMatrix());
-        _instances.colors.push_back(color ? *color : glm::vec4(1.0f));
-        _instances.ids[instanceCount] = entry.id;
+        const auto displayColor = entry.prim->getDisplayColorAlpha();
+        const glm::vec4 color = displayColor ? *displayColor : glm::vec4(1.0f);
+        const glm::mat4 transform = entry.prim->computeModelMatrix();
+        // After the first change, copy the remaining batch without comparisons.
+        changed = changed || instanceCount >= previousCount ||
+                  _instances.ids[instanceCount] != entry.id ||
+                  _instances.transforms[instanceCount] != transform ||
+                  _instances.colors[instanceCount] != color;
+        if (changed) {
+            _instances.transforms[instanceCount] = transform;
+            _instances.colors[instanceCount] = color;
+            _instances.ids[instanceCount] = entry.id;
+        }
         _instances.pickable[instanceCount] = true;
         _instancePrims[instanceCount] = entry.prim;
         ++instanceCount;
     }
+
+    if (changed || instanceCount != previousCount)
+        ++_instances.version;
+    _instances.transforms.resize(instanceCount);
+    _instances.colors.resize(instanceCount);
     _instances.ids.resize(instanceCount);
     _instances.pickable.resize(instanceCount);
     _instancePrims.resize(instanceCount);

@@ -83,13 +83,15 @@ class MeshInstancer {
     int _numIndices = 0;
     size_t _vertexCount = 0;
 
-    // Instance data (dynamic, uploaded each frame)
+    // Instance data shared by the shadow and scene passes.
     std::unique_ptr<Backend::Buffer> _transformVBO; // mat4 × N  (loc 3-6)
     std::unique_ptr<Backend::Buffer> _colorVBO;     // vec4 × N  (loc 7)
     int _allocatedInstances = 0;
     int _visibleCount = 0;
     bool _hasTransparent = false;
     bool _colorsDirty = false;
+    bool _worldBoundsDirty = true;
+    bool _instanceDataCulled = false;
     bool _useExternalTransforms = false;
     bool _doubleSided = false;
     bool _castsShadow = true;
@@ -120,6 +122,7 @@ class MeshInstancer {
 
     std::vector<Scene::Prim*> _prims;
     const Scene::RenderInstanceData* _sceneInstances = nullptr;
+    uint64_t _sceneInstanceVersion = 0;
 
     bool usesSceneData() const {
         return _sceneInstances && !_useExternalTransforms &&
@@ -176,6 +179,8 @@ class MeshInstancer {
     // Borrows adapter-owned arrays while the batch is in use.
     void setSceneData(const Scene::RenderInstanceData& input) {
         _sceneInstances = &input;
+        _sceneInstanceVersion = 0;
+        _worldBoundsDirty = true;
     }
     Scene::RenderInstanceId sceneInstanceId(int instanceIndex) const;
 
