@@ -436,6 +436,10 @@ Choose Yes or press Enter to exit.</p></li>
 </ul>
 <p><strong>Fixed</strong></p>
 <ul class="simple">
+<li><p>Reduce redundant bounds calculations and GPU uploads for unchanged SceneGraph
+instances in the Native renderer.</p></li>
+<li><p>Refresh world bounds after mesh deformation with unchanged, versioned CPU
+ExternalBuffer transforms.</p></li>
 <li><p>Use mipmap filtering for Native materials to reduce texture aliasing.</p></li>
 <li><p>Release skinned GPU buffers when their surfaces are removed.</p></li>
 <li><p>Improve registration time for large numbers of static objects.</p></li>

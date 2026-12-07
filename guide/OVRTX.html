@@ -368,7 +368,8 @@
         <article role="main" id="furo-main-content">
           <section id="ovrtx-renderer">
 <h1>OVRTX Renderer<a class="headerlink" href="#ovrtx-renderer" title="Link to this heading">¶</a></h1>
-<p>KangEngine supports two renderers: <strong>Native</strong> (the default OpenGL renderer) and
+<p>KangEngine supports two renderers: <strong>Native</strong> (the default renderer, using OpenGL
+or WebGPU) and
 <strong>OVRTX</strong> (<a class="reference external" href="https://github.com/nvidia-omniverse/ovrtx">NVIDIA Omniverse RTX</a>).
 Select a renderer when initializing your App; scene creation, animation, and
 simulation APIs stay the same within the supported features below.</p>
@@ -388,12 +389,12 @@ pip<span class="w"> </span>install<span class="w"> </span>cuda-bindings<span cla
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
-<tr class="row-odd"><th class="head"><p>Native</p></th>
+<tr class="row-odd"><th class="head"><p>Native (OpenGL)</p></th>
 <th class="head"><p>OVRTX</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p><img alt="Native scene rendering" src="../_images/native.png" /></p></td>
+<tr class="row-even"><td><p><img alt="Native OpenGL scene rendering" src="../_images/native.png" /></p></td>
 <td><p><img alt="OVRTX scene rendering" src="../_images/ovrtx.png" /></p></td>
 </tr>
 </tbody>
@@ -407,12 +408,12 @@ aligned with the sunlight:</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
-<tr class="row-odd"><th class="head"><p>Native</p></th>
+<tr class="row-odd"><th class="head"><p>Native (OpenGL)</p></th>
 <th class="head"><p>OVRTX</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p><img alt="Native Sponza rendering" src="../_images/sponza-native.png" /></p></td>
+<tr class="row-even"><td><p><img alt="Native OpenGL Sponza rendering" src="../_images/sponza-native.png" /></p></td>
 <td><p><img alt="OVRTX Sponza rendering" src="../_images/sponza-ovrtx.png" /></p></td>
 </tr>
 </tbody>
@@ -429,7 +430,7 @@ aligned with the sunlight:</p>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>Rendering</p></td>
-<td><p>Forward renderer (OpenGL)</p></td>
+<td><p>Forward renderer (OpenGL / WebGPU)</p></td>
 <td><p>Real-time path tracing (RTPT)</p></td>
 </tr>
 <tr class="row-odd"><td><p>Environment lighting</p></td>
@@ -574,19 +575,21 @@ therefore need a different material or effect setting in addition to changing
 <p>App scene and simulation data reach both renderers through the same rendering
 interface. Each renderer manages its own resources and execution.</p>
 <pre  class="mermaid">
-        flowchart TD
+        %%{init: {&quot;theme&quot;: &quot;base&quot;, &quot;htmlLabels&quot;: false, &quot;themeVariables&quot;: {&quot;primaryColor&quot;: &quot;#ffffff&quot;, &quot;primaryTextColor&quot;: &quot;#274237&quot;, &quot;primaryBorderColor&quot;: &quot;#325546&quot;, &quot;lineColor&quot;: &quot;#7fb39c&quot;}}}%%
+flowchart TD
     S[&quot;Scene / animation / simulation&quot;] --&gt; C[&quot;Scene registration and updates&quot;]
     E[&quot;CPU / CUDA ExternalBuffer inputs&quot;] --&gt; C
     C --&gt; R[&quot;Renderer&lt;br/&gt;Common rendering API&quot;]
     R --&gt; B[&quot;RenderBackend&lt;br/&gt;Rendering interface&quot;]
-    B --&gt; N[&quot;Native&lt;br/&gt;Forward rendering (OpenGL)&quot;]
+    B --&gt; N[&quot;Native&lt;br/&gt;Forward rendering (OpenGL / WebGPU)&quot;]
     B --&gt; O[&quot;OVRTX&lt;br/&gt;Real-time path tracing (RTPT)&quot;]
     N --&gt; I[&quot;Render output&quot;]
     O --&gt; I
     I --&gt; V[&quot;App window / image capture&quot;]
 
-    style N fill:#dbeafe,stroke:#2563eb,color:#172554
-    style O fill:#dcfce7,stroke:#16a34a,color:#14532d
+    style B fill:#325546,stroke:#9bc6b4,color:#ffffff
+    style N fill:#eaf0ed,stroke:#325546,color:#274237
+    style O fill:#eaf0ed,stroke:#325546,color:#274237
     </pre><p>This shows the shared contract; internal data paths and supported features differ.</p>
 <p>OVRTX overlays use <a class="reference external" href="https://nvidia-omniverse.github.io/ovrtx/0.7.0/spg/overview.html">SPG</a>:
 rendered color + depth -&gt; debug/text overlays -&gt; output image.</p>
