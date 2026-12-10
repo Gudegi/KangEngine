@@ -99,6 +99,10 @@ handling state changes.
 .. currentmodule:: kangengine.utils
 
 .. autofunction:: as_sim_buffer
+
+.. currentmodule:: kangengine.utils.warp
+
+.. autofunction:: stream_from_torch
 ```
 
 ## Environment Helpers

@@ -139,3 +139,45 @@ def test_cuda_queries_follow_current_stream_and_share_mesh(plane):
     finally:
         build_stream.synchronize()
         query_stream.synchronize()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is unavailable")
+def test_cuda_queries_preserve_external_capture_registration(plane):
+    wp = pytest.importorskip("warp")
+    from kangengine.geometry._raycast import MeshBatchRaycaster
+    from kangengine.utils.warp import stream_from_torch
+
+    torch_stream = torch.cuda.Stream()
+    with torch.cuda.stream(torch_stream):
+        shared = stream_from_torch(torch_stream)
+        starts = torch.tensor([[0.0, 0.0, 2.0]], device="cuda")
+        directions = torch.tensor([[0.0, 0.0, -1.0]], device="cuda")
+        # Creating and querying the mesh must not unregister the caller's stream.
+        hits, distances = plane.raycast(starts, directions)
+        heights = plane.sample_height(starts)
+        batch = MeshBatchRaycaster((plane,), [0], starts.device)
+        batch_hits, batch_distances = batch.raycast(
+            torch.zeros(1, dtype=torch.int32, device="cuda"),
+            torch.zeros_like(starts),
+            torch.tensor([[0.0, 0.0, 0.0, 1.0]], device="cuda"),
+            starts, directions, 10.0,
+        )
+        copied = torch.empty_like(distances)
+        source = wp.from_torch(distances)
+        target = wp.from_torch(copied)
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph, stream=torch_stream):
+            wp.capture_begin(stream=shared, external=True)
+            try:
+                wp.copy(target, source, stream=shared)
+            finally:
+                warp_graph = wp.capture_end(stream=shared)
+        graph.replay()
+        torch_stream.synchronize()
+        torch.testing.assert_close(hits, torch.zeros_like(hits))
+        torch.testing.assert_close(distances, torch.full_like(distances, 2.0))
+        torch.testing.assert_close(copied, distances)
+        torch.testing.assert_close(heights, torch.zeros_like(heights))
+        torch.testing.assert_close(batch_hits, hits)
+        torch.testing.assert_close(batch_distances, distances)
+        del graph, warp_graph

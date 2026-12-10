@@ -6,6 +6,8 @@ import numpy as np
 import torch
 import warp as wp
 
+from ..utils.warp import stream_from_torch
+
 
 @wp.kernel
 def _raycast(
@@ -98,7 +100,7 @@ class MeshRaycaster:
             np.array(indices).reshape(-1), device=self.device, dtype=torch.int32
         )
         stream = (
-            wp.stream_from_torch(torch.cuda.current_stream(self.device))
+            stream_from_torch(torch.cuda.current_stream(self.device))
             if self.device.type == "cuda"
             else None
         )
@@ -137,7 +139,7 @@ class MeshRaycaster:
                 torch_stream.wait_event(self.ready)
                 starts.record_stream(torch_stream)
                 directions.record_stream(torch_stream)
-                stream = wp.stream_from_torch(torch_stream)
+                stream = stream_from_torch(torch_stream)
 
             wp.launch(
                 _raycast,
@@ -170,7 +172,7 @@ class MeshRaycaster:
         result = torch.empty(points.shape[0], device=self.device)
         if points.shape[0]:
             stream = (
-                wp.stream_from_torch(torch.cuda.current_stream(self.device))
+                stream_from_torch(torch.cuda.current_stream(self.device))
                 if self.device.type == "cuda"
                 else None
             )
@@ -208,7 +210,7 @@ class MeshBatchRaycaster:
             torch_stream = torch.cuda.current_stream(self.device)
             for query in self.queries:
                 torch_stream.wait_event(query.ready)
-            stream = wp.stream_from_torch(torch_stream)
+            stream = stream_from_torch(torch_stream)
 
         with wp.ScopedStream(stream) if stream is not None else wp.ScopedDevice("cpu"):
             self.meshes = wp.array(
@@ -261,7 +263,7 @@ class MeshBatchRaycaster:
                     directions,
                 ):
                     tensor.record_stream(torch_stream)
-                stream = wp.stream_from_torch(torch_stream)
+                stream = stream_from_torch(torch_stream)
 
             wp.launch(
                 _raycast_instances,
