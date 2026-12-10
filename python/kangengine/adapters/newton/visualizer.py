@@ -389,7 +389,13 @@ class NewtonVisualizer(_ViewerBase):
             raise KeyError(f"Newton mesh {mesh!r} was not registered") from exc
 
         device = getattr(xforms, "device", None)
-        if bool(getattr(device, "is_cuda", False)):
+        # WebGPU has no CUDA interop: its viewer opts into CPU readback below,
+        # followed by a host-buffer upload. Rendering still runs on the GPU.
+        # TODO: Add CUDA-WebGPU interop to avoid CPU readback and re-upload.
+        if (
+            bool(getattr(device, "is_cuda", False))
+            and self.app.graphics_backend_type != render_api.BackendType.WEBGPU
+        ):
             self._log_cuda_instances(
                 key, name, mesh, mesh_data, xforms, scales, colors, opacities
             )

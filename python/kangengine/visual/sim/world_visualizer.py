@@ -291,7 +291,12 @@ class RigidGPUExternalBackend(_RigidExternalBackend):
 
 
 class RigidGPUTransformBufferBackend(RigidGPUExternalBackend):
-    """CUDA rigid poses -> CUDA transform buffers -> external renderer."""
+    """Build display transforms from CUDA rigid-body state.
+
+    GPU refers to the physics source. Renderers accepting CUDA buffers consume
+    the transforms directly; WebGPU requires CPU readback and re-upload.
+    Direct writes into mapped OpenGL buffers use RigidGPUExternalBackend.
+    """
 
     def __init__(self, *args, **kwargs):
         import torch
@@ -305,6 +310,7 @@ class RigidGPUTransformBufferBackend(RigidGPUExternalBackend):
         self._transforms = []
         self._output_views = []
         self._descriptors = []
+        self._host_transforms = None
         for rows, visual in self._groups:
             transforms = torch.empty(
                 (len(visual.body_handles), len(rows), 4, 4),
@@ -335,11 +341,24 @@ class RigidGPUTransformBufferBackend(RigidGPUExternalBackend):
 
         self._version += 1
         renderer = self.app.get_renderer()
-        for (_, visual), descriptors in zip(self._groups, self._descriptors):
-            for handle, desc in zip(visual.body_handles, descriptors):
+        descriptors = self._descriptors
+        if self.app.graphics_backend_type == render_api.BackendType.WEBGPU:
+            from ...utils import to_external_transform_desc
+
+            # WebGPU cannot import CUDA buffers. Only the display poses cross to host.
+            # TODO: Add CUDA-WebGPU interop to avoid CPU readback and re-upload.
+            with torch.cuda.stream(self._stream):
+                self._host_transforms = [value.cpu() for value in self._transforms]
+            descriptors = [
+                [to_external_transform_desc(part)[0] for part in group]
+                for group in self._host_transforms
+            ]
+        for (_, visual), parts in zip(self._groups, descriptors):
+            for handle, desc in zip(visual.body_handles, parts):
                 view = desc.view
                 view.version = self._version
-                view.ready_event_handle = self._ready.cuda_event
+                if self._host_transforms is None:
+                    view.ready_event_handle = self._ready.cuda_event
                 desc.view = view
                 renderer.set_renderable_external_buffer(handle, desc)
         return self
@@ -352,6 +371,7 @@ class RigidGPUTransformBufferBackend(RigidGPUExternalBackend):
         self._output_views.clear()
         self._descriptors.clear()
         self._transforms.clear()
+        self._host_transforms = None
         self._ready = None
         return self
 
@@ -641,7 +661,12 @@ class ArticulationGPUExternalBackend(_VisualLifetime):
 
 
 class ArticulationGPUTransformBufferBackend(ArticulationGPUExternalBackend):
-    """CUDA articulation poses -> CUDA transform buffer -> external renderer."""
+    """Build display transforms from CUDA articulation state.
+
+    GPU refers to the physics source. Renderers accepting CUDA buffers consume
+    the transforms directly; WebGPU requires CPU readback and re-upload.
+    Direct writes into mapped OpenGL buffers use ArticulationGPUExternalBackend.
+    """
 
     def __init__(self, *args, **kwargs):
         import torch
@@ -657,6 +682,7 @@ class ArticulationGPUTransformBufferBackend(ArticulationGPUExternalBackend):
             dtype=torch.float32, device=self.device_id,
         )
         self._transform_view = to_gpu_array_view(self._transforms)
+        self._host_transforms = None
         self._descriptors = [
             to_external_transform_desc(part)[0] for part in self._transforms
         ]
@@ -681,10 +707,19 @@ class ArticulationGPUTransformBufferBackend(ArticulationGPUExternalBackend):
 
         self._version += 1
         renderer = self.app.get_renderer()
-        for handle, desc in zip(self.body_handles, self._descriptors):
+        descriptors = self._descriptors
+        if self.app.graphics_backend_type == render_api.BackendType.WEBGPU:
+            from ...utils import to_external_transform_desc
+
+            # TODO: Add CUDA-WebGPU interop to avoid CPU readback and re-upload.
+            with torch.cuda.stream(self._stream):
+                self._host_transforms = self._transforms.cpu()
+            descriptors = [to_external_transform_desc(part)[0] for part in self._host_transforms]
+        for handle, desc in zip(self.body_handles, descriptors):
             view = desc.view
             view.version = self._version
-            view.ready_event_handle = self._ready.cuda_event
+            if self._host_transforms is None:
+                view.ready_event_handle = self._ready.cuda_event
             desc.view = view
             renderer.set_renderable_external_buffer(handle, desc)
         return self
@@ -697,6 +732,7 @@ class ArticulationGPUTransformBufferBackend(ArticulationGPUExternalBackend):
         self._descriptors.clear()
         self._transform_view = None
         self._transforms = None
+        self._host_transforms = None
         self._ready = None
         return self
 
@@ -1052,7 +1088,10 @@ class SimWorldVisualizer:
         )
         backend_type = (
             ArticulationGPUExternalBackend
-            if self.app.render_backend == "native"
+            if (
+                self.app.render_backend == "native"
+                and self.app.graphics_backend_type != render_api.BackendType.WEBGPU
+            )
             else ArticulationGPUTransformBufferBackend
         )
         backend = backend_type(
@@ -1195,7 +1234,10 @@ class SimWorldVisualizer:
                 )
                 groups.append((tuple(rows), visual))
             backend_type = RigidGPUExternalBackend if use_gpu else RigidCPUExternalBackend
-            if use_gpu and self.app.render_backend != "native":
+            if use_gpu and (
+                self.app.render_backend != "native"
+                or self.app.graphics_backend_type == render_api.BackendType.WEBGPU
+            ):
                 backend_type = RigidGPUTransformBufferBackend
             backend = backend_type(
                 self.app, self.world, obj_id, env_ids, prim_base_path, groups

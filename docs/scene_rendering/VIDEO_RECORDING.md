@@ -209,13 +209,17 @@ the web header, then click the remote view. Leaving the view's focus releases
 held keys. IME, clipboard sharing, and local file dialogs are unsupported.
 
 Use `--port` to select another port. The default `--viewer local` keeps the desktop
-window. Web viewing requires Native WebGPU; OVRTX, Newton's viewer loop, and
-CUDA–OpenGL visuals are not supported. Rendering and updates wait while no client
-is connected.
+window. Web viewing requires Native WebGPU; OVRTX is not supported. NewtonViewer
+also accepts `viewer="web"`. CUDA Newton and PhysX visualizers copy display
+transforms to CPU for WebGPU; local CUDA–OpenGL interop remains unchanged.
+Rendering and updates wait while no client is connected.
 
 For your own `ke.App` subclass, pass `viewer="web"` to `initialize()`, then call
 `start()`. Its existing `setup()`, update, and panel callbacks are reused.
 Use `web_host` and `web_port` to change the listening address.
+External simulation loops can instead call `process_events()` followed by
+`draw_frame()`; the first event pump starts the server. Call `close()` in a
+`finally` block to stop the server and release graphics resources.
 
 ### Encode RGB arrays
 

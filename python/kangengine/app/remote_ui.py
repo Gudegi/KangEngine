@@ -189,26 +189,28 @@ class RemoteUIServer:
         self.encoder.join()
 
 
-def run(app, host, port):
-    server = None
-    try:
-        app.setup()
-        server = RemoteUIServer(host, port, (app.initial_width, app.initial_height))
+class RemoteUISession:
+    """Pump remote input and captures on the App thread, including external loops."""
+
+    def __init__(self, app, host, port):
+        self.app = app
+        self.server = RemoteUIServer(host, port, (app.initial_width, app.initial_height))
+        self.generation = -1
+        self.requests = {}
         print(f"KangEngine panels: http://localhost:{port} (listening {host}:{port})", flush=True)
-        generation = -1
-        requests = {}
+
+    def before_frame(self):
+        app = self.app
         while not app.should_close():
-            started = time.monotonic()
-            client, current, size, events = server.snapshot()
-            if current != generation:
-                # Disconnects must release held keys and mouse buttons.
+            client, current, size, events = self.server.snapshot()
+            if current != self.generation:
                 app.reset_remote_input()
-                generation = current
+                self.generation = current
             while (capture := app.poll_ui_image()) is not None:
                 request_id, pixels = capture
-                owner = requests.pop(request_id)
+                owner = self.requests.pop(request_id, None)
                 if owner == current and client is not None and pixels.shape[:2] == size[::-1]:
-                    server.publish(client, pixels)
+                    self.server.publish(client, pixels)
             if client is None:
                 time.sleep(0.05)
                 continue
@@ -216,21 +218,38 @@ def run(app, host, port):
             for event in events:
                 if event["type"] == "reset":
                     app.reset_remote_input()
-                    continue
-                if event["type"] == "key":
+                elif event["type"] == "key":
                     app.send_key_event(key=event["key"], down=event["down"])
-                    continue
-                if event["type"] == "text":
+                elif event["type"] == "text":
                     app.send_text_input(text=event["text"])
-                    continue
-                app.send_pointer_event(
-                    event["x"] * size[0], event["y"] * size[1],
-                    event["buttons"], wheel_y=event["wheel"],
-                )
+                else:
+                    app.send_pointer_event(
+                        event["x"] * size[0], event["y"] * size[1],
+                        event["buttons"], wheel_y=event["wheel"],
+                    )
+            return
+
+    def after_frame(self):
+        request_id = self.app.request_ui_image()
+        if request_id is not None:
+            self.requests[request_id] = self.generation
+
+    def close(self):
+        self.server.close()
+
+
+def run(app, host, port):
+    server = None
+    try:
+        app.setup()
+        server = RemoteUISession(app, host, port)
+        while not app.should_close():
+            started = time.monotonic()
+            server.before_frame()
+            if app.should_close():
+                break
             app.update_and_draw()
-            request_id = app.request_ui_image()
-            if request_id is not None:
-                requests[request_id] = current
+            server.after_frame()
             render_hz = app.get_render_hz()
             fps = min(PREVIEW_FPS, render_hz) if render_hz > 0 else PREVIEW_FPS
             time.sleep(max(0, 1 / fps - (time.monotonic() - started)))

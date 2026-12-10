@@ -1,4 +1,4 @@
-"""Standalone KangEngine window for Newton simulations."""
+"""Standalone KangEngine local or web viewer for Newton simulations."""
 
 from __future__ import annotations
 
@@ -92,7 +92,11 @@ class _NewtonApp(App):
 
 
 class NewtonViewer(NewtonVisualizer):
-    """Own a KangEngine window and render caller-owned Newton simulation state."""
+    """Render caller-owned Newton state locally or on the web.
+
+    Web viewing copies CUDA display data to CPU for WebGPU and waits for a
+    browser connection in ``end_frame()``.
+    """
 
     def __init__(
         self,
@@ -102,6 +106,9 @@ class NewtonViewer(NewtonVisualizer):
         headless: bool = False,
         renderer: str | None = None,
         allow_cuda_readback: bool = False,
+        viewer: str = "local",
+        web_host: str = "0.0.0.0",
+        web_port: int = 8080,
         # TODO: Remove the legacy render_backend keyword.
         render_backend: str | None = None,
     ):
@@ -115,8 +122,11 @@ class NewtonViewer(NewtonVisualizer):
             headless=bool(headless),
             renderer=renderer,
             render_backend=render_backend,
+            viewer=viewer,
+            web_host=web_host,
+            web_port=web_port,
         )
-        super().__init__(app, allow_cuda_readback=allow_cuda_readback)
+        super().__init__(app, allow_cuda_readback=allow_cuda_readback or viewer == "web")
         app.viewer = self
         self._enable_picking = True
         app.set_simulation_hotkeys_enabled(True)

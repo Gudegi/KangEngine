@@ -1031,6 +1031,7 @@ class App(_NativeApp):
         self.render_backend = "native"
         self._web_viewer_config = None
         self._web_viewer_started = False
+        self._web_session = None
         self.scene = SceneContext(self)
         self.input = input_api.Input(self)
         self.debug_overlay = DebugOverlay(self)
@@ -1904,6 +1905,25 @@ class App(_NativeApp):
         finally:
             self.close()
 
+    def process_events(self):
+        self._check_owner_thread()
+        if self.closed:
+            raise RuntimeError("App is closed")
+        if self._web_viewer_config is not None and not self._web_viewer_started:
+            from .remote_ui import RemoteUISession
+
+            self._web_session = RemoteUISession(self, *self._web_viewer_config)
+            self._web_viewer_started = True
+        if self._web_session is not None:
+            self._web_session.before_frame()
+        return super().process_events()
+
+    def draw_frame(self):
+        result = super().draw_frame()
+        if self._web_session is not None and not self.should_close():
+            self._web_session.after_frame()
+        return result
+
     def close(self):
         """Finalize App services and release graphics resources on the owner thread.
 
@@ -1920,6 +1940,9 @@ class App(_NativeApp):
             )
         self._closing = True
         try:
+            if self._web_session is not None:
+                self._web_session.close()
+                self._web_session = None
             if self._automation is not None:
                 self._automation.close()
             if self._mcp_server is not None:
@@ -1976,7 +1999,9 @@ class App(_NativeApp):
         """Initialize the selected renderer; Native with OpenGL is the default.
 
         ``viewer="web"`` uses Native WebGPU without a window and serves the
-        scene and panels when ``start()`` runs. Keyboard control starts off.
+        scene and panels when ``start()`` or ``process_events()`` runs.
+        External loops use ``process_events()`` then ``draw_frame()`` and wait
+        while no browser is connected. Keyboard control starts off.
         ``web_host`` and ``web_port`` set the listening address (default: ``*:8080``).
         OVRTX web viewing is not supported yet.
 
