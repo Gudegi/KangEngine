@@ -14,6 +14,9 @@
 #include <cmath>
 #include <limits>
 #include <set>
+#include <new>
+#include <PxImmediateMode.h>
+#include <geomutils/PxContactPoint.h>
 
 namespace KE::Physics {
 
@@ -39,6 +42,33 @@ struct CollisionQueryResult {
     // NaN means unavailable, never a zero-depth assertion of safety.
     float depth = std::numeric_limits<float>::quiet_NaN();
     PxVec3 direction{std::numeric_limits<float>::quiet_NaN()};
+    std::vector<PxContactPoint> contacts;
+    bool contactsAvailable = false;
+};
+
+// Cache memory belongs to one prescribed-pose query, never to the scene.
+struct QueryContactAllocator : PxCacheAllocator {
+    std::vector<void*> blocks;
+    PxU8* allocateCacheData(PxU32 size) override {
+        void* block = ::operator new(size, std::align_val_t(16));
+        try { blocks.push_back(block); }
+        catch (...) { ::operator delete(block, std::align_val_t(16)); throw; }
+        return static_cast<PxU8*>(block);
+    }
+    ~QueryContactAllocator() override {
+        for (void* block : blocks)
+            ::operator delete(block, std::align_val_t(16));
+    }
+};
+
+struct QueryContactRecorder : immediate::PxContactRecorder {
+    std::vector<PxContactPoint> contacts;
+    bool recordContacts(const PxContactPoint* points, PxU32 count, PxU32) override {
+        for (PxU32 idx = 0; idx < count; ++idx)
+            if (points[idx].separation <= 0 && points[idx].point.isFinite() && points[idx].normal.isFinite())
+                contacts.push_back(points[idx]);
+        return true;
+    }
 };
 
 struct CollisionQueryShapes {
@@ -110,7 +140,8 @@ inline std::vector<CollisionQueryResult> queryCollisionPoses(
     size_t numFrames, bool selfCollision, bool excludeAdjacent,
     const std::vector<std::array<int, 2>>* includedBodyPairs,
     const std::vector<std::array<int, 2>>& excludedBodyPairs,
-    const std::vector<std::array<int, 2>>& excludedEnvironmentPairs) {
+    const std::vector<std::array<int, 2>>& excludedEnvironmentPairs,
+    bool includeContacts = false) {
     if (poses.size() != numFrames * static_cast<size_t>(shapes.numBodies))
         throw std::invalid_argument("Link pose count does not match frame/body dimensions");
     for (const auto& pose : poses)
@@ -197,6 +228,18 @@ inline std::vector<CollisionQueryResult> queryCollisionPoses(
             row.status = collision->status;
             row.depth = collision->depth;
             row.direction = collision->direction;
+            if (includeContacts && collision->status != "unsupported") {
+                QueryContactAllocator allocator;
+                QueryContactRecorder recorder;
+                PxCache cache;
+                const PxGeometry* first = &a.geometry.any();
+                const PxGeometry* second = &b.geometry.any();
+                // Meter-based inspection; discard speculative positive-separation contacts.
+                row.contactsAvailable = immediate::PxGenerateContacts(
+                    &first, &second, &worldPoses[pair.first], &worldPoses[pair.second],
+                    &cache, 1, recorder, 0.0f, 0.001f, 1.0f, allocator);
+                row.contacts = std::move(recorder.contacts);
+            }
             results.push_back(row);
         }
     }

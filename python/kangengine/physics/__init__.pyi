@@ -355,7 +355,8 @@ class PhysicsWorld:
                          exclude_adjacent: bool = True,
                          body_pairs: Sequence[Sequence[int]] | None = None,
                          excluded_body_pairs: Sequence[Sequence[int]] = (),
-                         excluded_environment_pairs: Sequence[Sequence[int]] = ()) -> list[dict[str, Any]]:
+                         excluded_environment_pairs: Sequence[Sequence[int]] = (),
+                         include_contacts: bool = False) -> list[dict[str, Any]]:
         """Query single/batched world xyz/xyzw link poses without stepping or mutation."""
         ...
     def __init__(self, config: PhysicsConfig | None = None) -> None: ...

@@ -228,7 +228,7 @@ class PhysicsWorld(_NativeWrapper):
 
     def query_collisions(self, articulation, link_poses, *, environment=(),
                          self_collision=True, exclude_adjacent=True, body_pairs=None,
-                         excluded_body_pairs=(), excluded_environment_pairs=()):
+                         excluded_body_pairs=(), excluded_environment_pairs=(), include_contacts=False):
         """Check prescribed world link poses without moving actors or stepping.
 
         Args:
@@ -242,6 +242,8 @@ class PhysicsWorld(_NativeWrapper):
                 None selects all eligible pairs; an empty list selects none.
             excluded_body_pairs: Body-index pairs excluded even from the allowlist.
             excluded_environment_pairs: Excluded (body index, environment index) pairs.
+            include_contacts: Generate geometric contacts at the supplied poses,
+                without stepping. Additional CPU work; default false.
 
         Returns:
             Sparse dictionaries for overlapping or unsupported pairs. frame_idx is
@@ -249,6 +251,11 @@ class PhysicsWorld(_NativeWrapper):
             Unavailable depths/directions are NaN; triangle mesh/heightfield MTDs
             are labeled approximate. These are surface overlap queries, not closed
             mesh inside/outside tests or separated-shape distance queries.
+            With include_contacts, contacts contains world-space position/normal,
+            signed separation (negative for penetration), and face_index_b (-1 if
+            unavailable; otherwise shape B's cooked mesh index). Normals point in
+            the direction A must move. contact_status is generated or unavailable;
+            an empty list does not establish separation or freedom from containment.
 
         Calls are synchronous CPU queries. Do not step or mutate this world
         concurrently. No CUDA tensors are downloaded implicitly.
@@ -257,7 +264,7 @@ class PhysicsWorld(_NativeWrapper):
             unwrap_native(articulation), link_poses, environment=environment,
             self_collision=self_collision, exclude_adjacent=exclude_adjacent,
             body_pairs=body_pairs, excluded_body_pairs=excluded_body_pairs,
-            excluded_environment_pairs=excluded_environment_pairs)
+            excluded_environment_pairs=excluded_environment_pairs, include_contacts=include_contacts)
 
     def add_static_box(
         self,

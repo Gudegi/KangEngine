@@ -103,6 +103,33 @@ def test_triangle_wall_mtd_and_mesh_metadata(scene):
     assert world.query_collisions(robot, poses([.4, 6, 8]), environment=[wall], self_collision=False) == []
 
 
+@pytest.mark.parametrize("mesh", [False, True])
+def test_contact_points_preserve_scene_and_pair_orientation(scene, mesh):
+    world, robot = scene
+    wall = (world.add_triangle_mesh(ke.geometry.create_box_data(.2, 4, 4),
+                                   position=(1, 0, 0), register_as_ground=False) if mesh else
+            world.add_static_box([.1, 2, 2], [1, 0, 0], register_as_ground=False))
+    before = np.asarray(robot.get_link_positions()).copy()
+    batch = np.stack([poses([4, 6, 8]), poses([.85, 6, 8])])
+    rows = world.query_collisions(robot, batch, environment=[wall], self_collision=False,
+                                  include_contacts=True)
+    assert len(rows) == 1 and rows[0]["frame_idx"] == 1
+    assert rows[0]["contact_status"] == "generated"
+    assert rows[0]["contacts"]
+    for point in rows[0]["contacts"]:
+        assert np.isfinite(point["position"]).all()
+        np.testing.assert_allclose(point["normal"], [-1, 0, 0], atol=1e-4)
+        assert point["separation"] == pytest.approx(-.15, abs=1e-4)
+        if mesh:
+            assert 0 <= point["face_index_b"] < 12
+    np.testing.assert_array_equal(robot.get_link_positions(), before)
+    assert world.num_contacts() == 0
+    assert world.query_collisions(robot, batch[0], environment=[wall], self_collision=False,
+                                  include_contacts=True) == []
+    old = world.query_collisions(robot, batch[1], environment=[wall], self_collision=False)
+    assert "contacts" not in old[0]
+
+
 def test_local_shape_offset_rotates_with_link():
     builder = ke.physics.ArticulationBuilder()
     builder.add_link("root", inertia_diagonal=(1, 1, 1),

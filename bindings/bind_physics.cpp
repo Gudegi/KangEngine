@@ -1519,7 +1519,7 @@ void bind_physics(py::module& m) {
                 FloatArray linkPoses, const std::vector<PxRigidStatic*>& environment,
                 bool selfCollision, bool excludeAdjacent, py::object bodyPairs,
                 const std::vector<std::array<int, 2>>& excludedBodyPairs,
-                const std::vector<std::array<int, 2>>& excludedEnvironmentPairs) {
+                const std::vector<std::array<int, 2>>& excludedEnvironmentPairs, bool includeContacts) {
             const auto info = linkPoses.request();
             const auto shapes = Physics::collectQueryShapes(world, robot, environment);
             if ((info.ndim != 2 && info.ndim != 3) || info.shape.back() != 7 ||
@@ -1537,7 +1537,7 @@ void bind_physics(py::module& m) {
             if (!bodyPairs.is_none())
                 included = bodyPairs.cast<std::vector<std::array<int, 2>>>();
             const auto rows = Physics::queryCollisionPoses(shapes, poses, frames, selfCollision,
-                excludeAdjacent, included ? &*included : nullptr, excludedBodyPairs, excludedEnvironmentPairs);
+                excludeAdjacent, included ? &*included : nullptr, excludedBodyPairs, excludedEnvironmentPairs, includeContacts);
             py::list result;
             for (const auto& row : rows) {
                 py::dict item;
@@ -1550,6 +1550,19 @@ void bind_physics(py::module& m) {
                 item["status"] = row.status;
                 item["depth"] = row.depth;
                 item["direction"] = std::array<float, 3>{row.direction.x, row.direction.y, row.direction.z};
+                if (includeContacts) {
+                    item["contact_status"] = row.contactsAvailable ? "generated" : "unavailable";
+                    py::list contacts;
+                    for (const auto& contact : row.contacts) {
+                        py::dict point;
+                        point["position"] = std::array<float, 3>{contact.point.x, contact.point.y, contact.point.z};
+                        point["normal"] = std::array<float, 3>{contact.normal.x, contact.normal.y, contact.normal.z};
+                        point["separation"] = contact.separation;
+                        point["face_index_b"] = contact.internalFaceIndex1 == 0xffffffffu ? -1 : static_cast<int64_t>(contact.internalFaceIndex1);
+                        contacts.append(point);
+                    }
+                    item["contacts"] = contacts;
+                }
                 result.append(item);
             }
             return result;
@@ -1558,6 +1571,7 @@ void bind_physics(py::module& m) {
            py::arg("exclude_adjacent") = true, py::arg("body_pairs") = py::none(),
            py::arg("excluded_body_pairs") = std::vector<std::array<int, 2>>{},
            py::arg("excluded_environment_pairs") = std::vector<std::array<int, 2>>{},
+           py::arg("include_contacts") = false,
            "Read-only CPU geometry query on world xyz/xyzw link poses, single or batched; no simulation step.")
         .def("joint_body", [](PhysicsWorld& world, PxRigidDynamic& body) {
             return std::make_shared<JointBody>(world, &body);
