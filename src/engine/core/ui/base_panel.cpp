@@ -1,4 +1,6 @@
 #include "base_panel.hpp"
+#include "scene_widgets.hpp"
+#include "renderer_widgets.hpp"
 #define IMVIEWGUIZMO_IMPLEMENTATION
 #include "ImViewGuizmo.h"
 #include "imgui.h"
@@ -27,7 +29,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
-#include <glm/gtx/matrix_decompose.hpp>
 #include <glm/gtx/quaternion.hpp>
 #include <map>
 #include <limits>
@@ -362,8 +363,8 @@ bool drawLightComponentEditor(Scene::Prim& prim, bool editable) {
         Scene::LightEmission& light = isRect
             ? static_cast<Scene::LightEmission&>(rect)
             : static_cast<Scene::LightEmission&>(dome);
-        bool lightChanged = ImGui::ColorEdit3("Color", &light.color.x);
-        lightChanged |= ImGui::DragFloat("Intensity", &light.intensity, 1.0f, 0.0f, FLT_MAX);
+        bool lightChanged =
+            SceneWidgets::light(&light.color.x, light.intensity, 1.0f);
         lightChanged |= ImGui::DragFloat("Exposure (stops)", &light.exposure, 0.1f, -30.0f, 30.0f);
         lightChanged |= ImGui::Checkbox("Color temperature", &light.enableColorTemperature);
         if (light.enableColorTemperature)
@@ -394,9 +395,7 @@ bool drawLightComponentEditor(Scene::Prim& prim, bool editable) {
         float color[3] = {light.color.r, light.color.g, light.color.b};
         bool lightChanged = false;
         lightChanged |= ImGui::DragFloat3("Local ray direction", &direction.x, 0.02f);
-        lightChanged |= ImGui::ColorEdit3("Color", color);
-        lightChanged |=
-            ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, FLT_MAX);
+        lightChanged |= SceneWidgets::light(color, light.intensity);
         lightChanged |= ImGui::ColorEdit3("Ambient", &ambient.x);
         if (lightChanged) {
             if (glm::length(direction) > 1e-4f)
@@ -413,9 +412,7 @@ bool drawLightComponentEditor(Scene::Prim& prim, bool editable) {
         float color[3] = {light.color.r, light.color.g, light.color.b};
         bool lightChanged = false;
         lightChanged |= ImGui::DragFloat3("Local position", &light.position.x, 0.01f);
-        lightChanged |= ImGui::ColorEdit3("Color", color);
-        lightChanged |=
-            ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, FLT_MAX);
+        lightChanged |= SceneWidgets::light(color, light.intensity);
         lightChanged |=
             ImGui::DragFloat("Range", &light.range, 0.05f, 0.0f, FLT_MAX);
         if (lightChanged) {
@@ -434,9 +431,7 @@ bool drawLightComponentEditor(Scene::Prim& prim, bool editable) {
         bool lightChanged = false;
         lightChanged |= ImGui::DragFloat3("Local position", &light.position.x, 0.01f);
         lightChanged |= ImGui::DragFloat3("Local ray direction", &direction.x, 0.02f);
-        lightChanged |= ImGui::ColorEdit3("Color", color);
-        lightChanged |=
-            ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, FLT_MAX);
+        lightChanged |= SceneWidgets::light(color, light.intensity);
         lightChanged |=
             ImGui::DragFloat("Range", &light.range, 0.05f, 0.0f, FLT_MAX);
         lightChanged |= ImGui::SliderFloat("Inner Cone", &innerDegrees, 0.0f,
@@ -627,12 +622,8 @@ void drawMaterialInspector(Scene::Prim& prim) {
         drawTextureStatus("Normal Map", phong->normalMap);
     } else if (auto* pbr = dynamic_cast<PBRMaterial*>(material)) {
         ImGui::SeparatorText("PBR Parameters");
-        ImGui::ColorEdit4("Base Color", &pbr->baseColor.x);
-        ImGui::SliderFloat("Metallic", &pbr->metallic, 0.0f, 1.0f);
-        ImGui::SliderFloat("Roughness", &pbr->roughness, 0.02f, 1.0f);
-        ImGui::ColorEdit3("Emissive Color", &pbr->emissiveColor.x);
-        ImGui::DragFloat("Emissive Strength", &pbr->emissiveStrength, 0.05f,
-                         0.0f, 100.0f);
+        SceneWidgets::pbr(&pbr->baseColor.x, pbr->metallic, pbr->roughness,
+                          &pbr->emissiveColor.x, &pbr->emissiveStrength);
         drawTextureStatus("Base Color Map", pbr->baseColorTexture);
         drawTextureStatus("Normal Map", pbr->normalTexture);
         drawTextureStatus("MetallicRoughness Map",
@@ -831,19 +822,6 @@ bool drawAttributeValue(const std::string& name,
     return changed;
 }
 
-bool decomposeTransform(const glm::mat4& matrix, glm::vec3& translation,
-                        glm::vec3& rotationDegrees, glm::vec3& scale) {
-    glm::quat rotation;
-    glm::vec3 skew;
-    glm::vec4 perspective;
-    if (!glm::decompose(matrix, scale, rotation, translation, skew,
-                        perspective)) {
-        return false;
-    }
-    rotationDegrees = glm::degrees(glm::eulerAngles(glm::normalize(rotation)));
-    return true;
-}
-
 bool setCameraWorldOrientation(Scene::Prim& prim, const glm::vec3& forward,
                                const glm::vec3& up) {
     if (glm::length2(forward) < 1.0e-8f || glm::length2(up) < 1.0e-8f)
@@ -863,7 +841,7 @@ bool setCameraWorldOrientation(Scene::Prim& prim, const glm::vec3& forward,
 } // namespace
 
 PerformancePanel::PerformancePanel(App* app)
-    : Panel("Performance"), _app(app) {}
+    : Panel(PanelLayout::PANEL_PERFORMANCE), _app(app) {}
 
 PerformancePanel::~PerformancePanel() {}
 
@@ -1253,194 +1231,15 @@ void PerformancePanel::buildPanel() {
         ImGui::SameLine();
         ImGui::Text("Displayed FPS: %.2f", _app->getMeasuredRenderFPS());
         auto& renderer = _app->getRenderer();
-        bool enabled = renderer.profilerEnabled();
-        if (ImGui::Checkbox("Renderer Profiler", &enabled))
-            renderer.setProfilerEnabled(enabled);
-        if (renderer.latestFrameProfile())
-            buildTimingPlot();
-        else
-            ImGui::TextDisabled(
-                "Enable Renderer Profiler to collect frame timings.");
-        buildResourceUsage();
-        if (const auto frame = renderer.latestFrameProfile();
-            frame && ImGui::CollapsingHeader("Profiler details")) {
-            ImGui::Text("Capture %llu / frame %llu",
-                        (unsigned long long)frame->captureId,
-                        (unsigned long long)frame->frameIndex);
-            ImGui::TextDisabled("RHI counters exclude ImGui");
-            const auto& c = frame->counters;
-            ImGui::Text("Draws: %llu  Instances: %llu  Triangles: %llu",
-                        (unsigned long long)c.drawCalls,
-                        (unsigned long long)c.instances,
-                        (unsigned long long)c.triangles);
-            ImGui::Text("Upload: %llu bytes  Allocations: %llu",
-                        (unsigned long long)(c.bufferUploadBytes +
-                                             c.textureUploadBytes),
-                        (unsigned long long)c.bufferAllocations);
-            if (ImGui::TreeNode("Scope statistics")) {
-                ImGui::Combo("Statistic", &_profileStatistic,
-                             "Mean\0Median\0p95\0Max\0");
-                ImGui::SliderInt("Recent frames", &_profileWindow, 1, 240);
-                const auto summary = renderer.profileSummary(_profileWindow);
-                ImGui::Text("Capture %llu: %llu frames",
-                            (unsigned long long)summary.captureId,
-                            (unsigned long long)summary.frameCount);
-                ImGui::TextDisabled("Per-frame inclusive sums; "
-                                    "absent/incomplete scopes excluded");
-                if (ImGui::BeginTable("Scope summary", 5,
-                                      ImGuiTableFlags_Borders |
-                                          ImGuiTableFlags_RowBg)) {
-                    ImGui::TableSetupColumn("Scope");
-                    ImGui::TableSetupColumn("ms");
-                    ImGui::TableSetupColumn("Ready");
-                    ImGui::TableSetupColumn("Pending");
-                    ImGui::TableSetupColumn("Unavailable");
-                    ImGui::TableHeadersRow();
-                    for (const auto& scope : summary.scopes) {
-                        const auto value =
-                            _profileStatistic == 1   ? scope.medianMs
-                            : _profileStatistic == 2 ? scope.p95Ms
-                            : _profileStatistic == 3 ? scope.maxMs
-                                                     : scope.meanMs;
-                        ImGui::TableNextRow();
-                        ImGui::TableNextColumn();
-                        ImGui::Text("%s %s",
-                                    scope.domain ==
-                                            Backend::ProfileTimingDomain::Cpu
-                                        ? "CPU"
-                                        : "GPU",
-                                    scope.path.c_str());
-                        ImGui::TableNextColumn();
-                        if (value)
-                            ImGui::Text("%.3f", *value);
-                        else
-                            ImGui::TextUnformatted("--");
-                        ImGui::TableNextColumn();
-                        ImGui::Text("%llu",
-                                    (unsigned long long)scope.readyFrames);
-                        ImGui::TableNextColumn();
-                        ImGui::Text("%llu",
-                                    (unsigned long long)scope.pendingFrames);
-                        ImGui::TableNextColumn();
-                        ImGui::Text(
-                            "%llu",
-                            (unsigned long long)scope.unavailableFrames);
-                    }
-                    ImGui::EndTable();
-                }
-                ImGui::TreePop();
-            }
-            if (ImGui::TreeNode("CPU scopes (inclusive)")) {
-                ImGui::TextDisabled("Latest frame: total per name / calls; "
-                                    "expand for individual calls");
-                ImGui::TextDisabled(
-                    "Inclusive times overlap; do not sum different scopes");
-                std::map<std::string,
-                         std::vector<const Backend::ProfileSample*>>
-                    groups;
-                for (const auto& sample : frame->samples)
-                    if (sample.domain == Backend::ProfileTimingDomain::Cpu)
-                        groups[sample.path].push_back(&sample);
-                for (const auto& [path, samples] : groups) {
-                    double totalMs = 0;
-                    bool complete = frame->droppedSamples == 0;
-                    for (const auto* sample : samples) {
-                        if (sample->available() && sample->durationMs)
-                            totalMs += *sample->durationMs;
-                        else
-                            complete = false;
-                    }
-                    // The path, rather than changing timings/counts, owns the
-                    // ImGui ID so expansion survives subsequent frames.
-                    const bool expanded =
-                        complete ? ImGui::TreeNodeEx(
-                                       path.c_str(), ImGuiTreeNodeFlags_None,
-                                       "%s: %.3f ms (%zu calls)", path.c_str(),
-                                       totalMs, samples.size())
-                                 : ImGui::TreeNodeEx(
-                                       path.c_str(), ImGuiTreeNodeFlags_None,
-                                       "%s: total unavailable (%zu calls)",
-                                       path.c_str(), samples.size());
-                    if (!expanded)
-                        continue;
-                    if (frame->droppedSamples)
-                        ImGui::TextDisabled(
-                            "Capture overflow: some calls may be missing");
-                    for (const auto* sample : samples) {
-                        const char* parent = "root";
-                        if (sample->parentSampleId &&
-                            *sample->parentSampleId < frame->samples.size())
-                            parent = frame->samples[*sample->parentSampleId]
-                                         .path.c_str();
-                        if (sample->available() && sample->durationMs)
-                            ImGui::Text("#%llu: %.3f ms (in %s)",
-                                        (unsigned long long)sample->sampleId,
-                                        *sample->durationMs, parent);
-                        else
-                            ImGui::TextDisabled(
-                                "#%llu: %s (in %s)",
-                                (unsigned long long)sample->sampleId,
-                                sample->status ==
-                                        Backend::ProfileSampleStatus::Pending
-                                    ? "pending"
-                                    : "unavailable",
-                                parent);
-                    }
-                    ImGui::TreePop();
-                }
-                ImGui::TreePop();
-            }
-            if (!renderer.profilerCapabilities().passTimestamps) {
-                ImGui::TextDisabled("GPU pass timing unavailable");
-            } else if (ImGui::TreeNode("GPU timings (inclusive)")) {
-                const auto history = renderer.frameProfileHistory();
-                auto found = std::find_if(
-                    history.rbegin(), history.rend(), [&](const auto& f) {
-                        return f->captureId == frame->captureId &&
-                               f->finalized &&
-                               std::any_of(
-                                   f->samples.begin(), f->samples.end(),
-                                   [](const auto& sample) {
-                                       return sample.domain ==
-                                                  Backend::ProfileTimingDomain::
-                                                      Gpu &&
-                                              sample.available();
-                                   });
-                    });
-                if (found == history.rend())
-                    ImGui::TextUnformatted("Waiting for GPU results");
-                else {
-                    ImGui::Text("Measured frame %llu",
-                                (unsigned long long)(*found)->frameIndex);
-                    if ((*found)->gpuLatencyFrames)
-                        ImGui::Text("Result delay: %u frames",
-                                    *(*found)->gpuLatencyFrames);
-                    else
-                        ImGui::TextDisabled("Some GPU scopes unavailable");
-                    for (const auto& sample : (*found)->samples)
-                        if (sample.domain ==
-                                Backend::ProfileTimingDomain::Gpu &&
-                            sample.available())
-                            ImGui::Text("%s: %.3f ms", sample.path.c_str(),
-                                        *sample.durationMs);
-                }
-                if (renderer.profilerCapabilities().externalTimestamps)
-                    ImGui::TextDisabled(
-                        "Frame: GL interval before swap, includes idle gaps");
-                else
-                    ImGui::TextDisabled(
-                        "Whole-frame/UI/native timing unavailable");
-                ImGui::TextDisabled(
-                    "Excludes present/CUDA timing; do not sum scopes");
-                ImGui::TreePop();
-            }
-        }
+        RendererWidgets::performance(
+            renderer, _profileStatistic, _profileWindow,
+            [this] { buildTimingPlot(); }, [this] { buildResourceUsage(); });
     }
     ImGui::End();
 }
 
 RendererDebugPanel::RendererDebugPanel(App* app)
-    : Panel("Renderer Debug"), _app(app) {}
+    : Panel(PanelLayout::PANEL_RENDERER_DEBUG), _app(app) {}
 
 RendererDebugPanel::~RendererDebugPanel() {}
 
@@ -1453,52 +1252,7 @@ void RendererDebugPanel::buildPanel() {
         return;
     }
 
-    constexpr ImGuiTreeNodeFlags defaultOpen = ImGuiTreeNodeFlags_DefaultOpen;
-    Renderer& renderer = _app->getRenderer();
-    RendererSettings& rendererSettings = renderer.settings();
-    Rasterizer* rasterizer = renderer.rasterizer();
-    if (ImGui::CollapsingHeader("Controls", defaultOpen)) {
-        if (renderer.capabilities().wireframe)
-            ImGui::Checkbox("Wireframe", &_app->_renderWireframe);
-        ImGui::SeparatorText("Background");
-        auto background = rendererSettings.background;
-        const ImGuiColorEditFlags colorFlags =
-            rasterizer ? ImGuiColorEditFlags_None : ImGuiColorEditFlags_NoAlpha;
-        bool groundChanged = ImGui::Checkbox("Show Grid", &background.showGrid);
-        groundChanged |= ImGui::ColorEdit4("Grid Color",
-                                           &background.gridColor.x, colorFlags);
-        if (ImGui::ColorEdit4("Background Color", &background.backgroundColor.x,
-                              colorFlags))
-            renderer.setBackgroundColor(background.backgroundColor);
-        groundChanged |= ImGui::ColorEdit4(
-            "Checker A", &background.checkerColor1.x, colorFlags);
-        groundChanged |= ImGui::ColorEdit4(
-            "Checker B", &background.checkerColor2.x, colorFlags);
-        if (rasterizer) {
-            const char* groundShadingLabels[] = {"Phong", "PBR"};
-            int groundShading = static_cast<int>(background.groundShadingModel);
-            if (ImGui::Combo("Ground Shading", &groundShading,
-                             groundShadingLabels, 2)) {
-                background.groundShadingModel =
-                    static_cast<GroundShadingModel>(groundShading);
-                groundChanged = true;
-            }
-        }
-        groundChanged |= ImGui::SliderFloat(
-            "Ground Metallic", &background.groundMetallic, 0.0f, 1.0f);
-        groundChanged |= ImGui::SliderFloat(
-            "Ground Roughness", &background.groundRoughness, 0.04f, 1.0f);
-        groundChanged |= ImGui::DragFloat("Grid Scale", &background.gridScale,
-                                          0.05f, 0.05f, 20.0f);
-        groundChanged |=
-            ImGui::DragFloat("Grid Line Width", &background.gridLineWidth,
-                             0.001f, 0.001f, 0.49f);
-        if (rasterizer)
-            groundChanged |= ImGui::SliderFloat(
-                "Grid Emission", &background.gridEmission, 0.0f, 2.0f);
-        if (groundChanged)
-            renderer.setGroundStyle(background);
-
+    const auto interaction = [this] {
         ImGui::SeparatorText("Interaction");
         const char* interactionLabels[] = {"Inspect", "Edit", "Force"};
         int interactionMode = static_cast<int>(_app->getInteractionMode());
@@ -1509,187 +1263,39 @@ void RendererDebugPanel::buildPanel() {
         }
         ImGui::DragFloat("Camera Move Speed", &_app->_cameraMoveSpeed, 0.2f,
                          0.0f, 500.0f, "%.2f");
-    }
+    };
 
-    if (ImGui::CollapsingHeader("Exposure", defaultOpen)) {
-        float exposure = rendererSettings.exposure;
-        if (ImGui::SliderFloat("Linear Exposure", &exposure, 0.0f, 5.0f))
-            renderer.setExposure(exposure);
-    }
+    const auto lighting = [this] {
+        if (!ImGui::CollapsingHeader("Lighting",
+                                     ImGuiTreeNodeFlags_DefaultOpen))
+            return;
 
-    if (rasterizer && ImGui::CollapsingHeader("Post Processing", defaultOpen)) {
-        ImGui::SliderFloat("Gamma Correction", &rendererSettings.gamma, 0.f,
-                           5.f);
-        const char* toneMapLabels[] = {"None", "Reinhard Simple", "Exponential",
-                                       "ACES Narkowicz", "ACES Hill"};
-        int toneMapMode = static_cast<int>(rendererSettings.toneMapMode);
-        if (ImGui::Combo("Tone Mapping", &toneMapMode, toneMapLabels, 5)) {
-            rendererSettings.toneMapMode =
-                static_cast<ToneMapMode>(toneMapMode);
-        }
-        if (rendererSettings.toneMapMode != ToneMapMode::None) {
-            ImGui::SliderFloat("Tone Map Exposure",
-                               &rendererSettings.toneMapExposure, 0.f, 5.f);
-        }
-        ImGui::Checkbox("Bloom", &rendererSettings.bloom.enabled);
-        if (rendererSettings.bloom.enabled) {
-            ImGui::SliderFloat("Bloom Threshold",
-                               &rendererSettings.bloom.threshold, 0.0f, 10.0f);
-            ImGui::SliderFloat("Bloom Intensity",
-                               &rendererSettings.bloom.intensity, 0.0f, 2.0f);
-            ImGui::SliderInt("Bloom Iterations",
-                             &rendererSettings.bloom.iterations, 0, 16);
-            ImGui::SliderInt("Bloom Downsample",
-                             &rendererSettings.bloom.downsample, 1, 8);
-        }
-    }
+        auto* scene = _app->getScene();
+        Scene::Prim* defaultLight =
+            scene ? scene->getPrimAtPath("/lights/default_directional")
+                  : nullptr;
+        DirectionalLight light = defaultLight
+                                     ? defaultLight->getDirectionalLight()
+                                     : _app->getRenderer().light();
 
-    if (renderer.capabilities().selectionOutline &&
-        ImGui::CollapsingHeader("Selection")) {
-        if (SelectionOutlineProcessor* outline =
-                _app->getRenderer().selectionOutline()) {
-            SelectionOutlineConfig& config = outline->config();
-            ImGui::Checkbox("Selection Outline", &config.enabled);
-            float outlineColor[4] = {config.color.r, config.color.g,
-                                     config.color.b, config.color.a};
-            if (ImGui::ColorEdit4("Selection Outline Color", outlineColor)) {
-                config.color = glm::vec4(outlineColor[0], outlineColor[1],
-                                         outlineColor[2], outlineColor[3]);
-            }
-            ImGui::SliderFloat("Selection Outline Radius", &config.radius, 1.0f,
-                               8.0f, "%.1f px");
-        }
-    }
-
-    Scene::Prim* defaultLight =
-        _app->getScene()
-            ? _app->getScene()->getPrimAtPath("/lights/default_directional")
-            : nullptr;
-    DirectionalLight light = defaultLight ? defaultLight->getDirectionalLight()
-                                          : _app->getRenderer().light();
-    glm::vec3 direction = light.direction;
-    float color[3] = {light.color.r, light.color.g, light.color.b};
-    glm::vec3 ambient = light.ambient;
-
-    if (ImGui::CollapsingHeader("Lighting", defaultOpen)) {
-        if (ImGui::DragFloat3("Sun local ray direction", &direction.x, 0.02f)) {
-            _app->setLightDirection(direction);
-        }
-        if (ImGui::ColorEdit3("Light Color", color)) {
-            _app->setLightColor(glm::vec3(color[0], color[1], color[2]));
-        }
+        if (ImGui::DragFloat3("Sun local ray direction", &light.direction.x,
+                              0.02f))
+            _app->setLightDirection(light.direction);
+        if (ImGui::ColorEdit3("Light Color", &light.color.x))
+            _app->setLightColor(light.color);
         if (ImGui::SliderFloat("Light Intensity", &light.intensity, 0.0f,
-                               10.0f)) {
+                               10.0f))
             _app->setLightIntensity(light.intensity);
-        }
-        if (ImGui::ColorEdit3("Ambient", &ambient.x)) {
-            _app->setLightAmbient(ambient);
-        }
-    }
-
-    if (!rasterizer) {
-        ImGui::End();
-        return;
-    }
-
-    float distance = rasterizer->getShadowDistance();
-    int pcfSamples = rasterizer->getShadowPcfSamples();
-    bool useCsm = rasterizer->getUseCsm();
-    if (ImGui::CollapsingHeader("Shadows")) {
-        if (ImGui::SliderFloat("Shadow Distance (0 disables shadow)", &distance,
-                               0.0f, 300.0f)) {
-            rasterizer->setShadowDistance(distance);
-        }
-        if (ImGui::SliderInt("Shadow PCF Samples", &pcfSamples, 1, 16)) {
-            rasterizer->setShadowPcfSamples(pcfSamples);
-        }
-        if (ImGui::Checkbox("Use CSM", &useCsm)) {
-            rasterizer->setUseCsm(useCsm);
-        }
-        if (useCsm) {
-            int cascadeCount = rasterizer->getCascadeCount();
-            if (ImGui::SliderInt("CSM Cascade Count", &cascadeCount, 1,
-                                 Rasterizer::MaxShadowCascades)) {
-                rasterizer->setCascadeCount(cascadeCount);
-            }
-            float cascadeLambda = rasterizer->getCascadeLambda();
-            if (ImGui::SliderFloat("CSM Cascade Lambda", &cascadeLambda, 0.0f,
-                                   1.0f)) {
-                rasterizer->setCascadeLambda(cascadeLambda);
-            }
-            bool useTightShadowFit = rasterizer->getUseTightShadowFit();
-            if (ImGui::Checkbox("Tight Shadow Fit", &useTightShadowFit)) {
-                rasterizer->setUseTightShadowFit(useTightShadowFit);
-            }
-            bool debugCascadeTint = rasterizer->getDebugCsmCascadeTint();
-            if (ImGui::Checkbox("Debug CSM Cascade Tint", &debugCascadeTint)) {
-                rasterizer->setDebugCsmCascadeTint(debugCascadeTint);
-            }
-        }
-    }
-
-    if (ImGui::CollapsingHeader("Diagnostics")) {
-        bool frustumCulling = rasterizer->isFrustumCullingEnabled();
-        if (ImGui::Checkbox("Frustum Culling", &frustumCulling)) {
-            rasterizer->setFrustumCullingEnabled(frustumCulling);
-        }
-        bool debugRenderAABB = rasterizer->getDebugRenderAABB();
-        if (ImGui::Checkbox("Show Render AABB", &debugRenderAABB)) {
-            rasterizer->setDebugRenderAABB(debugRenderAABB);
-        }
-        if (frustumCulling) {
-            // Batch = one instancer/draw group. Instance = one transform inside
-            // that batch, culled by its world AABB.
-            ImGui::Text("Culled Batches %d / %d",
-                        rasterizer->getCullingCulledBatches(),
-                        rasterizer->getCullingTotalBatches());
-            ImGui::Text("Culled Instances %d / %d",
-                        rasterizer->getCullingCulledInstances(),
-                        rasterizer->getCullingTotalInstances());
-        }
-    }
-
-    if (ImGui::CollapsingHeader("Shadow Map Preview")) {
-        if (useCsm) {
-            const int cascadeCount = rasterizer->getCascadeCount();
-            ImGui::Text("CSM Shadow Maps");
-            if (ImGui::BeginTable("CSMShadowMapPreview", 2)) {
-                for (int i = 0; i < cascadeCount; ++i) {
-                    auto* cascadeFbo = rasterizer->getCascadeShadowFbo(i);
-                    if (!cascadeFbo)
-                        continue;
-                    auto* depthTex = cascadeFbo->getDepthTexture();
-                    if (!depthTex)
-                        continue;
-                    ImGui::TableNextColumn();
-                    ImGui::Text("Cascade %d %dx%d", i, depthTex->getWidth(),
-                                depthTex->getHeight());
-                    ImGui::Image(
-                        _app->uiTextureId(depthTex), ImVec2(128, 128),
-                        ImVec2(0, _app->presentedImageTopDown() ? 0 : 1),
-                        ImVec2(1, _app->presentedImageTopDown() ? 1 : 0));
-                }
-                ImGui::EndTable();
-            }
-        } else {
-            auto* shadowFbo = rasterizer->getShadowFbo();
-            if (shadowFbo) {
-                auto* depthTex = shadowFbo->getDepthTexture();
-                if (depthTex) {
-                    ImGui::Text("Shadow Map %dx%d", depthTex->getWidth(),
-                                depthTex->getHeight());
-                    ImGui::Image(
-                        _app->uiTextureId(depthTex), ImVec2(128, 128),
-                        ImVec2(0, _app->presentedImageTopDown() ? 0 : 1),
-                        ImVec2(1, _app->presentedImageTopDown() ? 1 : 0));
-                }
-            }
-        }
-    }
+        if (ImGui::ColorEdit3("Ambient", &light.ambient.x))
+            _app->setLightAmbient(light.ambient);
+    };
+    RendererWidgets::debug(_app->getRenderer(), _app->presentedImageTopDown(),
+                           &_app->_renderWireframe, interaction, lighting);
     ImGui::End();
 }
 
-InspectorPanel::InspectorPanel(App* app) : Panel("Inspector"), _app(app) {}
+InspectorPanel::InspectorPanel(App* app)
+    : Panel(PanelLayout::PANEL_INSPECTOR), _app(app) {}
 
 InspectorPanel::~InspectorPanel() {}
 
@@ -1722,36 +1328,11 @@ void InspectorPanel::buildPanel() {
     const bool external = source == TransformSource::ExternalBuffer;
     const bool resourceMirror = isResourceNamespacePrim(prim);
 
-    ImGui::SeparatorText("Prim");
-    if (ImGui::BeginTable("PrimSummary", 2,
-                          ImGuiTableFlags_SizingStretchProp)) {
-        const auto property = [](const char* label) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::TextDisabled("%s", label);
-            ImGui::TableSetColumnIndex(1);
-        };
-
-        property("Name");
-        ImGui::TextUnformatted(prim->getName().c_str());
-        property("Path");
-        ImGui::TextWrapped("%s", prim->getPath().c_str());
-        property("Type");
-        ImGui::TextUnformatted(primTypeLabel(prim->getType()));
-        property("Source");
-        if (external) {
-            ImGui::TextColored(ImVec4(0.48f, 0.72f, 0.94f, 1.0f),
-                               ICON_FA_LOCK "  ExternalBuffer");
-        } else {
-            ImGui::TextUnformatted("SceneGraph");
-        }
-        property("Parent");
-        ImGui::TextUnformatted(
-            prim->getParent() ? prim->getParent()->getPath().c_str() : "None");
-        property("Renderable");
-        ImGui::TextUnformatted(prim->isRenderable() ? "Yes" : "No");
-        ImGui::EndTable();
-    }
+    SceneWidgets::primSummary(
+        prim->getName().c_str(), prim->getPath().c_str(),
+        primTypeLabel(prim->getType()), external,
+        prim->getParent() ? prim->getParent()->getPath().c_str() : "None",
+        prim->isRenderable() ? "Yes" : "No");
 
     ImGui::SeparatorText("State");
     if (external || resourceMirror)
@@ -1972,13 +1553,11 @@ void InspectorPanel::buildPanel() {
         glm::vec3 translation(0.0f);
         glm::vec3 rotationDegrees(0.0f);
         glm::vec3 scale(1.0f);
-        if (decomposeTransform(transform->computeWorldMatrix(), translation,
-                               rotationDegrees, scale)) {
+        if (SceneWidgets::decomposeTransform(transform->computeWorldMatrix(),
+                                             translation, rotationDegrees,
+                                             scale)) {
             ImGui::BeginDisabled();
-            ImGui::DragFloat3("Position", &translation.x, 0.01f);
-            ImGui::DragFloat3("Rotation(deg)", &rotationDegrees.x, 0.1f, 0.0f,
-                              0.0f, "%.2f");
-            ImGui::DragFloat3("Scale", &scale.x, 0.01f);
+            SceneWidgets::transform(translation, rotationDegrees, scale);
             ImGui::EndDisabled();
         } else {
             ImGui::TextDisabled("Transform decomposition unavailable");
@@ -2132,67 +1711,8 @@ void MenuBarPanel::buildPanel() {
         if (ImGui::BeginMenu("Settings")) {
             ImGui::EndMenu();
         }
-        if (ImGui::BeginMenu("View")) {
-            if (_app) {
-                PanelManager& panels = _app->_panelManager;
-                UILayoutMode layoutMode = panels.getLayoutMode();
-                if (ImGui::BeginMenu("Layout Mode")) {
-                    if (ImGui::MenuItem("Viewer", nullptr,
-                                        layoutMode == UILayoutMode::Viewer)) {
-                        panels.setLayoutMode(UILayoutMode::Viewer);
-                    }
-                    if (ImGui::MenuItem("Editor", nullptr,
-                                        layoutMode == UILayoutMode::Editor)) {
-                        panels.setLayoutMode(UILayoutMode::Editor);
-                    }
-                    if (ImGui::MenuItem("Overlay", nullptr,
-                                        layoutMode == UILayoutMode::Overlay)) {
-                        panels.setLayoutMode(UILayoutMode::Overlay);
-                    }
-                    ImGui::EndMenu();
-                }
-
-                ImGui::Separator();
-
-                bool sceneOpen = panels.isPanelOpen(PanelManager::PANEL_SCENE);
-                bool rendererDebugOpen =
-                    panels.isPanelOpen(PanelManager::PANEL_RENDERER_DEBUG);
-                bool performanceOpen =
-                    panels.isPanelOpen(PanelManager::PANEL_PERFORMANCE);
-                bool inspectorOpen =
-                    panels.isPanelOpen(PanelManager::PANEL_INSPECTOR);
-                bool viewportOpen =
-                    panels.isPanelOpen(PanelManager::PANEL_VIEWPORT);
-                bool cameraViewOpen =
-                    panels.isPanelOpen(PanelManager::PANEL_CAMERA_VIEW);
-
-                if (layoutMode == UILayoutMode::Editor &&
-                    ImGui::MenuItem("Viewport", nullptr, viewportOpen))
-                    panels.setPanelOpen(PanelManager::PANEL_VIEWPORT,
-                                        !viewportOpen);
-                if (layoutMode == UILayoutMode::Editor &&
-                    ImGui::MenuItem("Camera View", nullptr, cameraViewOpen))
-                    panels.setPanelOpen(PanelManager::PANEL_CAMERA_VIEW,
-                                        !cameraViewOpen);
-                if (ImGui::MenuItem("Scene", nullptr, sceneOpen))
-                    panels.setPanelOpen(PanelManager::PANEL_SCENE, !sceneOpen);
-                if (ImGui::MenuItem("Renderer Debug", nullptr,
-                                    rendererDebugOpen))
-                    panels.setPanelOpen(PanelManager::PANEL_RENDERER_DEBUG,
-                                        !rendererDebugOpen);
-                if (ImGui::MenuItem("Performance", nullptr, performanceOpen))
-                    panels.setPanelOpen(PanelManager::PANEL_PERFORMANCE,
-                                        !performanceOpen);
-                if (ImGui::MenuItem("Inspector", nullptr, inspectorOpen))
-                    panels.setPanelOpen(PanelManager::PANEL_INSPECTOR,
-                                        !inspectorOpen);
-
-                ImGui::Separator();
-                if (ImGui::MenuItem("Reset Dock Layout"))
-                    panels.resetLayout();
-            }
-            ImGui::EndMenu();
-        }
+        if (_app)
+            _app->_panelManager.viewMenu();
         if (ImGui::BeginMenu("Help")) {
             const bool shortcutHelpOpen = _app && _app->_showShortcutHelp;
             if (ImGui::MenuItem("Keyboard & Mouse Help", "?", shortcutHelpOpen,
@@ -2201,58 +1721,8 @@ void MenuBarPanel::buildPanel() {
             }
             ImGui::EndMenu();
         }
-        /*
-        if (ImGui::Button("Play")) {}
-        ImGui::SameLine();
-        if (ImGui::Button("Pause")) {}
-        */
-
-        char fpsText[32];
-        std::snprintf(fpsText, sizeof(fpsText), "FPS: %d",
-                      int(ImGui::GetIO().Framerate));
-        const ImGuiStyle& style = ImGui::GetStyle();
-        const float textWidth = ImGui::CalcTextSize(fpsText).x;
-        const float rightPadding = style.FramePadding.x;
-        const float buttonWidth = ImGui::GetFrameHeight();
-        const float buttonSpacing = style.ItemSpacing.x;
-        const float fpsSpacing = style.ItemSpacing.x * 2.0f;
-        const float controlsWidth =
-            buttonWidth * 3.0f + buttonSpacing * 2.0f + fpsSpacing + textWidth;
-        const float cursorX =
-            ImGui::GetWindowWidth() - controlsWidth - rightPadding;
-        if (cursorX > ImGui::GetCursorPosX()) {
-            ImGui::SetCursorPosX(cursorX);
-        }
-
-        if (_app) {
-            PanelManager& panels = _app->_panelManager;
-            auto layoutButton = [&](const char* label, const char* tooltip,
-                                    UILayoutMode mode) {
-                const bool selected = panels.getLayoutMode() == mode;
-                const ImGuiCol buttonColor =
-                    selected ? ImGuiCol_HeaderHovered : ImGuiCol_MenuBarBg;
-                ImGui::PushStyleColor(ImGuiCol_Button,
-                                      ImGui::GetStyleColorVec4(buttonColor));
-                if (ImGui::Button(label, ImVec2(buttonWidth, 0.0f)))
-                    panels.setLayoutMode(mode);
-                ImGui::PopStyleColor();
-                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-                    ImGui::SetTooltip("%s", tooltip);
-            };
-
-            layoutButton(ICON_FA_EYE "##ViewerLayout", "Viewer Mode",
-                         UILayoutMode::Viewer);
-            ImGui::SameLine(0.0f, buttonSpacing);
-            layoutButton(ICON_FA_PEN_TO_SQUARE "##EditorLayout", "Editor Mode",
-                         UILayoutMode::Editor);
-            ImGui::SameLine(0.0f, buttonSpacing);
-            layoutButton(ICON_FA_LAYER_GROUP "##OverlayLayout", "Overlay Mode",
-                         UILayoutMode::Overlay);
-            ImGui::SameLine(0.0f, fpsSpacing);
-        }
-        ImGui::TextDisabled("%s", fpsText);
-        ImGui::Spacing();
-        // if (ImGui::SmallButton("somthing")) {}
+        if (_app)
+            _app->_panelManager.layoutButtons();
 
         ImGui::EndMainMenuBar();
     }
@@ -2281,108 +1751,19 @@ void ViewportPanel::buildPanel() {
         return;
     }
 
-    _contentMin = ImGui::GetCursorScreenPos();
-    _contentSize = ImGui::GetContentRegionAvail();
     _focused = ImGui::IsWindowFocused();
-
-    const ImVec2 max(_contentMin.x + _contentSize.x,
-                     _contentMin.y + _contentSize.y);
-    ImDrawList* drawList = ImGui::GetWindowDrawList();
-    drawList->AddRectFilled(_contentMin, max,
-                            ImGui::GetColorU32(ImGuiCol_WindowBg));
-    drawList->AddRect(_contentMin, max, ImGui::GetColorU32(ImGuiCol_Border));
-
-    Backend::Texture* texture = _app ? _app->getPresentedTexture() : nullptr;
-    _imageMin = _contentMin;
-    _imageSize = _contentSize;
-    if (texture && texture->getWidth() > 0 && texture->getHeight() > 0 &&
-        _contentSize.x > 1.0f && _contentSize.y > 1.0f) {
-        const float textureAspect = static_cast<float>(texture->getWidth()) /
-                                    static_cast<float>(texture->getHeight());
-        const float panelAspect = _contentSize.x / _contentSize.y;
-        if (panelAspect > textureAspect) {
-            _imageSize.y = _contentSize.y;
-            _imageSize.x = _imageSize.y * textureAspect;
-            _imageMin.x += (_contentSize.x - _imageSize.x) * 0.5f;
-        } else {
-            _imageSize.x = _contentSize.x;
-            _imageSize.y = _imageSize.x / textureAspect;
-            _imageMin.y += (_contentSize.y - _imageSize.y) * 0.5f;
-        }
-
-        ImGui::SetCursorScreenPos(_imageMin);
-        ImGui::Image(
-            _app->uiTextureId(texture), _imageSize,
-            _app->presentedImageTopDown() ? ImVec2(0, 0) : ImVec2(0, 1),
-            _app->presentedImageTopDown() ? ImVec2(1, 1) : ImVec2(1, 0));
-    }
-
-    ImGui::SetCursorScreenPos(_contentMin);
-    const ImVec2 buttonSize(std::max(_contentSize.x, 1.0f),
-                            std::max(_contentSize.y, 1.0f));
-    ImGui::Dummy(buttonSize);
+    RendererWidgets::viewport(_app ? _app->getPresentedTexture() : nullptr,
+                              _app && _app->presentedImageTopDown(),
+                              _contentMin, _contentSize, _imageMin, _imageSize);
 
     if (_app) {
         const ImGuiStyle& style = ImGui::GetStyle();
-        constexpr int toolboxSlots = 3;
-        const float margin = style.ItemSpacing.x;
-        const float toolButtonSize =
-            ImGui::GetFrameHeight() + style.FramePadding.x * 2.0f;
-        const ImVec2 toolboxSize(toolButtonSize + style.WindowPadding.x * 2.0f,
-                                 toolButtonSize * toolboxSlots +
-                                     style.ItemSpacing.y * (toolboxSlots - 1) +
-                                     style.WindowPadding.y * 2.0f);
-        const ImVec2 toolboxPos(_imageMin.x + margin, _imageMin.y + margin);
-        const bool toolboxFits =
-            toolboxSize.x + margin * 2.0f <= _imageSize.x &&
-            toolboxSize.y + margin * 2.0f <= _imageSize.y;
-
-        if (toolboxFits) {
-            ImGui::SetCursorScreenPos(toolboxPos);
-            ImGui::PushStyleColor(ImGuiCol_ChildBg,
-                                  ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
-            if (ImGui::BeginChild("ViewportToolbox", toolboxSize,
-                                  ImGuiChildFlags_Borders,
-                                  ImGuiWindowFlags_NoScrollbar |
-                                      ImGuiWindowFlags_NoScrollWithMouse)) {
-                auto modeButton = [&](const char* label, const char* tooltip,
-                                      InteractionMode mode) {
-                    const bool selected = _app->getInteractionMode() == mode;
-                    const ImGuiCol buttonColor =
-                        selected ? ImGuiCol_HeaderHovered : ImGuiCol_ChildBg;
-                    ImGui::PushStyleColor(
-                        ImGuiCol_Button, ImGui::GetStyleColorVec4(buttonColor));
-                    if (ImGui::Button(label,
-                                      ImVec2(toolButtonSize, toolButtonSize))) {
-                        _app->setInteractionMode(mode);
-                    }
-                    ImGui::PopStyleColor();
-                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-                        ImGui::SetTooltip("%s", tooltip);
-                };
-
-                ImGui::BeginDisabled(
-                    !_app->getRenderer().capabilities().screenPicking);
-                modeButton(ICON_FA_ARROW_POINTER "##InspectMode", "Inspect",
-                           InteractionMode::Inspect);
-                modeButton(ICON_FA_UP_DOWN_LEFT_RIGHT "##EditMode",
-                           "Edit Transform", InteractionMode::Edit);
-                modeButton(ICON_FA_HAND_FIST "##ForceMode", "Apply Force",
-                           InteractionMode::Force);
-                ImGui::EndDisabled();
-            }
-            ImGui::EndChild();
-            ImGui::PopStyleColor();
-
-            const float labelX =
-                toolboxPos.x + toolboxSize.x + style.ItemSpacing.x;
-            if (labelX + ImGui::CalcTextSize(_cameraLabel.c_str()).x + margin <=
-                _imageMin.x + _imageSize.x) {
-                ImGui::SetCursorScreenPos(
-                    ImVec2(labelX, toolboxPos.y + style.FramePadding.y));
-                ImGui::TextDisabled("%s", _cameraLabel.c_str());
-            }
-        }
+        const bool picking = _app->getRenderer().capabilities().screenPicking;
+        const auto mode = RendererWidgets::viewportToolbox(
+            _imageMin, _imageSize, _app->getInteractionMode(),
+            {picking, picking, picking}, _cameraLabel.c_str());
+        if (mode != _app->getInteractionMode())
+            _app->setInteractionMode(mode);
 
         constexpr float viewGuizmoScale = 0.5f;
         ImViewGuizmo::Style& guizmoStyle = ImViewGuizmo::GetStyle();
@@ -2646,7 +2027,7 @@ void CameraViewPanel::buildPanel() {
     ImGui::End();
 }
 
-ScenePanel::ScenePanel(App* app) : Panel("Scene"), _app(app) {}
+ScenePanel::ScenePanel(App* app) : Panel(PanelLayout::PANEL_SCENE), _app(app) {}
 
 ScenePanel::~ScenePanel() {}
 
@@ -2662,13 +2043,8 @@ void ScenePanel::buildPanel() {
             ImGui::PushID(prim);
             bool visible = prim->isVisible();
             const bool resourceMirror = isResourceNamespacePrim(prim);
-            if (resourceMirror)
-                ImGui::BeginDisabled();
-            if (ImGui::Checkbox("##Visible", &visible))
+            if (SceneWidgets::visibility(visible, !resourceMirror))
                 prim->setVisible(visible);
-            if (resourceMirror)
-                ImGui::EndDisabled();
-            ImGui::SameLine();
 
             const bool activeInHierarchy = prim->isActiveInHierarchy();
             const bool visibleInHierarchy = prim->isVisibleInHierarchy();
@@ -2701,21 +2077,9 @@ void ScenePanel::buildPanel() {
             }
 
             const auto& children = prim->getChildren();
-            ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow |
-                                       ImGuiTreeNodeFlags_OpenOnDoubleClick |
-                                       ImGuiTreeNodeFlags_SpanAvailWidth;
-            if (_app->isPrimSelected(prim))
-                flags |= ImGuiTreeNodeFlags_Selected;
-            if (children.empty())
-                flags |= ImGuiTreeNodeFlags_Leaf |
-                         ImGuiTreeNodeFlags_NoTreePushOnOpen;
-
-            const bool open =
-                external
-                    ? ImGui::TreeNodeEx("##Prim", flags, ICON_FA_LOCK "  %s",
-                                        prim->getName().c_str())
-                    : ImGui::TreeNodeEx("##Prim", flags, "%s",
-                                        prim->getName().c_str());
+            const bool open = SceneWidgets::treeItem(
+                prim->getName().c_str(), _app->isPrimSelected(prim),
+                !children.empty(), external);
             if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
                 _app->selectPrim(prim);
             if (ImGui::BeginPopupContextItem("PrimContextMenu")) {
@@ -2775,15 +2139,7 @@ void ScenePanel::buildPanel() {
             }
             ImGui::PopID();
         };
-        if (ImGui::BeginTable("ScenePrimTree", 2,
-                              ImGuiTableFlags_Resizable |
-                                  ImGuiTableFlags_RowBg |
-                                  ImGuiTableFlags_BordersInnerV)) {
-            ImGui::TableSetupColumn("Scene",
-                                    ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed,
-                                    96.0f);
-            ImGui::TableHeadersRow();
+        if (SceneWidgets::beginPrimTable()) {
             for (auto* child : root->getChildren())
                 drawPrimTree(drawPrimTree, child);
             ImGui::EndTable();

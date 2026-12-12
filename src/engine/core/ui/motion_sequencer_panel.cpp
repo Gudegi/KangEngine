@@ -1,4 +1,5 @@
 #include "motion_sequencer_panel.hpp"
+#include "panel_layout.hpp"
 #include "engine/graphics/material/colors.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -263,7 +264,8 @@ void MotionSequencerPanel::buildPanel() {
     bool foundRightDock = false;
     if (!panelIsDocked) {
         constexpr const char* rightPanelNames[] = {
-            "Scene", "Renderer Debug", "Performance", "Inspector"};
+            PanelLayout::PANEL_SCENE, PanelLayout::PANEL_RENDERER_DEBUG,
+            PanelLayout::PANEL_PERFORMANCE, PanelLayout::PANEL_INSPECTOR};
         const float rightHalfStart =
             viewport->WorkPos.x + viewport->WorkSize.x * 0.5f;
         for (const char* panelName : rightPanelNames) {

@@ -5,7 +5,7 @@
 #ifndef _BASE_PANEL_HPP_
 #define _BASE_PANEL_HPP_
 #include "imgui.h"
-#include "panel.hpp"
+#include "panel_layout.hpp"
 #include "engine/core/diagnostics/resource_monitor.hpp"
 #include <string>
 #include <map>
@@ -86,7 +86,7 @@ class ViewportPanel : public Panel {
 
   public:
     explicit ViewportPanel(App* app, Camera* camera,
-                           std::string name = "Viewport",
+                           std::string name = PanelLayout::PANEL_VIEWPORT,
                            std::string cameraLabel = "Main Camera");
     ~ViewportPanel();
     virtual void buildPanel();
@@ -117,7 +117,8 @@ class CameraViewPanel : public Panel {
     std::string _lastSaveStatus;
 
   public:
-    explicit CameraViewPanel(App* app, std::string name = "Camera View");
+    explicit CameraViewPanel(App* app,
+                             std::string name = PanelLayout::PANEL_CAMERA_VIEW);
     ~CameraViewPanel();
     virtual void buildPanel();
 };
