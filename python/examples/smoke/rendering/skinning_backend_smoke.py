@@ -106,20 +106,34 @@ def run(backend, fbx_path=None):
         pose(second, 0)
         before = capture()
         if backend == "recording":
-            a, b = adapter.frame["batches"]
-            assert a["skin"] is b["skin"] and a["mesh"] is b["mesh"]
-            assert a["joints"] is not b["joints"]
-            assert not a["joints"].flags.writeable
+            # Each FBX mesh has a separate batch in both instances.
+            count = len(first.prims)
+            batches = adapter.frame["batches"]
+            assert len(batches) == 2 * count
+            for a, b in zip(batches[:count], batches[count:]):
+                assert a["skin"] is b["skin"] and a["mesh"] is b["mesh"]
+                assert a["joints"] is not b["joints"]
+                assert not a["joints"].flags.writeable
             assert not adapter.frame["objects"]
-            retained = a["joints"]
+            retained = [a["joints"] for a in batches[:count]]
+            initial = [joints.copy() for joints in retained]
+            if not fbx_path:
+                np.testing.assert_array_equal(initial[0][0], np.eye(4))
         settled = capture()
         idle_writes = len(writes)
         pose(first, 0.8)
         moved = capture()
         if backend == "recording":
-            a, b = adapter.frame["batches"]
-            assert a["skin_revision"] > b["skin_revision"]
-            np.testing.assert_array_equal(retained[0], np.eye(4))
+            batches = adapter.frame["batches"]
+            assert len(batches) == 2 * count
+            for i, (a, b) in enumerate(zip(batches[:count], batches[count:])):
+                assert a["skin_revision"] > b["skin_revision"]
+                np.testing.assert_array_equal(retained[i], initial[i])
+                np.testing.assert_array_equal(b["joints"], initial[i])
+            assert any(
+                not np.array_equal(a["joints"], initial[i])
+                for i, a in enumerate(batches[:count])
+            )
             adapter.reject = True
             pose(first, 0.4)
             try:
@@ -168,9 +182,14 @@ def run(backend, fbx_path=None):
             )
             legacy.apply_time(0.8)
             shown = capture()
+            if backend == "recording":
+                assert any(batch["visible"] for batch in adapter.frame["batches"])
             legacy.set_visible(False)
             hidden = capture()
-            assert np.abs(shown - hidden).mean() > 0.2
+            if backend == "recording":
+                assert not any(batch["visible"] for batch in adapter.frame["batches"])
+            else:
+                assert np.abs(shown - hidden).mean() > 0.2
             legacy.set_visible(True)
             capture()
             legacy.remove()

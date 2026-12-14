@@ -12,7 +12,6 @@ fmt             12.1.0
 eigen3          5.0.1
 tinyobjloader   2.0.0rc13
 tinyxml2        11.0.0
-openfbx         2024-12-28
 mikktspace     2020-10-06
 stb             2024-07-29
 pybind11        3.0.1
@@ -24,13 +23,13 @@ implot          0.17
 OpenUSD         25.11
 tbb             2022.3.0
 zlib            1.3.1
-libdeflate      1.25
 dawn            20260423.175430 (Dawn and Tint)
   abseil        20250814.1
   vulkan-headers 1.4.328.0
   vulkan-utility-libraries 1.4.328.0
 
 Other sources:
+ufbx: https://github.com/ufbx/ufbx/tree/11d3539f95bd65216549f2a961fb3f087c6df800 (v0.24.0, LICENSE, ufbx.c and ufbx.h)
 LBFGSpp: third_party/LBFGSpp/LICENSE.md
 IconFontCppHeaders: third_party/IconFontCppHeaders/licence.txt
 ImGuiFileDialog: third_party/ImGuiFileDialog/LICENSE

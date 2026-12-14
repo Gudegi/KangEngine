@@ -56,13 +56,14 @@ struct FBXSkinnedMeshInfo {
     FBXMeshMetadata metadata;
     Scene::SkinnedMeshData skinnedMeshData;
     std::vector<std::string> boneNames;
-    // Raw OpenFBX cluster matrices: bone-local -> bind world, and
+    // Cluster matrices: bone-local -> bind world, and
     // mesh-local -> bone-local respectively. Their product is mesh bind world.
     // skinnedMeshData vertices/normals/tangents are already baked into bind world.
     std::vector<std::array<float, 16>> bindBoneMatrices;
     std::vector<std::array<float, 16>> bindMeshMatrices;
     int overweightVertexCount = 0;
     int unweightedVertexCount = 0;
+    // ufbx rejects inconsistent cluster array sizes during loading.
     int mismatchedClusterCount = 0;
 };
 

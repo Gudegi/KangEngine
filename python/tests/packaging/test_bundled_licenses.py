@@ -30,7 +30,7 @@ class BundledLicenseTests(unittest.TestCase):
         for name in ("pyproject.toml", "setup.py", "MANIFEST.in", "README.md"):
             (self.source / name).write_text("source metadata")
         (self.source / "kangengine/__init__.py").write_text("")
-        (self.source / "kangengine/licenses/openfbx.txt").write_text("wrong build")
+        (self.source / "kangengine/licenses/ufbx.txt").write_text("wrong build")
         (self.source / "kangengine/_build_config.json").write_text(
             '{"webgpu_backend": "vulkan"}'
         )
@@ -41,7 +41,7 @@ class BundledLicenseTests(unittest.TestCase):
         for name in ("favicon-512.png", "KangEngine.desktop"):
             (branding / name).write_bytes(b"selected build asset")
         self.notices = {
-            "openfbx/LICENSE": b"selected OpenFBX notice \n",
+            "ufbx/LICENSE": b"selected ufbx notice \n",
             "tbb/LICENSE": b"selected TBB notice\n",
             "tbb/NOTICE": b"upstream attribution\n",
         }
@@ -51,7 +51,7 @@ class BundledLicenseTests(unittest.TestCase):
             path.write_bytes(content)
         (self.compiled / "licenses/manifest.txt").write_text("\n".join(self.notices) + "\n")
         (self.compiled / "licenses/versions.json").write_text(
-            json.dumps({"openfbx": "1", "tbb": "2"})
+            json.dumps({"ufbx": "1", "tbb": "2"})
         )
         (self.compiled / "licenses/stale.txt").write_text("not selected")
 
@@ -72,7 +72,7 @@ class BundledLicenseTests(unittest.TestCase):
         self.assertIn("tbb\t2\ttbb/NOTICE", (licenses / INVENTORY).read_text())
 
     def test_missing_build_notice_does_not_fall_back_to_source(self):
-        (self.compiled / "licenses/openfbx/LICENSE").unlink()
+        (self.compiled / "licenses/ufbx/LICENSE").unlink()
         with patch("pack_wheel.sys.platform", "darwin"), self.assertRaises(FileNotFoundError):
             stage_project(self.source, self.destination,
                           extension=self.compiled / "_kangengine.so")
@@ -133,30 +133,30 @@ class BundledLicenseTests(unittest.TestCase):
         return wheel
 
     def test_missing_or_empty_zipped_notice_fails(self):
-        for damaged in ({}, {"openfbx/LICENSE": " \n"}):
+        for damaged in ({}, {"ufbx/LICENSE": " \n"}):
             with self.subTest(damaged=damaged):
-                wheel = self.wheel({"openfbx"}, damaged=damaged)
+                wheel = self.wheel({"ufbx"}, damaged=damaged)
                 with zipfile.ZipFile(wheel) as archive, self.assertRaises(AssertionError):
                     inspect_license_bundle(archive, "kangengine")
 
     def test_auditwheel_renamed_library_requires_its_notice(self):
         binary = "kangengine.libs/libtbb-01234567.so.12"
-        wheel = self.wheel({"openfbx"}, [binary])
+        wheel = self.wheel({"ufbx"}, [binary])
         with zipfile.ZipFile(wheel) as archive, self.assertRaisesRegex(AssertionError, "tbb"):
             inspect_license_bundle(archive, "kangengine")
-        wheel = self.wheel({"openfbx", "tbb"}, [binary])
+        wheel = self.wheel({"ufbx", "tbb"}, [binary])
         with zipfile.ZipFile(wheel) as archive:
             inspect_license_bundle(archive, "kangengine")
 
     def test_unknown_bundled_library_fails(self):
-        wheel = self.wheel({"openfbx"}, ["kangengine.libs/libunknown-abc.so.1"])
+        wheel = self.wheel({"ufbx"}, ["kangengine.libs/libunknown-abc.so.1"])
         with zipfile.ZipFile(wheel) as archive, self.assertRaisesRegex(AssertionError, "No license mapping"):
             inspect_license_bundle(archive, "kangengine")
 
     def test_static_dependency_requires_notice_without_separate_library(self):
-        projects = LIBRARY_PROJECTS["_kangengine.so"] - {"libdeflate"}
+        projects = LIBRARY_PROJECTS["_kangengine.so"] - {"ufbx"}
         wheel = self.wheel(projects, ["kangengine/_kangengine.so"])
-        with zipfile.ZipFile(wheel) as archive, self.assertRaisesRegex(AssertionError, "libdeflate"):
+        with zipfile.ZipFile(wheel) as archive, self.assertRaisesRegex(AssertionError, "ufbx"):
             inspect_license_bundle(archive, "kangengine")
 
     def test_usd_requires_its_embedded_dependencies(self):
@@ -167,7 +167,7 @@ class BundledLicenseTests(unittest.TestCase):
     def test_webgpu_static_notices_are_required_by_build_config(self):
         for backend in ("metal", "vulkan"):
             with self.subTest(backend=backend):
-                wheel = self.wheel({"openfbx"}, backend=backend)
+                wheel = self.wheel({"ufbx"}, backend=backend)
                 with zipfile.ZipFile(wheel) as archive, self.assertRaisesRegex(
                     AssertionError, "Dawn"
                 ):

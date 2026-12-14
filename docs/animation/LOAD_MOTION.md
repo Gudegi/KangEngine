@@ -34,6 +34,13 @@ amass_motion: ke.animation.SkeletonMotion = ke.asset.AMASSLoader.load_motion(
 )
 ```
 
+For FBX, `clip_index=-1` selects the longest take. To select a take by name,
+look up its index with `ke.asset.FBXLoader.load_animation_clip_infos(fbx_path=...)`.
+Takes with animated properties appear before empty takes. Each sample combines
+the clip's animation layers and stores root translation and local joint rotations.
+The loader preserves the source axes and applies `scale` to translations.
+Use joint names to match skeletons across files, as sibling order can differ.
+
 Use `load_skeleton()` when only the hierarchy is needed. Use `parse()` when
 import diagnostics or source metadata are also needed:
 

@@ -177,7 +177,6 @@ find_package(fmt CONFIG REQUIRED)
 find_package(tinyobjloader CONFIG REQUIRED)
 find_package(Eigen3 CONFIG REQUIRED)
 find_package(tinyxml2 CONFIG REQUIRED)
-find_package(unofficial-openfbx CONFIG REQUIRED)
 find_package(mikktspace CONFIG REQUIRED)
 set(KANGENGINE_HAS_CUDA OFF)
 if(UNIX AND NOT APPLE AND USE_CUDA_INTEROP)
@@ -210,6 +209,7 @@ list(REMOVE_ITEM SOURCE_FILES
     "${SRC_DIR}/engine/graphics/backend/webgpu/webgpu_glfw_surface_linux.cpp")
 add_library(engine_core STATIC ${SOURCE_FILES})
 target_sources(engine_core PRIVATE
+    ${THIRDPARTY_DIR}/ufbx/ufbx.c
     ${THIRDPARTY_DIR}/ImGuiFileDialog/ImGuiFileDialog.cpp
 )
 set_target_properties(engine_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -218,6 +218,7 @@ target_include_directories(engine_core PUBLIC
     ${Stb_INCLUDE_DIR}
 )
 target_include_directories(engine_core SYSTEM PRIVATE
+    ${THIRDPARTY_DIR}/ufbx
     ${THIRDPARTY_DIR}/IconFontCppHeaders
     ${THIRDPARTY_DIR}/ImViewGuizmo
     ${THIRDPARTY_DIR}/LBFGSpp/include
@@ -235,7 +236,6 @@ target_link_libraries(engine_core PUBLIC
     tinyobjloader::tinyobjloader
     Eigen3::Eigen
     tinyxml2::tinyxml2
-    unoffical::openfbx::openfbx
     mikktspace::mikktspace
 )
 target_link_libraries(engine_core PUBLIC pre_compiled_ext)
@@ -414,7 +414,7 @@ if(IS_PYTHON_LIB)
     )
 
     set(KANGENGINE_LICENSE_PROJECTS
-        glm fmt eigen3 tinyobjloader tinyxml2 openfbx libdeflate mikktspace
+        glm fmt eigen3 tinyobjloader tinyxml2 ufbx mikktspace
         stb pybind11 glad glfw3 imgui imguizmo implot
         LBFGSpp IconFontCppHeaders ImGuiFileDialog ImViewGuizmo)
     if(USE_USD)

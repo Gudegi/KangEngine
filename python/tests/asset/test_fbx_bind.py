@@ -82,8 +82,7 @@ Connections: {
 }
 """
     )
-    # OpenFBX's ASCII reader expects each element body on separate lines.
-    path.write_text(text.replace("{", "{\n").replace("}", "\n}\n"))
+    path.write_text(text)
 
 
 def test_bind_baked_once_across_loader_paths_and_surface(tmp_path):
