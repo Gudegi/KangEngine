@@ -2,11 +2,8 @@
 
 import argparse
 import base64
-import json
 import shutil
 import struct
-import subprocess
-import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -23,7 +20,7 @@ from kangengine.render._scene_packet import (
     encode_packet,
 )
 from PIL import Image
-from smoke import Page, read_json, visible_colors
+from smoke import run_chrome, visible_colors
 from websockets.sync.client import connect
 
 
@@ -328,49 +325,12 @@ def main(validate_scene=validate, output_name="scene-smoke", app_factory=ke.App)
         app.initialize(viewer="scene", web_host="127.0.0.1", web_port=0, web_root=build)
         with TemporaryDirectory(prefix="kang-scene-test-") as temporary:
             root = Path(temporary)
-            profile = root / "chrome"
-            command = [
+            run_chrome(
                 args.chrome,
-                f"--user-data-dir={profile}",
-                "--remote-debugging-port=0",
-                "--headless=new",
-                "--no-first-run",
-                "--disable-software-rasterizer",
-                "--window-size=800,600",
-                "about:blank",
-            ]
-            with (
-                (output / "chrome.log").open("wb") as log,
-                subprocess.Popen(command, stderr=log) as chrome,
-            ):
-                try:
-                    port_file = profile / "DevToolsActivePort"
-                    deadline = time.monotonic() + 15
-                    while not port_file.exists():
-                        if time.monotonic() > deadline or chrome.poll() is not None:
-                            raise RuntimeError("Chrome did not start")
-                        time.sleep(0.1)
-                    port = int(port_file.read_text().splitlines()[0])
-                    target = next(
-                        item
-                        for item in read_json(port, "json/list")
-                        if item["type"] == "page"
-                    )
-                    with connect(target["webSocketDebuggerUrl"], proxy=None) as socket:
-                        page = Page(socket)
-                        report = validate_scene(app, page, root, output, build)
-                        report["browser"] = read_json(port, "json/version")["Browser"]
-                        # Let Chrome finish profile writes before removing its directory.
-                        page.call("Browser.close")
-                        chrome.wait(timeout=10)
-                    (output / "result.json").write_text(
-                        json.dumps(report, indent=2) + "\n"
-                    )
-                    print(json.dumps(report, indent=2))
-                finally:
-                    if chrome.poll() is None:
-                        chrome.terminate()
-                        chrome.wait(timeout=10)
+                root / "chrome",
+                output,
+                lambda page: validate_scene(app, page, root, output, build),
+            )
     finally:
         app.close()
 

@@ -5,8 +5,10 @@ import base64
 import io
 import json
 import math
+import os
 import shutil
 import subprocess
+import sys
 import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -232,6 +234,70 @@ def check(page, output, url):
     }
 
 
+def run_chrome(executable, profile, output, validate):
+    command = [
+        executable,
+        f"--user-data-dir={profile}",
+        "--remote-debugging-port=0",
+        "--no-first-run",
+        "--disable-software-rasterizer",
+        "--window-size=800,600",
+    ]
+    linux = sys.platform == "linux"
+    if linux:
+        command += [
+            "--enable-features=Vulkan",
+            "--force-device-scale-factor=1",
+            "--force-color-profile=srgb",
+            "--disable-lcd-text",
+        ]
+    # Prefer the display on Linux, where headless Vulkan can fail to present.
+    if not linux or not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
+        command.append("--headless=new")
+    command.append("about:blank")
+
+    with (
+        (output / "chrome.log").open("wb") as log,
+        subprocess.Popen(command, stderr=log) as chrome,
+    ):
+        try:
+            port_file = profile / "DevToolsActivePort"
+            deadline = time.monotonic() + 15
+            while not port_file.exists():
+                if time.monotonic() > deadline or chrome.poll() is not None:
+                    raise RuntimeError(
+                        f"Chrome did not start. See {output / 'chrome.log'}"
+                    )
+                time.sleep(0.1)
+            port = int(port_file.read_text().splitlines()[0])
+            target = next(
+                item for item in read_json(port, "json/list") if item["type"] == "page"
+            )
+            with connect(target["webSocketDebuggerUrl"], proxy=None) as socket:
+                page = Page(socket)
+                # Match the 800 x 443 canvas used by the input and pixel checks.
+                page.call(
+                    "Emulation.setDeviceMetricsOverride",
+                    width=800,
+                    height=513,
+                    deviceScaleFactor=1,
+                    mobile=False,
+                )
+                report = validate(page)
+                report["browser"] = read_json(port, "json/version")["Browser"]
+                # Finish profile writes before removing the temporary directory.
+                page.call("Browser.close")
+                chrome.wait(timeout=10)
+        finally:
+            if chrome.poll() is None:
+                chrome.terminate()
+                chrome.wait(timeout=10)
+
+    result = json.dumps(report, indent=2)
+    (output / "result.json").write_text(result + "\n")
+    print(result)
+
+
 def run_site(validate, output_name):
     def check_package(page, output, url):
         # Serve the exact deployment directory under a Pages project path.
@@ -262,46 +328,16 @@ def main(validate=check, output_name="smoke", *, default_build="build/web/viewer
         TemporaryDirectory(prefix="kang-web-") as profile,
     ):
         Thread(target=server.serve_forever, daemon=True).start()
-        command = [
-            args.chrome,
-            f"--user-data-dir={profile}",
-            "--remote-debugging-port=0",
-            "--headless=new",
-            "--no-first-run",
-            "--disable-software-rasterizer",
-            "--window-size=800,600",
-            "about:blank",
-        ]
-        with (
-            (output / "chrome.log").open("wb") as log,
-            subprocess.Popen(command, stderr=log) as chrome,
-        ):
-            try:
-                port_file = Path(profile) / "DevToolsActivePort"
-                deadline = time.monotonic() + 15
-                while not port_file.exists():
-                    if time.monotonic() > deadline or chrome.poll() is not None:
-                        raise RuntimeError("Chrome did not start. See smoke/chrome.log")
-                    time.sleep(0.1)
-                debug_port = int(port_file.read_text().splitlines()[0])
-                page = next(
-                    item
-                    for item in read_json(debug_port, "json/list")
-                    if item["type"] == "page"
-                )
-                with connect(page["webSocketDebuggerUrl"], proxy=None) as socket:
-                    report = validate(
-                        Page(socket),
-                        output,
-                        f"http://127.0.0.1:{server.server_port}/index.html",
-                    )
-                report["browser"] = read_json(debug_port, "json/version")["Browser"]
-                (output / "result.json").write_text(json.dumps(report, indent=2) + "\n")
-                print(json.dumps(report, indent=2))
-            finally:
-                chrome.terminate()
-                chrome.wait(timeout=10)
-                server.shutdown()
+        url = f"http://127.0.0.1:{server.server_port}/index.html"
+        try:
+            run_chrome(
+                args.chrome,
+                Path(profile),
+                output,
+                lambda page: validate(page, output, url),
+            )
+        finally:
+            server.shutdown()
 
 
 if __name__ == "__main__":
