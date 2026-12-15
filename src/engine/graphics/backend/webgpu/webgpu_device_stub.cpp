@@ -201,6 +201,10 @@ std::unique_ptr<BindGroup> WebGPUDevice::createBindGroup(const BindGroupDesc&) {
 TextureReadback WebGPUDevice::readTexture(TextureView*) {
     throwBackendUnavailable("readTexture");
 }
+std::unique_ptr<PixelReadback>
+WebGPUDevice::requestPixelReadback(TextureView*) {
+    throwBackendUnavailable("requestPixelReadback");
+}
 
 std::unique_ptr<CommandEncoder> WebGPUDevice::createCommandEncoder() {
     throwBackendUnavailable("createCommandEncoder");

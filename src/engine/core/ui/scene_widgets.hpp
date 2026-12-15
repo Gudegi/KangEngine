@@ -2,6 +2,9 @@
 
 #include <imgui.h>
 #include <IconsFontAwesome7.h>
+#include "engine/scene/native/prim.hpp"
+#include "scene_tree.hpp"
+#include <string_view>
 #ifndef GLM_ENABLE_EXPERIMENTAL
 #define GLM_ENABLE_EXPERIMENTAL
 #endif
@@ -12,15 +15,113 @@
 
 namespace KE::SceneWidgets {
 
-inline bool beginPrimTable() {
-    if (!ImGui::BeginTable("ScenePrimTree", 2,
-                           ImGuiTableFlags_Resizable | ImGuiTableFlags_RowBg |
-                               ImGuiTableFlags_BordersInnerV))
-        return false;
-    ImGui::TableSetupColumn("Scene", ImGuiTableColumnFlags_WidthStretch, 0.65f);
-    ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch, 0.35f);
-    ImGui::TableHeadersRow();
-    return true;
+inline const char* addMenu(bool enabled, bool geometry = false) {
+    const char* kind = nullptr;
+    if (ImGui::BeginMenu("Add", enabled)) {
+        if (geometry) {
+            if (ImGui::MenuItem("Group"))
+                kind = "Group";
+            for (const char* shape : {"Cube", "Sphere", "Cylinder", "Plane"})
+                if (ImGui::MenuItem(shape))
+                    kind = shape;
+            ImGui::Separator();
+        }
+        if (ImGui::MenuItem("Camera"))
+            kind = "Camera";
+        if (ImGui::BeginMenu("Light")) {
+            for (const char* light :
+                 {"Directional", "Point", "Spot", "Rect", "Dome"})
+                if (ImGui::MenuItem(light))
+                    kind = light;
+            ImGui::EndMenu();
+        }
+        ImGui::EndMenu();
+    }
+    return kind;
+}
+
+inline const char* primTypeLabel(Scene::PrimType type) {
+    switch (type) {
+    case Scene::PrimType::Root:
+        return "Root";
+    case Scene::PrimType::Xform:
+        return "Xform";
+    case Scene::PrimType::Mesh:
+        return "Mesh";
+    case Scene::PrimType::MeshInstance:
+        return "MeshInstance";
+    case Scene::PrimType::Camera:
+        return "Camera";
+    case Scene::PrimType::Light:
+        return "Light";
+    case Scene::PrimType::Resource:
+        return "Resource";
+    }
+    return "Unknown";
+}
+
+// Only inspect a subtree's deletion policy when its menu is open.
+// The caller balances TreePop after visiting the children of an open row.
+template <typename DeleteReason>
+SceneTree::Action drawRow(SceneTree& tree, const SceneTree::Row& item,
+                          DeleteReason deleteReason) {
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    ImGui::PushID(item.path.c_str());
+    const bool resource = SceneTree::isResource(item.path);
+    bool visible = item.visible;
+    ImGui::BeginDisabled(resource || !item.editable);
+    const bool toggle = ImGui::Checkbox("##Visible", &visible);
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+
+    const bool muted = !item.effective || item.unusedResource ||
+                       (resource && std::string_view(item.type) != "Resource");
+    if (muted || item.external)
+        ImGui::PushStyleColor(
+            ImGuiCol_Text, muted
+                               ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)
+                               : ImVec4(0.48f, 0.72f, 0.94f, 1.0f));
+
+    const bool branch = item.branch && !tree.filtering();
+    ImGuiTreeNodeFlags flags =
+        ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick |
+        ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+    if (item.selected)
+        flags |= ImGuiTreeNodeFlags_Selected;
+    if (!branch)
+        flags |= ImGuiTreeNodeFlags_Leaf;
+    const char* label = item.path.c_str() + (item.path.rfind('/') + 1);
+    const bool open = ImGui::TreeNodeEx(
+        "##Prim", flags, "%s%s", item.external ? ICON_FA_LOCK "  " : "", label);
+    const bool select = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+    if (muted || item.external)
+        ImGui::PopStyleColor();
+
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+        ImGui::BeginTooltip();
+        ImGui::TextUnformatted(item.path.c_str());
+        if (item.external)
+            ImGui::TextUnformatted("External Buffer (read-only transform)");
+        if (item.unusedResource)
+            ImGui::TextUnformatted("Unused resource");
+        ImGui::EndTooltip();
+    }
+    if (ImGui::BeginPopupContextItem("PrimContextMenu")) {
+        const char* reason =
+            resource ? "Managed by SceneResourceManager." : deleteReason();
+        if (ImGui::MenuItem("Delete...", nullptr, false, !reason))
+            tree.requestDelete(item.path);
+        if (reason)
+            ImGui::TextDisabled("%s", reason);
+        ImGui::EndPopup();
+    }
+    ImGui::TableSetColumnIndex(1);
+    ImGui::TextDisabled("%s", item.type);
+    ImGui::PopID();
+    if (branch && open)
+        ImGui::TreePush(item.path.c_str());
+    return {toggle, select, branch && open};
 }
 
 inline void primSummary(const char* name, const char* path, const char* type,
@@ -57,31 +158,6 @@ inline void primSummary(const char* name, const char* path, const char* type,
     }
 }
 
-// Keep scene ownership and mutation outside the widgets. The caller supplies
-// a stable ImGui ID and balances TreePop for open branches after their
-// children.
-inline bool visibility(bool& visible, bool editable) {
-    ImGui::BeginDisabled(!editable);
-    const bool changed = ImGui::Checkbox("##Visible", &visible);
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    return changed;
-}
-
-inline bool treeItem(const char* label, bool selected, bool branch,
-                     bool external, bool expanded = false) {
-    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow |
-                               ImGuiTreeNodeFlags_OpenOnDoubleClick |
-                               ImGuiTreeNodeFlags_SpanAvailWidth;
-    if (selected)
-        flags |= ImGuiTreeNodeFlags_Selected;
-    if (expanded)
-        flags |= ImGuiTreeNodeFlags_DefaultOpen;
-    if (!branch)
-        flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-    return ImGui::TreeNodeEx("##Prim", flags, "%s%s",
-                             external ? ICON_FA_LOCK "  " : "", label);
-}
 
 inline bool decomposeTransform(const glm::mat4& matrix, glm::vec3& translation,
                                glm::vec3& rotationDegrees, glm::vec3& scale) {

@@ -4,6 +4,14 @@
 #include "../base/graphics_device.hpp"
 
 struct GLFWwindow;
+#ifdef __EMSCRIPTEN__
+namespace wgpu {
+class Instance;
+class Adapter;
+class Device;
+class Surface;
+} // namespace wgpu
+#endif
 
 namespace KE {
 namespace Backend {
@@ -23,6 +31,13 @@ class WebGPUDevice : public GraphicsDevice {
     void initialize() override;
     // The no-API GLFW window must outlive this device and its surface.
     void initialize(GLFWwindow* window) override;
+#ifdef __EMSCRIPTEN__
+    // The browser host requests the device asynchronously and owns error
+    // handling.
+    void initializeCanvas(wgpu::Instance instance, wgpu::Adapter adapter,
+                          wgpu::Device device, wgpu::Surface surface,
+                          const std::string& selector);
+#endif
     void shutdown() override;
     BackendType getBackendType() const override { return BackendType::WebGPU; }
     bool supportsCompute() const override;
@@ -96,6 +111,8 @@ class WebGPUDevice : public GraphicsDevice {
     std::unique_ptr<BindGroup>
     createBindGroup(const BindGroupDesc& desc) override;
     TextureReadback readTexture(TextureView* view) override;
+    std::unique_ptr<PixelReadback>
+    requestPixelReadback(TextureView* view) override;
     bool supportsImageReadback() const override;
     std::unique_ptr<ImageReadback> createImageReadback() override;
     std::unique_ptr<CommandEncoder> createCommandEncoder() override;

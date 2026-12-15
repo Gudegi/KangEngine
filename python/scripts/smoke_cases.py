@@ -22,7 +22,7 @@ class Case:
 
 PY = "python/examples/smoke/"
 CPP = "examples/smokes/"
-CASES = (
+NATIVE_CASES = (
     Case(PY + "api/public_api_surface_smoke.py", ("core",)),
     Case(PY + "api/public_stub_surface_smoke.py", ("core",)),
     Case(PY + "api/quaternion_binding_smoke.py", ("core",)),
@@ -269,14 +269,39 @@ for name in (
         requirements += ("physx",)
     if name == "scene_renderer":
         args += ("--output", "{output}")
-    CASES += (Case(PY + f"rendering/{name}_smoke.py", ("ovrtx",),
-                   requirements, args, variant="ovrtx", timeout=600),)
+    NATIVE_CASES += (Case(PY + f"rendering/{name}_smoke.py", ("ovrtx",),
+                          requirements, args, variant="ovrtx", timeout=600),)
+
+# Browser suites require separate WASM builds and a WebGPU browser.
+WEB = "web/tests/"
+WEB_BROWSER = ("chrome", "webgpu", "remote-viewer")
+WEB_PHYSX = ("--build", "build/web/physx")
+WEB_CASES = (
+    Case(WEB + "smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "scene_export_control_smoke.py", ("web",), ("remote-viewer",)),
+    Case(WEB + "scene_input_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "dynamic_scene_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "panel_layout_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "imgui_panels_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "viewport_input_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "viewport_picking_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "scene_editor_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "scene_authoring_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "asset_input_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "scene_inspector_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "physx_step_smoke.py", ("web",), ("chrome", "remote-viewer", "physx-wasm"), WEB_PHYSX),
+    Case(WEB + "physics_runtime_smoke.py", ("web",), WEB_BROWSER + ("physx-wasm",), WEB_PHYSX),
+    Case(WEB + "scene_playback_smoke.py", ("web-site",), WEB_BROWSER + ("pack_docs",)),
+    Case(WEB + "physics_site_smoke.py", ("web-site",), WEB_BROWSER + ("pack_docs",)),
+    Case(WEB + "scene_load_smoke.py", ("web-load",), WEB_BROWSER, timeout=900),
+)
+CASES = NATIVE_CASES + WEB_CASES
 
 SUITES = {
     suite: tuple(case.id for case in CASES if suite in case.suites)
     for suite in sorted({suite for case in CASES for suite in case.suites})
 }
-SUITES["all"] = tuple(case.id for case in CASES)
+SUITES["all"] = tuple(case.id for case in NATIVE_CASES)
 
 # Preserve the existing Makefile validation scope, including argument variants.
 SUITES.update({

@@ -74,6 +74,11 @@ makeObjMaterials(const std::string& objPath,
 
 void appendObjCorner(Scene::MeshData& mesh, const tinyobj::attrib_t& attrib,
                      const tinyobj::index_t& idx) {
+    // TinyObj can return success with an out-of-range face index warning.
+    if (size_t(idx.vertex_index) >= attrib.vertices.size() / 3 ||
+        (idx.normal_index >= 0 && size_t(idx.normal_index) >= attrib.normals.size() / 3) ||
+        (idx.texcoord_index >= 0 && size_t(idx.texcoord_index) >= attrib.texcoords.size() / 2))
+        throw std::runtime_error("OBJ face references a missing vertex, normal or UV");
     tinyobj::real_t vx = attrib.vertices[3 * size_t(idx.vertex_index) + 0];
     tinyobj::real_t vy = attrib.vertices[3 * size_t(idx.vertex_index) + 1];
     tinyobj::real_t vz = attrib.vertices[3 * size_t(idx.vertex_index) + 2];
@@ -191,7 +196,7 @@ bool isBinaryStl(const std::string& path) {
     // Binary: 80 header + 4 count + (50 bytes per triangle)
     file.seekg(0, std::ios::end);
     auto fileSize = file.tellg();
-    auto expectedSize = static_cast<std::streampos>(84 + triCount * 50);
+    auto expectedSize = static_cast<std::streampos>(84 + uint64_t(triCount) * 50);
 
     return fileSize == expectedSize;
 }

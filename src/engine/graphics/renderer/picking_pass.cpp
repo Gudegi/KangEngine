@@ -10,6 +10,25 @@
 #include <stdexcept>
 
 namespace KE {
+namespace {
+uint32_t decodePickId(const Backend::TextureReadback& color) {
+    uint32_t id = 0;
+    for (uint32_t i = 0; i < 4; ++i)
+        id |= static_cast<uint32_t>(std::lround(color.values[i] * 255.0f))
+              << (8 * i);
+    return id;
+}
+
+void resolvePickPosition(RenderPickHit& hit, const glm::mat4& inverse,
+                         glm::vec2 ndc, float depth) {
+    glm::vec4 world = inverse * glm::vec4(ndc, depth * 2 - 1, 1);
+    glm::vec4 near = inverse * glm::vec4(ndc, -1, 1);
+    world /= world.w;
+    near /= near.w;
+    hit.position = glm::vec3(world);
+    hit.distance = glm::length(glm::vec3(world - near));
+}
+} // namespace
 
 void PickingPass::initializeResources() {
     using namespace Backend;
@@ -165,6 +184,39 @@ RayPickResult PickingPass::pick(const std::vector<MeshInstancer*>& instancers,
     return draw(instancers, shaders, view, projection, ndc, width, height, {});
 }
 
+void PickingPass::requestPick(const std::vector<MeshInstancer*>& instancers,
+                              ShaderLibrary& shaders, const glm::mat4& view,
+                              const glm::mat4& projection, glm::vec2 ndc,
+                              int width, int height) {
+    _pending.reset();
+    _ready = RayPickResult{};
+    draw(instancers, shaders, view, projection, ndc, width, height, {}, true);
+}
+
+std::optional<RayPickResult> PickingPass::pollPick() {
+    if (_pending) {
+        auto& pending = *_pending;
+        if (!pending.colorResult)
+            pending.colorResult = pending.color->poll();
+        if (!pending.depthResult)
+            pending.depthResult = pending.depth->poll();
+        if (!pending.colorResult || !pending.depthResult)
+            return std::nullopt;
+        const uint32_t id = decodePickId(*pending.colorResult);
+        RayPickResult result;
+        if (id && id <= pending.hits.size()) {
+            static_cast<RenderPickHit&>(result) = pending.hits[id - 1];
+            resolvePickPosition(result, pending.inverse, pending.ndc,
+                                pending.depthResult->values[0]);
+        }
+        _ready = result;
+        _pending.reset();
+    }
+    auto result = _ready;
+    _ready.reset();
+    return result;
+}
+
 Backend::Texture*
 PickingPass::inspect(const std::vector<MeshInstancer*>& instancers,
                      ShaderLibrary& shaders, const glm::mat4& view,
@@ -178,7 +230,8 @@ RayPickResult PickingPass::draw(const std::vector<MeshInstancer*>& instancers,
                                 ShaderLibrary& shaders, const glm::mat4& view,
                                 const glm::mat4& projection, glm::vec2 ndc,
                                 int width, int height,
-                                const RenderViewSettings& settings) {
+                                const RenderViewSettings& settings,
+                                bool asynchronous) {
     using namespace Backend;
     const bool inspection = settings.mode != RenderViewMode::RGB;
     if (width <= 0 || height <= 0 || !std::isfinite(ndc.x) ||
@@ -311,27 +364,36 @@ RayPickResult PickingPass::draw(const std::vector<MeshInstancer*>& instancers,
     _device->submit(*commands);
     if (inspection)
         return {};
-    const auto color = _device->readTexture(_colorView.get());
-    uint32_t id = 0;
-    for (uint32_t i = 0; i < 4; ++i)
-        id |= static_cast<uint32_t>(std::lround(color.values[i] * 255.0f))
-              << (8 * i);
+    if (asynchronous) {
+        auto pending = std::make_unique<PendingPick>();
+        pending->inverse = glm::inverse(projection * view);
+        pending->ndc = ndc;
+        pending->hits.reserve(nextId - 1);
+        for (const auto& draw : draws) {
+            for (uint32_t i = 0; i < draw.instances.count; ++i) {
+                RenderPickHit hit = draw.instancer->pickInstance(int(i));
+                hit.handle = draw.handle;
+                pending->hits.push_back(hit);
+            }
+        }
+        pending->color = _device->requestPixelReadback(_colorView.get());
+        pending->depth = _device->requestPixelReadback(_depthView.get());
+        _pending = std::move(pending);
+        _ready.reset();
+        return {};
+    }
+    const uint32_t id = decodePickId(_device->readTexture(_colorView.get()));
     if (!id)
         return {};
 
     const float depth = _device->readTexture(_depthView.get()).values[0];
-    const glm::mat4 inverse = glm::inverse(projection * view);
-    glm::vec4 world = inverse * glm::vec4(ndc, depth * 2 - 1, 1);
-    world /= world.w;
-    glm::vec4 near = inverse * glm::vec4(ndc, -1, 1);
-    near /= near.w;
     for (const auto& draw : draws) {
         if (id < draw.firstId || id - draw.firstId >= draw.instances.count)
             continue;
         auto result = draw.instancer->pickInstance(int(id - draw.firstId));
         result.handle = draw.handle;
-        result.position = glm::vec3(world);
-        result.distance = glm::length(glm::vec3(world - near));
+        resolvePickPosition(result, glm::inverse(projection * view), ndc,
+                            depth);
         return result;
     }
     return {};

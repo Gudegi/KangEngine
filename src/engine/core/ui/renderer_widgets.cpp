@@ -1,4 +1,10 @@
 #include "renderer_widgets.hpp"
+#include "engine/scene/types/camera.hpp"
+#include <array>
+#define IMVIEWGUIZMO_IMPLEMENTATION
+#include "ImViewGuizmo.h"
+#include <cfloat>
+#include "camera_view_controls.hpp"
 #include "imgui_rhi_renderer.hpp"
 #include "engine/core/app/interaction_controller.hpp"
 #include <IconsFontAwesome7.h>
@@ -8,7 +14,253 @@
 #include <algorithm>
 #include <map>
 
+namespace KE {
+
+bool CameraViewControls::draw(bool pending) {
+    const float scale = ImGui::GetFontSize() / 14.0f;
+    const auto next = [scale](float width) {
+        if (ImGui::GetItemRectMax().x + width * scale <
+            ImGui::GetWindowPos().x + ImGui::GetWindowWidth())
+            ImGui::SameLine();
+    };
+    next(185);
+    ImGui::SetNextItemWidth(120.0f * scale);
+    const char* aspects[] = {"Free", "16:9", "4:3", "1:1", "Custom"};
+    ImGui::Combo("Aspect", &_aspectPreset, aspects, IM_ARRAYSIZE(aspects));
+    if (_aspectPreset == 4) {
+        next(160);
+        ImGui::SetNextItemWidth(100.0f * scale);
+        ImGui::DragFloat("Custom", &_customAspect, 0.01f, 0.01f, 100.0f,
+                         "%.2f");
+    }
+
+    next(195);
+    ImGui::SetNextItemWidth(115.0f * scale);
+    const char* captures[] = {"Panel", "FHD", "4K", "Custom"};
+    ImGui::Combo("Capture", &_capturePreset, captures, IM_ARRAYSIZE(captures));
+    if (_capturePreset == 3) {
+        next(160);
+        ImGui::SetNextItemWidth(90.0f * scale);
+        ImGui::InputInt("W", &_customCaptureWidth, 0, 0);
+        next(160);
+        ImGui::SetNextItemWidth(90.0f * scale);
+        ImGui::InputInt("H", &_customCaptureHeight, 0, 0);
+        _customCaptureWidth = std::max(1, _customCaptureWidth);
+        _customCaptureHeight = std::max(1, _customCaptureHeight);
+    }
+
+    next(48);
+    ImGui::BeginDisabled(pending);
+    const bool screenshotRequested =
+        ImGui::Button(ICON_FA_CAMERA "##CameraViewScreenshot");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Save Camera View screenshot");
+    ImGui::EndDisabled();
+    return screenshotRequested;
+}
+
+float CameraViewControls::aspect() const {
+    const float ratios[] = {0, 16.f / 9.f, 4.f / 3.f, 1.f,
+                            std::max(0.01f, _customAspect)};
+    return ratios[_aspectPreset];
+}
+
+ImVec2 CameraViewControls::captureSize(ImVec2 panelSize) const {
+    const ImVec2 sizes[] = {
+        panelSize,
+        {1920, 1080},
+        {3840, 2160},
+        {float(_customCaptureWidth), float(_customCaptureHeight)}};
+    return sizes[_capturePreset];
+}
+
+void CameraViewControls::fit(ImVec2& imageMin, ImVec2& imageSize) const {
+    const ImVec2 contentMin = ImGui::GetCursorScreenPos();
+    const ImVec2 contentSize = ImGui::GetContentRegionAvail();
+    imageMin = contentMin;
+    imageSize = contentSize;
+    const float aspectOverride = aspect();
+    if (aspectOverride > 0.0f && contentSize.x > 1.0f && contentSize.y > 1.0f) {
+        const float availableAspect = contentSize.x / contentSize.y;
+        if (availableAspect > aspectOverride) {
+            imageSize.y = contentSize.y;
+            imageSize.x = contentSize.y * aspectOverride;
+            imageMin.x += (contentSize.x - imageSize.x) * 0.5f;
+        } else {
+            imageSize.x = contentSize.x;
+            imageSize.y = contentSize.x / aspectOverride;
+            imageMin.y += (contentSize.y - imageSize.y) * 0.5f;
+        }
+    }
+}
+
+} // namespace KE
+
 namespace KE::RendererWidgets {
+namespace {
+
+glm::vec3 toViewGuizmoSpace(const glm::vec3& value, UpAxis upAxis) {
+    // ImViewGuizmo is right-handed, Y-up and -Z-forward. Keep Y-up scenes as
+    // they are. The cyclic permutation for Z-up preserves handedness and maps
+    // all three positive scene axes to positive gizmo axes.
+    if (upAxis == UpAxis::Z)
+        return {value.y, value.z, value.x};
+    return value;
+}
+
+glm::vec3 fromViewGuizmoSpace(const glm::vec3& value, UpAxis upAxis) {
+    if (upAxis == UpAxis::Z)
+        return {value.z, value.x, value.y};
+    return value;
+}
+
+} // namespace
+
+bool viewGizmo(Camera& camera, ImVec2 imageMin, ImVec2 imageSize, float scale) {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    constexpr float viewGuizmoScale = 0.5f;
+    ImViewGuizmo::Style& guizmoStyle = ImViewGuizmo::GetStyle();
+    guizmoStyle.scale = viewGuizmoScale * scale;
+
+    // Rotate() names this argument `position`, but the implementation uses
+    // it as the gizmo center. Include the axis-handle radius in the bounds.
+    const float guizmoExtent =
+        (128.0f + guizmoStyle.circleRadius) * guizmoStyle.scale;
+    const float guizmoMargin = style.ItemSpacing.x;
+    if (imageSize.x >= 2.0f * (guizmoExtent + guizmoMargin) &&
+        imageSize.y >= 2.0f * (guizmoExtent + guizmoMargin)) {
+        const ImVec2 imageMax(imageMin.x + imageSize.x,
+                              imageMin.y + imageSize.y);
+        const ImVec2 guizmoCenter(imageMax.x - guizmoExtent - guizmoMargin,
+                                  imageMin.y + guizmoExtent + guizmoMargin);
+
+        const UpAxis upAxis = camera.getUpAxis();
+        if (upAxis == UpAxis::Z) {
+            // Gizmo X/Y/Z correspond to scene Y/Z/X after the cyclic
+            // conversion above. Remap labels and conventional axis colors
+            // so the widget still describes scene-space axes.
+            guizmoStyle.axisLabels[0] = "Y";
+            guizmoStyle.axisLabels[1] = "-Y";
+            guizmoStyle.axisLabels[2] = "Z";
+            guizmoStyle.axisLabels[3] = "-Z";
+            guizmoStyle.axisLabels[4] = "X";
+            guizmoStyle.axisLabels[5] = "-X";
+            guizmoStyle.axisColors[0] = IM_COL32(140, 206, 40, 255);
+            guizmoStyle.axisColors[1] = IM_COL32(49, 155, 249, 255);
+            guizmoStyle.axisColors[2] = IM_COL32(233, 62, 85, 255);
+        } else {
+            guizmoStyle.axisLabels[0] = "X";
+            guizmoStyle.axisLabels[1] = "-X";
+            guizmoStyle.axisLabels[2] = "Y";
+            guizmoStyle.axisLabels[3] = "-Y";
+            guizmoStyle.axisLabels[4] = "Z";
+            guizmoStyle.axisLabels[5] = "-Z";
+            guizmoStyle.axisColors[0] = IM_COL32(233, 62, 85, 255);
+            guizmoStyle.axisColors[1] = IM_COL32(140, 206, 40, 255);
+            guizmoStyle.axisColors[2] = IM_COL32(49, 155, 249, 255);
+        }
+        glm::vec3 cameraPosition =
+            toViewGuizmoSpace(camera.getCameraPos(), upAxis);
+        const glm::vec3 pivot =
+            toViewGuizmoSpace(camera.getTargetPos(), upAxis);
+        const glm::vec3 lookDirection = pivot - cameraPosition;
+
+        if (glm::length2(lookDirection) > 1.0e-8f) {
+            const glm::vec3 cameraUp =
+                toViewGuizmoSpace(camera.getCameraUpDir(), upAxis);
+            glm::quat cameraRotation = glm::quatLookAt(
+                glm::normalize(lookDirection), glm::normalize(cameraUp));
+
+            ImViewGuizmo::BeginFrame();
+            ImGui::GetWindowDrawList()->PushClipRect(imageMin, imageMax, true);
+            const bool cameraModified = ImViewGuizmo::Rotate(
+                cameraPosition, cameraRotation, pivot, guizmoCenter);
+            ImGui::GetWindowDrawList()->PopClipRect();
+
+            if (cameraModified) {
+                // This Camera is target-based, so keeping the target fixed
+                // and applying the new orbit position is sufficient. Its
+                // view matrix, pole and azimuth are refreshed by the
+                // setter.
+                camera.setCameraPos(
+                    fromViewGuizmoSpace(cameraPosition, upAxis));
+            }
+            return ImViewGuizmo::IsUsing() || ImViewGuizmo::IsOver();
+        }
+    }
+    return false;
+}
+
+void shortcutHelp(bool& open, bool keyboard, bool playback, bool simulation,
+                  bool force, bool recording) {
+    if (!open)
+        return;
+
+    ImGui::SetNextWindowSizeConstraints(ImVec2(360.0f, 0.0f),
+                                        ImVec2(FLT_MAX, FLT_MAX));
+    if (!ImGui::Begin("Keyboard & Mouse Help", &open,
+                      ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::End();
+        return;
+    }
+
+    const auto shortcut = [](const char* input, const char* action) {
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::TextUnformatted(input);
+        ImGui::TableSetColumnIndex(1);
+        ImGui::TextWrapped("%s", action);
+    };
+    const auto section = [](const char* label) {
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::TextDisabled("%s", label);
+    };
+
+    if (ImGui::BeginTable("ShortcutHelpTable", 2,
+                          ImGuiTableFlags_BordersInnerH |
+                              ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("Input", ImGuiTableColumnFlags_WidthFixed,
+                                140.0f);
+        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableHeadersRow();
+
+        section("Camera");
+        shortcut("Left drag", "Orbit Camera");
+        shortcut("Right drag", "Look Around");
+        if (keyboard) {
+            shortcut("W / S", "Move Up / Down");
+            shortcut("A / D", "Move Left / Right");
+        }
+        shortcut("Mouse wheel", "Dolly Camera");
+
+        section("Interaction");
+        shortcut("Left click", "Select / Clear Selection");
+        if (force)
+            shortcut("Shift + Left drag", "Apply Force (Force Mode)");
+        shortcut("Edit mode gizmo", "Transform Object");
+        shortcut("Escape", "Cancel / Close");
+
+        section(playback ? "Playback" : "Simulation");
+        if (playback) {
+            shortcut("Space", "Play / Pause");
+        } else if (simulation) {
+            shortcut("Enter", "Pause / Resume");
+            shortcut("Space", "Pause / Step");
+        } else {
+            shortcut("Enter / Space", "Disabled");
+        }
+
+        section("Interface");
+        shortcut("?", "Toggle Help");
+        shortcut("H", "Toggle UI");
+        shortcut("T", "Screenshot");
+        if (recording)
+            shortcut("Shift + T", "Record Video");
+        ImGui::EndTable();
+    }
+    ImGui::End();
+}
 
 void performance(Renderer& renderer, int& statistic, int& window,
                  const std::function<void()>& timingPlot,
@@ -443,8 +695,70 @@ void viewport(Backend::Texture* texture, bool topDown, ImVec2& contentMin,
     ImGui::Dummy(buttonSize);
 }
 
+namespace {
+
+bool toolButton(const char* label, const char* tooltip, float side, bool active,
+                bool enabled = true) {
+    ImGui::BeginDisabled(!enabled);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(
+                                               active ? ImGuiCol_HeaderHovered
+                                                      : ImGuiCol_ChildBg));
+    const bool clicked = ImGui::Button(label, ImVec2(side, side));
+    ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+        ImGui::SetTooltip("%s", tooltip);
+    ImGui::EndDisabled();
+    return clicked;
+}
+
+void interactionButtons(InteractionMode& mode, GizmoController& gizmo,
+                        float side, bool inspect, bool edit) {
+    if (toolButton(ICON_FA_ARROW_POINTER "##InspectMode", "Inspect", side,
+                   mode == InteractionMode::Inspect, inspect))
+        mode = InteractionMode::Inspect;
+    if (toolButton(ICON_FA_UP_DOWN_LEFT_RIGHT "##EditMode",
+                   "Edit Transform (Move and Rotate)", side,
+                   mode == InteractionMode::Edit &&
+                       gizmo.operation() != GizmoOperation::Scale,
+                   edit)) {
+        mode = InteractionMode::Edit;
+        gizmo.setOperation(GizmoOperation::TranslateRotate);
+    }
+}
+
+void transformOptions(GizmoController& gizmo, float side) {
+    const bool scale = gizmo.operation() == GizmoOperation::Scale;
+    if (toolButton(ICON_FA_MAXIMIZE "##Scale", "Scale", side, scale))
+        gizmo.setOperation(scale ? GizmoOperation::TranslateRotate
+                                 : GizmoOperation::Scale);
+
+    // ImGuizmo always scales along local axes. Keep the move/rotate space
+    // intact.
+    ImGui::SameLine();
+    const bool local = scale || gizmo.space() == GizmoSpace::Local;
+    if (toolButton(local ? ICON_FA_CUBE "###Space" : ICON_FA_GLOBE "###Space",
+                   local ? "Local axes (switch to World)"
+                         : "World axes (switch to Local)",
+                   side, local, !scale))
+        gizmo.setSpace(local ? GizmoSpace::World : GizmoSpace::Local);
+    if (scale && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled |
+                                      ImGuiHoveredFlags_DelayShort))
+        ImGui::SetTooltip("Scale uses local axes");
+}
+
+} // namespace
+
+InteractionMode transformMenuBar(InteractionMode mode, GizmoController& gizmo) {
+    const float side = ImGui::GetFrameHeight();
+    interactionButtons(mode, gizmo, side, true, true);
+    if (mode == InteractionMode::Edit)
+        transformOptions(gizmo, side);
+    return mode;
+}
+
 InteractionMode viewportToolbox(ImVec2 origin, ImVec2 size,
-                                InteractionMode mode, ViewportTools enabled,
+                                InteractionMode mode, GizmoController& gizmo,
+                                ViewportTools enabled,
                                 const char* cameraLabel) {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float margin = style.ItemSpacing.x;
@@ -460,35 +774,31 @@ InteractionMode viewportToolbox(ImVec2 origin, ImVec2 size,
     ImGui::SetCursorScreenPos(pos);
     ImGui::PushStyleColor(ImGuiCol_ChildBg,
                           ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
+    constexpr auto flags =
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
     if (ImGui::BeginChild("ViewportToolbox", toolboxSize,
-                          ImGuiChildFlags_Borders,
-                          ImGuiWindowFlags_NoScrollbar |
-                              ImGuiWindowFlags_NoScrollWithMouse)) {
-        auto button = [&](const char* label, const char* tooltip,
-                          InteractionMode value, bool available) {
-            ImGui::BeginDisabled(!available);
-            const auto color =
-                mode == value ? ImGuiCol_HeaderHovered : ImGuiCol_ChildBg;
-            ImGui::PushStyleColor(ImGuiCol_Button,
-                                  ImGui::GetStyleColorVec4(color));
-            if (ImGui::Button(label, ImVec2(side, side)))
-                mode = value;
-            ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-                ImGui::SetTooltip("%s", tooltip);
-            ImGui::EndDisabled();
-        };
-        button(ICON_FA_ARROW_POINTER "##InspectMode", "Inspect",
-               InteractionMode::Inspect, enabled.inspect);
-        button(ICON_FA_UP_DOWN_LEFT_RIGHT "##EditMode", "Edit Transform",
-               InteractionMode::Edit, enabled.edit);
-        button(ICON_FA_HAND_FIST "##ForceMode", "Apply Force",
-               InteractionMode::Force, enabled.force);
+                          ImGuiChildFlags_Borders, flags)) {
+        interactionButtons(mode, gizmo, side, enabled.inspect, enabled.edit);
+        if (toolButton(ICON_FA_HAND_FIST "##ForceMode", "Apply Force", side,
+                       mode == InteractionMode::Force, enabled.force))
+            mode = InteractionMode::Force;
     }
     ImGui::EndChild();
-    ImGui::PopStyleColor();
 
     const float labelX = pos.x + toolboxSize.x + style.ItemSpacing.x;
+    // Expand beside Edit to keep the view menu below the toolbox accessible.
+    const ImVec2 optionsSize(2 * side + style.ItemSpacing.x +
+                                 2 * style.WindowPadding.x,
+                             side + 2 * style.WindowPadding.y);
+    if (enabled.edit && mode == InteractionMode::Edit &&
+        labelX + optionsSize.x + margin <= origin.x + size.x) {
+        ImGui::SetCursorScreenPos({labelX, pos.y + side + style.ItemSpacing.y});
+        if (ImGui::BeginChild("TransformOptions", optionsSize,
+                              ImGuiChildFlags_Borders, flags))
+            transformOptions(gizmo, side);
+        ImGui::EndChild();
+    }
+    ImGui::PopStyleColor();
     if (cameraLabel && labelX + ImGui::CalcTextSize(cameraLabel).x + margin <=
                            origin.x + size.x) {
         ImGui::SetCursorScreenPos(ImVec2(labelX, pos.y + style.FramePadding.y));

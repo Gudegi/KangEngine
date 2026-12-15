@@ -82,6 +82,9 @@ class NativeRenderSystem final : public RenderBackend {
     // Call after custom scene draws; the result excludes UI overlays.
     void requestPick(const RenderPickRequest& request) override;
     std::optional<RenderPickResult> pollPick() override;
+    // Resolve snapshot object identity after batch regrouping; no Prim is
+    // required.
+    RenderPickHit sceneObjectSelection(Scene::RenderInstanceId id) const;
     void endFrame(const RenderPickHit& selection,
                   bool presentToScreen) override;
     Backend::Texture* renderCameraPreview(const glm::mat4& view,
@@ -128,8 +131,12 @@ class NativeRenderSystem final : public RenderBackend {
         _sourceMaterials;
     void updateMaterialSource(const Scene::RenderMaterialSource& source,
                               Material& material);
+    struct MaterialTexture {
+        std::unique_ptr<Backend::Texture> image;
+        bool used = false;
+    };
     std::map<std::shared_ptr<const Scene::TextureSourceResource>,
-             std::unique_ptr<Backend::Texture>>
+             MaterialTexture>
         _materialTextures;
     std::map<Scene::ResourceHandle, std::unique_ptr<Backend::Texture>>
         _sceneTextures;

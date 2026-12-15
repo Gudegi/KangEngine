@@ -9,6 +9,7 @@ without talking directly to the pybind class.
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from concurrent.futures import Future
 from pathlib import Path
 import threading
@@ -1031,6 +1032,7 @@ class App(_NativeApp):
         self.render_backend = "native"
         self._web_viewer_config = None
         self._web_viewer_started = False
+        self._scene_stream = None
         self._web_session = None
         self.scene = SceneContext(self)
         self.input = input_api.Input(self)
@@ -1847,6 +1849,8 @@ class App(_NativeApp):
 
     def _on_frame_started_internal(self):
         """Internal native-loop callback; application subclasses should not override it."""
+        if self._scene_stream is not None:
+            self._scene_stream.controls.before_frame(self)
         if self._automation is not None:
             self._automation.on_frame_started()
 
@@ -1918,6 +1922,22 @@ class App(_NativeApp):
             self._web_session.before_frame()
         return super().process_events()
 
+    def enable_scene_controls(self, *, reset: Callable[[], None] | None = None) -> None:
+        """Allow one browser ImGui session to control this scene viewer.
+
+        Pause/resume and single-step use the App simulation clock. Externally
+        stepped loops must honor its paused state and consume step requests.
+        Controls are read-only until a browser takes the control lease.
+
+        Args:
+            reset: Optional no-argument callback on the App thread. It resets
+                application-owned simulation state and leaves the App paused.
+        """
+        self._check_owner_thread()
+        if self._scene_stream is None:
+            raise RuntimeError("Scene controls require viewer='scene'")
+        self._scene_stream.controls.enable(reset)
+
     def draw_frame(self):
         result = super().draw_frame()
         if self._web_session is not None and not self.should_close():
@@ -1940,6 +1960,9 @@ class App(_NativeApp):
             )
         self._closing = True
         try:
+            if self._scene_stream is not None:
+                self._scene_stream.close()
+                self._scene_stream = None
             if self._web_session is not None:
                 self._web_session.close()
                 self._web_session = None
@@ -1993,6 +2016,7 @@ class App(_NativeApp):
         viewer="local",
         web_host="0.0.0.0",
         web_port=8080,
+        web_root=None,
         # TODO: Remove the legacy render_backend keyword.
         render_backend=None,
     ):
@@ -2004,6 +2028,17 @@ class App(_NativeApp):
         while no browser is connected. Keyboard control starts off.
         ``web_host`` and ``web_port`` set the listening address (default: ``*:8080``).
         OVRTX web viewing is not supported yet.
+
+        ``viewer="scene"`` sends PBR scene data, CPU instances, skin palettes,
+        and CPU mesh deformation to the WASM viewer without server rendering.
+        Browser ImGui panels inspect the scene; ``enable_scene_controls()``
+        enables selection, visibility, Inspector edits, and simulation commands
+        for one viewer.
+        Server-side image capture is unavailable.
+        GPU producer buffers require an explicit synchronized CPU snapshot.
+        ``web_root`` points to the built web files (source default: build/web/viewer).
+        ``web_port=None`` keeps snapshots without starting a server, for
+        ``ke.render.export_scene_clip()``. This needs no built web files.
 
         Native WebGPU with ``headless=True`` renders without GLFW or a window
         surface. Set ``hide_ui=False`` to capture panels with ``request_ui_image``.
@@ -2029,8 +2064,15 @@ class App(_NativeApp):
             renderer = "native"
         if renderer not in ("native", "ovrtx"):
             raise ValueError("renderer must be 'native' or 'ovrtx'")
-        if viewer not in ("local", "web"):
-            raise ValueError("viewer must be 'local' or 'web'")
+        if viewer not in ("local", "web", "scene"):
+            raise ValueError("viewer must be 'local', 'web', or 'scene'")
+        if viewer == "scene":
+            if renderer != "native" or graphics_backend_type is not None:
+                raise ValueError(
+                    "viewer='scene' uses the browser renderer; omit renderer and graphics_backend_type"
+                )
+            headless = True
+            hide_ui = True
         if viewer == "web":
             if renderer != "native":
                 raise ValueError("viewer='web' currently requires renderer='native'")
@@ -2057,7 +2099,26 @@ class App(_NativeApp):
         self.graphics_backend_type = graphics_backend_type
         self.scene_backend_type = scene_backend_type
 
-        if renderer == "native":
+        if viewer == "scene":
+            from ..render._scene_stream import SceneStreamAdapter
+
+            def create_scene_stream(width, height):
+                self._scene_stream = SceneStreamAdapter(
+                    self, web_host, web_port, web_root
+                )
+                return self._scene_stream
+
+            result = self._initialize_scene_renderer(
+                width,
+                height,
+                self.up_axis,
+                scene_backend_type,
+                create_scene_stream,
+                hide_ui=True,
+                headless=True,
+                scene_output=True,
+            )
+        elif renderer == "native":
             if self.graphics_backend_type is None:
                 self.graphics_backend_type = (
                     render_api.BackendType.OPENGL
@@ -2094,11 +2155,25 @@ class App(_NativeApp):
 
             mode = (
                 SimulationRunMode.OFFSCREEN_FAST
-                if self.headless and viewer != "web"
+                if self.headless and viewer == "local"
                 else SimulationRunMode.PACED
             )
             self.configure_run(SimulationRunConfig(mode=mode))
         return result
+
+    def set_camera_input_callback(
+        self, callback: Callable[[str, float, float], bool] | None
+    ) -> None:
+        """Override individual native viewport actions before camera movement.
+
+        Args:
+            callback: Receives (action, x, y). Return True to consume the action
+                or False to keep its default behavior. For "orbit" and "look",
+                x and y are logical pixel deltas. For "move" they are right and
+                up displacements in world units. For "zoom", y is the wheel
+                step count and x is zero. Pass None to remove the callback.
+        """
+        self._set_camera_input_callback(callback)
 
     def is_key_down(self, key):
         return self.is_key_pressed(key)

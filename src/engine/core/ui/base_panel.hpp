@@ -6,6 +6,8 @@
 #define _BASE_PANEL_HPP_
 #include "imgui.h"
 #include "panel_layout.hpp"
+#include "scene_tree.hpp"
+#include "camera_view_controls.hpp"
 #include "engine/core/diagnostics/resource_monitor.hpp"
 #include <string>
 #include <map>
@@ -67,6 +69,7 @@ class MenuBarPanel : public Panel {
 
   public:
     MenuBarPanel(App* app);
+    static std::string addScenePrim(App& app, const std::string& kind);
     ~MenuBarPanel();
     virtual void buildPanel();
 };
@@ -109,11 +112,7 @@ class CameraViewPanel : public Panel {
     App* _app = nullptr;
     ImVec2 _imageMin = {0.0f, 0.0f};
     ImVec2 _imageSize = {0.0f, 0.0f};
-    int _aspectPreset = 0;
-    float _customAspect = 16.0f / 9.0f;
-    int _capturePreset = 1;
-    int _customCaptureWidth = 1920;
-    int _customCaptureHeight = 1080;
+    CameraViewControls _controls;
     std::string _lastSaveStatus;
 
   public:
@@ -126,8 +125,7 @@ class CameraViewPanel : public Panel {
 class ScenePanel : public Panel {
   private:
     App* _app;
-    std::string _pendingDeletePath;
-    bool _deletePopupRequested = false;
+    SceneTree _tree;
 
   public:
     ScenePanel(App* app);

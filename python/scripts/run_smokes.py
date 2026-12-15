@@ -103,10 +103,11 @@ def main() -> int:
     parser.add_argument("--build-dir", type=Path, default=ROOT / "build/release")
     args = parser.parse_args()
 
-    suites = args.suite
-    if not suites and not args.case:
-        suites = ["all"]
-    cases = select_cases(suites, args.case)
+    if args.suite or args.case:
+        cases = select_cases(args.suite, args.case)
+    else:
+        # List opt-in browser suites even on machines without WASM builds.
+        cases = list(CASES) if args.list else select_cases(["all"], [])
     if args.list:
         for case in cases:
             requirements = ",".join(case.requirements) or "none"

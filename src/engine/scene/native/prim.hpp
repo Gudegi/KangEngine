@@ -109,6 +109,9 @@ class Prim {
     // 계층 구조
     Prim* addChild(const std::string& name, PrimType type);
     bool removeChild(const std::string& name);
+    // Move within one scene and preserve world pose. Path-based consumers
+    // must refresh their bindings after moving a subtree.
+    bool reparent(Prim& parent);
     Prim* getChild(const std::string& name) const;
     Prim* getPrimAtPath(const std::string& path); // "/World/Cube" 경로로 탐색
     std::vector<Prim*> getChildren() const;

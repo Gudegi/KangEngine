@@ -1,0 +1,60 @@
+# Browser scene viewer
+
+View a KangEngine scene in a WebGPU browser. The viewer runs without a native
+KangEngine build.
+
+## Try it
+
+On macOS or Linux, install Make, CMake 3.24 or newer, Ninja, Git, Python 3,
+curl, unzip and tar. Run this command from the repository root.
+
+```bash
+make run2_web
+```
+
+The first build downloads the web toolchain and dependencies into `build/web/`.
+Open the printed URL in a WebGPU browser. You should see two cubes.
+
+- **Drag** to orbit and **scroll** to zoom.
+- **Ctrl+C** stops the server. `make run_web` restarts it without rebuilding.
+- The server uses port 8000 or a free port if 8000 is taken.
+  Set `WEB_PORT=9000` to request another port.
+
+## Use it with your own scene
+
+```bash
+make build_web
+```
+
+This builds the viewer in `build/web/viewer` without starting a server.
+
+- **Live Python scene** — The Python `App` serves the viewer itself.
+- **Static hosting** — Run `make pack_web`, then serve the contents of
+  `build/web/dist` over HTTPS or localhost. Set `WEB_OUTPUT_DIR` to an empty
+  folder if the default destination is in use.
+
+The [browser guide](../docs/scene_rendering/BROWSER_SCENE.md) covers model
+editing, live connections, and sharing a recording.
+
+## Try physics (optional)
+
+The CPU PhysX build lets you apply forces to objects in the browser.
+
+```bash
+make run2_web_physx
+```
+
+Open the printed URL, hold **Shift** and drag a box with the left mouse button.
+In the Editor layout, select **Apply Force** first.
+
+- `make run_web_physx` restarts the server without rebuilding.
+- The default port is 8001. Set `WEB_PHYSX_PORT` to change it.
+- `make build_web_physx` builds into `build/web/physx` without starting a server.
+- The first build downloads the PhysX 5.8 sources if they are unavailable
+  locally. Your native build is unaffected.
+
+## Clean up
+
+`make clean_web` removes the web builds, default static package and guide
+recording. Save any recordings in the build directories first. The downloaded
+toolchain, PhysX source cache and packaged documentation are kept.

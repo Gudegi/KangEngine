@@ -4,6 +4,24 @@ from __future__ import annotations
 
 from enum import Enum
 from typing import Any, Callable, overload
+from pathlib import Path
+
+def export_scene_clip(
+    app: Any,
+    output_path: str | Path,
+    *,
+    frame_count: int,
+    fps: float = 60,
+    update: Callable[[float], None] | None = None,
+) -> None:
+    """Save sampled dynamic scene state for server-free browser playback."""
+    ...
+
+def export_scene(
+    scene: Any, resources: Any, output_path: str | Path, *, camera_path: str
+) -> None:
+    """Write an owned static .kscene packet for the browser without creating a GPU."""
+    ...
 
 class SceneRenderer:
     """Synchronous scene image rendering through Native or optional ovrtx."""

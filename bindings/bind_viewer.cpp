@@ -8,6 +8,7 @@
 #include "../src/engine/graphics/material/colors.hpp"
 #include "engine/graphics/material/phongMaterials.hpp"
 #include "engine/core/ui/file_dialog.hpp"
+#include "engine/core/ui/base_panel.hpp"
 #include "engine/core/ui/imgui_rhi_renderer.hpp"
 #include "py_array_view.hpp"
 #include "py_render_image.hpp"
@@ -828,6 +829,7 @@ void bind_viewer(py::module& m) {
         m, "App",
         "Native application shell with a window, scene, renderer, and input.")
         .def(py::init<>(), "Create an uninitialized application.")
+        .def("_add_scene_prim", &MenuBarPanel::addScenePrim, py::arg("kind"))
         .def(
             "initialize",
             [](App& self, int width, int height, bool hideUI, UpAxis upAxis,
@@ -846,17 +848,19 @@ void bind_viewer(py::module& m) {
             "_initialize_scene_renderer",
             [](App& self, int width, int height, UpAxis upAxis,
                Scene::BackendType sceneBackend, py::object factory,
-               bool hideUI, bool headless, bool gpuOutput) {
+               bool hideUI, bool headless, bool gpuOutput, bool sceneOutput) {
+                if (sceneOutput && (!headless || !hideUI))
+                    throw std::invalid_argument("Scene streaming requires headless App without panels");
                 self.initialize(width, height, hideUI, upAxis,
                                 Backend::BackendType::OpenGL, sceneBackend,
                                 headless,
                                 makePythonRenderBackend(std::move(factory),
-                                                        gpuOutput));
+                                                        gpuOutput, sceneOutput));
             },
             py::arg("width"), py::arg("height"), py::arg("up_axis"),
             py::arg("scene_backend_type"), py::arg("factory"),
             py::arg("hide_ui") = true, py::arg("headless") = true,
-            py::arg("gpu_output") = false)
+            py::arg("gpu_output") = false, py::arg("scene_output") = false)
         .def("set_render_hz", &App::setRenderHz, py::arg("render_hz"),
              "Set the target render/update frequency in Hz.")
         .def(
@@ -929,6 +933,13 @@ void bind_viewer(py::module& m) {
              py::arg("speed"), "Set interactive camera movement speed.")
         .def("get_camera_move_speed", &App::getCameraMoveSpeed,
              "Return interactive camera movement speed.")
+        .def(
+            "_set_camera_input_callback",
+            [](App& app,
+               std::function<bool(const char*, float, float)> callback) {
+                app.inputController().cameraInput = std::move(callback);
+            },
+            py::arg("callback"))
         .def_property(
             "camera_keyboard_enabled", &App::getCameraKeyboardEnabled,
             &App::setCameraKeyboardEnabled,

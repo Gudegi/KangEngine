@@ -169,6 +169,7 @@ namespace ImViewGuizmo
     
     struct Context {
         int hoveredAxisID = -1;
+        int pressedAxisID = -1;
         bool isZoomButtonHovered = false;
         bool isPanButtonHovered = false;
         ActiveTool activeTool = TOOL_NONE;
@@ -336,8 +337,9 @@ namespace ImViewGuizmo {
 
         const ImVec2 originScreenPos = worldToScreen(origin);
 
-        // Hover detection 
-        const bool canInteract = !(io.ConfigFlags & ImGuiConfigFlags_NoMouse);
+        // The widget is drawn directly on the window. Respect overlapping
+        // panels and active controls just like an ImGui item would.
+        const bool canInteract = !(io.ConfigFlags & ImGuiConfigFlags_NoMouse) && ImGui::IsWindowHovered();
         if (canInteract && ctx.activeTool == TOOL_NONE && !ctx.isAnimating) {
             ImVec2 mousePos = io.MousePos;
             float distToCenterSq = ImLengthSqr(ImVec2(mousePos.x - position.x, mousePos.y - position.y));
@@ -419,6 +421,10 @@ namespace ImViewGuizmo {
             }
         }
 
+        // A drag from another panel can end on an axis without clicking it.
+        if (ImGui::IsMouseClicked(0))
+            ctx.pressedAxisID = ctx.hoveredAxisID;
+
         // Drag start
         if (canInteract && ImGui::IsMouseClicked(0) && ctx.activeTool == TOOL_NONE && ctx.hoveredAxisID == 6) {
             ctx.activeTool = TOOL_GIZMO;
@@ -443,7 +449,8 @@ namespace ImViewGuizmo {
         }
         
         // Snap on release 
-        if (canInteract && ImGui::IsMouseReleased(0) && ctx.hoveredAxisID >= 0 && ctx.hoveredAxisID <= 5 && ctx.activeTool == TOOL_NONE) {
+        if (canInteract && ImGui::IsMouseReleased(0) && ctx.pressedAxisID == ctx.hoveredAxisID &&
+            ctx.hoveredAxisID >= 0 && ctx.hoveredAxisID <= 5 && ctx.activeTool == TOOL_NONE) {
             int axisIndex = ctx.hoveredAxisID / 2;
             float sign = (ctx.hoveredAxisID % 2 == 0) ? 1.0f : -1.0f;
             vec3_t targetDir = GizmoMath::multiply_vf(axisVectors[axisIndex], sign);
@@ -494,8 +501,10 @@ namespace ImViewGuizmo {
             }
         }
 
-        if (!io.MouseDown[0] && ctx.activeTool != TOOL_NONE)
+        if (!io.MouseDown[0]) {
+            ctx.pressedAxisID = -1;
             ctx.activeTool = TOOL_NONE;
+        }
 
         return wasModified;
     }

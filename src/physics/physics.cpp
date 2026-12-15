@@ -9,7 +9,7 @@
 #include "collision_material_overrides.hpp"
 #include "physics/physx_compat.hpp"
 #include <cooking/PxCooking.h>
-#ifndef __APPLE__
+#if PX_SUPPORT_GPU_PHYSX
 #include "gpu/PxGpu.h"
 #endif
 #ifdef KANGENGINE_USE_CUDA
@@ -351,9 +351,9 @@ PhysicsWorld::PhysicsWorld(PhysicsConfig config) {
     }
 #endif
     if (config.enableGPU) {
-#ifdef __APPLE__
+#if !PX_SUPPORT_GPU_PHYSX
         fmt::print(
-            "PhysX GPU is not available on Apple builds; using CPU PhysX.\n");
+            "PhysX GPU is not available on this platform; using CPU PhysX.\n");
 #else
         PxCudaContextManagerDesc cudaContextManagerDesc;
 #ifdef KANGENGINE_USE_CUDA
@@ -435,7 +435,7 @@ PhysicsWorld::~PhysicsWorld() {
         _scene->release();
     if (_dispatcher)
         _dispatcher->release();
-#ifndef __APPLE__
+#if PX_SUPPORT_GPU_PHYSX
     if (_cudaContextManager)
         _cudaContextManager->release();
 #endif

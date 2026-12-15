@@ -640,6 +640,15 @@ void bind_render(py::module& m) {
                 renderer.syncScene(snapshot);
             },
             py::arg("frame"))
+        .def(
+            "_scene_instance_id",
+            [](const Renderer& renderer, Scene::Prim& prim) {
+                RayPickResult selection;
+                return renderer.buildPrimSelection(prim, selection)
+                           ? selection.sceneInstanceId
+                           : uint64_t(0);
+            },
+            py::arg("prim"))
         .def("set_profiler_enabled", &Renderer::setProfilerEnabled,
              py::arg("enabled"),
              "Enable CPU/GPU pass profiling at the next frame boundary. "

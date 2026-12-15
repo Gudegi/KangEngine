@@ -4,6 +4,8 @@
 #include <imgui.h>
 
 namespace KE {
+class Camera;
+class GizmoController;
 class Renderer;
 enum class InteractionMode;
 namespace Backend {
@@ -12,14 +14,21 @@ class Texture;
 
 namespace RendererWidgets {
 
+bool viewGizmo(Camera& camera, ImVec2 imageMin, ImVec2 imageSize,
+               float scale = 1.f);
+void shortcutHelp(bool& open, bool keyboard, bool playback, bool simulation,
+                  bool force, bool recording);
+
 struct ViewportTools {
     bool inspect;
     bool edit;
     bool force;
 };
 
+InteractionMode transformMenuBar(InteractionMode mode, GizmoController& gizmo);
 InteractionMode viewportToolbox(ImVec2 origin, ImVec2 size,
-                                InteractionMode mode, ViewportTools enabled,
+                                InteractionMode mode, GizmoController& gizmo,
+                                ViewportTools enabled,
                                 const char* cameraLabel = nullptr);
 
 // The host supplies platform metrics and scene commands. Renderer settings,

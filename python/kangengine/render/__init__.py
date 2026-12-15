@@ -12,9 +12,13 @@ from .._core import _ke
 from .._public import set_public_module
 from .scene_renderer import SceneRenderer
 from .texture_source import TextureSource
+from ._scene_packet import export_scene
+from ._scene_clip import export_scene_clip
 
 SceneRenderer = set_public_module(SceneRenderer, __name__)
 TextureSource = set_public_module(TextureSource, __name__)
+export_scene = set_public_module(export_scene, __name__)
+export_scene_clip = set_public_module(export_scene_clip, __name__)
 
 
 BackendType = set_public_module(_ke.BackendType, __name__)
@@ -67,6 +71,8 @@ GraphicsPipeline = set_public_module(_ke.GraphicsPipeline, __name__)
 
 
 __all__ = [
+    "export_scene_clip",
+    "export_scene",
     "SceneRenderer",
     "TextureSource",
     "ProfilerCapabilities",

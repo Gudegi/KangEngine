@@ -1127,6 +1127,11 @@ void bind_scene(py::module& m) {
              "Return active state after parent hierarchy is considered.")
         .def("get_manipulation_policy", &KE::Scene::Prim::getManipulationPolicy,
              "Return this prim's manipulation policy.")
+        .def("_is_manipulatable",
+             [](const KE::Scene::Prim& prim) {
+                 auto selection = prim.getSelectionComponent();
+                 return !selection || selection->isManipulatable();
+             })
         .def("set_manipulation_policy", &KE::Scene::Prim::setManipulationPolicy,
              py::arg("policy"), "Set this prim's manipulation policy.")
         .def("resolve_manipulation_target",

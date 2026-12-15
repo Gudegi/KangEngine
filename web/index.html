@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en" data-clip="">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KangEngine scene viewer</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; font: 15px system-ui, sans-serif; background: #202626; color: white; }
+  header { padding: 12px 16px; }
+  #status { margin-left: 16px; }
+  canvas { display: block; width: 100%; height: calc(100vh - 70px); touch-action: none; }
+</style>
+<header>KangEngine · Drag to orbit, scroll to zoom <span id="status">Loading…</span></header>
+<canvas id="canvas" width="1" height="1" tabindex="0"></canvas>
+<script src="scene_input.js"></script>
+<script>
+  const canvas = document.getElementById('canvas');
+  const status = document.getElementById('status');
+  let cameraInput = null;
+  window.viewer = {
+    state: 'loading', frames: 0, adapter: '',
+    setCameraInputCallback(callback) {
+      if (callback !== null && typeof callback !== 'function') throw new TypeError('Expected a function or null');
+      cameraInput = callback;
+      if (this.state === 'ready') Module._viewer_camera_callback(!!callback);
+    },
+    getCamera() {
+      const data = Module._malloc(24);
+      Module._viewer_get_camera(data);
+      const view = Array.from(new Float32Array(Module.HEAPU8.buffer, data, 6));
+      Module._free(data);
+      return {position: view.slice(0, 3), target: view.slice(3)};
+    },
+    setOrbit(azimuth, elevation, distance) {
+      Module._viewer_camera(azimuth, elevation, distance);
+    },
+    fail(message) { this.state = 'failed'; this.error = message; status.textContent = message; },
+    ready(adapter) {
+      this.state = 'ready'; this.adapter = adapter; status.textContent = adapter;
+      if (cameraInput) Module._viewer_camera_callback(1);
+      sceneInput.start();
+    },
+  };
+  var Module = {
+    canvas,
+    onAbort(message) { viewer.fail(String(message)); },
+    printErr(message) { console.error(message); },
+  };
+  function resizeCanvas() {
+    const {width, height} = canvas.getBoundingClientRect();
+    canvas.width = Math.round(width * devicePixelRatio);
+    canvas.height = Math.round(height * devicePixelRatio);
+  }
+  new ResizeObserver(resizeCanvas).observe(canvas);
+  resizeCanvas();
+  const modifiers = event => Number(event.ctrlKey) | Number(event.shiftKey) << 1 |
+                              Number(event.altKey) << 2 | Number(event.metaKey) << 3;
+  const coordinates = event => {
+    const rect = canvas.getBoundingClientRect();
+    return [(event.clientX - rect.left) * canvas.width / rect.width,
+            (event.clientY - rect.top) * canvas.height / rect.height];
+  };
+  // DOM orders buttons left, middle, right. ImGui orders left, right, middle.
+  const button = value => value === 1 ? 2 : value === 2 ? 1 : value;
+  for (const type of ['pointerdown', 'pointermove', 'pointerup']) canvas.addEventListener(type, event => {
+    if (!event.isPrimary || viewer.state !== 'ready') return;
+    const down = type === 'pointerdown';
+    if (down) {
+      canvas.focus();
+      canvas.setPointerCapture(event.pointerId);
+    }
+    Module._viewer_ui_pointer(...coordinates(event), type === 'pointermove' ? -1 : button(event.button),
+                              down, modifiers(event));
+  });
+  canvas.addEventListener('pointercancel', event => {
+    if (event.isPrimary && viewer.state === 'ready') Module._viewer_ui_focus(0);
+  });
+  canvas.addEventListener('wheel', event => {
+    event.preventDefault();
+    if (viewer.state !== 'ready') return;
+    const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 3 :
+                 event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? 1 : 100;
+    Module._viewer_ui_wheel(...coordinates(event), -event.deltaX / unit, -event.deltaY / unit);
+  }, {passive: false});
+  canvas.addEventListener('contextmenu', event => event.preventDefault());
+  for (const type of ['keydown', 'keyup']) canvas.addEventListener(type, event => {
+    if (viewer.state !== 'ready' || event.repeat) return;
+    const down = type === 'keydown';
+    const captured = sceneInput.withText(event.code, code => Module._viewer_ui_key(code, down, modifiers(event)));
+    if (down && [...event.key].length === 1 && !event.ctrlKey && !event.metaKey)
+      sceneInput.withText(event.key, text => Module._viewer_ui_text(text));
+    if (captured || event.code === 'Space') event.preventDefault();
+  });
+  canvas.addEventListener('focus', () => { if (viewer.state === 'ready') Module._viewer_ui_focus(1); });
+  canvas.addEventListener('blur', () => { if (viewer.state === 'ready') Module._viewer_ui_focus(0); });
+  const pausePlayback = () => {
+    if (viewer.state !== 'ready') return;
+    Module._viewer_ui_focus(0);
+    Module._viewer_playback(0, 0);
+  };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pausePlayback(); });
+  new IntersectionObserver(entries => {
+    if (!entries[0].isIntersecting) pausePlayback();
+  }).observe(canvas);
+  window.addEventListener('pagehide', () => {
+    sceneInput.close();
+    if (Module._viewer_stop) Module._viewer_stop();
+  });
+  if (!navigator.gpu) {
+    viewer.fail('WebGPU requires a supported browser and HTTPS or localhost.');
+  } else {
+    const script = document.createElement('script');
+    script.src = 'scene_viewer.js';
+    script.onerror = () => viewer.fail('Could not load the scene viewer.');
+    document.body.appendChild(script);
+  }
+</script>
+</html>

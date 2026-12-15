@@ -17,7 +17,6 @@
 #include "engine/scene/scene_backend.hpp"
 #include "geometry/primitive_mesh.hpp"
 #include "utils/types.hpp"
-#include <Eigen/Geometry>
 #include <glm/ext/quaternion_transform.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/matrix_decompose.hpp>
@@ -27,6 +26,7 @@
 #include <glm/trigonometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <sstream>
+#include <cmath>
 #include <algorithm>
 #include <stdexcept>
 #include "xform_token.hpp"
@@ -123,6 +123,51 @@ bool Prim::removeChild(const std::string& name) {
                     _children.end());
     markWorldTransformDirtyRecursive();
     markStructureChanged();
+    return true;
+}
+
+bool Prim::reparent(Prim& parent) {
+    if (!_parent || !_transformComponent || !parent._transformComponent ||
+        parent.getChild(_name))
+        return false;
+
+    Prim* root = this;
+    while (root->_parent)
+        root = root->_parent;
+    Prim* destination = &parent;
+    while (destination->_parent) {
+        if (destination == this)
+            return false;
+        destination = destination->_parent;
+    }
+    const float det = glm::determinant(parent.computeWorldMatrix());
+    if (root != destination || !std::isfinite(det) || std::abs(det) < 1e-8f)
+        return false;
+
+    // Transfer ownership without detaching components or moving Prim objects.
+    const glm::mat4 world = computeWorldMatrix();
+    auto& siblings = _parent->_children;
+    auto it = std::find_if(siblings.begin(), siblings.end(),
+                           [this](const auto& p) { return p.get() == this; });
+    if (it == siblings.end())
+        return false;
+    parent._childrenMap.emplace(_name, this);
+    parent._children.push_back(std::move(*it));
+    siblings.erase(it);
+    _parent->_childrenMap.erase(_name);
+    _parent->markStructureChanged();
+    _parent = &parent;
+
+    const auto updatePaths = [](auto& self, Prim& node) -> void {
+        const auto& prefix = node._parent->_path;
+        node._path =
+            prefix == "/" ? "/" + node._name : prefix + "/" + node._name;
+        for (auto& child : node._children)
+            self(self, *child);
+    };
+    updatePaths(updatePaths, *this);
+    markStructureChanged();
+    setWorldMatrix(world);
     return true;
 }
 

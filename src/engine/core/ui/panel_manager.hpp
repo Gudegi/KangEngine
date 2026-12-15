@@ -15,7 +15,8 @@ class ImGuiRhiRenderer;
 
 class PanelManager : public PanelLayout {
   private:
-    float _fontSize = 12.0f;
+    float _fontSize;
+    float _fontDensity = 1.0f;
     bool _initialized = false;
     std::unique_ptr<ImGuiRhiRenderer> _renderer;
 

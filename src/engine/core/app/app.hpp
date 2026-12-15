@@ -9,6 +9,7 @@
 #include <GLFW/glfw3.h>
 #include <glm/fwd.hpp>
 #include <atomic>
+#include <exception>
 #include <iostream>
 #include <memory>
 #include <map>
@@ -30,6 +31,7 @@
 #include "utils/asset_path.hpp"
 #include "geometry/ray.hpp"
 #include "engine/core/app/interaction_controller.hpp"
+#include "engine/core/app/input_controller.hpp"
 #include "engine/core/app/fixed_step_clock.hpp"
 #include "engine/core/window/window.hpp"
 #include "engine/graphics/backend/base/graphics_device.hpp"
@@ -57,6 +59,7 @@ class OpenGLImagePresenter;
 }
 
 class App {
+    friend class MenuBarPanel;
     friend class ViewportPanel;
 
   private:
@@ -93,7 +96,6 @@ class App {
     bool _mousePickRequested = false;
     bool _showShortcutHelp = false;
     uint64_t _frameIndex = 0;
-    float _cameraMoveSpeed = 15.0f;
     glm::mat4 _viewMatrix,
         _projectionMatrix; // variable to containing main camera's view and
                            // project matrix.
@@ -108,6 +110,9 @@ class App {
 
   private:
     const std::thread::id _ownerThread = std::this_thread::get_id();
+    std::unique_ptr<InputController> _input =
+        std::make_unique<InputController>();
+    std::exception_ptr _inputError;
     bool _closed = false;
     bool _closeRequested = false;
     bool _setupStarted = false;
@@ -164,6 +169,7 @@ class App {
     void renderViewMenu();
     void renderShortcutHelp();
     void renderExitConfirmation();
+    static Scene::Prim* manipulationTarget(const RayPickResult& result);
     void renderSelectionGizmo();
     void renderSelectionGizmo(Camera& camera, const ImVec2& rectMin,
                               const ImVec2& rectSize, ImDrawList* drawList);
@@ -221,6 +227,9 @@ class App {
     struct RenderVariable;
     std::unique_ptr<App::IO> _io;
     std::unique_ptr<App::RenderVariable> _renderVariable;
+
+    InputController& inputController() { return *_input; }
+    void setInputController(std::unique_ptr<InputController> input);
     Camera& getCamera() { return _camera; }
     Renderer& getRenderer() { return _renderer; }
     const Renderer& getRenderer() const { return _renderer; }
@@ -409,9 +418,11 @@ class App {
     }
     double getDroppedWallTime() const;
     void setCameraMoveSpeed(float speed);
-    float getCameraMoveSpeed() const { return _cameraMoveSpeed; }
-    void setCameraKeyboardEnabled(bool enabled) { _cameraKeyboardEnabled = enabled; }
-    bool getCameraKeyboardEnabled() const { return _cameraKeyboardEnabled; }
+    float getCameraMoveSpeed() const { return _input->moveSpeed; }
+    void setCameraKeyboardEnabled(bool enabled) {
+        _input->keyboardEnabled = enabled;
+    }
+    bool getCameraKeyboardEnabled() const { return _input->keyboardEnabled; }
     bool isKeyboardInputCaptured() const;
 
   private:
@@ -419,7 +430,6 @@ class App {
     double _lastUpdateTime = -1.0;
     double _lastEventTime = -1.0;
     float _eventDeltaTime = 0.0f;
-    bool _cameraKeyboardEnabled = true;
     float _renderHz = 0.0f;
     FixedStepClock _fixedStepClock;
     bool _simulationHotkeysEnabled = false;

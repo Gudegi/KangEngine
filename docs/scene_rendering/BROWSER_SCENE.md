@@ -1,0 +1,259 @@
+# Render a Scene in the Browser
+
+Use a WebGPU browser to open and edit models, replay a recording, or view a
+live Python scene. Each browser controls its own camera.
+
+<!-- Scene demo -->
+
+## Run locally
+
+From the repository root, run the following command with the
+[web build tools](https://github.com/Gudegi/KangEngine/blob/main/web/README.md#try-it) installed.
+
+```bash
+make run2_web
+```
+
+Open the URL printed in the terminal. You should see two cubes. If port
+8000 is busy, use the printed port in place of 8000 in the links below.
+
+Keep the server running for local files and recordings. Restart it with
+`make run_web` to reuse the build. Run the examples below from the repository
+root in another terminal. A live Python scene uses its own server on port 8080.
+
+## Navigate the viewport
+
+Click inside the scene to focus the canvas. Use **View → Layout Mode** to
+choose **Viewer** for a full canvas, **Editor** for a separate viewport tab,
+or **Overlay** for floating panels. Reopen panels from **View** or choose
+**Reset Dock Layout** to restore their positions.
+
+| Input | Action |
+| --- | --- |
+| Left click | Select a surface or clear selection on empty space |
+| Left drag | Orbit around the target |
+| Right drag | Look around from the current camera position |
+| W / S and A / D | Move up / down and left / right in the camera plane |
+| Wheel | Move closer to or farther from the target |
+| XYZ widget in Editor | Drag to orbit or click an axis to align the view |
+| Esc | Close help or clear selection and cancel the current drag |
+| H / ? | Toggle the panels / open keyboard and mouse help |
+| T | Download the scene image as `viewport.png` without the panels |
+| Space | Toggle playback for a recording, animated model or open timeline |
+
+## Open and edit models
+
+Drag a model and its companion files into the standalone viewer or choose
+**File → Open files**. Use **File → Open folder** when a model refers to
+subfolders. For example, open `assets/characters/g1` and choose `g1_29dof.xml`.
+The browser reads your files locally. Opening a model replaces the current
+scene, so save any edits first.
+
+| Format | What to include |
+| --- | --- |
+| OBJ | Include the MTL file and diffuse images to see materials. |
+| STL, PLY | Open a triangle mesh. PLY vertex colors are omitted. |
+| FBX | Include textures. Animated characters need skin weights and motion in the same file. |
+| MJCF, URDF | Include the referenced meshes. The standard viewer shows the initial pose. Use PhysX to move the joints. |
+| USD, BVH | Load these in a native App and export a scene or recording first. |
+
+For animated FBX files, choose **Controls → FBX animation → Play**. The
+longest take opens paused. Use a recording for a specific take or separate
+bind and motion files. FBX import uses a scale of 0.01 and supports up to
+128 bones per animated mesh.
+
+Open up to 1,024 files totaling 64 MiB. Each image can contain up to
+16,777,216 pixels with at most 8,192 pixels per side.
+
+### Edit a scene
+
+Start with [the cube scene](http://localhost:8000/?editor=1), open a static
+model, or choose **File → New scene**. To skip the recording in the
+standalone demo, append `?editor=1` to its URL.
+
+1. Use **Add** to create a shape, group, light, or camera.
+2. Select an item in **Scene**. Use the eye icon to toggle its visibility.
+3. Choose **Edit Transform** in the viewport toolbar or next to **Help**.
+   Drag an arrow to move, a ring to rotate, or choose **Scale** to resize.
+   Switch between **World** and **Local** axes with the globe or cube.
+4. For exact values, use **Inspector → Apply TRS**. Values are relative to
+   the parent. Choose a group under **Parent** to move items together.
+   Changing the parent keeps the item in place.
+5. Choose **Inspect** to hide the handles. Right-click an item in **Scene**
+   and choose **Delete...** to remove it and its children.
+
+**Reset local edits** restores property values. It keeps the hierarchy and
+keys and cannot recover deleted items. Material changes affect every object
+sharing that material.
+
+### Preview and capture a scene camera
+
+In **Editor** layout, choose **Add → Camera** to place a camera at the
+current view. Open **View → Camera View** and select the camera. Moving the
+viewport leaves the preview in place. Use **Inspector → Apply camera** to
+change the field of view or clipping planes.
+
+Set **Aspect** and **Capture**, then click the camera button to download
+`camera.png`. Custom sizes allow up to 4,096 pixels per side and 8,294,400
+pixels in total.
+
+### Animate a transform
+
+1. Select a mesh, group, light, or camera. Open **Timeline** and click
+   **Set key** at frame 0.
+2. Move the frame slider, change the transform, and click **Set key** again.
+3. Press **Play** to see the motion or drag the slider to preview a pose.
+
+The timeline runs at 60 Hz. Setting a key at the same frame replaces it.
+Remove an item's keys before changing its parent.
+
+### Save and reopen your work
+
+Choose **File → Save scene** to download `scene.kedit`. It includes the
+hierarchy, meshes, materials, textures, cameras, lights, and animation keys.
+Drop the file into the viewer or open it alone with **File → Open files**.
+Save before closing or reloading the tab. The editable scene supports
+up to 200 items, 16 levels, and 64 MiB including decoded textures and meshes.
+
+## Run a live Python scene
+
+With `--viewer scene`, Python updates the scene and the browser renders it.
+For an App that renders on the server and streams images, use `--viewer web`.
+
+On the Python host, build the viewer and install the `remote-viewer` extra
+in a Python 3.12 environment. The App serves the viewer itself, so you can
+skip `make run_web` for this example.
+
+```bash
+make build_web
+python -m pip install "kangengine[remote-viewer]"
+python python/examples/web/browser_dynamic_scene.py --viewer scene --host 127.0.0.1 --web-root build/web/viewer
+```
+
+If Python runs on another machine, forward port 8080 before opening the
+viewer. For example, to view a Linux server from a Mac, run this on the Mac
+with your SSH login and leave it running. The viewer has no authentication.
+
+```bash
+ssh -N -L 8080:127.0.0.1:8080 user@server
+```
+
+Open [the live viewer](http://localhost:8080/?stream=ws). You should see
+moving cubes and a deforming mesh.
+
+1. Choose **Controls → Take control**.
+2. Click **Pause**, then **Step** to advance one simulation step.
+   Choose **Resume** to continue or **Reset** to return to the initial pose.
+3. Toggle visibility in **Scene**. The App controls the two lower cubes.
+   You can hide the pair but cannot move each cube independently.
+4. Choose **Release control** to let another viewer take over. Up to four
+   viewers can connect, with one in control at a time.
+
+### Enable controls in your App
+
+Live scenes default to read-only. Call `enable_scene_controls()` after
+initialization and before `app.start()` to allow a viewer to take control.
+
+```python
+app.initialize(
+    viewer="scene", web_host="127.0.0.1", web_port=8080, web_root="build/web/viewer"
+)
+app.enable_scene_controls()
+```
+
+Pass `reset=reset_simulation` to `enable_scene_controls()` to supply a
+zero-argument reset callback. Pause and step affect simulation time. Use
+`fixed_update` for animation that should pause with the simulation. Custom
+loops must honor `app.is_simulation_paused()` and `app.consume_simulation_step()`.
+For CUDA data, provide a synchronized CPU copy before drawing or recording.
+
+## Export and replay
+
+Keep the standard viewer running. You can close the Python App
+after export.
+
+### Export a static scene
+
+With KangEngine installed, export a textured cube.
+
+```bash
+python python/examples/web/export_browser_scene.py --output build/web/viewer/scene.kscene
+```
+
+Open [the exported scene](http://localhost:8000/?scene=scene.kscene). For
+your own scene, specify an existing perspective camera when exporting.
+
+```python
+ke.render.export_scene(scene, resources, "scene.kscene", camera_path="/camera")
+```
+
+A `.kscene` stores static meshes, materials, textures, and lights. Use a
+recording for live instance transforms or animated poses.
+
+Use triangle meshes with normals and opaque PBR materials. Supply UVs for
+RGB or RGBA base-color textures. Transparency and other texture slots are
+unsupported. Each scene or recorded sample can be up to 64 MiB.
+
+### Record motion
+
+Recording requires the same `kangengine[remote-viewer]` installation as
+the live example. This command records four seconds of animation.
+
+```bash
+python python/examples/web/export_browser_motion.py --output build/web/viewer/demo.kclip
+```
+
+Open [the recording](http://localhost:8000/?clip=demo.kclip) and choose
+**Play**. Drag the slider to seek. Playback pauses when you scroll past it.
+
+For your own recording, initialize your App with `viewer="scene", web_port=None`
+and run its setup. Supply a callback that sets the pose at each sample time
+in seconds, starting at zero.
+
+```python
+ke.render.export_scene_clip(
+    app, "motion.kclip", frame_count=600, fps=60, update=update_at_time
+)
+```
+
+Advance physics in the callback if needed. The exporter samples the scene
+at 1–240 Hz and does not step the simulation automatically. The browser loads
+the entire recording into memory. The maximum file size is 512 MiB.
+
+### Share the recording
+
+To share the example, package the viewer and recording into an empty folder.
+
+```bash
+make pack_web WEB_CLIP=build/web/viewer/demo.kclip
+```
+
+Serve the contents of `build/web/dist` over HTTPS or localhost, including
+the bundled licenses. The recording opens paused.
+
+## Simulate locally with PhysX
+
+Run the simulation on the browser's CPU without a Python App.
+
+<!-- Physics demo -->
+
+To run the demo locally, start the PhysX viewer and open the printed URL.
+
+```bash
+make run2_web_physx
+```
+
+- **Pull a body** with Shift + left drag. In **Editor**, select the fist
+  icon (**Apply Force**) first. Plain dragging orbits the camera.
+- **Enter** toggles pause. **Space** pauses or advances one step of 1/60 s.
+  Gravity, impulses, and new boxes take effect on the next step.
+- While paused, select a box and use **Inspector → Rigid body → Apply body**
+  to set its pose, velocity, or mass. Physics owns these transforms, so
+  the usual transform handles are disabled.
+- To try a robot, open the `assets/characters/g1` folder and select
+  `g1_29dof.xml`. Choose a **DOF**, change its **PD target**, and click
+  **Run**. Use radians for revolute joints and meters for prismatic joints.
+  **Apply joint pose** sets all targets immediately while paused.
+- Changing **Fixed base** resets the robot. A free-base robot can fall.
+  Reload to return to the boxes. If you scroll the demo out of view,
+  click **Run** when you return.
