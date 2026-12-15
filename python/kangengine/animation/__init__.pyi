@@ -514,25 +514,6 @@ class SkeletonMotionPlayer:
         """Return velocities (S, 3) in rad/s in parent frames; root uses world."""
         ...
 
-def solve_full_body_ik(
-    state: SkeletonState,
-    targets: npt.ArrayLike | torch.Tensor,
-    effector_joints: npt.ArrayLike | torch.Tensor,
-    effector_offsets: npt.ArrayLike | torch.Tensor,
-    control_joints: npt.ArrayLike | torch.Tensor,
-    control_axes: npt.ArrayLike | torch.Tensor,
-    max_iterations: int = 0,
-) -> tuple[SkeletonState, _Float32Array, _Float32Array, int]: ...
-def solve_full_body_ik_batch(
-    motion: SkeletonMotion,
-    targets: npt.ArrayLike | torch.Tensor,
-    effector_joints: npt.ArrayLike | torch.Tensor,
-    effector_offsets: npt.ArrayLike | torch.Tensor,
-    control_joints: npt.ArrayLike | torch.Tensor,
-    control_axes: npt.ArrayLike | torch.Tensor,
-    max_iterations: int = 0,
-    pose_damping: float = 0.01,
-) -> tuple[SkeletonMotion, _Float32Array, _Float32Array, npt.NDArray[np.int32]]: ...
 def cpu_skin(
     bind_positions: npt.ArrayLike | torch.Tensor,
     bind_normals: npt.ArrayLike | torch.Tensor,

@@ -1,17 +1,19 @@
 #include "skeleton_state.hpp"
+#include "skeleton_math.hpp"
 
 #include <fmt/core.h>
+#include <utility>
 
 namespace KE {
 namespace Animation {
 
 SkeletonState SkeletonState::fromRotationAndRootTranslation(
     std::shared_ptr<const SkeletonTree> tree,
-    const std::vector<Eigen::Quaternionf>& rotations,
+    std::vector<Eigen::Quaternionf> rotations,
     const Eigen::Vector3f& rootTranslation, bool isLocal) {
     SkeletonState state;
     state._tree = std::move(tree);
-    state._rotations = rotations;
+    state._rotations = std::move(rotations);
     state._rootTranslation = rootTranslation;
     state._isLocal = isLocal;
     return state;
@@ -19,11 +21,8 @@ SkeletonState SkeletonState::fromRotationAndRootTranslation(
 
 SkeletonState
 SkeletonState::zeroPose(std::shared_ptr<const SkeletonTree> tree) {
-    std::vector<Eigen::Quaternionf> rotations(tree->localRotations().begin(),
-                                              tree->localRotations().end());
-    Eigen::Vector3f rootPos = tree->localTranslation(0);
-    return fromRotationAndRootTranslation(std::move(tree), rotations, rootPos,
-                                          true);
+    return fromRotationAndRootTranslation(tree, tree->localRotations(),
+                                          tree->localTranslation(0), true);
 }
 
 std::vector<Transform> SkeletonState::computeGlobalTransforms() const {
@@ -34,28 +33,13 @@ std::vector<Transform> SkeletonState::computeGlobalTransforms() const {
 
 void SkeletonState::computeGlobalTransformsInto(
     std::vector<Transform>& global) const {
-    int n = _tree->numJoints();
-    global.resize(static_cast<size_t>(n));
-
-    for (int i = 0; i < n; ++i) {
-        const Eigen::Quaternionf& localRot = _rotations[i];
-        const Eigen::Vector3f& localTrans = _tree->localTranslation(i);
-        int parent = _tree->parentIndex(i);
-
-        if (parent == -1) {
-            // Root node: use root translation + local offset
-            global[i].rotation = localRot;
-            // global[i].translation = _rootTranslation + localRot * localTrans;
-            global[i].translation = _rootTranslation;
-        } else {
-            // Child: compose with parent's global transform
-            // global_rot = parent_rot * local_rot
-            // global_pos = parent_pos + parent_rot * local_trans
-            global[i].rotation = global[parent].rotation * localRot;
-            global[i].translation = global[parent].translation +
-                                    global[parent].rotation * localTrans;
-        }
-    }
+    global.resize(static_cast<size_t>(numJoints()));
+    computeGlobalPose(
+        *_tree, _rootTranslation,
+        [this](int jointIdx) -> const Eigen::Quaternionf& {
+            return _rotations[jointIdx];
+        },
+        global.data());
 }
 
 std::vector<Eigen::Vector3f> SkeletonState::computeGlobalPositions() const {

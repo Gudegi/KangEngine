@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 import kangengine as ke
-from kangengine.animation import SkeletonState, SkeletonTree
+from kangengine.animation import SkeletonMotion, SkeletonState, SkeletonTree
 
 
 class SkeletonStateQuaternionTest(unittest.TestCase):
@@ -56,6 +56,45 @@ class SkeletonStateQuaternionTest(unittest.TestCase):
 
     def test_ambiguous_setter_is_removed(self):
         self.assertFalse(hasattr(SkeletonState, "set_rotation"))
+
+
+class SkeletonMotionFKTest(unittest.TestCase):
+    def test_batch_matches_independent_poses_on_a_branched_tree(self) -> None:
+        tree = SkeletonTree(
+            ["root", "arm", "leg", "hand"],
+            [-1, 0, 0, 1],
+            [[0, 1, 0], [1, 0, 0], [0, -1, 0], [1, 0, 0]],
+            [[1, 0, 0, 0]] * 4,
+        )
+        roots = np.array([[1, 2, 3], [-1, 0, 4]], dtype=np.float32)
+        rotations = np.tile(np.array([1, 0, 0, 0], dtype=np.float32), (2, 4, 1))
+        rotations[0, 0] = [2, 0, 0, 2]
+        rotations[1, 1] = [0, 0, 0, 2e-6]
+        rotations[1, 2] = [0, 1e-6, 0, 0]
+        rotations[1, 3] = 0
+        motion = SkeletonMotion.from_arrays(tree, roots, rotations, 30)
+
+        matrices = motion.global_matrices()
+        for frame_idx in range(motion.num_frames()):
+            state = motion.frame(frame_idx)
+            np.testing.assert_allclose(
+                matrices[frame_idx], state.compute_global_matrices(), atol=1e-6
+            )
+
+        # Tiny rotations fall back to identity. A larger norm retains the half turn.
+        np.testing.assert_allclose(
+            matrices[:, 3, :3, 3], [[1, 4, 3], [-1, 0, 4]], atol=1e-6
+        )
+        np.testing.assert_allclose(matrices[1, 2, :3, :3], np.eye(3))
+        np.testing.assert_allclose(matrices[1, 3, :3, :3], np.diag([-1, -1, 1]))
+        np.testing.assert_array_equal(motion.local_rotations_wxyz(), rotations)
+
+    def test_empty_clip_preserves_the_joint_axis(self) -> None:
+        tree = SkeletonTree(["root"], [-1], [[0, 0, 0]], [[1, 0, 0, 0]])
+        motion = SkeletonMotion.from_arrays(
+            tree, np.empty((0, 3)), np.empty((0, 1, 4)), 30
+        )
+        self.assertEqual(motion.global_matrices().shape, (0, 1, 4, 4))
 
 
 if __name__ == "__main__":

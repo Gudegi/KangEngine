@@ -19,10 +19,11 @@ struct Transform {
 class SkeletonState {
   public:
     // Factory methods
-    static SkeletonState fromRotationAndRootTranslation(
-        std::shared_ptr<const SkeletonTree> tree,
-        const std::vector<Eigen::Quaternionf>& rotations,
-        const Eigen::Vector3f& rootTranslation, bool isLocal = true);
+    static SkeletonState
+    fromRotationAndRootTranslation(std::shared_ptr<const SkeletonTree> tree,
+                                   std::vector<Eigen::Quaternionf> rotations,
+                                   const Eigen::Vector3f& rootTranslation,
+                                   bool isLocal = true);
 
     static SkeletonState zeroPose(std::shared_ptr<const SkeletonTree> tree);
 

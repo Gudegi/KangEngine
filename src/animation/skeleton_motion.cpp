@@ -1,5 +1,6 @@
 #include "skeleton_motion.hpp"
 #include "quaternion_math.hpp"
+#include "skeleton_math.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +11,15 @@ namespace KE {
 namespace Animation {
 
 namespace {
+
+Eigen::Quaternionf readLocalRotation(const float* wxyz) {
+    Eigen::Quaternionf rotation(wxyz[0], wxyz[1], wxyz[2], wxyz[3]);
+    const float norm = rotation.norm();
+    if (norm <= 1e-6f)
+        return Eigen::Quaternionf::Identity();
+    rotation.coeffs() /= norm;
+    return rotation;
+}
 
 std::vector<Eigen::Vector3f>
 differentiateVectors(const std::vector<Eigen::Vector3f>& values, int frames,
@@ -38,9 +48,10 @@ Eigen::Vector3f angularDifference(const Eigen::Quaternionf& before,
     Eigen::Quaternionf delta = after * before.conjugate();
     if (delta.w() < 0.0f)
         delta.coeffs() *= -1.0f;
-    if (delta.norm() <= 1e-8f)
+    const float norm = delta.norm();
+    if (norm <= 1e-8f)
         return Eigen::Vector3f::Zero();
-    delta.normalize();
+    delta.coeffs() /= norm;
     Eigen::AngleAxisf angleAxis(delta);
     if (!std::isfinite(angleAxis.angle()))
         return Eigen::Vector3f::Zero();
@@ -118,11 +129,7 @@ Eigen::Quaternionf SkeletonMotion::localRotation(int frameIndex,
         (static_cast<size_t>(frameIndex) * static_cast<size_t>(numJoints()) +
          static_cast<size_t>(jointIndex)) *
         4;
-    const float* q = localRotationsWxyzFlat().data() + offset;
-    Eigen::Quaternionf quat(q[0], q[1], q[2], q[3]);
-    if (quat.norm() <= 1e-6f)
-        return Eigen::Quaternionf::Identity();
-    return quat.normalized();
+    return readLocalRotation(localRotationsWxyzFlat().data() + offset);
 }
 
 SkeletonState SkeletonMotion::frame(int frameIndex) const {
@@ -132,7 +139,7 @@ SkeletonState SkeletonMotion::frame(int frameIndex) const {
         rotations.push_back(localRotation(frameIndex, j));
 
     return SkeletonState::fromRotationAndRootTranslation(
-        _tree, rotations, rootTranslation(frameIndex), true);
+        _tree, std::move(rotations), rootTranslation(frameIndex), true);
 }
 
 SkeletonState SkeletonMotion::sample(float time, bool loop) const {
@@ -206,14 +213,23 @@ void SkeletonMotion::sampleInto(double time, SkeletonState& output,
 }
 
 std::vector<Transform> SkeletonMotion::globalTransforms() const {
-    std::vector<Transform> output(static_cast<size_t>(numFrames()) *
-                                  static_cast<size_t>(numJoints()));
-    std::vector<Transform> frameTransforms;
-    for (int frameIndex = 0; frameIndex < numFrames(); ++frameIndex) {
-        frame(frameIndex).computeGlobalTransformsInto(frameTransforms);
-        std::copy(frameTransforms.begin(), frameTransforms.end(),
-                  output.begin() + static_cast<size_t>(frameIndex) *
-                                       static_cast<size_t>(numJoints()));
+    const int frames = numFrames();
+    const size_t joints = static_cast<size_t>(numJoints());
+    std::vector<Transform> output(frames * joints);
+    if (output.empty())
+        return output;
+
+    // Both buffers are frame-major. Decode WXYZ only as each joint is visited.
+    const auto& rotations = localRotationsWxyzFlat();
+    for (int frameIdx = 0; frameIdx < frames; ++frameIdx) {
+        const size_t offset = frameIdx * joints;
+        const float* local = rotations.data() + offset * 4;
+        computeGlobalPose(
+            *_tree, rootTranslation(frameIdx),
+            [local](int jointIdx) {
+                return readLocalRotation(local + 4 * jointIdx);
+            },
+            output.data() + offset);
     }
     return output;
 }

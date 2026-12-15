@@ -9,7 +9,10 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
+#include <array>
 #include <iterator>
+#include <optional>
+#include <tuple>
 #include "py_array_view.hpp"
 
 #include "asset/articulation_desc.hpp"
@@ -17,6 +20,7 @@
 #include "animation/articulation_motion_mapper.hpp"
 #include "animation/skeleton_math.hpp"
 #include "animation/full_body_ik.hpp"
+#include "animation/temporal_ik.hpp"
 #include "animation/skeleton_motion.hpp"
 #include "animation/skeleton_motion_player.hpp"
 #include "animation/trajectory_spring.hpp"
@@ -889,6 +893,59 @@ void bind_animation(py::module& m) {
             },
             "Compute global joint angular accelerations as float32 [F, J, 3].");
 
+    using TemporalGoalRow =
+        std::tuple<int, int, std::array<double, 3>, std::array<double, 3>,
+                   std::optional<std::array<double, 4>>,
+                   std::optional<std::array<double, 3>>, bool>;
+    using HingeRow = std::tuple<int, std::array<double, 3>, double, double>;
+
+    anim.def(
+        "_solve_temporal_ik",
+        [](const SkeletonMotion& motion,
+           const std::vector<TemporalGoalRow>& targets,
+           const std::vector<HingeRow>& limits,
+           const std::vector<std::pair<int, int>>& locked, bool lockRoot,
+           double smoothing) {
+            std::vector<MotionIKGoal> goals;
+            goals.reserve(targets.size());
+            for (const auto& [frameIdx, jointIdx, localOffset, worldPosition,
+                              rotationWxyz, bendDirection, authored] :
+                 targets) {
+                MotionIKGoal goal{frameIdx,
+                                  jointIdx,
+                                  Eigen::Vector3d(localOffset.data()),
+                                  Eigen::Vector3d(worldPosition.data()),
+                                  {},
+                                  {},
+                                  authored};
+                if (rotationWxyz) {
+                    const auto& [w, x, y, z] = *rotationWxyz;
+                    goal.worldRotation = Eigen::Quaterniond(w, x, y, z);
+                }
+                if (bendDirection)
+                    goal.worldBendDirection =
+                        Eigen::Vector3d(bendDirection->data());
+                goals.push_back(goal);
+            }
+
+            std::vector<MotionIKHinge> hinges;
+            hinges.reserve(limits.size());
+            for (const auto& [jointIdx, axis, lower, upper] : limits)
+                hinges.push_back(
+                    {jointIdx, Eigen::Vector3d(axis.data()), lower, upper});
+
+            MotionIKResult result;
+            {
+                py::gil_scoped_release release;
+                result = solveTemporalIK(motion, goals, hinges, locked,
+                                         lockRoot, smoothing);
+            }
+            return py::make_tuple(std::move(result.motion),
+                                  result.failedFrameIds);
+        },
+        py::arg("motion"), py::arg("targets"), py::arg("hinges"),
+        py::arg("locked"), py::arg("lock_root"), py::arg("smoothing"));
+
     anim.def(
         "solve_full_body_ik_batch",
         [](const SkeletonMotion& motion, const FloatArray& targets,
@@ -897,7 +954,8 @@ void bind_animation(py::module& m) {
            const FloatArray& offsets,
            py::array_t<int, py::array::c_style | py::array::forcecast>
                controlJoints,
-           const FloatArray& controlAxes, int maxIterations, double poseDamping) {
+           const FloatArray& controlAxes, int maxIterations, double poseDamping,
+           bool lockRootTranslation) {
             const auto targetInfo = targets.request();
             const auto effectorInfo = effectors.request();
             const auto offsetInfo = offsets.request();
@@ -954,6 +1012,7 @@ void bind_animation(py::module& m) {
             FullBodyIKConfig config;
             config.maxIterations = maxIterations;
             config.poseDamping = poseDamping;
+            config.lockRootTranslation = lockRootTranslation;
 
             FullBodyIKBatchResult solved;
             {
@@ -982,6 +1041,7 @@ void bind_animation(py::module& m) {
         py::arg("effector_offsets"), py::arg("control_joints"),
         py::arg("control_axes"), py::arg("max_iterations") = 0,
         py::arg("pose_damping") = 0.01,
+        py::arg("lock_root_translation") = false,
         "Solve full-body IK for all frames in a motion batch.");
 
     anim.def(
@@ -992,7 +1052,8 @@ void bind_animation(py::module& m) {
            const FloatArray& offsets,
            py::array_t<int, py::array::c_style | py::array::forcecast>
                controlJoints,
-           const FloatArray& controlAxes, int maxIterations) {
+           const FloatArray& controlAxes, int maxIterations,
+           bool lockRootTranslation) {
             const auto targetInfo = targets.request();
             const auto effectorInfo = effectors.request();
             const auto offsetInfo = offsets.request();
@@ -1049,6 +1110,7 @@ void bind_animation(py::module& m) {
             }
             FullBodyIKConfig config;
             config.maxIterations = maxIterations;
+            config.lockRootTranslation = lockRootTranslation;
             FullBodyIKResult solved;
             {
                 py::gil_scoped_release release;
@@ -1068,6 +1130,7 @@ void bind_animation(py::module& m) {
         py::arg("state"), py::arg("targets"), py::arg("effector_joints"),
         py::arg("effector_offsets"), py::arg("control_joints"),
         py::arg("control_axes"), py::arg("max_iterations") = 0,
+        py::arg("lock_root_translation") = false,
         "Solve full-body IK for one skeleton state.");
 
     // Transform (FK result)
@@ -1096,7 +1159,7 @@ void bind_animation(py::module& m) {
                         "rotations must have shape [num_joints, 4]");
                 }
                 return SkeletonState::fromRotationAndRootTranslation(
-                    tree, rot,
+                    tree, std::move(rot),
                     eigenVec3FromArray(rootTranslation, "root_translation"),
                     isLocal);
             },

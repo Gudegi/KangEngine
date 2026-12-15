@@ -1,4 +1,5 @@
 #include "full_body_ik.hpp"
+#include "skeleton_math.hpp"
 
 #include <Eigen/Geometry>
 #include <LBFGS.h>
@@ -10,8 +11,6 @@
 
 namespace KE::Animation {
 namespace {
-
-using Vector = Eigen::VectorXd;
 
 struct AxisControl {
     int joint;
@@ -29,24 +28,25 @@ void forwardKinematics(const SkeletonTree& tree, const Eigen::Vector3d& root,
                        Workspace& work) {
     work.global[0] = work.local[0];
     work.positions[0] = root;
-    for (int joint = 1; joint < tree.numJoints(); ++joint) {
-        const int parent = tree.parentIndex(joint);
-        work.global[joint] = work.global[parent] * work.local[joint];
-        work.positions[joint] =
-            work.positions[parent] +
-            work.global[parent] * tree.localTranslation(joint).cast<double>();
+    for (int jointIdx = 1; jointIdx < tree.numJoints(); ++jointIdx) {
+        const int parentIdx = tree.parentIndex(jointIdx);
+        computeGlobalJointTransform(
+            work.global[parentIdx], work.positions[parentIdx],
+            work.local[jointIdx], tree.localTranslation(jointIdx),
+            work.global[jointIdx], work.positions[jointIdx]);
     }
 }
 
 double evaluate(const SkeletonTree& tree,
                 const std::vector<Eigen::Matrix3d>& baseLocal,
-                const Vector& seedDofs,
+                const Eigen::VectorXd& seedDofs,
                 const std::vector<Eigen::Vector3d>& targets,
                 const std::vector<int>& effectors,
                 const std::vector<Eigen::Vector3f>& offsets,
                 const std::vector<AxisControl>& controls,
-                const std::vector<unsigned char>& ancestors, const Vector& x,
-                Vector* gradient, Workspace& work, double poseDamping) {
+                const std::vector<unsigned char>& ancestors,
+                const Eigen::VectorXd& x, Eigen::VectorXd* gradient,
+                Workspace& work, double poseDamping) {
     work.local = baseLocal;
     for (size_t i = 0; i < controls.size(); ++i) {
         const auto& control = controls[i];
@@ -104,7 +104,7 @@ double evaluate(const SkeletonTree& tree,
                 (work.predicted[e] - targets[e]).dot(derivative);
         }
     }
-    const Vector displacement = x - seedDofs;
+    const Eigen::VectorXd displacement = x - seedDofs;
     value += poseDamping * displacement.squaredNorm();
     gradient->noalias() += (2.0 * poseDamping) * displacement;
     return value;
@@ -192,7 +192,7 @@ solveFullBodyIKBatchImpl(const SkeletonMotion& motion,
                        std::vector<Eigen::Vector3d>(effectorCount)};
         std::vector<Eigen::Matrix3d> baseLocal(joints);
         std::vector<Eigen::Vector3d> frameTargets(effectorCount);
-        Vector seedDofs(3 + static_cast<int>(controls.size()));
+        Eigen::VectorXd seedDofs(3 + static_cast<int>(controls.size()));
         for (;;) {
             const int frame = nextFrame.fetch_add(1, std::memory_order_relaxed);
             if (frame >= frames)
@@ -259,7 +259,7 @@ solveFullBodyIKBatchImpl(const SkeletonMotion& motion,
             struct Objective {
                 const SkeletonTree& tree;
                 const std::vector<Eigen::Matrix3d>& baseLocal;
-                const Vector& seedDofs;
+                const Eigen::VectorXd& seedDofs;
                 const std::vector<Eigen::Vector3d>& frameTargets;
                 const std::vector<int>& effectorJoints;
                 const std::vector<Eigen::Vector3f>& effectorOffsets;
@@ -267,15 +267,32 @@ solveFullBodyIKBatchImpl(const SkeletonMotion& motion,
                 const std::vector<unsigned char>& ancestors;
                 Workspace& work;
                 double poseDamping;
-                double operator()(const Vector& x, Vector& gradient) {
-                    return evaluate(tree, baseLocal, seedDofs, frameTargets,
-                                    effectorJoints, effectorOffsets, controls,
-                                    ancestors, x, &gradient, work, poseDamping);
+                bool lockRootTranslation;
+
+                double operator()(const Eigen::VectorXd& x,
+                                  Eigen::VectorXd& gradient) {
+                    const double value =
+                        evaluate(tree, baseLocal, seedDofs, frameTargets,
+                                 effectorJoints, effectorOffsets, controls,
+                                 ancestors, x, &gradient, work, poseDamping);
+
+                    // Project every gradient before L-BFGS builds its search
+                    // direction so all steps and history stay in the free DOFs.
+                    if (lockRootTranslation)
+                        gradient.head<3>().setZero();
+                    return value;
                 }
-            } objective{
-                tree,           baseLocal,         seedDofs, frameTargets,
-                effectorJoints, effectorOffsets,   controls, ancestors,
-                work,           config.poseDamping};
+            } objective{tree,
+                        baseLocal,
+                        seedDofs,
+                        frameTargets,
+                        effectorJoints,
+                        effectorOffsets,
+                        controls,
+                        ancestors,
+                        work,
+                        config.poseDamping,
+                        config.lockRootTranslation};
             LBFGSpp::LBFGSParam<double> parameters;
             parameters.m = config.historySize;
             parameters.epsilon = config.gradientTolerance;
@@ -285,7 +302,7 @@ solveFullBodyIKBatchImpl(const SkeletonMotion& motion,
             parameters.max_linesearch = config.maxLineSearch;
             LBFGSpp::LBFGSSolver<double, LBFGSpp::LineSearchBacktracking>
                 solver(parameters);
-            Vector solution = seedDofs;
+            Eigen::VectorXd solution = seedDofs;
             double objectiveValue = 0.0;
             try {
                 result.iterations[static_cast<size_t>(frame)] =

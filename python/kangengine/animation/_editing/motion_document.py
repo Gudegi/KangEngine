@@ -1,0 +1,369 @@
+"""Store sparse motion edits with half-open intervals and distances in meters."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Collection, Iterable, Iterator
+from dataclasses import asdict, dataclass, replace
+from itertools import pairwise
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+from ..._core import _ke
+
+if TYPE_CHECKING:
+    from .. import SkeletonMotion
+
+
+@dataclass(frozen=True)
+class PoseKey:
+    frame: int
+    # -1 is root translation. Nonnegative channels store local WXYZ rotations.
+    channel: int
+    value: tuple[float, ...]
+    interpolation: str = "single"
+
+
+@dataclass(frozen=True)
+class Target:
+    """World goal for a joint-local point over [start, end), in meters."""
+
+    frame: int
+    joint: int
+    position: tuple[float, float, float]
+    start: int
+    end: int
+    offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    pinned: bool = False
+    # Optional world orientation and world direction for the parent elbow/knee.
+    rotation_wxyz: tuple[float, float, float, float] | None = None
+    bend_direction: tuple[float, float, float] | None = None
+    # Neighboring frames on each side. None uses the original full interval.
+    falloff_frames: int | None = None
+
+    def check_overlap(self, other: Target) -> None:
+        """Overlapping targets on one joint must belong to the same trajectory."""
+        if (
+            self.joint != other.joint
+            or self.end <= other.start
+            or other.end <= self.start
+        ):
+            return
+        if self.frame == other.frame:
+            raise ValueError("Destination already has a target")
+        if self.pinned or other.pinned:
+            raise ValueError("This joint already has a pin or trajectory in the range")
+        if (self.start, self.end, self.offset) != (
+            other.start,
+            other.end,
+            other.offset,
+        ):
+            raise ValueError(
+                "Use the same range and offset for overlapping trajectory keys"
+            )
+
+
+@dataclass(frozen=True)
+class Hinge:
+    """Restrict an IK joint to one bind-local axis and a range in radians."""
+
+    joint: int
+    axis: tuple[float, float, float]
+    lower: float
+    upper: float
+
+
+@dataclass(frozen=True)
+class Edits:
+    """Immutable edit state shared by evaluation and undo history."""
+
+    keys: tuple[PoseKey, ...] = ()
+    targets: tuple[Target, ...] = ()
+    lock_root: bool = True
+    hinges: tuple[Hinge, ...] = ()
+    smoothing: float = 0.0
+
+    def with_hinge(self, joint: int, hinge: Hinge | None) -> Edits:
+        remaining = tuple(
+            existing for existing in self.hinges if existing.joint != joint
+        )
+        if hinge is None:
+            return replace(self, hinges=remaining)
+        if hinge.lower >= hinge.upper:
+            raise ValueError("Hinge minimum must be below maximum")
+        return replace(self, hinges=remaining + (hinge,))
+
+    def key(self, frame: int, channel: int) -> PoseKey | None:
+        return next(
+            (key for key in self.keys if key.frame == frame and key.channel == channel),
+            None,
+        )
+
+    def target(self, frame: int, joint: int) -> Target | None:
+        return next(
+            (
+                target
+                for target in self.targets
+                if target.joint == joint
+                and (
+                    target.start <= frame < target.end
+                    if target.pinned
+                    else target.frame == frame
+                )
+            ),
+            None,
+        )
+
+    def put_keys(self, keys: Iterable[PoseKey]) -> Edits:
+        merged = {(key.frame, key.channel): key for key in self.keys}
+        merged.update(((key.frame, key.channel), key) for key in keys)
+        return replace(self, keys=tuple(merged.values()))
+
+    def put_target(self, target: Target) -> Edits:
+        if not target.start <= target.frame < target.end:
+            raise ValueError("Target must be inside the edit range")
+
+        old = self.target(target.frame, target.joint)
+        if old is not None and old.pinned != target.pinned:
+            raise ValueError("Remove the conflicting pin or target first")
+
+        remaining = tuple(other for other in self.targets if other != old)
+        for other in remaining:
+            target.check_overlap(other)
+        return replace(self, targets=remaining + (target,))
+
+    def translate_trail(
+        self,
+        frames: Iterable[int],
+        path: np.ndarray,
+        delta: np.ndarray,
+        *,
+        joint: int,
+        offset: tuple[float, float, float],
+        start: int,
+        end: int,
+        falloff_frames: int | None,
+    ) -> Edits:
+        """Translate sparse world targets from the pre-drag path in one edit."""
+        selected = set(frames)
+        frame_ids = sorted(selected)
+        if not frame_ids:
+            return self
+        if frame_ids[0] < start or frame_ids[-1] >= end:
+            raise ValueError("Target must be inside the edit range")
+
+        # Validate the shared interval once, then merge the selected keys as a batch.
+        existing = {}
+        for target in self.targets:
+            if target.joint != joint or target.end <= start or end <= target.start:
+                continue
+            if target.pinned:
+                raise ValueError("Deselect pinned frames before moving the trail")
+            if (target.start, target.end, target.offset) != (start, end, offset):
+                raise ValueError("Match the selected key's range and offset")
+            existing[target.frame] = target
+
+        positions = np.asarray(path)[frame_ids].astype(np.float64, copy=False)
+        if existing:
+            for idx, frame in enumerate(frame_ids):
+                if frame in existing:
+                    positions[idx] = existing[frame].position
+        positions += delta
+        targets = [
+            target
+            for target in self.targets
+            if target.joint != joint or target.frame not in selected
+        ]
+        for frame, position in zip(frame_ids, positions.tolist()):
+            old = existing.get(frame)
+            if old is None:
+                target = Target(
+                    frame,
+                    joint,
+                    tuple(position),
+                    start,
+                    end,
+                    offset,
+                    falloff_frames=falloff_frames,
+                )
+            else:
+                target = replace(
+                    old, position=tuple(position), falloff_frames=falloff_frames
+                )
+            targets.append(target)
+        return replace(self, targets=tuple(targets))
+
+    def remove(self, items: Iterable[PoseKey | Target]) -> Edits:
+        selected = set(items)
+        return replace(
+            self,
+            keys=tuple(key for key in self.keys if key not in selected),
+            targets=tuple(target for target in self.targets if target not in selected),
+        )
+
+    def move(
+        self, items: Collection[PoseKey | Target], delta: int, frame_count: int
+    ) -> Edits:
+        """Move a group atomically without merging independent keys."""
+        if not delta:
+            return self
+
+        # Vacate the whole group before checking destinations within it.
+        remaining = self.remove(items)
+        keys = list(remaining.keys)
+        targets = list(remaining.targets)
+        occupied_keys = {(key.frame, key.channel) for key in keys}
+        moved_joints = set()
+        for item in items:
+            frame = item.frame + delta
+            if not 0 <= frame < frame_count:
+                raise ValueError("Key outside clip")
+            if isinstance(item, PoseKey):
+                if (frame, item.channel) in occupied_keys:
+                    raise ValueError("Destination already has a pose key")
+                occupied_keys.add((frame, item.channel))
+                keys.append(replace(item, frame=frame))
+                continue
+
+            if item.pinned:
+                start, end = item.start + delta, item.end + delta
+                if start < 0 or end > frame_count:
+                    raise ValueError("Pin outside clip")
+            else:
+                start, end = item.start, item.end
+                if not start <= frame < end:
+                    raise ValueError("Target must be inside the edit range")
+            targets.append(replace(item, frame=frame, start=start, end=end))
+            moved_joints.add(item.joint)
+
+        # In a valid track, overlapping intervals must be identical unpinned ranges.
+        if moved_joints:
+            ordered = sorted(
+                (target for target in targets if target.joint in moved_joints),
+                key=lambda target: (target.joint, target.start, target.frame),
+            )
+            for previous, current in pairwise(ordered):
+                previous.check_overlap(current)
+
+        return replace(self, keys=tuple(keys), targets=tuple(targets))
+
+
+def pose_key(
+    motion: SkeletonMotion, frame: int, channel: int, interpolation: str = "single"
+) -> PoseKey:
+    if channel == -1:
+        root = motion.root_translation(frame)
+        value = (root.x, root.y, root.z)
+    else:
+        rotation = motion.local_rotation(frame, channel)
+        value = (rotation.w, rotation.x, rotation.y, rotation.z)
+    return PoseKey(frame, channel, value, interpolation)
+
+
+def pose_keys(
+    motion: SkeletonMotion, frame: int, interpolation: str = "single"
+) -> Iterator[PoseKey]:
+    for channel in range(-1, motion.num_joints()):
+        yield pose_key(motion, frame, channel, interpolation)
+
+
+class MotionDocument:
+    """Keep the immutable input clip out of the undo stack."""
+
+    def __init__(
+        self, source: SkeletonMotion, edits: Edits = Edits(smoothing=1.0)
+    ) -> None:
+        self.source = source
+        self.edits = edits
+        self._past: list[Edits] = []
+        self._future: list[Edits] = []
+
+    def commit(self, edits: Edits) -> None:
+        if edits != self.edits:
+            self._past.append(self.edits)
+            self._future.clear()
+            self.edits = edits
+
+    def undo(self) -> None:
+        if self._past:
+            self._future.append(self.edits)
+            self.edits = self._past.pop()
+
+    def redo(self) -> None:
+        if self._future:
+            self._past.append(self.edits)
+            self.edits = self._future.pop()
+
+    def save(self, path: Path) -> None:
+        """Atomically store JSON edits and the original rig and clip in one NPZ."""
+        if path.suffix.lower() != ".npz":
+            raise ValueError("Use a .npz project filename")
+        motion = self.source
+        tree = motion.skeleton_tree
+        translations, rotations = [], []
+        for joint_idx in range(tree.num_joints()):
+            translation, rotation = (
+                tree.local_translation(joint_idx),
+                tree.local_rotation(joint_idx),
+            )
+            translations.append([translation.x, translation.y, translation.z])
+            rotations.append([rotation.w, rotation.x, rotation.y, rotation.z])
+
+        metadata = dict(
+            version=3,
+            name=motion.motion_name(),
+            fps=motion.fps(),
+            names=tree.node_names(),
+            parents=tree.parent_indices(),
+            edits=asdict(self.edits),
+        )
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=path.parent, delete_on_close=False) as file:
+            np.savez_compressed(
+                file,
+                metadata=json.dumps(metadata),
+                offsets=translations,
+                bind_wxyz=rotations,
+                roots=motion.root_translations(),
+                local_wxyz=motion.local_rotations_wxyz(),
+            )
+            file.close()
+            Path(file.name).replace(path)
+
+    @classmethod
+    def load(cls, path: Path) -> MotionDocument:
+        with np.load(path, allow_pickle=False) as data:
+            meta = json.loads(str(data["metadata"]))
+            if meta["version"] not in (1, 2, 3):
+                raise ValueError("Unsupported motion project version")
+            tree = _ke.animation.SkeletonTree(
+                meta["names"], meta["parents"], data["offsets"], data["bind_wxyz"]
+            )
+            source = _ke.animation.SkeletonMotion.from_arrays(
+                tree, data["roots"], data["local_wxyz"], meta["fps"], meta["name"]
+            )
+
+        # Restore tuple-valued fields used as immutable keys and control points.
+        raw = meta["edits"]
+        for key in raw["keys"]:
+            key["value"] = tuple(key["value"])
+        for target in raw["targets"]:
+            for field in ("position", "offset", "rotation_wxyz", "bend_direction"):
+                if target.get(field) is not None:
+                    target[field] = tuple(target[field])
+        for hinge in raw.get("hinges", ()):
+            hinge["axis"] = tuple(hinge["axis"])
+
+        # Version 1 projects retain their original independent-frame solution.
+        edits = Edits(
+            keys=tuple(PoseKey(**key) for key in raw["keys"]),
+            targets=tuple(Target(**target) for target in raw["targets"]),
+            lock_root=raw["lock_root"],
+            hinges=tuple(Hinge(**hinge) for hinge in raw.get("hinges", ())),
+            smoothing=raw.get("smoothing", 0.0),
+        )
+        return cls(source, edits)
