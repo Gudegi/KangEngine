@@ -43,43 +43,53 @@ def solve_ik_motion(
     max_iterations: int = 20,
     control_root_rotation: bool = True,
     pose_damping: float = 0.01,
+    lock_root_translation: bool = False,
 ) -> IKSolveResult:
     """Solve named full-body IK chains for every frame using native L-BFGS.
 
-    Zero max_iterations runs until convergence. pose_damping weights the squared
-    displacement from the seed DOFs against half the squared effector error.
+    Args:
+        motion: Input poses and skeleton for the solve.
+        target_positions: World-space positions [frames, chains, 3] in meters.
+        chains: End effectors and their local control axes in target order.
+        max_iterations: Iteration limit per frame. Zero runs until convergence.
+        control_root_rotation: Include the three root rotation axes by default.
+        pose_damping: Weight of squared displacement from the seed DOFs
+            relative to half the squared effector error.
+        lock_root_translation: Preserve each input root position independently
+            of root rotation.
     """
     targets = np.ascontiguousarray(target_positions, dtype=np.float32)
     if targets.shape != (motion.num_frames(), len(chains), 3):
         raise ValueError("target_positions must have shape [frames, chains, 3]")
     if not chains:
         raise ValueError("chains must not be empty")
-    names = tuple(motion.node_names())
-    name_to_index = {name: index for index, name in enumerate(names)}
+
+    name_to_idx = {name: idx for idx, name in enumerate(motion.node_names())}
     unknown = sorted(
         {
             name
             for chain in chains
             for name in (chain.effector_joint, *(item[0] for item in chain.joints))
-            if name not in name_to_index
+            if name not in name_to_idx
         }
     )
     if unknown:
         raise ValueError(f"unknown IK joints: {unknown}")
 
     effectors = np.asarray(
-        [name_to_index[chain.effector_joint] for chain in chains], dtype=np.int32
+        [name_to_idx[chain.effector_joint] for chain in chains], dtype=np.int32
     )
     offsets = np.ascontiguousarray(
         [chain.effector_offset for chain in chains], dtype=np.float32
     )
+
+    # Preserve the first occurrence of each joint and axis pair.
     controls: list[tuple[int, tuple[float, float, float]]] = []
     seen: set[tuple[int, tuple[float, float, float]]] = set()
     if control_root_rotation:
-        root = 0
         for axis in ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)):
-            controls.append((root, axis))
-            seen.add((root, axis))
+            controls.append((0, axis))
+            seen.add((0, axis))
     for chain in chains:
         for name, axis_values in chain.joints:
             axis = tuple(float(value) for value in axis_values)
@@ -89,7 +99,7 @@ def solve_ik_motion(
                 or np.linalg.norm(axis) <= 1e-8
             ):
                 raise ValueError(f"invalid IK axis for joint {name!r}")
-            item = (name_to_index[name], axis)
+            item = (name_to_idx[name], axis)
             if item not in seen:
                 controls.append(item)
                 seen.add(item)
@@ -105,6 +115,7 @@ def solve_ik_motion(
         np.asarray([item[1] for item in controls], dtype=np.float32),
         max(0, int(max_iterations)),
         pose_damping,
+        lock_root_translation=lock_root_translation,
     )
     return IKSolveResult(
         corrected,

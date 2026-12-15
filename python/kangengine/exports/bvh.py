@@ -106,8 +106,11 @@ def _motion_to_bvh(motion) -> str:
     )
 
     lines = ["HIERARCHY"]
+    # BVH channels follow depth-first order, while the tree only requires parents first.
+    channel_order = []
 
     def write_joint(joint: int, depth: int) -> None:
+        channel_order.append(joint)
         indent = "\t" * depth
         kind = "ROOT" if joint == 0 else "JOINT"
         lines.append(f"{indent}{kind} {names[joint]}")
@@ -133,7 +136,7 @@ def _motion_to_bvh(motion) -> str:
     lines.extend(("MOTION", f"Frames: {frames}", f"Frame Time: {1.0 / fps:.12g}"))
     for frame in range(frames):
         values = [*root_positions[frame]]
-        for joint in range(joints):
+        for joint in channel_order:
             values.extend(euler_degrees[frame, joint])
         lines.append(" ".join(f"{float(value):.9g}" for value in values))
     return "\n".join(lines) + "\n"

@@ -33,6 +33,8 @@ struct FullBodyIKConfig {
     double poseDamping = 0.01;
     /// Maximum worker count used by the motion batch solver.
     int maxThreads = 16;
+    /// Keep each input root position fixed while optimizing local rotations.
+    bool lockRootTranslation = false;
 };
 
 struct FullBodyIKResult {

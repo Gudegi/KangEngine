@@ -213,7 +213,7 @@ ArticulationMotionMapper::toSkeletonState(const std::vector<float>& q) const {
     }
 
     return SkeletonState::fromRotationAndRootTranslation(
-        tree, rotations, rootTranslation, true);
+        tree, std::move(rotations), rootTranslation, true);
 }
 
 SkeletonMotion ArticulationMotionMapper::toSkeletonMotion(

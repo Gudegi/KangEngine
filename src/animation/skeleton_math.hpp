@@ -41,6 +41,40 @@ inline Eigen::Quaternionf fromGlm(const glm::quat& q) {
 
 // --- Transform utilities ---
 
+/// Compose a non-root joint in the pose's precision. Skeleton offsets are
+/// stored as floats, while IK uses double-precision matrices or quaternions.
+template <typename Rotation, typename Scalar>
+inline void computeGlobalJointTransform(
+    const Rotation& parentRotation,
+    const Eigen::Matrix<Scalar, 3, 1>& parentPosition,
+    const Rotation& localRotation, const Eigen::Vector3f& localTranslation,
+    Rotation& worldRotation, Eigen::Matrix<Scalar, 3, 1>& worldPosition) {
+    worldRotation = parentRotation * localRotation;
+    worldPosition =
+        parentPosition + parentRotation * localTranslation.cast<Scalar>();
+}
+
+/// Write one parent-first pose directly into the caller's joint buffer.
+template <typename LocalRotation>
+inline void computeGlobalPose(const SkeletonTree& tree,
+                              const Eigen::Vector3f& rootTranslation,
+                              LocalRotation localRotation, Transform* global) {
+    for (int jointIdx = 0; jointIdx < tree.numJoints(); ++jointIdx) {
+        auto& joint = global[jointIdx];
+        const int parentIdx = tree.parentIndex(jointIdx);
+        if (parentIdx == -1) {
+            joint.rotation = localRotation(jointIdx);
+            joint.translation = rootTranslation;
+            continue;
+        }
+
+        const auto& parent = global[parentIdx];
+        computeGlobalJointTransform(
+            parent.rotation, parent.translation, localRotation(jointIdx),
+            tree.localTranslation(jointIdx), joint.rotation, joint.translation);
+    }
+}
+
 inline Eigen::Vector3f quatRotate(const Eigen::Quaternionf& q,
                                   const Eigen::Vector3f& v) {
     return q * v;
