@@ -7,7 +7,6 @@ set(VIEWER_SOURCES
     src/main.cpp
     src/scene_input.cpp
     src/scene_editor.cpp
-    src/scene_archive.cpp
     src/asset_input.cpp
     src/scene_playback.cpp
     src/cube_fixture.cpp
@@ -29,6 +28,7 @@ set(VIEWER_SOURCES
     "${SRC_DIR}/bridge/articulation_visual_bridge.cpp"
 
     # Scene creation and render registration
+    "${SCENE_DIR}/io/scene_archive.cpp"
     "${SCENE_DIR}/native/native_scene.cpp"
     "${SCENE_DIR}/component/scene_render_system.cpp"
 

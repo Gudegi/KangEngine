@@ -146,7 +146,7 @@ f 1/1 2/2 3/3 4/4
     page.call("Browser.setDownloadBehavior", behavior="allow", downloadPath=str(root))
     gesture(23, 52)
     gesture(70, 131)
-    saved = wait_file(root / "scene.kedit")
+    saved = wait_file(root / "scene.kscene")
     drop(obj, mtl, texture)
     restored = drop(saved)
     assert np.array_equal(restored, green)

@@ -130,7 +130,7 @@ window.sceneInput = (() => {
   function apply(buffer) {
     const bytes = new Uint8Array(buffer);
     if (bytes.length < 68 || bytes.length > 64 * 1024 * 1024)
-      throw new Error('Scene packet must be between 68 bytes and 64 MiB.');
+      throw new Error('Scene packet must be between 68 bytes and about 67 MB.');
     const pointer = Module._malloc(bytes.length);
     if (!pointer) throw new Error('Could not allocate scene input.');
     try {
@@ -140,6 +140,18 @@ window.sceneInput = (() => {
     } finally {
       Module._free(pointer);
     }
+  }
+  function openScene(bytes, directory = '') {
+    if (bytes.length > 64 * 1024 * 1024) throw new Error('Scene exceeds the limit of about 67 MB.');
+    if (String.fromCharCode(...bytes.subarray(0, 4)) === 'KSCN') {
+      apply(bytes);
+      return 'Render packet (view only)';
+    }
+    const opened = withText(directory, path => withBytes(bytes, pointer =>
+      Module._viewer_open_editor(pointer, bytes.length, path)));
+    if (!opened)
+      throw new Error(viewer.inputError || 'Open editor files in the scene viewer.');
+    return 'Scene loaded';
   }
   function connect(address) {
     if (stopped) return;
@@ -180,7 +192,7 @@ window.sceneInput = (() => {
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   }
   function saveEditor(pointer, size) {
-    download(new Blob([Module.HEAPU8.subarray(pointer, pointer + size)]), 'scene.kedit');
+    download(new Blob([Module.HEAPU8.subarray(pointer, pointer + size)]), 'scene.kscene');
   }
   function savePNG(pointer, width, height, name = 'camera.png') {
     const canvas = document.createElement('canvas');
@@ -223,23 +235,16 @@ window.sceneInput = (() => {
     const fs = Module.FS;
     try {
       if (files.length > 1024 || files.reduce((sum, file) => sum + file.size, 0) > 64 * 1024 * 1024)
-        throw new Error('Select up to 1024 files totaling at most 64 MiB.');
+        throw new Error('Select up to 1,024 files totaling no more than about 67 MB.');
       const paths = files.map(file => file.webkitRelativePath || file.name);
       if (new Set(paths).size !== paths.length ||
           paths.some(path => path.includes('\\') || path.split('/').some(p => !p || p === '.' || p === '..')))
         throw new Error('Expected unique relative file paths.');
-      if (files.length === 1 && /\.kedit$/i.test(paths[0])) {
-        const bytes = new Uint8Array(await files[0].arrayBuffer());
-        if (stopped) return;
-        if (!withBytes(bytes, pointer => Module._viewer_open_editor(pointer, bytes.length)))
-          throw new Error(viewer.inputError || 'Open editor files in the scene viewer.');
-        viewer.asset = paths[0];
-        message(viewer.asset);
-        return;
-      }
-      const models = paths.filter(path => /\.(xml|mjcf|urdf|fbx)$/i.test(path));
-      const roots = models.length ? models : paths.filter(path => /\.(obj|stl|ply)$/i.test(path));
-      if (!roots.length) throw new Error('Expected OBJ, STL, PLY, FBX, MJCF or URDF.');
+      const scenes = paths.filter(path => /\.kscene$/i.test(path));
+      let roots = scenes;
+      if (!roots.length) roots = paths.filter(path => /\.(xml|mjcf|urdf|fbx)$/i.test(path));
+      if (!roots.length) roots = paths.filter(path => /\.(obj|stl|ply)$/i.test(path));
+      if (!roots.length) throw new Error('Expected .kscene, OBJ, STL, PLY, FBX, MJCF or URDF.');
       let model = roots[0];
       if (roots.length > 1) {
         if (new URLSearchParams(location.search).get('ui') === '0')
@@ -257,10 +262,15 @@ window.sceneInput = (() => {
         fs.writeFile(path, new Uint8Array(await file.arrayBuffer()));
       }
       if (stopped) return;
-      if (!withText('/import/' + model, path => Module._viewer_import(path)))
+      const path = '/import/' + model;
+      let status = model;
+      if (scenes.length) {
+        status = openScene(fs.readFile(path), path.slice(0, path.lastIndexOf('/')));
+      } else if (!withText(path, pointer => Module._viewer_import(pointer))) {
         throw new Error(viewer.inputError || 'Asset could not be opened.');
+      }
       viewer.asset = model;
-      message(viewer.asset);
+      message(status);
     } catch (error) {
       viewer.inputError = String(error);
       message(viewer.inputError);
@@ -298,7 +308,7 @@ window.sceneInput = (() => {
         const response = await fetch(new URL(parameters.get('clip') || document.documentElement.dataset.clip, location.href));
         if (!response.ok) throw new Error(`Motion download failed (${response.status}).`);
         const bytes = new Uint8Array(await response.arrayBuffer());
-        if (bytes.length < 16 || bytes.length > 512 * 1024 * 1024) throw new Error('Motion file exceeds 512 MiB or is truncated.');
+        if (bytes.length < 16 || bytes.length > 512 * 1024 * 1024) throw new Error('Motion file is truncated or exceeds the limit of about 537 MB.');
         withBytes(bytes, pointer => {
           if (!Module._viewer_load_clip(pointer, bytes.length)) throw new Error(viewer.inputError);
         });
@@ -306,8 +316,7 @@ window.sceneInput = (() => {
       } else if (parameters.has('scene')) {
         const response = await fetch(new URL(parameters.get('scene'), location.href));
         if (!response.ok) throw new Error(`Scene download failed (${response.status}).`);
-        apply(await response.arrayBuffer());
-        message('Scene loaded');
+        message(openScene(new Uint8Array(await response.arrayBuffer())));
       } else {
         Module._viewer_demo();
       }

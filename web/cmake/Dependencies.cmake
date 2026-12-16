@@ -1,4 +1,4 @@
-# Fetch only the source trees. The viewer selects the portable files to compile.
+# SOURCE_SUBDIR unused lets the viewer select portable sources directly.
 include(FetchContent)
 
 FetchContent_Declare(glm
@@ -64,4 +64,16 @@ FetchContent_Declare(eigen
     SOURCE_SUBDIR unused
 )
 
-FetchContent_MakeAvailable(glm stb mikktspace imgui imguizmo tinyobj tinyxml fmt eigen)
+FetchContent_Declare(yaml_cpp
+    URL https://github.com/jbeder/yaml-cpp/archive/0.8.0.tar.gz
+    URL_HASH SHA512=aae9d618f906117d620d63173e95572c738db518f4ff1901a06de2117d8deeb8045f554102ca0ba4735ac0c4d060153a938ef78da3e0da3406d27b8298e5f38e
+    TIMEOUT 60
+)
+set(YAML_CPP_BUILD_TOOLS OFF CACHE BOOL "")
+set(YAML_CPP_BUILD_TESTS OFF CACHE BOOL "")
+set(YAML_CPP_INSTALL OFF CACHE BOOL "")
+FetchContent_MakeAvailable(
+    glm stb mikktspace imgui imguizmo tinyobj tinyxml fmt eigen yaml_cpp
+)
+# The scene loader reports YAML parse errors to the editor.
+target_compile_options(yaml-cpp PRIVATE -fexceptions)

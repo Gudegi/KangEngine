@@ -8,6 +8,7 @@
 #include "engine/scene/component/light_component.hpp"
 #include "engine/scene/component/render_component.hpp"
 #include "engine/scene/component/selection_component.hpp"
+#include "engine/scene/io/scene_document.hpp"
 #include "engine/scene/native/prim.hpp"
 #include "engine/scene/prim_path.hpp"
 #include "engine/scene/scene_backend.hpp"
@@ -283,6 +284,8 @@ void App::close() {
     _sceneRenderSystem.bind(nullptr);
     _sceneResourceManager.clear();
     _sceneResourceManager.bindScene(nullptr);
+    releaseSceneDocumentTextures();
+    _sceneDocument.reset();
     _scene.reset();
     _interaction = InteractionController{};
     _panelManager.shutdown();
@@ -309,22 +312,27 @@ Backend::Texture* App::loadTexture(const std::string& path, bool flip, bool srgb
     _renderer.native();
     const auto resolved = std::filesystem::absolute(path).lexically_normal();
     const auto key = std::make_tuple(resolved.string(), flip, srgb);
-    const auto found = _textures.find(key);
-    if (found != _textures.end())
-        return found->second.get();
+    auto found = _textures.find(key);
+    if (found == _textures.end()) {
+        auto texture = _renderer.device()->createTexture(
+            resolved.string(), flip, Backend::SamplerDesc{}, srgb);
+        if (!texture)
+            throw std::runtime_error("Failed to load texture: " +
+                                     resolved.string());
+        found = _textures.emplace(key, std::move(texture)).first;
+    }
+    auto* result = found->second.get();
+    if (_sceneResourceManager.textureHandle(result) !=
+        Scene::InvalidResourceHandle)
+        return result;
 
-    auto texture = _renderer.device()->createTexture(
-        resolved.string(), flip, Backend::SamplerDesc{}, srgb);
-    if (!texture)
-        throw std::runtime_error("Failed to load texture: " + resolved.string());
+    // Cached GPU images can outlive the resource catalog of an opened scene.
     Scene::TextureSourceResource source;
     source.path = resolved.string();
     source.flip = flip;
     source.srgb = srgb;
     const std::string uri = source.path + "#flip=" + std::to_string(flip) +
                             "&srgb=" + std::to_string(srgb);
-    auto* result = texture.get();
-    _textures.emplace(key, std::move(texture));
     _sceneResourceManager.registerTexture(resolved.filename().string(), result,
                                           uri, std::move(source));
     return result;
@@ -876,6 +884,14 @@ void App::executeFrame(bool update, bool displayPaced) {
             "App must be initialized and open before rendering");
     if (_inFrame)
         throw std::runtime_error("App cannot render a nested frame");
+    // The menu defers replacement until the previous UI draw has finished.
+    if (!_pendingScenePath.empty()) {
+        try {
+            loadScene(std::exchange(_pendingScenePath, {}));
+        } catch (const std::exception& error) {
+            _sceneFileError = error.what();
+        }
+    }
     struct FrameGuard {
         bool& active;
         Backend::GraphicsDevice* device = nullptr;
@@ -1817,7 +1833,7 @@ void App::removePrim(RenderableHandle handle, Scene::Prim* prim) {
 }
 
 bool App::removePrim(Scene::Prim* prim) {
-    if (!prim)
+    if (!prim || !_scene || _scene->getPrimAtPath(prim->getPath()) != prim)
         return false;
     return removePrim(prim->getPath());
 }
@@ -1859,6 +1875,14 @@ bool App::removePrim(const std::string& path) {
         }
     }
 
+    if (_sceneDocument && _sceneDocument->editor.timeline) {
+        auto& tracks = _sceneDocument->editor.timeline->tracks;
+        tracks.erase(path);
+        const auto prefix = path + "/";
+        auto it = tracks.lower_bound(prefix);
+        while (it != tracks.end() && it->first.rfind(prefix, 0) == 0)
+            it = tracks.erase(it);
+    }
     const bool removed = _scene->removePrim(path);
     if (removed)
         _sceneResourceManager.invalidateUsageCache();

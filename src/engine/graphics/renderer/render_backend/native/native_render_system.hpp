@@ -37,6 +37,8 @@ class NativeRenderSystem final : public RenderBackend {
     raycast(const Geometry::Ray& ray,
             const std::function<bool(uint64_t)>& filter) const override;
     void resize(int width, int height) override;
+    static void validateLights(const Scene::RenderLightData& lighting);
+    static void validateStaticObject(const Scene::RenderObjectSource& object);
     void syncScene(const Scene::RenderSceneFrame& scene) override;
     void syncLights(const Scene::RenderLightData& lights) override;
     RenderableHandle registerSceneBatch(

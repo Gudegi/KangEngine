@@ -615,7 +615,16 @@ Renderer::addSkinnedRenderable(Material* material, Scene::Prim* prim,
                        : InvalidHandle;
 }
 
-void Renderer::releaseEmptyBatch(RenderableHandle handle) {
+void Renderer::releaseUnusedSceneBatches() {
+    // Cached static batches borrow material pointers from the outgoing scene.
+    for (auto it = _sceneBatchHandles.begin();
+         it != _sceneBatchHandles.end();) {
+        const auto handle = it++->first;
+        releaseEmptyBatch(handle, false);
+    }
+}
+
+void Renderer::releaseEmptyBatch(RenderableHandle handle, bool keepStatic) {
     const auto found = _sceneBatchHandles.find(handle);
     if (found == _sceneBatchHandles.end())
         return;
@@ -623,7 +632,8 @@ void Renderer::releaseEmptyBatch(RenderableHandle handle) {
     // External adapters release instance arrays with their last owner.
     const bool external = !_rasterizer && std::get<2>(batch.key) ==
                                               TransformSource::ExternalBuffer;
-    if (!batch.bridge.empty() || (std::get<3>(batch.key) == 0 && !external))
+    if (!batch.bridge.empty() ||
+        (keepStatic && std::get<3>(batch.key) == 0 && !external))
         return;
     const auto key = batch.key;
     renderBackend().removeSceneBatch(handle);

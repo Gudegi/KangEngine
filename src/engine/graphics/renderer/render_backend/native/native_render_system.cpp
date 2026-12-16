@@ -356,32 +356,41 @@ void NativeRenderSystem::syncScene(const Scene::RenderSceneFrame& scene) {
     _sceneLighting = std::move(snapshot.lighting);
 }
 
-void NativeRenderSystem::syncSceneSnapshot(
-    const Scene::RenderSceneFrame& scene) {
-    // Reject unsupported inputs before changing the last accepted scene.
+void NativeRenderSystem::validateLights(
+    const Scene::RenderLightData& lighting) {
     size_t rectangleCount = 0;
-    for (const auto& source : scene.lighting.lights)
+    for (const auto& source : lighting.lights)
         rectangleCount +=
             std::holds_alternative<Scene::RectLight>(source.light);
     if (rectangleCount > MaxRectLights)
         throw std::invalid_argument(
             "Native supports at most 16 visible RectLights");
+}
+
+void NativeRenderSystem::validateStaticObject(
+    const Scene::RenderObjectSource& object) {
+    if (object.mesh.resource == Scene::InvalidResourceHandle ||
+        object.materialResource == Scene::InvalidResourceHandle ||
+        !object.mesh.mesh || object.mesh.mesh->vertices.empty() ||
+        object.mesh.mesh->indices.empty())
+        throw std::invalid_argument(
+            "Static scene requires registered triangle meshes");
+    const auto& material = object.material;
+    if (object.alphaMode != AlphaMode::Opaque ||
+        material.shadingModel != MaterialShadingModel::PBR || material.unlit ||
+        material.hasNativeTextures || material.baseColor.a != 1.0f ||
+        object.color.a != 1.0f || !object.mesh.mesh->colors.empty())
+        throw std::invalid_argument(
+            "Static scene requires opaque lit PBR and source textures");
+}
+
+void NativeRenderSystem::syncSceneSnapshot(
+    const Scene::RenderSceneFrame& scene) {
+    // Reject unsupported inputs before changing the last accepted scene.
+    validateLights(scene.lighting);
     std::set<Scene::ResourceHandle> textureIds;
     for (const auto& object : scene.objects) {
-        if (object.mesh.resource == Scene::InvalidResourceHandle ||
-            object.materialResource == Scene::InvalidResourceHandle ||
-            !object.mesh.mesh || object.mesh.mesh->vertices.empty() ||
-            object.mesh.mesh->indices.empty())
-            throw std::invalid_argument(
-                "Static scene requires registered triangle meshes");
-        const auto& material = object.material;
-        if (object.alphaMode != AlphaMode::Opaque ||
-            material.shadingModel != MaterialShadingModel::PBR ||
-            material.unlit || material.hasNativeTextures ||
-            material.baseColor.a != 1.0f || object.color.a != 1.0f ||
-            !object.mesh.mesh->colors.empty())
-            throw std::invalid_argument(
-                "Static scene requires opaque lit PBR and source textures");
+        validateStaticObject(object);
         const SceneBatchKey key{object.mesh.resource, object.materialResource,
                                 object.doubleSided, object.castsShadow,
                                 object.geometry ? object.id : 0};

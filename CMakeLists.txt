@@ -177,6 +177,7 @@ find_package(fmt CONFIG REQUIRED)
 find_package(tinyobjloader CONFIG REQUIRED)
 find_package(Eigen3 CONFIG REQUIRED)
 find_package(tinyxml2 CONFIG REQUIRED)
+find_package(yaml-cpp CONFIG REQUIRED)
 find_package(mikktspace CONFIG REQUIRED)
 set(KANGENGINE_HAS_CUDA OFF)
 if(UNIX AND NOT APPLE AND USE_CUDA_INTEROP)
@@ -240,7 +241,7 @@ target_link_libraries(engine_core PUBLIC
 )
 target_link_libraries(engine_core PUBLIC pre_compiled_ext)
 find_package(Threads REQUIRED)
-target_link_libraries(engine_core PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+target_link_libraries(engine_core PRIVATE yaml-cpp::yaml-cpp Threads::Threads ${CMAKE_DL_LIBS})
 if(APPLE)
     enable_language(OBJCXX)
     target_sources(engine_core PRIVATE
@@ -414,7 +415,7 @@ if(IS_PYTHON_LIB)
     )
 
     set(KANGENGINE_LICENSE_PROJECTS
-        glm fmt eigen3 tinyobjloader tinyxml2 ufbx mikktspace
+        glm fmt eigen3 tinyobjloader tinyxml2 yaml-cpp ufbx mikktspace
         stb pybind11 glad glfw3 imgui imguizmo implot
         LBFGSpp IconFontCppHeaders ImGuiFileDialog ImViewGuizmo)
     if(USE_USD)

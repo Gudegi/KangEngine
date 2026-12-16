@@ -103,6 +103,15 @@ ResourceHandle SceneResourceManager::registerTextureSource(
     return registerEntry(std::move(entry));
 }
 
+void SceneResourceManager::bindTexture(ResourceHandle handle,
+                                       Backend::Texture* texture) {
+    auto* resource = entry(handle);
+    if (!texture || !resource || !resource->textureSource || resource->texture)
+        throw std::invalid_argument("Expected an unbound texture source");
+    resource->texture = texture;
+    _textureHandles.emplace(texture, handle);
+}
+
 std::shared_ptr<const TextureSourceResource>
 SceneResourceManager::textureSource(ResourceHandle handle) const {
     const auto* resource = entry(handle);

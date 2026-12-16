@@ -351,7 +351,7 @@ class ScenePacketState:
             + sum(map(len, lights))
         )
         if total_bytes > MAX_PACKET_BYTES:
-            raise ValueError("Browser scene packet exceeds 64 MiB")
+            raise ValueError("Browser scene packet exceeds the limit of about 67 MB")
         self.snapshot = snapshot
         self._skin_ids = skin_ids
         self._geometry_sources = {
@@ -436,7 +436,7 @@ def encode_packet(snapshot, baseline=None):
         ]
     )
     if len(packet) > MAX_PACKET_BYTES:
-        raise ValueError("Browser scene packet exceeds 64 MiB")
+        raise ValueError("Browser scene packet exceeds the limit of about 67 MB")
     return packet
 
 

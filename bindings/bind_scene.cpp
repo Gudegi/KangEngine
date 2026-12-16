@@ -658,6 +658,11 @@ void bind_scene(py::module& m) {
         .def("register_mesh", &KE::Scene::SceneResourceManager::registerMesh,
              py::arg("name"), py::arg("mesh"), py::arg("uri") = "",
              "Register mesh data; the same mesh object keeps its handle and metadata.")
+        .def("_material_handle",
+             &KE::Scene::SceneResourceManager::materialHandle,
+             py::arg("material"))
+        .def("_texture_handle", &KE::Scene::SceneResourceManager::textureHandle,
+             py::arg("texture"))
         .def("register_material",
              &KE::Scene::SceneResourceManager::registerMaterial,
              py::arg("name"), py::arg("material"), py::arg("uri") = "",

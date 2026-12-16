@@ -398,7 +398,8 @@ void ViewerPanels::buildPanel() {
                 try {
                     const auto bytes = editor->save(
                         {_camera.getCameraPos(), _camera.getTargetPos(),
-                         _camera.getFarPlane() / 100.f});
+                         _camera.getFarPlane() / 100.f, _camera.getFoV(),
+                         _camera.getNearPlane(), _camera.getFarPlane()});
                     EM_ASM(
                         { sceneInput.saveEditor($0, $1); }, bytes.data(),
                         bytes.size());
@@ -731,12 +732,13 @@ void ViewerPanels::buildCameraView() {
         // Shadow cascades depend on the camera. Refit them after the main view
         // has finished so orbiting cannot change the captured image.
         Camera shadows(camera->position(),
-                       camera->position() + camera->forward(), UpAxis::Y);
+                       camera->position() + camera->forward(),
+                       _camera.getUpAxis());
         shadows.setFoV(camera->verticalFovDegrees());
         shadows.setNearPlane(camera->nearPlane());
         shadows.setFarPlane(camera->farPlane());
         shadows.updateProjMatrix(width, height);
-        _renderer.prepareFrame(shadows, UpAxis::Y);
+        _renderer.prepareFrame(shadows, _camera.getUpAxis());
         _previewTexture =
             _renderer.renderCameraPreview(view, projection, width, height);
         _previewView = view;

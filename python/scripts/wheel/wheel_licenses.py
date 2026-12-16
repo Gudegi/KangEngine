@@ -14,7 +14,7 @@ BUNDLE = "THIRD-PARTY-LICENSES.zip"
 # Include dependencies embedded in these binaries, not just separate .so files.
 LIBRARY_PROJECTS = {
     "_kangengine.so": {
-        "glm", "fmt", "eigen3", "tinyobjloader", "tinyxml2", "ufbx",
+        "glm", "fmt", "eigen3", "tinyobjloader", "tinyxml2", "yaml-cpp", "ufbx",
         "mikktspace", "stb", "pybind11", "glad", "glfw3",
         "imgui", "imguizmo", "implot", "LBFGSpp", "IconFontCppHeaders",
         "ImGuiFileDialog", "ImViewGuizmo",

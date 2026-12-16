@@ -43,14 +43,25 @@ double pixelRatio = 0;
 float orbitScale = 1;
 KE::InputController input;
 
-void setOrbit(float azimuth = 0.61f, float elevation = 0.39f,
-              float distance = 6.6f) {
+void setOrbit(float azimuth, float elevation, float distance) {
     distance *= orbitScale;
     const float horizontal = distance * std::cos(elevation);
-    camera.setCameraPos(camera.getTargetPos() +
-                        glm::vec3(horizontal * std::sin(azimuth),
-                                  distance * std::sin(elevation),
-                                  horizontal * std::cos(azimuth)));
+    glm::vec3 offset(horizontal * std::sin(azimuth),
+                     distance * std::sin(elevation),
+                     horizontal * std::cos(azimuth));
+    if (camera.getUpAxis() == KE::UpAxis::Z)
+        offset = {offset.x, -offset.z, offset.y};
+    camera.setCameraPos(camera.getTargetPos() + offset);
+}
+
+// New scenes and imported assets start in the viewer's Y-up frame.
+void resetOrbit(glm::vec3 target, float scale = 1.f) {
+    orbitScale = scale;
+    camera.init(target + glm::vec3(0, 0, scale), target, KE::UpAxis::Y);
+    camera.setNearPlane(0.01f * scale);
+    camera.setFarPlane(100.f * scale);
+    camera.updateProjMatrix(width, height);
+    setOrbit(0.61f, 0.39f, 6.6f);
 }
 KE::Web::SceneInput::PickContext pickContext;
 
@@ -105,11 +116,7 @@ EM_BOOL frame(double now, void*) {
             sceneInput.loadEditor(renderer, *renderBackend, std::move(editor),
                                   empty);
             panels->resetLocal();
-            orbitScale = 1;
-            camera.setTargetPos(glm::vec3(0));
-            camera.setNearPlane(0.01f);
-            camera.setFarPlane(100);
-            setOrbit();
+            resetOrbit(glm::vec3(0));
             EM_ASM({
                 delete viewer.asset;
                 delete viewer.clip;
@@ -162,7 +169,7 @@ EM_BOOL frame(double now, void*) {
 
         // Issue new picks against the same camera and batches as the color
         // pass.
-        renderer.prepareFrame(camera, KE::UpAxis::Y);
+        renderer.prepareFrame(camera, camera.getUpAxis());
         renderer.beginFrame();
         renderer.renderScene(camera.getViewMatrix(), camera.getProjMatrix(),
                              false);
@@ -224,8 +231,7 @@ EMSCRIPTEN_KEEPALIVE int viewer_physics_start() {
     try {
         auto runtime = std::make_unique<KE::Web::PhysicsRuntime>();
         sceneInput.loadLocal(renderer, *renderBackend, runtime->load().frame);
-        camera.setTargetPos({0, 1, 0});
-        setOrbit();
+        resetOrbit({0, 1, 0});
         physics = std::move(runtime);
         panels->setPhysics(physics.get());
         return 1;
@@ -246,7 +252,8 @@ EMSCRIPTEN_KEEPALIVE void viewer_asset_option(const char* path) {
         panels->addAssetChoice(path);
 }
 
-EMSCRIPTEN_KEEPALIVE int viewer_open_editor(const uint8_t* data, size_t size) {
+EMSCRIPTEN_KEEPALIVE int viewer_open_editor(const uint8_t* data, size_t size,
+                                            const char* directory) {
     if (!ready || stopped || !panels->isLocal())
         return 0;
 #ifdef KANGENGINE_USE_PHYSX
@@ -255,17 +262,22 @@ EMSCRIPTEN_KEEPALIVE int viewer_open_editor(const uint8_t* data, size_t size) {
 #endif
     try {
         KE::Web::SceneEditor::Orbit orbit;
-        auto editor = KE::Web::SceneEditor::load(data, size, orbit);
+        auto editor = KE::Web::SceneEditor::load(data, size, orbit, directory);
+        const auto axis = editor->assets.document->upAxis;
         auto snapshot = editor->assets.collect();
+        KE::NativeRenderSystem::validateLights(snapshot.lighting);
+        for (const auto& object : snapshot.objects)
+            KE::NativeRenderSystem::validateStaticObject(object);
         sceneInput.loadEditor(renderer, *renderBackend, std::move(editor),
                               snapshot);
         playback->clear();
         panels->resetLocal();
         orbitScale = orbit.scale;
-        camera.setTargetPos(orbit.target);
-        camera.setCameraPos(orbit.position);
-        camera.setNearPlane(0.01f * orbitScale);
-        camera.setFarPlane(100.f * orbitScale);
+        camera.init(orbit.position, orbit.target, axis);
+        camera.updateProjMatrix(width, height);
+        camera.setFoV(orbit.verticalFovDegrees);
+        camera.setNearPlane(orbit.nearPlane);
+        camera.setFarPlane(orbit.farPlane);
         EM_ASM(
             {
                 delete viewer.clip;
@@ -313,12 +325,9 @@ EMSCRIPTEN_KEEPALIVE int viewer_import(const char* path) {
         panels->resetLocal();
         // Fit with the orbit camera so authored units and world transforms
         // survive.
-        orbitScale = glm::length(asset.bounds.extents()) * 0.52f *
-                     std::max(1.f, float(height) / std::max(1, width));
-        camera.setTargetPos(asset.bounds.center());
-        camera.setNearPlane(0.01f * orbitScale);
-        camera.setFarPlane(100.f * orbitScale);
-        setOrbit();
+        const float scale = glm::length(asset.bounds.extents()) * 0.52f *
+                            std::max(1.f, float(height) / std::max(1, width));
+        resetOrbit(asset.bounds.center(), scale);
         if (auto* local = sceneInput.editor())
             local->frameCamera(asset.bounds.center(), orbitScale);
         EM_ASM(

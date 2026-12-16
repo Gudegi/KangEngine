@@ -18,7 +18,8 @@
 
 namespace KE::Web {
 
-AssetScene::AssetScene() {
+AssetScene::AssetScene()
+    : AssetScene(std::make_unique<Scene::SceneDocument>()) {
     scene.definePrim("/sun", Scene::PrimType::Light)
         ->setDirectionalLight(Scene::DirectionalLight{});
     scene.definePrim("/camera", Scene::PrimType::Camera)
@@ -27,7 +28,7 @@ AssetScene::AssetScene() {
 }
 
 Scene::RenderSceneFrame AssetScene::collect() {
-    return collector.collect(scene, resources, "/camera");
+    return collector.collect(scene, resources);
 }
 
 static std::string extension(const std::string& path) {
@@ -63,9 +64,7 @@ AssetScene::addRobot(const Bridge::ArticulationVisualBridgeAsset& asset) {
     return bridge;
 }
 
-Scene::ResourceHandle AssetScene::texture(const std::string& path) {
-    if (auto found = textures.find(path); found != textures.end())
-        return found->second;
+static Scene::TextureSourceResource readImage(const std::string& path) {
     Scene::TextureSourceResource source;
     int channels;
     if (!stbi_info(path.c_str(), &source.width, &source.height, &channels) ||
@@ -83,6 +82,31 @@ Scene::ResourceHandle AssetScene::texture(const std::string& path) {
     source.channels = 4;
     source.pixels.assign(pixels.get(),
                          pixels.get() + source.width * source.height * 4);
+    return source;
+}
+
+AssetScene::AssetScene(std::unique_ptr<Scene::SceneDocument> loaded)
+    : document(std::move(loaded)), scene(document->scene),
+      resources(document->resources) {
+    // The browser deletes the import directory after this call.
+    for (const auto& material : document->materials) {
+        for (const auto& [slot, handle] : material->textureResources) {
+            auto& source = resources.entry(handle)->textureSource;
+            if (source->path.empty())
+                continue;
+            auto image = readImage(source->path);
+            image.srgb = source->srgb;
+            image.flip = source->flip;
+            source = std::make_shared<const Scene::TextureSourceResource>(
+                std::move(image));
+        }
+    }
+}
+
+Scene::ResourceHandle AssetScene::texture(const std::string& path) {
+    if (auto found = textures.find(path); found != textures.end())
+        return found->second;
+    auto source = readImage(path);
     return textures[path] =
                resources.registerTextureSource(path, std::move(source));
 }
@@ -114,7 +138,9 @@ void AssetScene::bind(Scene::Prim& prim, glm::vec4 color,
 }
 
 PBRMaterial& AssetScene::createMaterial(const std::string& path) {
-    auto& material = *materials.emplace_back(std::make_unique<PBRMaterial>());
+    auto owner = std::make_unique<PBRMaterial>();
+    auto& material = *owner;
+    document->materials.push_back(std::move(owner));
     resources.registerMaterial(path, &material);
     return material;
 }
@@ -123,9 +149,9 @@ template <class MaterialInfo>
 std::string AssetScene::add(Scene::MeshData mesh,
                             const std::vector<MaterialInfo>& sources,
                             int index) {
-    auto* prim =
-        scene.definePrim("/asset/mesh_" + std::to_string(materials.size()),
-                         Scene::PrimType::Mesh);
+    auto* prim = scene.definePrim(
+        "/asset/mesh_" + std::to_string(document->materials.size()),
+        Scene::PrimType::Mesh);
     prim->setMeshData(std::make_shared<Scene::MeshData>(std::move(mesh)));
     if (index < 0 || size_t(index) >= sources.size()) {
         bind(*prim, glm::vec4(1), {});
@@ -202,7 +228,7 @@ ImportedAsset AssetScene::read(const std::string& path) {
     } else {
         throw std::runtime_error("Unsupported asset format: " + ext);
     }
-    if (materials.empty())
+    if (document->materials.empty())
         throw std::runtime_error("No drawable meshes in this asset");
     return ImportedAsset(collect());
 }

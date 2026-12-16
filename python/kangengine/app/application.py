@@ -1060,6 +1060,23 @@ class App(_NativeApp):
             PhysicsInspector(self)
         return self._physics_inspector
 
+    def load_scene(self, path: str | Path) -> None:
+        """Open a .kscene between frames. Look up prims again after loading."""
+        super().load_scene(os.fspath(path))
+
+    def save_scene(self, path: str | Path) -> None:
+        """Save the current static scene as editable .kscene YAML."""
+        super().save_scene(os.fspath(path))
+
+    def _on_scene_replaced(self, up_axis) -> None:
+        # File -> Open and load_scene() both replace scene-local handles.
+        self.up_axis = up_axis
+        self._resource_handles_by_object_id.clear()
+        self._textures_by_uri.clear()
+        self._scene_hook_resource_handles.clear()
+        self._render_hook_resource_usage.clear()
+        self.standard_materials = None
+
     def get_native_scene(self):
         """Return the native SceneBackend escape hatch.
 
@@ -1255,10 +1272,16 @@ class App(_NativeApp):
         existing = self._existing_resource_handle(material)
         if existing is not None:
             return existing
+        # Loaded resources already have scene-local handles before Python sees them.
+        native = unwrap_native(material)
+        handle = self.resources._material_handle(native)
+        if handle != scene.InvalidResourceHandle:
+            return self._remember_resource_handle(material, handle)
+
         name = self._next_resource_name(material, "Material")
         handle = self.resources.register_material(
             name,
-            unwrap_native(material),
+            native,
             f"python://resource/Material/{name}",
         )
         return self._remember_resource_handle(material, handle)
@@ -1271,6 +1294,11 @@ class App(_NativeApp):
         existing = self._existing_resource_handle(texture)
         if existing is not None:
             return existing
+        native = unwrap_native(texture)
+        handle = self.resources._texture_handle(native)
+        if handle != scene.InvalidResourceHandle:
+            return self._remember_resource_handle(texture, handle)
+
         name = (
             str(display_name)
             if display_name
@@ -1278,7 +1306,7 @@ class App(_NativeApp):
         )
         handle = self.resources.register_texture(
             name,
-            unwrap_native(texture),
+            native,
             str(uri) if uri is not None else f"python://resource/Texture/{name}",
         )
         return self._remember_resource_handle(texture, handle)

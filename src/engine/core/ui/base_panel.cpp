@@ -1,4 +1,5 @@
 #include "base_panel.hpp"
+#include "file_dialog.hpp"
 #include "scene_widgets.hpp"
 #include "renderer_widgets.hpp"
 #include "imgui.h"
@@ -27,6 +28,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
+#include <filesystem>
 #include <glm/gtx/quaternion.hpp>
 #include <map>
 #include <limits>
@@ -1597,17 +1599,41 @@ std::string MenuBarPanel::addScenePrim(App& app, const std::string& kind) {
     return prim ? prim->getPath() : "";
 }
 
+void MenuBarPanel::saveSceneFile(const std::string& path) {
+    try {
+        _app->saveScene(path);
+    } catch (const std::exception& error) {
+        _app->_sceneFileError = error.what();
+    }
+}
+
 void MenuBarPanel::buildPanel() {
+    auto& dialog = FileDialogService::instance();
     if (ImGui::BeginMainMenuBar()) {
-        // TODO: implement this
         if (ImGui::BeginMenu("File")) {
-            if (ImGui::MenuItem("New Scene")) {
+            const bool native = _app && _app->getWindow() && _app->getScene() &&
+                                _app->getScene()->getBackendType() ==
+                                    Scene::BackendType::Native;
+            const std::filesystem::path file = native ? _app->_scenePath : "";
+            if (ImGui::MenuItem("Open...", nullptr, false,
+                                native && _app->getRasterizer())) {
+                _sceneDialog = "OpenScene";
+                dialog.openFile(_sceneDialog, "Open scene", ".kscene",
+                                file.parent_path().string());
             }
-            if (ImGui::MenuItem("Open...")) {
+            const bool save = ImGui::MenuItem("Save", nullptr, false, native);
+            const bool saveAs =
+                ImGui::MenuItem("Save As...", nullptr, false, native);
+            if (saveAs || (save && file.empty())) {
+                _sceneDialog = "SaveScene";
+                dialog.openSave(_sceneDialog, "Save scene", ".kscene",
+                                file.parent_path().string(),
+                                file.empty() ? "scene.kscene"
+                                             : file.filename().string());
+            } else if (save) {
+                saveSceneFile(_app->_scenePath);
             }
             ImGui::Separator();
-            if (ImGui::MenuItem("Save")) {
-            }
             if (ImGui::MenuItem("Exit")) {
                 if (_app)
                     _app->requestClose();
@@ -1638,6 +1664,35 @@ void MenuBarPanel::buildPanel() {
             _app->_panelManager.layoutButtons();
 
         ImGui::EndMainMenuBar();
+    }
+
+    if (!_sceneDialog.empty()) {
+        const auto available = ImGui::GetMainViewport()->WorkSize;
+        const float font = ImGui::GetFontSize();
+        ImGui::SetNextWindowSize({std::min(42 * font, available.x * 0.9f),
+                                  std::min(28 * font, available.y * 0.9f)},
+                                 ImGuiCond_Appearing);
+        const auto result = dialog.display(_sceneDialog);
+        if (result.path) {
+            if (_sceneDialog == "OpenScene")
+                _app->_pendingScenePath = *result.path;
+            else
+                saveSceneFile(*result.path);
+        }
+        if (result.finished)
+            _sceneDialog.clear();
+    }
+    if (_app && !_app->_sceneFileError.empty()) {
+        ImGui::OpenPopup("Scene file error");
+        if (ImGui::BeginPopupModal("Scene file error", nullptr,
+                                   ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted(_app->_sceneFileError.c_str());
+            if (ImGui::Button("OK")) {
+                _app->_sceneFileError.clear();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
     }
 }
 

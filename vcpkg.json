@@ -21,6 +21,7 @@
     "stb",
     "tinyobjloader",
     "tinyxml2",
+    "yaml-cpp",
     "mikktspace"
   ],
   "features": {

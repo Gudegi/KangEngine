@@ -16,6 +16,7 @@
 #include "py_texture_source.hpp"
 #include "engine/graphics/renderer/render_backend/native/native_render_extension.hpp"
 #include "engine/scene/component/render_component.hpp"
+#include "engine/scene/io/scene_document.hpp"
 #include "utils/coordinate_system.hpp"
 
 #include <pybind11/pybind11.h>
@@ -41,8 +42,51 @@ using namespace KE;
 
 // Trampoline class for App - allows Python to override virtual methods
 class PyApp : public App {
+    // Look up borrowed views without creating new Python wrappers.
+    static py::handle borrowedView(const void* ptr,
+                                   const std::type_info& type) {
+        const auto* info = py::detail::get_type_info(type);
+        return py::detail::get_object_handle(ptr, info);
+    }
+
+    static void retainView(const void* ptr, const std::type_info& type,
+                           py::handle owner) {
+        if (auto wrapper = borrowedView(ptr, type))
+            py::detail::keep_alive_impl(wrapper, owner);
+    }
+
+    static void retainPrims(Scene::Prim* prim, py::handle owner) {
+        retainView(prim, typeid(Scene::Prim), owner);
+        for (auto* child : prim->getChildren())
+            retainPrims(child, owner);
+    }
+
+    bool isTextureBorrowed(const Backend::Texture* texture) const override {
+        py::gil_scoped_acquire gil;
+        return bool(borrowedView(texture, typeid(Backend::Texture)));
+    }
+
   public:
     using App::App;
+
+    void onSceneReplaced(const std::shared_ptr<Scene::SceneBackend>& previous,
+                         const Scene::SceneDocument* document) override {
+        py::gil_scoped_acquire gil;
+
+        // A borrowed Python wrapper can outlive the scene currently in the App.
+        using Owner = std::shared_ptr<Scene::SceneBackend>;
+        py::capsule owner(new Owner(previous), [](void* value) {
+            delete static_cast<Owner*>(value);
+        });
+        retainView(previous.get(), typeid(Scene::SceneBackend), owner);
+        retainPrims(previous->getRootPrim(), owner);
+        if (document)
+            for (const auto& material : document->materials)
+                retainView(material.get(), typeid(*material), owner);
+
+        if (auto reset = py::get_override(this, "_on_scene_replaced"))
+            reset(_upAxis);
+    }
 
     void setup() override { PYBIND11_OVERRIDE_PURE(void, App, setup); }
     void preUpdate() override {
@@ -829,6 +873,10 @@ void bind_viewer(py::module& m) {
         m, "App",
         "Native application shell with a window, scene, renderer, and input.")
         .def(py::init<>(), "Create an uninitialized application.")
+        .def("load_scene", &App::loadScene, py::arg("path"),
+             "Open an editable .kscene between frames.")
+        .def("save_scene", &App::saveScene, py::arg("path"),
+             "Save the authored scene as .kscene YAML.")
         .def("_add_scene_prim", &MenuBarPanel::addScenePrim, py::arg("kind"))
         .def(
             "initialize",

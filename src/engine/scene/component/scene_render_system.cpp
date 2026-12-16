@@ -504,6 +504,26 @@ RenderableHandle SceneRenderSystem::handle(const RenderComponent& component,
     return it->second.handle;
 }
 
+void SceneRenderSystem::validateStaticRegistrations() const {
+    for (const auto& [component, registration] : _registrations) {
+        if (registration.skinnedMesh || registration.geometry ||
+            !registration.textureBindings.empty())
+            throw std::invalid_argument(
+                registration.prim->getPath() +
+                ": runtime render data cannot be saved");
+    }
+}
+
+std::vector<std::shared_ptr<RenderComponent>>
+SceneRenderSystem::registeredComponents() const {
+    std::vector<std::shared_ptr<RenderComponent>> components;
+    components.reserve(_registrations.size());
+    for (const auto& [component, registration] : _registrations)
+        if (auto live = registration.component.lock())
+            components.push_back(std::move(live));
+    return components;
+}
+
 void SceneRenderSystem::clear() {
     while (!_registrations.empty()) {
         auto it = _registrations.begin();

@@ -6,6 +6,14 @@ For simulated MJCF, URDF, and USD robots, see
 Asset loaders parse files into data. Scene helpers or visual classes decide how
 that data is displayed.
 
+## Editable scenes
+
+Use **File → Open** or **Save As** in the Native App to work with
+`.kscene` files. Static meshes, opaque PBR materials, base-color textures,
+perspective cameras, and untextured lights can be
+[edited in the browser](BROWSER_SCENE.md).
+Keep referenced OBJ files and images alongside the scene.
+
 ## OBJ with materials
 
 The OBJ and FBX snippets run inside `App.setup()`, with

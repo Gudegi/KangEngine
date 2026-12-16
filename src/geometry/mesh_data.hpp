@@ -3,11 +3,32 @@
 #include "geometry/bounds.hpp"
 #include <glm/glm.hpp>
 #include <cstddef>
+#include <memory>
+#include <variant>
 #include <vector>
 #include <utility>
 
 namespace KE::Scene {
 constexpr std::size_t MaxSkinningBones = 128;
+
+struct CubeSource {
+    float size;
+};
+
+struct BoxSource {
+    glm::vec3 size;
+};
+
+struct SphereSource {
+    float radius;
+    int longitudes;
+    int latitudes;
+};
+
+struct MeshFileSource;
+using MeshSource =
+    std::variant<std::monostate, CubeSource, BoxSource, SphereSource,
+                 std::shared_ptr<const MeshFileSource>>;
 
 // mesh data, independent of scene and graphics-device ownership.
 struct MeshData {
@@ -19,6 +40,9 @@ struct MeshData {
     // Tangent.xyz is the tangent direction; tangent.w is bitangent handedness.
     std::vector<glm::vec4> tangents;
     std::vector<unsigned int> indices;
+
+    // A hint for saving the mesh. Callers can edit the arrays directly.
+    MeshSource source;
 
     MeshData() = default;
 

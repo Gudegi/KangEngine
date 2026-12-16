@@ -297,6 +297,7 @@ class Prim {
 
     // Inspection snapshot; xform values remain owned by TransformComponent.
     std::unordered_map<Token, AttributeValue, Token::Hash> getAttributes() const;
+    bool hasCustomAttributes() const { return !_Attributes.empty(); }
 
     bool isRenderable() const { return _renderable; }
     bool isVisible() const { return _visible; }

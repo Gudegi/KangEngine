@@ -54,6 +54,9 @@ class SkeletonMotion;
 }
 
 class ViewportPanel;
+namespace Scene {
+struct SceneDocument;
+}
 namespace Backend {
 class OpenGLImagePresenter;
 }
@@ -141,7 +144,11 @@ class App {
     std::unique_ptr<Backend::OpenGLImagePresenter> _imagePresenter;
     // Scene output pixels; external Editor output follows the viewport.
     int _renderWidth = 0, _renderHeight = 0;
-    std::unique_ptr<Scene::SceneBackend> _scene = nullptr;
+    std::shared_ptr<Scene::SceneBackend> _scene;
+    std::shared_ptr<Scene::SceneDocument> _sceneDocument;
+    std::vector<std::unique_ptr<Backend::Texture>> _sceneDocumentTextures;
+    std::string _scenePath, _pendingScenePath, _sceneFileError;
+
     Renderer _renderer;
     Scene::SceneRenderSystem _sceneRenderSystem;
     Scene::SceneResourceManager _sceneResourceManager;
@@ -158,6 +165,13 @@ class App {
     std::function<void()> _physicsInspectorSync;
     std::function<bool(glm::vec3, glm::vec3, float)> _physicsInspectorPick;
     std::string _activeSceneCameraPath;
+
+    void releaseSceneDocumentTextures();
+    virtual bool isTextureBorrowed(const Backend::Texture*) const {
+        return false;
+    }
+    virtual void onSceneReplaced(const std::shared_ptr<Scene::SceneBackend>&,
+                                 const Scene::SceneDocument*) {}
 
     Scene::Prim* defaultDirectionalLightPrim();
     Scene::Prim* activeSceneCameraPrim() const;
@@ -455,6 +469,8 @@ class App {
                                      int mods);
 
     Scene::SceneBackend* getScene() { return _scene.get(); }
+    void loadScene(const std::string& path);
+    void saveScene(const std::string& path);
     Backend::Framebuffer* getShadowFbo() { return getRenderer().shadowFbo(); }
 
     RenderableHandle addRenderable(

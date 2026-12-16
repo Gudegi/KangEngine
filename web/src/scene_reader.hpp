@@ -12,14 +12,13 @@ namespace KE::Web {
 inline constexpr size_t maxPacketBytes = 64 * 1024 * 1024;
 inline constexpr size_t minPacketBytes = 68;
 
-// KSCN packets and KEDT archives use little-endian words and padded byte
-// strings.
+// KSCN packets use little-endian words and padded byte strings.
 class Reader {
   public:
     Reader(const uint8_t* data, size_t size) : _data(data), _size(size) {
         if (!data || size > maxPacketBytes)
             throw std::invalid_argument(
-                "Scene packet exceeds 64 MiB or has no data");
+                "Scene packet is empty or exceeds the limit of about 67 MB");
     }
     size_t remaining() const { return _size - _offset; }
     void require(size_t count) const {
@@ -78,11 +77,8 @@ class Reader {
         _offset += padding;
         return result;
     }
-    std::string string(size_t limit = SIZE_MAX) {
-        const auto size = u32();
-        if (size > limit)
-            throw std::invalid_argument("Scene name is too long");
-        const auto data = bytes(size);
+    std::string string() {
+        const auto data = bytes(u32());
         return {data.begin(), data.end()};
     }
 

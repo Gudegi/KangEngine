@@ -217,6 +217,7 @@ class Renderer {
         TransformSource transformSource = TransformSource::SceneGraph);
     void removePrim(RenderableHandle handle, Scene::Prim* prim);
     void removePrim(Scene::Prim* prim);
+    void releaseUnusedSceneBatches();
 
     // RenderableHandle identifies a renderable batch/instancer. Most controls
     // apply to the whole batch; APIs with instanceIndex can target one
@@ -308,7 +309,7 @@ class Renderer {
     addSceneRenderable(Material& material, Scene::Prim& prim,
                        TransformSource source,
                        const Scene::SkinnedMeshData* skinnedMesh);
-    void releaseEmptyBatch(RenderableHandle handle);
+    void releaseEmptyBatch(RenderableHandle handle, bool keepStatic = true);
     void syncSceneInstances();
 };
 

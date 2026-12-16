@@ -30,7 +30,7 @@ def export_scene_clip(
             Owns simulation/animation advancement; no physics step is implicit.
 
     Raises:
-        ValueError: Sampling parameters or the 512 MiB file limit are exceeded.
+        ValueError: Invalid sampling parameters or a file larger than about 537 MB.
         RuntimeError: The App is not a scene viewer.
     """
     app._check_owner_thread()
@@ -63,7 +63,7 @@ def export_scene_clip(
                 file.write(struct.pack("<I", len(packet)))
                 file.write(packet)
                 if file.tell() > 512 * 1024 * 1024:
-                    raise ValueError("Scene clip exceeds 512 MiB")
+                    raise ValueError("Scene clip exceeds the limit of about 537 MB")
                 previous = snapshot
         temporary.replace(output)
     finally:

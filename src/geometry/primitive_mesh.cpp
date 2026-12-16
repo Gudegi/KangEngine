@@ -192,8 +192,10 @@ Scene::MeshData createCube(float scale) {
         20, 23, 22, 20, 22, 21, // front
     };
 
-    return MeshData(std::move(positions), std::move(normals), std::move(uvs),
-                    std::move(indices));
+    MeshData mesh(std::move(positions), std::move(normals), std::move(uvs),
+                  std::move(indices));
+    mesh.source = Scene::CubeSource{scale};
+    return mesh;
 }
 
 Scene::MeshData createPlane(float scale, UpAxis upAxis) {
@@ -307,8 +309,10 @@ Scene::MeshData createSphere(float radius, int numLongitudes,
         }
     }
 
-    return MeshData(std::move(positions), std::move(normals), std::move(uvs),
-                    std::move(indices));
+    MeshData mesh(std::move(positions), std::move(normals), std::move(uvs),
+                  std::move(indices));
+    mesh.source = Scene::SphereSource{radius, numLongitudes, numLatitudes};
+    return mesh;
 }
 
 Scene::MeshData createBox(float xScale, float yScale, float zScale) {
@@ -381,8 +385,10 @@ Scene::MeshData createBox(float xScale, float yScale, float zScale) {
         20, 23, 22, 20, 22, 21, // front
     };
 
-    return MeshData(std::move(positions), std::move(normals), std::move(uvs),
-                    std::move(indices));
+    MeshData mesh(std::move(positions), std::move(normals), std::move(uvs),
+                  std::move(indices));
+    mesh.source = Scene::BoxSource{{xScale, yScale, zScale}};
+    return mesh;
 }
 
 Scene::MeshData createCylinder(float radius, float length, UpAxis upAxis,

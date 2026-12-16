@@ -1,6 +1,8 @@
 #include "scene_editor.hpp"
+#include "scene_reader.hpp"
 #include "engine/scene/component/camera_component.hpp"
 #include "engine/scene/component/render_component.hpp"
+#include "engine/scene/io/scene_archive.hpp"
 #include "geometry/primitive_mesh.hpp"
 #include <algorithm>
 #include <glm/gtc/matrix_transform.hpp>
@@ -30,6 +32,22 @@ bool fitsHierarchy(Prim& prim, int depth) {
     return true;
 }
 
+void checkHierarchy(Prim& root) {
+    size_t count = 0;
+    auto visit = [&](auto& self, Prim& parent, int depth) -> void {
+        for (auto* child : parent.getChildren()) {
+            if (child->getPath() == "/.Resources")
+                continue;
+            if (++count > SceneEditor::maxItems ||
+                depth >= SceneEditor::maxDepth ||
+                child->getName().size() > 1024)
+                throw std::invalid_argument("Scene exceeds editor limits");
+            self(self, *child, depth + 1);
+        }
+    };
+    visit(visit, root, 0);
+}
+
 void applyMaterial(PBRMaterial& material, const RenderMaterialData& values) {
     material.baseColor = values.baseColor;
     material.metallic = values.metallic;
@@ -41,6 +59,52 @@ void applyMaterial(PBRMaterial& material, const RenderMaterialData& values) {
 } // namespace
 
 SceneEditor::SceneEditor() { frameCamera(glm::vec3(0), 1); }
+
+SceneEditor::SceneEditor(std::unique_ptr<SceneDocument> document)
+    : assets(std::move(document)) {
+    checkHierarchy(*assets.scene.getRootPrim());
+    auto& state = assets.document->editor;
+    if (state.timeline) {
+        frame = state.timeline->frame;
+        endFrame = state.timeline->endFrame;
+        speed = state.timeline->speed;
+        loop = state.timeline->loop;
+        for (auto& [path, keys] : state.timeline->tracks)
+            _tracks.emplace(find(path), std::move(keys));
+        state.timeline.reset();
+    }
+}
+
+std::string SceneEditor::save(const Orbit& orbit) const {
+    checkHierarchy(*assets.scene.getRootPrim());
+    SceneEditorState state;
+    state.viewport = orbit;
+    auto& timeline = state.timeline.emplace();
+    timeline.frame = frame;
+    timeline.endFrame = endFrame;
+    timeline.speed = speed;
+    timeline.loop = loop;
+    for (const auto& [prim, keys] : _tracks)
+        timeline.tracks.emplace(prim->getPath(), keys);
+
+    const auto& doc = *assets.document;
+    auto text = SceneArchive::write(assets.resources, doc.upAxis,
+                                    doc.metersPerUnit, {}, state);
+    if (text.size() > maxPacketBytes)
+        throw std::runtime_error("Scene exceeds the limit of about 67 MB");
+    return text;
+}
+
+std::unique_ptr<SceneEditor> SceneEditor::load(const uint8_t* data, size_t size,
+                                               Orbit& orbit,
+                                               const std::string& directory) {
+    if (!data || size > maxPacketBytes)
+        throw std::invalid_argument("Expected a scene up to about 67 MB");
+    const std::string_view text(reinterpret_cast<const char*>(data), size);
+    auto doc = SceneArchive::read(text, std::filesystem::path(directory));
+    orbit = doc->editor.viewport.value_or(Orbit{{3.5f, 2.5f, 5}, {0, 0, 0}, 1});
+    return std::make_unique<SceneEditor>(std::move(doc));
+}
 
 void SceneEditor::frameCamera(glm::vec3 target, float scale) {
     auto* camera = find("/camera");

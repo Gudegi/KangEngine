@@ -66,6 +66,8 @@ class InspectorPanel : public Panel {
 class MenuBarPanel : public Panel {
   private:
     App* _app;
+    std::string _sceneDialog;
+    void saveSceneFile(const std::string& path);
 
   public:
     MenuBarPanel(App* app);

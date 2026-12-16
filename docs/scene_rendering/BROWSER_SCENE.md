@@ -62,7 +62,7 @@ longest take opens paused. Use a recording for a specific take or separate
 bind and motion files. FBX import uses a scale of 0.01 and supports up to
 128 bones per animated mesh.
 
-Open up to 1,024 files totaling 64 MiB. Each image can contain up to
+Open up to 1,024 files totaling about 67 MB. Each image can contain up to
 16,777,216 pixels with at most 8,192 pixels per side.
 
 ### Edit a scene
@@ -109,11 +109,25 @@ Remove an item's keys before changing its parent.
 
 ### Save and reopen your work
 
-Choose **File → Save scene** to download `scene.kedit`. It includes the
-hierarchy, meshes, materials, textures, cameras, lights, and animation keys.
-Drop the file into the viewer or open it alone with **File → Open files**.
-Save before closing or reloading the tab. The editable scene supports
-up to 200 items, 16 levels, and 64 MiB including decoded textures and meshes.
+Choose **File → Save scene** to download `scene.kscene`. This editable YAML
+file includes the hierarchy, meshes, materials, lights, cameras, viewport,
+and timeline keys.
+
+Drop the file into the viewer or choose **File → Open files**. If the scene
+references OBJ files or images, select them together or open their folder.
+Browser downloads embed the assets. The editor accepts up to 200 items,
+16 levels, and about 67 MB. Use opaque, lit PBR materials with a base-color
+texture or solid color.
+
+On desktop, use **File → Open**, **Save**, or **Save As**. In an initialized
+Native App, load between frames and look up prims again after opening.
+
+```python
+app.load_scene(path="scene.kscene")
+app.save_scene(path="copy.kscene")
+```
+
+The desktop App preserves browser keys. Edit and play them in the browser.
 
 ## Run a live Python scene
 
@@ -187,12 +201,13 @@ your own scene, specify an existing perspective camera when exporting.
 ke.render.export_scene(scene, resources, "scene.kscene", camera_path="/camera")
 ```
 
-A `.kscene` stores static meshes, materials, textures, and lights. Use a
+`export_scene()` writes a binary render packet with the same `.kscene`
+extension. Use it for display, `app.save_scene()` for editing, and a
 recording for live instance transforms or animated poses.
 
 Use triangle meshes with normals and opaque PBR materials. Supply UVs for
 RGB or RGBA base-color textures. Transparency and other texture slots are
-unsupported. Each scene or recorded sample can be up to 64 MiB.
+unsupported. Each scene or recorded sample can be up to about 67 MB.
 
 ### Record motion
 
@@ -218,7 +233,7 @@ ke.render.export_scene_clip(
 
 Advance physics in the callback if needed. The exporter samples the scene
 at 1–240 Hz and does not step the simulation automatically. The browser loads
-the entire recording into memory. The maximum file size is 512 MiB.
+the entire recording into memory. The maximum file size is about 537 MB.
 
 ### Share the recording
 

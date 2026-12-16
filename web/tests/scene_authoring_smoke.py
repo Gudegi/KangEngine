@@ -81,9 +81,10 @@ def validate(page, output, url):
         assert middle != start and middle != end
         click(23, 52)
         click(72, 131)  # File -> Save scene
-        archive = wait_file(folder / "scene.kedit")
-        bad = folder / "bad.kedit"
-        bad.write_bytes(archive.read_bytes()[:-5])
+        archive = wait_file(folder / "scene.kscene")
+        bad = folder / "bad.kscene"
+        assert archive.read_bytes().startswith(b"version: 1\n")
+        bad.write_bytes(archive.read_bytes()[:40])
         drop(bad)
         page.wait("viewer.inputError", allow_failure=True, timeout=5)
         page.evaluate("viewer.inputError = ''")
@@ -92,7 +93,7 @@ def validate(page, output, url):
         # A fresh WASM instance must reconstruct meshes, shared materials and keys.
         navigate(1000, 1100)
         drop(archive)
-        page.wait("viewer.asset === 'scene.kedit'", timeout=5)
+        page.wait("viewer.asset === 'scene.kscene'", timeout=5)
         click(793, 192)
         click(156, 52)
         assert shot("reopened") == middle

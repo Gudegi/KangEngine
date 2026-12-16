@@ -30,6 +30,7 @@ include(cmake/Dependencies.cmake)
 ###### Scene viewer ######
 include(cmake/ViewerSources.cmake)
 add_executable(scene_viewer ${VIEWER_SOURCES})
+target_link_libraries(scene_viewer PRIVATE yaml-cpp::yaml-cpp)
 set_target_properties(scene_viewer PROPERTIES SUFFIX ".js")
 
 target_include_directories(scene_viewer PRIVATE
@@ -105,7 +106,7 @@ configure_file(scene_input.js scene_input.js COPYONLY)
 file(COPY "${ENGINE_ROOT}/LICENSE" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
 set(KANGENGINE_LICENSE_PROJECTS
     glm stb IconFontCppHeaders ImViewGuizmo mikktspace dawn
-    imguizmo tinyobjloader tinyxml2 ufbx fmt eigen3
+    imguizmo tinyobjloader tinyxml2 ufbx fmt eigen3 yaml-cpp
 )
 foreach(dependency IN LISTS KANGENGINE_LICENSE_PROJECTS)
     file(COPY "${ENGINE_ROOT}/licenses/${dependency}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/licenses")

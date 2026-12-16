@@ -113,6 +113,8 @@ class SceneRenderSystem {
 
     void validateRegistration(
         const std::shared_ptr<RenderComponent>& component) const;
+    void validateStaticRegistrations() const;
+    std::vector<std::shared_ptr<RenderComponent>> registeredComponents() const;
     void registerResources(RenderComponent& component, Material* material);
     bool registerRenderable(const std::shared_ptr<RenderComponent>& component,
                             Material* material);

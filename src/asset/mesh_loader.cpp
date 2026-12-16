@@ -1,5 +1,6 @@
 #define TINYOBJLOADER_IMPLEMENTATION
 #include "mesh_loader.hpp"
+#include "geometry/mesh_file_source.hpp"
 #include "geometry/mesh_utils.hpp"
 #include <algorithm>
 #include <array>
@@ -461,6 +462,22 @@ loadObjWithMaterials(std::string path,
         subset.meshData =
             finalizeObjMesh(std::move(subsetsByMaterial[materialId]));
         result.subsets.push_back(std::move(subset));
+    }
+
+    // Custom settings and ambiguous subset names need the actual arrays.
+    if (!render_config) {
+        const auto source = std::filesystem::absolute(path).generic_string();
+        result.meshData.source =
+            std::make_shared<Scene::MeshFileSource>(result.meshData, source);
+        std::unordered_map<std::string, size_t> counts;
+        for (const auto& subset : result.subsets)
+            ++counts[subset.name];
+        for (auto& subset : result.subsets) {
+            if (counts.at(subset.name) == 1)
+                subset.meshData.source =
+                    std::make_shared<Scene::MeshFileSource>(
+                        subset.meshData, source, subset.name);
+        }
     }
     return result;
 }

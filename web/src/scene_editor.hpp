@@ -8,26 +8,24 @@ namespace KE::Web {
 // batches retain their own transform and resource ownership.
 class SceneEditor {
   public:
-    struct Pose {
-        glm::vec3 translation, scale;
-        glm::quat rotation;
-    };
-    using Track = std::map<int, Pose>;
-    static constexpr int lastFrame = 35999;
-    static constexpr int fps = 60;
+    using Pose = Scene::TransformKey;
+    using Track = Scene::SceneTimeline::Track;
+    using Orbit = Scene::SceneViewport;
+
+    static constexpr int lastFrame = Scene::SceneTimeline::lastFrame;
+    static constexpr int fps = Scene::SceneTimeline::fps;
     static constexpr int maxDepth = 16;
     static constexpr size_t maxItems = 200;
     AssetScene assets;
     bool dirty = true;
 
     SceneEditor();
-    struct Orbit {
-        glm::vec3 position, target;
-        float scale;
-    };
-    std::vector<uint8_t> save(const Orbit& orbit);
+    explicit SceneEditor(std::unique_ptr<Scene::SceneDocument> document);
+
+    std::string save(const Orbit& orbit) const;
     static std::unique_ptr<SceneEditor> load(const uint8_t* data, size_t size,
-                                             Orbit& orbit);
+                                             Orbit& orbit,
+                                             const std::string& directory);
     void frameCamera(glm::vec3 target, float scale);
     int frame = 0, endFrame = 240;
     bool playing = false, loop = true;
