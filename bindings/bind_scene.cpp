@@ -677,19 +677,6 @@ void bind_scene(py::module& m) {
             },
             py::arg("name"), py::arg("texture"), py::arg("uri") = "",
             "Register a non-owned texture and return a resource handle.")
-        .def(
-            "_register_texture_file",
-            [](KE::Scene::SceneResourceManager& resources,
-               const std::string& name, KE::Backend::Texture* texture,
-               const std::string& uri, const std::string& imagePath, bool srgb,
-               bool flip) {
-                return resources.registerTexture(
-                    name, texture, uri,
-                    KE::Scene::TextureSourceResource{
-                        imagePath, srgb, flip, {}});
-            },
-            py::arg("name"), py::arg("texture"), py::arg("uri"),
-            py::arg("image_path"), py::arg("srgb"), py::arg("flip"))
         .def("register_shader_source",
              &KE::Scene::SceneResourceManager::registerShaderSource,
              py::arg("name"), py::arg("shader_source"), py::arg("uri") = "",

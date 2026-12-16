@@ -1364,33 +1364,9 @@ class App(_NativeApp):
         cached = self._textures_by_uri.get(key)
         if cached is not None:
             return cached
-        device = self.get_renderer().device()
-        if self.render_backend != "native":
-            handle = self.resources.register_texture_source(
-                Path(texture_path).name,
-                texture_path,
-                srgb=srgb,
-                flip=flip,
-            )
-            texture = render_api.TextureSource(
-                texture_path,
-                bool(srgb),
-                bool(flip),
-                handle,
-                self.resources,
-            )
-        else:
-            texture = device.create_texture(texture_path, bool(flip), srgb=srgb)
-            handle = self.resources._register_texture_file(
-                Path(texture_path).name,
-                unwrap_native(texture),
-                f"{texture_path}#flip={int(flip)}&srgb={int(srgb)}",
-                texture_path,
-                bool(srgb),
-                bool(flip),
-            )
-        self.textures.append(texture)
-        self._remember_resource_handle(texture, handle)
+
+        texture, handle = self._create_texture_file(texture_path, srgb, flip)
+        texture = self._remember_scene_texture(texture, handle, texture_path, srgb, flip)
         self._textures_by_uri[key] = texture
         return texture
 
@@ -1425,8 +1401,13 @@ class App(_NativeApp):
         ``srgb`` have the same meaning as in :meth:`load_texture`.
         """
         texture, handle = self._create_texture_image(pixels, srgb, flip)
+        return self._remember_scene_texture(texture, handle, None, srgb, flip)
+
+    def _remember_scene_texture(self, texture, handle, path, srgb, flip):
         if texture is None:
-            texture = render_api.TextureSource(None, srgb, flip, handle, self.resources)
+            texture = render_api.TextureSource(
+                path, bool(srgb), bool(flip), handle, self.resources
+            )
         self.textures.append(texture)
         self._remember_resource_handle(texture, handle)
         return texture

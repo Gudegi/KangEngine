@@ -14,6 +14,7 @@
 #include <memory>
 #include <map>
 #include <tuple>
+#include <utility>
 #include <string>
 #include <stdexcept>
 #include <thread>
@@ -259,6 +260,9 @@ class App {
     const Scene::SceneResourceManager& getSceneResourceManager() const {
         return _sceneResourceManager;
     }
+    // The caller retains the Native texture. External renderers use the handle.
+    std::pair<std::unique_ptr<Backend::Texture>, Scene::ResourceHandle>
+    createSceneTexture(Scene::TextureSourceResource source);
     // Retain imported resources until close(), after renderer registrations end.
     Backend::Texture* loadTexture(const std::string& path, bool flip = true,
                                   bool srgb = false);

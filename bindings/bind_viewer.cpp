@@ -912,19 +912,16 @@ void bind_viewer(py::module& m) {
         .def("set_render_hz", &App::setRenderHz, py::arg("render_hz"),
              "Set the target render/update frequency in Hz.")
         .def(
+            "_create_texture_file",
+            [](App& self, const std::string& path, bool srgb, bool flip) {
+                return self.createSceneTexture({path, srgb, flip, {}});
+            },
+            py::arg("path"), py::arg("srgb"), py::arg("flip"))
+        .def(
             "_create_texture_image",
             [](App& self, const py::array& pixels, bool srgb, bool flip) {
-                if (!self.isInitialized())
-                    throw std::runtime_error(
-                        "Initialize App before creating textures");
-                auto source = textureSourceFromArray(pixels, srgb, flip);
-                std::unique_ptr<Backend::Texture> texture;
-                if (self.getRenderer().rasterizer())
-                    texture = self.getRenderer().native().createTexture(source);
-                const auto handle =
-                    self.getSceneResourceManager().registerTexture(
-                        "Image", texture.get(), {}, std::move(source));
-                return py::make_tuple(std::move(texture), handle);
+                return self.createSceneTexture(
+                    textureSourceFromArray(pixels, srgb, flip));
             },
             py::arg("pixels").noconvert(), py::arg("srgb"), py::arg("flip"))
         .def("set_vsync", &App::setVSync, py::arg("enabled"),

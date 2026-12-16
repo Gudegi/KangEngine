@@ -170,6 +170,22 @@ RayPickResult pickAllowedForMode(const RayPickResult& pick,
     return pick;
 }
 
+Scene::ResourceHandle registerAppTexture(Scene::SceneResourceManager& resources,
+                                         Backend::Texture* texture,
+                                         Scene::TextureSourceResource source) {
+    if (source.path.empty())
+        return resources.registerTexture("Image", texture, {},
+                                         std::move(source));
+
+    const auto name = std::filesystem::path(source.path).filename().string();
+    if (!texture)
+        return resources.registerTextureSource(name, std::move(source));
+
+    const auto uri = source.path + "#flip=" + std::to_string(source.flip) +
+                     "&srgb=" + std::to_string(source.srgb);
+    return resources.registerTexture(name, texture, uri, std::move(source));
+}
+
 } // namespace
 
 void App::GLFWCallbackWrapper::framebufferSizeCallbackWrapper(
@@ -305,37 +321,48 @@ void App::close() {
     _window.close();
 }
 
-Backend::Texture* App::loadTexture(const std::string& path, bool flip, bool srgb) {
+std::pair<std::unique_ptr<Backend::Texture>, Scene::ResourceHandle>
+App::createSceneTexture(Scene::TextureSourceResource source) {
+    requireOwnerThread();
+    if (!_initialized)
+        throw std::runtime_error("Initialize App before creating textures");
+
+    // Publish the source only after a successful Native upload.
+    std::unique_ptr<Backend::Texture> texture;
+    if (_renderer.rasterizer()) {
+        texture = _renderer.native().createTexture(source);
+        if (!texture)
+            throw std::runtime_error("Failed to create texture: " +
+                                     source.path);
+    }
+    const auto handle = registerAppTexture(_sceneResourceManager, texture.get(),
+                                           std::move(source));
+    return {std::move(texture), handle};
+}
+
+Backend::Texture* App::loadTexture(const std::string& path, bool flip,
+                                   bool srgb) {
     requireOwnerThread();
     if (!_initialized)
         throw std::runtime_error("Initialize App before loading textures");
     _renderer.native();
+
     const auto resolved = std::filesystem::absolute(path).lexically_normal();
     const auto key = std::make_tuple(resolved.string(), flip, srgb);
-    auto found = _textures.find(key);
-    if (found == _textures.end()) {
-        auto texture = _renderer.device()->createTexture(
-            resolved.string(), flip, Backend::SamplerDesc{}, srgb);
-        if (!texture)
-            throw std::runtime_error("Failed to load texture: " +
-                                     resolved.string());
-        found = _textures.emplace(key, std::move(texture)).first;
+    const auto& file = std::get<0>(key);
+    const auto found = _textures.find(key);
+    if (found != _textures.end()) {
+        // A cached image can outlive the scene that registered it.
+        auto* texture = found->second.get();
+        if (_sceneResourceManager.textureHandle(texture) ==
+            Scene::InvalidResourceHandle)
+            registerAppTexture(_sceneResourceManager, texture,
+                               {file, srgb, flip, {}});
+        return texture;
     }
-    auto* result = found->second.get();
-    if (_sceneResourceManager.textureHandle(result) !=
-        Scene::InvalidResourceHandle)
-        return result;
 
-    // Cached GPU images can outlive the resource catalog of an opened scene.
-    Scene::TextureSourceResource source;
-    source.path = resolved.string();
-    source.flip = flip;
-    source.srgb = srgb;
-    const std::string uri = source.path + "#flip=" + std::to_string(flip) +
-                            "&srgb=" + std::to_string(srgb);
-    _sceneResourceManager.registerTexture(resolved.filename().string(), result,
-                                          uri, std::move(source));
-    return result;
+    auto texture = createSceneTexture({file, srgb, flip, {}}).first;
+    return _textures.emplace(key, std::move(texture)).first->second.get();
 }
 
 Material* App::rememberMaterial(std::unique_ptr<Material> material) {

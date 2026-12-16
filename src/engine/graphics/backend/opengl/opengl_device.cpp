@@ -2585,6 +2585,8 @@ std::unique_ptr<Texture>
 OpenGLDevice::createTexture(const std::string path, bool flip,
                             const SamplerDesc& sampler, bool srgb) {
     TextureDesc desc = loadImage(path, flip, srgb);
+    if (!desc.data)
+        throw std::runtime_error("Failed to decode texture: " + path);
     auto texture = createTexture(desc, sampler);
     stbi_image_free((void*)desc.data); // release memory
     return texture;

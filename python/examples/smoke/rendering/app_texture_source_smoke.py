@@ -13,11 +13,22 @@ from kangengine._core import _ke
 def collect_frames(directory):
     red_path = directory / "red.png"
     blue_path = directory / "blue.png"
-    Image.new("RGB", (8, 8), (220, 30, 30)).save(red_path)
     Image.new("RGB", (8, 8), (30, 30, 220)).save(blue_path)
     app = ke.App()
     app.initialize(width=96, height=96, hide_ui=True, headless=True)
     try:
+        # A failed upload must leave the catalog and cache ready for a retry.
+        count = len(app.resources)
+        red_path.write_bytes(b"invalid image")
+        try:
+            app.load_texture(red_path, srgb=True)
+        except RuntimeError as error:
+            assert str(red_path) in str(error), error
+        else:
+            raise AssertionError("invalid texture was accepted")
+        assert len(app.resources) == count
+
+        Image.new("RGB", (8, 8), (220, 30, 30)).save(red_path)
         red = app.load_texture(red_path, srgb=True)
         assert app.load_texture(red_path, srgb=True) is red
         blue = app.load_texture(blue_path, srgb=True)
