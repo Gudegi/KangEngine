@@ -25,7 +25,41 @@ class ImageApp(ke.App):
             _ke.imgui.end()
 
 
+def check_hidden_ui(graphics_backend_type):
+    class HiddenApp(ke.App):
+        frames = 0
+
+        def render(self):
+            # Examples can submit widgets unconditionally inside render().
+            ke.imgui.set_next_window_size(120, 90)
+            visible = ke.imgui.begin("Hidden panel")
+            try:
+                assert not visible
+                ke.imgui.text("Hidden")
+                assert ke.imgui.checkbox("Enabled", True) == (False, True)
+                assert ke.imgui.slider_float("Scale", 0.5, 0, 1) == (False, 0.5)
+                assert ke.imgui.input_text("Name", "상자") == (False, "상자")
+            finally:
+                ke.imgui.end()
+            self.frames += 1
+
+    app = HiddenApp()
+    try:
+        app.initialize(
+            width=128, height=96, hide_ui=True, headless=True,
+            graphics_backend_type=graphics_backend_type,
+        )
+        app.update_and_draw()
+        app.draw_frame()
+        assert app.frames == 2
+        app.check_error()
+    finally:
+        app.close()
+    print("PASS: hidden UI preserves widget values and render callbacks")
+
+
 def main(*, graphics_backend_type=ke.render.BackendType.OPENGL):
+    check_hidden_ui(graphics_backend_type)
     app = ImageApp()
     app.initialize(
         width=128, height=96, hide_ui=False, headless=True,

@@ -164,6 +164,12 @@ class SingleMotionSequence : public UI::SequenceInterface {
     int _end = 0;
 };
 
+// App callbacks still run with hidden UI. A window can have an idle context,
+// while a headless renderer may have no ImGui context at all.
+static bool hasImGuiFrame() {
+    return GImGui && GImGui->WithinFrameScope;
+}
+
 void bind_imgui(py::module& m) {
     py::module imgui =
         m.def_submodule("imgui", "Small Dear ImGui wrapper for Python apps");
@@ -187,17 +193,26 @@ void bind_imgui(py::module& m) {
     imgui.def(
         "begin",
         [](const std::string& name, int flags) {
-            return ImGui::Begin(name.c_str(), nullptr,
+            return hasImGuiFrame() &&
+                   ImGui::Begin(name.c_str(), nullptr,
                                 static_cast<ImGuiWindowFlags>(flags));
         },
         py::arg("name"), py::arg("flags") = 0);
-    imgui.def("end", []() { ImGui::End(); });
+    imgui.def("end", []() {
+        if (hasImGuiFrame())
+            ImGui::End();
+    });
     imgui.def("collapsing_header", [](const std::string& label) {
-        return ImGui::CollapsingHeader(label.c_str());
+        return hasImGuiFrame() && ImGui::CollapsingHeader(label.c_str());
     }, py::arg("label"));
-    imgui.def("begin_disabled", [](bool disabled) { ImGui::BeginDisabled(disabled); },
-              py::arg("disabled") = true);
-    imgui.def("end_disabled", []() { ImGui::EndDisabled(); });
+    imgui.def("begin_disabled", [](bool disabled) {
+        if (hasImGuiFrame())
+            ImGui::BeginDisabled(disabled);
+    }, py::arg("disabled") = true);
+    imgui.def("end_disabled", []() {
+        if (hasImGuiFrame())
+            ImGui::EndDisabled();
+    });
     imgui.def("dock_window", [](const std::string& name, const std::string& target,
                                  const std::string& position, float ratio) {
         ImGuiDir direction = ImGuiDir_None;
@@ -212,6 +227,8 @@ void bind_imgui(py::module& m) {
                 "position must be above, below, left, right, or tab");
         if (ratio <= 0.0f || ratio >= 1.0f)
             throw py::value_error("Dock ratio must be between zero and one");
+        if (!hasImGuiFrame())
+            return false;
         ImGuiWindow* window = ImGui::FindWindowByName(target.c_str());
         if (!window || window->DockId == 0) return false;
         const ImGuiID root = window->DockId;
@@ -234,7 +251,8 @@ void bind_imgui(py::module& m) {
        py::arg("ratio") = 0.25f,
        "Dock once relative to an existing window; retry while false.");
     imgui.def("content_region_avail", []() {
-        const ImVec2 size = ImGui::GetContentRegionAvail();
+        const ImVec2 size =
+            hasImGuiFrame() ? ImGui::GetContentRegionAvail() : ImVec2();
         return py::make_tuple(size.x, size.y);
     });
     imgui.def(
@@ -242,6 +260,8 @@ void bind_imgui(py::module& m) {
         [](const std::string& name, const std::string& target, float ratio) {
             if (ratio <= 0.0f || ratio >= 1.0f)
                 throw py::value_error("Dock ratio must be between zero and one");
+            if (!hasImGuiFrame())
+                return false;
             ImGuiWindow* window = ImGui::FindWindowByName(target.c_str());
             if (!window || window->DockId == 0)
                 return false;
@@ -260,26 +280,36 @@ void bind_imgui(py::module& m) {
         "begin_child",
         [](const std::string& id, float width, float height, bool border,
            int flags) {
-            return ImGui::BeginChild(id.c_str(), ImVec2(width, height), border,
+            return hasImGuiFrame() &&
+                   ImGui::BeginChild(id.c_str(), ImVec2(width, height), border,
                                      static_cast<ImGuiWindowFlags>(flags));
         },
         py::arg("id"), py::arg("width") = 0.0f, py::arg("height") = 0.0f,
         py::arg("border") = false, py::arg("flags") = 0);
-    imgui.def("end_child", []() { ImGui::EndChild(); });
+    imgui.def("end_child", []() {
+        if (hasImGuiFrame())
+            ImGui::EndChild();
+    });
     imgui.def("text", [](const std::string& text) {
-        ImGui::TextUnformatted(text.c_str());
+        if (hasImGuiFrame())
+            ImGui::TextUnformatted(text.c_str());
     });
     imgui.def("text_wrapped", [](const std::string& text) {
+        if (!hasImGuiFrame())
+            return;
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextUnformatted(text.c_str());
         ImGui::PopTextWrapPos();
     }, py::arg("text"));
     imgui.def("text_disabled", [](const std::string& text) {
-        ImGui::TextDisabled("%s", text.c_str());
+        if (hasImGuiFrame())
+            ImGui::TextDisabled("%s", text.c_str());
     });
     imgui.def("text_heading", [](const std::string& text, float scale) {
         if (!(scale > 0.0f) || !std::isfinite(scale))
             throw py::value_error("Heading scale must be positive and finite");
+        if (!hasImGuiFrame())
+            return;
         const float previous = ImGui::GetCurrentWindow()->FontWindowScale;
         ImGui::SetWindowFontScale(previous * scale);
         ImGui::PushTextWrapPos(0.0f);
@@ -288,20 +318,31 @@ void bind_imgui(py::module& m) {
         ImGui::SetWindowFontScale(previous);
     }, py::arg("text"), py::arg("scale") = 1.2f,
        "Draw a wrapped heading at a relative font size; restore the window font scale afterward.");
-    imgui.def("separator", []() { ImGui::Separator(); });
-    imgui.def("same_line", []() { ImGui::SameLine(); });
+    imgui.def("separator", []() {
+        if (hasImGuiFrame())
+            ImGui::Separator();
+    });
+    imgui.def("same_line", []() {
+        if (hasImGuiFrame())
+            ImGui::SameLine();
+    });
     imgui.def("cursor_screen_pos", []() {
-        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        const ImVec2 pos =
+            hasImGuiFrame() ? ImGui::GetCursorScreenPos() : ImVec2();
         return py::make_tuple(pos.x, pos.y);
     });
     imgui.def(
         "set_cursor_screen_pos",
-        [](float x, float y) { ImGui::SetCursorScreenPos(ImVec2(x, y)); },
+        [](float x, float y) {
+            if (hasImGuiFrame())
+                ImGui::SetCursorScreenPos(ImVec2(x, y));
+        },
         py::arg("x"), py::arg("y"));
     imgui.def(
         "calc_text_size",
         [](const std::string& text) {
-            const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+            const ImVec2 size =
+                hasImGuiFrame() ? ImGui::CalcTextSize(text.c_str()) : ImVec2();
             return py::make_tuple(size.x, size.y);
         },
         py::arg("text"));
@@ -310,7 +351,7 @@ void bind_imgui(py::module& m) {
         [](Backend::Texture* texture, float width, float height, float opacity,
            const std::array<float, 2>& uv0, const std::array<float, 2>& uv1,
            float rounding) {
-            if (!texture)
+            if (!texture || !hasImGuiFrame())
                 return;
             const ImTextureID textureId =
                 ImGuiRhiRenderer::current().textureId(texture);
@@ -339,6 +380,8 @@ void bind_imgui(py::module& m) {
     imgui.def(
         "draw_circle_filled",
         [](float x, float y, float radius, const glm::vec4& color) {
+            if (!hasImGuiFrame())
+                return;
             ImGui::GetWindowDrawList()->AddCircleFilled(
                 ImVec2(x, y), radius,
                 ImGui::ColorConvertFloat4ToU32(
@@ -349,6 +392,8 @@ void bind_imgui(py::module& m) {
         "draw_rect_filled",
         [](float x1, float y1, float x2, float y2, const glm::vec4& color,
            float rounding) {
+            if (!hasImGuiFrame())
+                return;
             ImGui::GetWindowDrawList()->AddRectFilled(
                 ImVec2(x1, y1), ImVec2(x2, y2),
                 ImGui::ColorConvertFloat4ToU32(
@@ -360,6 +405,8 @@ void bind_imgui(py::module& m) {
     imgui.def(
         "draw_convex_polygon_filled",
         [](const py::sequence& points, const glm::vec4& color) {
+            if (!hasImGuiFrame())
+                return;
             std::vector<ImVec2> vertices;
             vertices.reserve(points.size());
             for (const py::handle item : points) {
@@ -382,6 +429,8 @@ void bind_imgui(py::module& m) {
         "draw_line",
         [](float x1, float y1, float x2, float y2, const glm::vec4& color,
            float thickness) {
+            if (!hasImGuiFrame())
+                return;
             ImGui::GetWindowDrawList()->AddLine(
                 ImVec2(x1, y1), ImVec2(x2, y2),
                 ImGui::ColorConvertFloat4ToU32(
@@ -391,6 +440,8 @@ void bind_imgui(py::module& m) {
         py::arg("x1"), py::arg("y1"), py::arg("x2"), py::arg("y2"),
         py::arg("color"), py::arg("thickness") = 1.0f);
     imgui.def("main_viewport_work_rect", []() {
+        if (!hasImGuiFrame())
+            return py::make_tuple(0.0f, 0.0f, 0.0f, 0.0f);
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
         return py::make_tuple(viewport->WorkPos.x, viewport->WorkPos.y,
                               viewport->WorkSize.x, viewport->WorkSize.y);
@@ -404,6 +455,8 @@ void bind_imgui(py::module& m) {
                 throw py::value_error("Invalid track frame range or height");
             if (intervals.size() != colors.size())
                 throw py::value_error("Each interval requires one color");
+            if (!hasImGuiFrame())
+                return py::make_tuple(false, currentFrame, false);
             const float trackWidth = width > 0.0f
                 ? width : std::max(1.0f, ImGui::GetContentRegionAvail().x);
             const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -452,21 +505,26 @@ void bind_imgui(py::module& m) {
     imgui.def(
         "set_next_window_pos",
         [](float x, float y) {
-            ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
+            if (hasImGuiFrame())
+                ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
         },
         py::arg("x"), py::arg("y"));
     imgui.def(
         "set_next_window_size",
         [](float width, float height) {
-            ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+            if (hasImGuiFrame())
+                ImGui::SetNextWindowSize(ImVec2(width, height),
+                                         ImGuiCond_Always);
         },
         py::arg("width"), py::arg("height"));
     imgui.def("button", [](const std::string& label) {
-        return ImGui::Button(label.c_str());
+        return hasImGuiFrame() && ImGui::Button(label.c_str());
     });
     imgui.def(
         "colored_button",
         [](const std::string& label, const glm::vec4& color) {
+            if (!hasImGuiFrame())
+                return false;
             const ImVec4 normal(color.r, color.g, color.b, color.a);
             const ImVec4 hovered(std::min(color.r + 0.10f, 1.0f),
                                  std::min(color.g + 0.10f, 1.0f),
@@ -509,6 +567,8 @@ void bind_imgui(py::module& m) {
     imgui.def(
         "display_file_dialog",
         [](const std::string& key) {
+            if (!hasImGuiFrame())
+                return py::make_tuple(false, py::none());
             const FileDialogResult result =
                 FileDialogService::instance().display(key);
             return py::make_tuple(result.finished, result.path
@@ -522,18 +582,23 @@ void bind_imgui(py::module& m) {
               []() { FileDialogService::instance().close(); });
     imgui.def(
         "set_next_item_width",
-        [](float width) { ImGui::SetNextItemWidth(width); }, py::arg("width"),
+        [](float width) {
+            if (hasImGuiFrame())
+                ImGui::SetNextItemWidth(width);
+        }, py::arg("width"),
         "Set the width of the next ImGui input widget.");
     imgui.def(
         "selectable",
         [](const std::string& label, bool selected) {
-            return ImGui::Selectable(label.c_str(), selected);
+            return hasImGuiFrame() && ImGui::Selectable(label.c_str(), selected);
         },
         py::arg("label"), py::arg("selected") = false);
     imgui.def(
         "input_text",
         [](const std::string& label, const std::string& value,
            size_t capacity) {
+            if (!hasImGuiFrame())
+                return py::make_tuple(false, value);
             capacity = std::max(capacity, value.size() + 1);
             std::vector<char> buffer(capacity, '\0');
             std::memcpy(buffer.data(), value.data(), value.size());
@@ -546,9 +611,9 @@ void bind_imgui(py::module& m) {
     imgui.def(
         "checkbox",
         [](const std::string& label, bool value) {
-            bool v = value;
-            bool changed = ImGui::Checkbox(label.c_str(), &v);
-            return py::make_tuple(changed, v);
+            const bool changed =
+                hasImGuiFrame() && ImGui::Checkbox(label.c_str(), &value);
+            return py::make_tuple(changed, value);
         },
         py::arg("label"), py::arg("value"));
     imgui.def(
@@ -556,6 +621,8 @@ void bind_imgui(py::module& m) {
         [](const std::string& label, int value, int min, int max) {
             if (min > max)
                 throw py::value_error("Slider minimum must not exceed maximum");
+            if (!hasImGuiFrame())
+                return py::make_tuple(false, value);
             int v = value;
             bool changed = ImGui::SliderInt(label.c_str(), &v, min, max, "%d",
                                            ImGuiSliderFlags_AlwaysClamp);
@@ -586,6 +653,8 @@ void bind_imgui(py::module& m) {
         "slider_float",
         [](const std::string& label, float value, float min, float max,
            bool logarithmic) {
+            if (!hasImGuiFrame())
+                return py::make_tuple(false, value);
             float v = value;
             bool changed = ImGui::SliderFloat(
                 label.c_str(), &v, min, max, logarithmic ? "%.4g" : "%.3f",
@@ -621,6 +690,8 @@ void bind_imgui(py::module& m) {
         "progress_bar",
         [](float fraction, float width, float height,
            const std::string& overlay) {
+            if (!hasImGuiFrame())
+                return;
             ImGui::ProgressBar(fraction, ImVec2(width, height),
                                overlay.empty() ? nullptr : overlay.c_str());
         },
@@ -631,6 +702,9 @@ void bind_imgui(py::module& m) {
         [](const std::string& label, int currentFrame, int frameMin,
            int frameMax, int firstFrame, bool expanded, int selectedEntry,
            const std::string& itemLabel, bool fitToContent) {
+            if (!hasImGuiFrame())
+                return py::make_tuple(false, currentFrame, firstFrame, expanded,
+                                      selectedEntry);
             if (frameMax < frameMin)
                 frameMax = frameMin;
             currentFrame = std::clamp(currentFrame, frameMin, frameMax);
@@ -664,6 +738,9 @@ void bind_imgui(py::module& m) {
         [](const std::string& label, int currentFrame, int frameMin,
            int frameMax, int firstFrame, bool expanded, int selectedEntry,
            const std::string& itemLabel, bool fitToContent, float legendWidth) {
+            if (!hasImGuiFrame())
+                return py::make_tuple(false, currentFrame, firstFrame, expanded,
+                                      selectedEntry, legendWidth);
             if (frameMax < frameMin)
                 frameMax = frameMin;
             currentFrame = std::clamp(currentFrame, frameMin, frameMax);
