@@ -44,6 +44,17 @@ void TransformComponent::detach() {
     detachBase();
 }
 
+std::function<void()> TransformComponent::captureLocalTransform() const {
+    // A matrix alone would lose the authored operation order and rotation type.
+    return [transform = owner()->getTransformComponent(),
+            ops = _xformAttributes]() mutable {
+        if (!transform->isAttached())
+            return;
+        transform->_xformAttributes = std::move(ops);
+        transform->markLocalTransformDirty();
+    };
+}
+
 void TransformComponent::markLocalTransformDirty() {
     requireAttached();
     _localDirty = true;

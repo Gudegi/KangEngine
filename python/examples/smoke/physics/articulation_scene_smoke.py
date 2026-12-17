@@ -164,6 +164,9 @@ def check_velocity_limits(app, path):
 def check_rejected(app, path):
     original = path.read_text()
     robot = app.scene.get_prim_at_path("/Robot")
+    world = ke.physics.PhysicsWorld(ke.physics.PhysicsConfig.z_up())
+    system = world.get_scene_physics_system()
+    system.register_articulation(robot)
     for old, new in (
         ("parent: arm", "parent: absent"),
         ("parent: arm", "parent: tool"),
@@ -182,6 +185,9 @@ def check_rejected(app, path):
         else:
             raise AssertionError(new)
         assert app.scene.get_prim_at_path("/Robot") is robot
+        assert system.registration_count == 1
+        np.testing.assert_allclose(system.get_state(robot)["position"], (0, 0, 2))
+    system.clear()
 
     # A broken reference after editing must not overwrite a valid scene.
     robot.get_child("arm").remove_rigid_body_component()
@@ -209,6 +215,11 @@ assert fixed.GetBody0Rel().GetTargets()[0].name == 'arm'
 fixed.GetLocalPos0Attr().Set(Gf.Vec3f(0, 0, 0.75))
 fixed.GetLocalPos1Attr().Set(Gf.Vec3f(0, 0, 0.25))
 hinge.GetUpperLimitAttr().Set(30)
+base = UsdPhysics.RigidBodyAPI(root.GetChild("base"))
+base.CreateVelocityAttr().Set(Gf.Vec3f(-0.5, 0, 0))
+base.CreateAngularVelocityAttr().Set(Gf.Vec3f(0, -90, 0))
+for key, number in (("position", -15.), ("velocity", -60.)):
+    hinge.GetPrim().CreateAttribute("state:angular:physics:" + key, Sdf.ValueTypeNames.Float).Set(number)
 hinge.GetPrim().CreateAttribute("physxJoint:maxJointVelocity", Sdf.ValueTypeNames.Float).Set(45)
 stage.GetRootLayer().Save()
 """
@@ -217,12 +228,25 @@ stage.GetRootLayer().Save()
     native = usd.with_name("frames.kscene")
     app.save_scene(native)
     app.load_scene(native)
-    data = app.scene.get_prim_at_path("/Robot").get_articulation()
+    robot = app.scene.get_prim_at_path("/Robot")
+    data = robot.get_articulation()
     np.testing.assert_allclose(data.joints[1][0].hi_limit, np.pi / 6)
     np.testing.assert_allclose(data.joints[1][0].velocity_limit, np.pi / 4)
     np.testing.assert_allclose(data.skeleton_tree.local_translation(2).z, 0.5)
     saved = usd.with_name("frames.usda")
     app.save_scene(saved)
+    runtime = ke.physics.create_scene_runtime(root=robot)
+    try:
+        for _ in range(2):
+            state = runtime.get_state(robot)
+            np.testing.assert_allclose(state["linear_velocity"], [-0.5, 0, 0])
+            np.testing.assert_allclose(state["angular_velocity"], [0, -np.pi / 2, 0])
+            np.testing.assert_allclose(state["dof_positions"], [-np.pi / 12, 0])
+            np.testing.assert_allclose(state["dof_velocities"], [-np.pi / 3, 0])
+            runtime.step()
+            runtime.reset()
+    finally:
+        runtime.release()
     verify = """
 from pxr import Usd, UsdPhysics
 import sys
@@ -232,6 +256,10 @@ assert joint.GetLocalPos0Attr().Get()[2] == 0.75
 assert joint.GetLocalPos1Attr().Get()[2] == 0.25
 hinge = next(p for p in stage.GetPrimAtPath('/World/Robot').GetChildren() if p.IsA(UsdPhysics.RevoluteJoint))
 assert abs(hinge.GetAttribute("physxJoint:maxJointVelocity").Get() - 45) < 1e-4
+assert abs(hinge.GetAttribute("state:angular:physics:position").Get() + 15) < 1e-4
+assert abs(hinge.GetAttribute("state:angular:physics:velocity").Get() + 60) < 1e-4
+base = stage.GetPrimAtPath("/World/Robot/base")
+assert abs(base.GetAttribute("physics:angularVelocity").Get()[1] + 90) < 1e-4
 """
     subprocess.run([sys.executable, "-c", verify, str(saved)], check=True)
 

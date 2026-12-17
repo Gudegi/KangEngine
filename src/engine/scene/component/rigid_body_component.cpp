@@ -44,6 +44,23 @@ void RigidBodyComponent::setData(const Asset::RigidDesc& data, bool dynamic) {
     next.collisionGeoms = data.collisionGeoms;
     _data = std::move(next);
     _dynamic = dynamic;
+    if (!dynamic)
+        _linearVelocity = _angularVelocity = glm::vec3(0.f);
+    markChanged();
+}
+
+void RigidBodyComponent::setInitialVelocity(glm::vec3 linear,
+                                            glm::vec3 angular) {
+    requireAttached();
+    if (isRegistered() || !_dynamic)
+        throw std::logic_error(owner()->getPath() +
+                               ": expected an unregistered dynamic body");
+    for (int i = 0; i < 3; ++i)
+        if (!std::isfinite(linear[i]) || !std::isfinite(angular[i]))
+            throw std::invalid_argument(owner()->getPath() +
+                                        ": invalid initial velocity");
+    _linearVelocity = linear;
+    _angularVelocity = angular;
     markChanged();
 }
 

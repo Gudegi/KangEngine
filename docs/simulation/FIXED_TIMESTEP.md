@@ -95,6 +95,7 @@ Default simulation controls are opt-in:
 self.set_simulation_hotkeys_enabled(True)
 ```
 
+- **Step** in the top bar advances one fixed update and pauses.
 - Enter or keypad Enter toggles play/pause.
 - Space pauses a running simulation.
 - Space advances one fixed update when already paused.

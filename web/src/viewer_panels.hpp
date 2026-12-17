@@ -2,6 +2,7 @@
 
 #include "engine/core/ui/panel_layout.hpp"
 #include "engine/core/ui/scene_tree.hpp"
+#include "engine/core/ui/scene_colliders.hpp"
 #include "engine/core/ui/camera_view_controls.hpp"
 #include "engine/core/app/interaction_controller.hpp"
 #include "engine/core/app/input_controller.hpp"
@@ -48,6 +49,9 @@ class ViewerPanels : public Panel {
     void setLocalMode(bool value) { _local = value; }
     bool isLocal() const { return _local; }
     void setPhysics(PhysicsRuntime* physics) { _physics = physics; }
+#ifdef KANGENGINE_USE_PHYSX
+    void pickPhysics(const RenderPickHit& hit);
+#endif
     bool forceMode() const {
         return editorViewport() && _interaction == InteractionMode::Force;
     }
@@ -100,7 +104,17 @@ class ViewerPanels : public Panel {
     void cancelPointer();
     void togglePlayback();
     bool shortcut(char code, bool shift);
+    bool physicsPreviewAvailable();
     PhysicsRuntime* _physics = nullptr;
+    bool simulating() const {
+        return _physics || (_scene.editor() && _scene.editor()->simulating());
+    }
+#ifdef KANGENGINE_USE_PHYSX
+    void applyPreviewAction(Scene::ScenePhysicsPreview::Action action);
+    glm::mat4 _dragInverse{1.f};
+    float _dragDepth = 0;
+    void forcePointer(glm::vec2 ndc, bool down);
+#endif
     GizmoController _gizmo;
     const Node* gizmoTarget() const;
     void drawGizmo(ImDrawList* drawList);
@@ -128,7 +142,7 @@ class ViewerPanels : public Panel {
     void buildCameraView();
     void buildTimeline(SceneEditor& editor);
     bool _timeline = false;
-    bool _showSelectedColliders = false;
+    SceneColliders _colliders;
     CameraViewControls _cameraControls;
     std::string _previewPath;
     // The renderer owns this texture until the next preview render.

@@ -68,9 +68,11 @@ function(build_web_physx)
         "${SRC_DIR}/physics/force_drag_controller.cpp"
         "${SRC_DIR}/physics/physics.cpp"
         "${SRC_DIR}/engine/scene/component/scene_physics_system.cpp"
+        "${SRC_DIR}/engine/scene/component/scene_physics_session.cpp"
         "${SRC_DIR}/physics/articulation.cpp"
         "${SRC_DIR}/physics/d6_joint.cpp"
         "${SRC_DIR}/engine/core/app/fixed_step_clock.cpp"
+        "${SRC_DIR}/engine/core/app/scene_physics_preview.cpp"
     )
     target_include_directories(web_physics PUBLIC "${SRC_DIR}")
     target_include_directories(web_physics SYSTEM PUBLIC

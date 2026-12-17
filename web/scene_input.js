@@ -287,7 +287,10 @@ window.sceneInput = (() => {
   });
   async function start() {
     const parameters = new URLSearchParams(location.search);
-    const localPhysics = (parameters.get('physics') ?? document.documentElement.dataset.physics) === '1';
+    // An explicit scene or editor request takes precedence over the demo default.
+    const demo = parameters.has('scene') || parameters.get('editor') === '1'
+      ? '0' : document.documentElement.dataset.physics;
+    const localPhysics = (parameters.get('physics') ?? demo) === '1';
     try {
       if (localPhysics) {
         if (['stream', 'clip', 'scene'].some(key => parameters.has(key)))

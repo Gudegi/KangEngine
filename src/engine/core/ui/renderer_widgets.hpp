@@ -7,12 +7,17 @@ namespace KE {
 class Camera;
 class GizmoController;
 class Renderer;
+class SceneColliders;
 enum class InteractionMode;
 namespace Backend {
 class Texture;
 }
 
 namespace RendererWidgets {
+
+void viewMenu(ImVec2 origin, ImVec2 size, bool editor, SceneColliders* colliders,
+              const std::function<void()>& inspector = {},
+              const std::function<void()>& renderOutput = {});
 
 bool viewGizmo(Camera& camera, ImVec2 imageMin, ImVec2 imageSize,
                float scale = 1.f);

@@ -24,6 +24,7 @@
 #include "engine/scene/component/selection_component.hpp"
 #include "engine/scene/component/articulation_component.hpp"
 #include "engine/scene/component/rigid_body_component.hpp"
+#include "engine/scene/component/scene_physics_session.hpp"
 #include "engine/scene/component/articulation_binding_component.hpp"
 #include "engine/scene/component/collision_shape_component.hpp"
 #include "engine/scene/scene_resource_manager.hpp"
@@ -42,8 +43,54 @@
 
 namespace py = pybind11;
 
+namespace {
+// Resolve the transform order once. Several scene prims can follow one body
+// (an articulation placement and its base link, for example).
+class ScenePoseWriter {
+  public:
+    using Target =
+        std::pair<std::shared_ptr<KE::Scene::TransformComponent>, size_t>;
+
+    explicit ScenePoseWriter(std::vector<Target> targets)
+        : _targets(std::move(targets)) {}
+
+    void write(const FloatArray& poses) const {
+        if (poses.ndim() != 2 || poses.shape(1) != 7)
+            throw py::value_error("Expected world poses [N, 7] (xyz, xyzw)");
+        const size_t count = poses.shape(0);
+        for (const auto& [transform, bodyIdx] : _targets) {
+            if (!transform || bodyIdx >= count)
+                throw py::value_error("Invalid scene pose target");
+            const float* p = poses.data() + 7 * bodyIdx;
+            const glm::quat q(p[6], p[3], p[4], p[5]);
+            if (!(glm::dot(q, q) > 1e-12f))
+                throw py::value_error("Invalid world pose quaternion");
+            auto world = glm::mat4_cast(glm::normalize(q));
+            world[3] = glm::vec4(p[0], p[1], p[2], 1.f);
+            transform->setWorldMatrix(world);
+        }
+    }
+
+  private:
+    std::vector<Target> _targets;
+};
+} // namespace
+
 void bind_scene(py::module& m) {
     py::module scene = m.attr("scene");
+
+    py::class_<ScenePoseWriter>(scene, "_ScenePoseWriter")
+        .def(py::init<std::vector<ScenePoseWriter::Target>>())
+        .def("write", &ScenePoseWriter::write, py::arg("poses").noconvert());
+
+    using KE::Scene::ScenePhysicsSession;
+    py::class_<ScenePhysicsSession>(scene, "_ScenePhysicsSession")
+        .def(py::init<>())
+        .def("capture_registered", &ScenePhysicsSession::captureRegistered)
+        .def("bind_external", &ScenePhysicsSession::bindExternal,
+             py::return_value_policy::reference)
+        .def_property_readonly("valid", &ScenePhysicsSession::valid)
+        .def("release", &ScenePhysicsSession::release);
 
     py::class_<KE::Scene::DirectionalLight>(
         scene, "DirectionalLight",
@@ -439,6 +486,14 @@ void bind_scene(py::module& m) {
                                py::return_value_policy::reference)
         .def_property_readonly("version", &RigidBodyComponent::version)
         .def_property_readonly("dynamic", &RigidBodyComponent::isDynamic)
+        .def_property_readonly("linear_velocity",
+                               &RigidBodyComponent::linearVelocity)
+        .def_property_readonly("angular_velocity",
+                               &RigidBodyComponent::angularVelocity)
+        .def("set_initial_velocity", &RigidBodyComponent::setInitialVelocity,
+             py::arg("linear"), py::arg("angular"),
+             "Set world-space center-of-mass and angular velocities in m/s and "
+             "rad/s.")
         .def_property_readonly("registered", &RigidBodyComponent::isRegistered)
         .def_property_readonly("data", &RigidBodyComponent::data,
                                py::return_value_policy::copy)
@@ -449,6 +504,13 @@ void bind_scene(py::module& m) {
                std::shared_ptr<KE::Scene::ArticulationComponent>>(
         scene, "ArticulationComponent",
         "Authored joint tree or imported articulation visual metadata.")
+        .def_property_readonly(
+            "initial_dof_state",
+            &KE::Scene::ArticulationComponent::initialDofState)
+        .def("set_initial_dof_state",
+             &KE::Scene::ArticulationComponent::setInitialDofState,
+             py::arg("positions"), py::arg("velocities"),
+             "Set DFS-ordered joint coordinates (rad or m) and velocities.")
         .def_property_readonly("has_joint_tree",
                                &KE::Scene::ArticulationComponent::hasJointTree)
         .def_property_readonly("registered",
@@ -983,6 +1045,15 @@ void bind_scene(py::module& m) {
              py::return_value_policy::copy,
              "Return a copy of the authored RigidDesc, or None.")
         .def("is_dynamic_rigid_body", &KE::Scene::Prim::isDynamicRigidBody)
+        .def(
+            "compute_rigid_body_pose",
+            [](const KE::Scene::Prim& prim) {
+                const auto m = prim.computeRigidBodyPose();
+                return py::make_tuple(glm::vec3(m[3]),
+                                      glm::normalize(glm::quat_cast(m)));
+            },
+            "Return the validated world position and orientation of a rigid "
+            "body.")
         .def("create_articulation", &KE::Scene::ArticulationComponent::create,
              py::arg("data"),
              "Create physical links on an empty Xform. Author visuals "

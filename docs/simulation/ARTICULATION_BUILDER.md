@@ -55,6 +55,9 @@ root: ke.scene.Prim = app.scene.define_prim(
 )
 root.set_local_translation(ke.Vec3(0, 0, 2))
 root.create_articulation(data=builder.build())
+root.get_articulation_component().set_initial_dof_state(
+    positions=[0.25], velocities=[-0.5]
+)
 app.save_scene(path="robot.kscene")
 
 app.load_scene(path="robot.kscene")
@@ -66,13 +69,14 @@ print(data.skeleton_tree.node_names())  # ['base', 'arm']
 - Start with an empty Xform and an untransformed base link. Add links in
   depth-first order with mass, inertia and box or sphere colliders.
 - Scene files support fixed, revolute and prismatic joints. With USD support,
-  use `.usda` or `.usdc`. Angular limits use radians in Python and degrees in USD.
+  use `.usda` or `.usdc`. Angular values use radians in Python and degrees in USD.
+- Initial positions and velocities default to zero. List movable joints in
+  depth-first order. Use rad and rad/s for hinges, m and m/s for sliders.
+  Set [base velocity](RIGID_BODIES.md#save-a-rigid-body-in-a-scene) on the base link.
 
 ## Simulate the loaded robot
 
-Register the root in a fresh Z-up CPU world. The robot starts with a free
-base and zero joint positions. If you moved individual links, reload the
-original scene first.
+Register the robot's root in a fresh Z-up CPU world. The base moves freely.
 
 ```python
 physics: ke.physics.PhysicsWorld = ke.physics.PhysicsWorld(
@@ -82,7 +86,7 @@ system: ke.physics.ScenePhysicsSystem = physics.get_scene_physics_system()
 system.register_articulation(root=root)
 try:
     system.step()
-    print(root.get_world_translation().z)  # below 2 m after one step
+    system.reset()  # Restore the initial base pose and joint state.
 finally:
     system.clear()
     del system, physics

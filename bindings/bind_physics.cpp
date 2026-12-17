@@ -1182,6 +1182,25 @@ void bind_physics(py::module& m) {
                  &ScenePhysicsSystem::unregister),
              py::arg("component"))
         .def("clear", &ScenePhysicsSystem::clear)
+        .def("reset", &ScenePhysicsSystem::reset)
+        .def(
+            "get_state",
+            [](const ScenePhysicsSystem& system, const Scene::Prim& prim) {
+                const auto state = system.getState(prim);
+                const auto vec = [](glm::vec3 v) {
+                    return py::make_tuple(v.x, v.y, v.z);
+                };
+                const auto q = state.rotation;
+                py::dict result;
+                result["position"] = vec(state.position);
+                result["quat_xyzw"] = py::make_tuple(q.x, q.y, q.z, q.w);
+                result["linear_velocity"] = vec(state.linearVelocity);
+                result["angular_velocity"] = vec(state.angularVelocity);
+                result["dof_positions"] = state.dofPositions;
+                result["dof_velocities"] = state.dofVelocities;
+                return result;
+            },
+            py::arg("prim"))
         .def_property_readonly("registration_count",
                                &ScenePhysicsSystem::registrationCount)
         .def("sync_before_simulation",

@@ -1242,7 +1242,9 @@ void InspectorPanel::buildPanel() {
         prim->isRenderable() ? "Yes" : "No");
 
     ImGui::SeparatorText("State");
-    if (external || resourceMirror)
+    const bool locked =
+        external || resourceMirror || _app->_physicsPreview.active();
+    if (locked)
         ImGui::BeginDisabled();
     bool active = prim->isActive();
     if (ImGui::Checkbox("Active", &active))
@@ -1259,7 +1261,7 @@ void InspectorPanel::buildPanel() {
         prim->setManipulationPolicy(
             static_cast<Scene::ManipulationPolicy>(policy));
     }
-    if (external || resourceMirror)
+    if (locked)
         ImGui::EndDisabled();
     if (resourceMirror) {
         ImGui::TextDisabled(
@@ -1310,7 +1312,7 @@ void InspectorPanel::buildPanel() {
 
     SceneWidgets::physicsSummary(*prim,
                                  _app->getUILayoutMode() == UILayoutMode::Editor
-                                     ? &_app->_showSelectedColliders
+                                     ? &_app->_colliders.showSelected
                                      : nullptr);
     if (auto articulationRoot = prim->getArticulationComponent();
         articulationRoot && !articulationRoot->hasJointTree()) {
@@ -1670,8 +1672,31 @@ void MenuBarPanel::buildPanel() {
             _app->setInteractionMode(RendererWidgets::transformMenuBar(
                 _app->getInteractionMode(), _app->_gizmo));
         }
-        if (_app)
-            _app->_panelManager.layoutButtons();
+        if (_app) {
+            _app->_panelManager.layoutButtons([this](float right) {
+#ifdef KANGENGINE_USE_PHYSX
+                using Action = Scene::ScenePhysicsPreview::Action;
+                auto& preview = _app->_physicsPreview;
+                if (!preview.active() && _app->getSimulationHotkeysEnabled() &&
+                    !_app->_playbackToggle) {
+                    const bool running = !_app->isSimulationPaused();
+                    const auto action =
+                        SceneWidgets::physicsControls(right, running);
+                    if (action == Action::Toggle)
+                        _app->setSimulationPaused(running);
+                    else if (action == Action::Step) {
+                        _app->setSimulationPaused(true);
+                        _app->requestSimulationStep();
+                    }
+                } else if (_app->physicsPreviewAvailable()) {
+                    if (auto action = SceneWidgets::physicsControls(
+                            right, preview.running(), &preview))
+                        preview.apply(*action, *_app->getScene()->getRootPrim(),
+                                      _app->_upAxis);
+                }
+#endif
+            });
+        }
 
         ImGui::EndMainMenuBar();
     }
@@ -1735,15 +1760,16 @@ void ViewportPanel::buildPanel() {
                               _contentMin, _contentSize, _imageMin, _imageSize);
 
     if (_app) {
-        if (_app->_showSelectedColliders && _app->hasSelection())
-            SceneWidgets::drawColliders(_app->getSelection().prim,
-                                        _app->getProjectionMatrix() *
-                                            _app->getViewMatrix(),
-                                        _imageMin, _imageSize);
+        if (auto* root = _app->getScene()->getRootPrim())
+            SceneWidgets::drawColliders(
+                _app->_colliders, *root, _app->getSelection().prim,
+                _app->getProjectionMatrix() * _app->getViewMatrix(), _imageMin,
+                _imageSize);
         const bool picking = _app->getRenderer().capabilities().screenPicking;
         const auto mode = RendererWidgets::viewportToolbox(
             _imageMin, _imageSize, _app->getInteractionMode(), _app->_gizmo,
-            {picking, picking, picking}, _cameraLabel.c_str());
+            {picking, picking && !_app->_physicsPreview.active(), picking},
+            _cameraLabel.c_str());
         if (mode != _app->getInteractionMode())
             _app->setInteractionMode(mode);
 
@@ -1909,6 +1935,8 @@ void ScenePanel::buildPanel() {
                          prim->isVisibleInHierarchy(),
                      true, external, unused},
                     [&]() -> const char* {
+                        if (_app->_physicsPreview.active())
+                            return "Stop physics before editing the scene.";
                         if (isEngineOwnedPrim(prim) ||
                             subtreeHasEngineOwnedPrim(prim))
                             return "Subtree contains engine-owned default "

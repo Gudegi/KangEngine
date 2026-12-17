@@ -522,6 +522,7 @@ Prim::addRigidBodyComponent(const Asset::RigidDesc& data, bool dynamic) {
                                     ": expected an unbound Xform or Mesh");
     _rigidBodyComponent = std::shared_ptr<RigidBodyComponent>(
         new RigidBodyComponent(this, data, dynamic));
+    markStructureChanged();
     return _rigidBodyComponent;
 }
 
@@ -576,6 +577,7 @@ bool Prim::removeRigidBodyComponent() {
         return false;
     _rigidBodyComponent->detach();
     _rigidBodyComponent.reset();
+    markStructureChanged();
     return true;
 }
 

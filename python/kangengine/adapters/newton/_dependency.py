@@ -9,23 +9,24 @@ class NewtonUnavailableError(ImportError):
     """Raised when the optional Newton adapter is used without Newton."""
 
 
-def load_newton():
-    """Return the imported ``newton`` and ``warp`` modules.
-
-    Dependency loading stays inside the adapter so importing :mod:`kangengine`
-    never initializes Warp or a CUDA context.
-    """
-
+def _require(name):
     try:
-        newton = import_module("newton")
-        warp = import_module("warp")
+        return import_module(name)
     except ImportError as exc:
         raise NewtonUnavailableError(
             "The KangEngine Newton adapter requires Newton and Warp. "
             "Install 'kangengine[newton]' for Newton, MuJoCo, and USD import support. Importing "
             "kangengine itself does not require them."
         ) from exc
-    return newton, warp
+
+
+def load_warp():
+    return _require("warp")
+
+
+def load_newton():
+    """Load both dependencies only when the adapter is used."""
+    return _require("newton"), load_warp()
 
 
 def load_viewer_base():

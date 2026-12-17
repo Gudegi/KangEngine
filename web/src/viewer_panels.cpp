@@ -167,9 +167,11 @@ void ViewerPanels::draw(int width, int height, float delta, float scale) {
             drawGizmo(nullptr);
         RendererWidgets::shortcutHelp(
             _help, _input.keyboardEnabled,
-            _playback.loaded() || (_timeline && _scene.editor()),
-            _physics || (_mode == ControlState::Owned && _hotkeys), _physics,
-            false);
+            _playback.loaded() ||
+                (_timeline && _scene.editor() && !simulating()),
+            _physics || (_mode == ControlState::Owned && _hotkeys) ||
+                physicsPreviewAvailable(),
+            simulating(), false);
     }
     ImGui::Render();
     _ui->render(ImGui::GetDrawData());
@@ -207,7 +209,7 @@ void ViewerPanels::drawAssetChoices() {
 
 const ViewerPanels::Node* ViewerPanels::gizmoTarget() const {
     const auto& path = _local ? _selected : _target;
-    if (_physics || path.empty() || SceneTree::isResource(_selected) ||
+    if (simulating() || path.empty() || SceneTree::isResource(_selected) ||
         (!_local && _mode != ControlState::Owned))
         return nullptr;
     const auto found =
@@ -450,7 +452,16 @@ void ViewerPanels::buildPanel() {
         if (!editorViewport() && gizmoTarget())
             _interaction =
                 RendererWidgets::transformMenuBar(_interaction, _gizmo);
-        _layout.layoutButtons();
+        _layout.layoutButtons([&](float right) {
+#ifdef KANGENGINE_USE_PHYSX
+            if (physicsPreviewAvailable()) {
+                auto& preview = editor->physics;
+                if (auto action = SceneWidgets::physicsControls(
+                        right, preview.running(), &preview))
+                    applyPreviewAction(*action);
+            }
+#endif
+        });
         ImGui::EndMainMenuBar();
     }
     if (newScene)
@@ -486,7 +497,7 @@ void ViewerPanels::buildPanel() {
                 command("delete", deletion);
         }
     }
-    if (editor && _timeline)
+    if (editor && _timeline && !simulating())
         buildTimeline(*editor);
 
     if (_physics || _playback.loaded() || !_local) {
@@ -658,11 +669,14 @@ void ViewerPanels::buildViewport() {
     ImVec2 contentMin, contentSize;
     RendererWidgets::viewport(_renderer.presentedTexture(), true, contentMin,
                               contentSize, _imageMin, _imageSize);
-    if (_showSelectedColliders && _scene.editor() && !_selected.empty())
-        SceneWidgets::drawColliders(_scene.editor()->find(_selected),
-                                    _camera.getProjMatrix() *
-                                        _camera.getViewMatrix(),
-                                    _imageMin, _imageSize);
+    auto* editor = _scene.editor();
+    auto* root = editor ? editor->assets.scene.getRootPrim() : nullptr;
+    if (root)
+        SceneWidgets::drawColliders(
+            _colliders, *root,
+            _colliders.showSelected ? editor->find(_selected) : nullptr,
+            _camera.getProjMatrix() * _camera.getViewMatrix(), _imageMin,
+            _imageSize);
 
     // Keep the tools accessible below floating playback and simulation
     // controls.
@@ -680,8 +694,10 @@ void ViewerPanels::buildViewport() {
     }
     _interaction = RendererWidgets::viewportToolbox(
         origin, size, _interaction, _gizmo,
-        {true, !_physics && (_local || _mode == ControlState::Owned),
-         _physics != nullptr});
+        {true, !simulating() && (_local || _mode == ControlState::Owned),
+         simulating()});
+    if (root && !_colliders.bodies(*root).empty())
+        RendererWidgets::viewMenu(origin, size, true, &_colliders);
     _overView =
         RendererWidgets::viewGizmo(_camera, _imageMin, _imageSize, _scale);
     // ImGuizmo hit-tests the window that owns its draw list, like the native
@@ -899,10 +915,10 @@ void ViewerPanels::buildInspector() {
                 "These are owner Prim coordinates, not instance poses.");
         ImGui::Text("World: %.3f, %.3f, %.3f", found->world[3][0],
                     found->world[3][1], found->world[3][2]);
-        if (!_physics)
+        if (!simulating())
             buildTransformEditor(*found);
 #ifdef KANGENGINE_USE_PHYSX
-        else
+        else if (_physics)
             _physics->drawInspector(found->path);
 #endif
         if (!found->details.empty()) {
@@ -921,7 +937,8 @@ void ViewerPanels::buildInspector() {
             ImGui::EndDisabled();
         }
         auto* editor = _scene.editor();
-        if (editor && (found->flags & NodeFlag::Removable))
+        if (editor && !editor->simulating() &&
+            (found->flags & NodeFlag::Removable))
             buildParentMenu(*found, *editor);
         if (editor && !_error.empty())
             ImGui::TextWrapped("%s", _error.c_str());
@@ -933,11 +950,13 @@ void ViewerPanels::buildInspector() {
     if (auto* editor = _scene.editor()) {
         if (auto* prim = editor->find(_selected))
             SceneWidgets::physicsSummary(
-                *prim, editorViewport() ? &_showSelectedColliders : nullptr);
+                *prim, editorViewport() ? &_colliders.showSelected : nullptr);
     }
 }
 
 const char* ViewerPanels::deleteReason(const Node& node) const {
+    if (simulating())
+        return "Stop physics before editing the scene.";
     if (_scene.editor())
         return (node.flags & NodeFlag::Removable)
                    ? nullptr
@@ -1005,7 +1024,7 @@ void ViewerPanels::buildLocalInspector() {
         }
         ImGui::TextWrapped("Edits affect objects sharing this material.");
     }
-    if (ImGui::Button("Reset local edits")) {
+    if (!simulating() && ImGui::Button("Reset local edits")) {
         _scene.resetEdits();
         _editPath.clear();
     }
@@ -1016,7 +1035,7 @@ void ViewerPanels::buildLocalInspector() {
                 node->triangles);
     if (node->bones)
         ImGui::Text("Skin bones: %zu", node->bones);
-    ImGui::BeginDisabled(_scene.selected().batch != 0 || _physics);
+    ImGui::BeginDisabled(_scene.selected().batch != 0 || simulating());
     bool twoSided = node->doubleSided, shadow = node->castsShadow;
     const bool changed = ImGui::Checkbox("Double sided", &twoSided);
     if (ImGui::Checkbox("Casts shadow", &shadow) || changed)
@@ -1155,10 +1174,44 @@ bool ViewerPanels::contains(float x, float y) const {
            x >= _imageMin.x + _imageSize.x || y >= _imageMin.y + _imageSize.y;
 }
 
+#ifdef KANGENGINE_USE_PHYSX
+void ViewerPanels::pickPhysics(const RenderPickHit& hit) {
+    const auto vp = _camera.getProjMatrix() * _camera.getViewMatrix();
+    if (_physics) {
+        _physics->pick(hit, _scene.selectedPath(), vp);
+        return;
+    }
+    if (!hit.hit || !simulating() ||
+        _pointer.action != InputController::Action::Force)
+        return;
+    auto* editor = _scene.editor();
+    RayPickResult pick;
+    static_cast<RenderPickHit&>(pick) = hit;
+    pick.prim = editor->find(_scene.selectedPath());
+    const auto clip = vp * glm::vec4(hit.position, 1);
+    _dragDepth = clip.z / clip.w;
+    _dragInverse = glm::inverse(vp);
+    editor->physics.beginDrag(pick);
+}
+
+void ViewerPanels::forcePointer(glm::vec2 ndc, bool down) {
+    if (_physics)
+        _physics->pointer(ndc, down);
+    else if (auto* editor = _scene.editor(); editor && editor->simulating()) {
+        if (!down)
+            editor->physics.endDrag();
+        else {
+            const auto point = _dragInverse * glm::vec4(ndc, _dragDepth, 1);
+            if (std::abs(point.w) > 1e-6f)
+                editor->physics.updateDrag(glm::vec3(point) / point.w);
+        }
+    }
+}
+#endif
+
 void ViewerPanels::cancelPointer() {
 #ifdef KANGENGINE_USE_PHYSX
-    if (_physics)
-        _physics->pointer({}, false);
+    forcePointer({}, false);
 #endif
     _pointer.begin(InputController::Action::None);
     pickPosition.reset();
@@ -1193,8 +1246,8 @@ void ViewerPanels::pointer(float x, float y, int button, bool down,
     _pointer.move(glm::dvec2(x, y) / double(_scale));
     if (button < 0) {
 #ifdef KANGENGINE_USE_PHYSX
-        if (_physics && _pointer.action == Action::Force)
-            _physics->pointer(screenToNdc(x, y), true);
+        if (_pointer.action == Action::Force)
+            forcePointer(screenToNdc(x, y), true);
 #endif
         return;
     }
@@ -1211,14 +1264,14 @@ void ViewerPanels::pointer(float x, float y, int button, bool down,
             return;
         }
         // The standalone PhysX viewer has no mode toolbar outside Editor.
-        const bool force = _physics && (!editorViewport() || forceMode());
+        const bool force = simulating() && (!editorViewport() || forceMode());
         _pointer.begin(_input.press(right, modifiers & Shift,
                                     modifiers & commandModifiers, force),
                        right);
 #ifdef KANGENGINE_USE_PHYSX
-        if (_physics && _pointer.action == Action::Force) {
+        if (simulating() && _pointer.action == Action::Force) {
             pickPosition = screenToNdc(x, y);
-            _physics->pointer(*pickPosition, true);
+            forcePointer(*pickPosition, true);
         }
 #endif
         return;
@@ -1226,8 +1279,8 @@ void ViewerPanels::pointer(float x, float y, int button, bool down,
     if (right != _pointer.rightButton)
         return;
 #ifdef KANGENGINE_USE_PHYSX
-    if (_physics && _pointer.action == Action::Force)
-        _physics->pointer({}, false);
+    if (_pointer.action == Action::Force)
+        forcePointer({}, false);
 #endif
     if (_input.release(_camera, _pointer, right, modifiers & Shift, captured))
         pickPosition = screenToNdc(x, y);
@@ -1247,7 +1300,8 @@ void ViewerPanels::wheel(float x, float y, float dx, float dy) {
 void ViewerPanels::togglePlayback() {
     if (_playback.loaded()) {
         _playback.playing = !_playback.playing;
-    } else if (auto* editor = _scene.editor(); editor && _timeline) {
+    } else if (auto* editor = _scene.editor();
+               editor && _timeline && !simulating()) {
         if (editor->frame == editor->endFrame) {
             editor->seek(0);
             reloadInspector();
@@ -1256,13 +1310,44 @@ void ViewerPanels::togglePlayback() {
     }
 }
 
+bool ViewerPanels::physicsPreviewAvailable() {
+#ifdef KANGENGINE_USE_PHYSX
+    auto* editor = _scene.editor();
+    if (!editor)
+        return false;
+    return editor->simulating() ||
+           (editorViewport() &&
+            !_colliders.bodies(*editor->assets.scene.getRootPrim()).empty());
+#else
+    return false;
+#endif
+}
+
+#ifdef KANGENGINE_USE_PHYSX
+void ViewerPanels::applyPreviewAction(
+    Scene::ScenePhysicsPreview::Action action) {
+    auto& editor = *_scene.editor();
+    if (editor.physics.apply(action, *editor.assets.scene.getRootPrim(),
+                             editor.assets.document->upAxis)) {
+        editor.playing = false;
+        editor.dirty = true;
+        cancelPointer();
+        reloadInspector();
+    }
+}
+#endif
+
 bool ViewerPanels::shortcut(char code, bool shift) {
     using Shortcut = InputController::Shortcut;
-    const bool playback = _playback.loaded() || (_timeline && _scene.editor());
+    const bool playback =
+        _playback.loaded() || (_timeline && _scene.editor() && !simulating());
     bool paused = _paused;
 #ifdef KANGENGINE_USE_PHYSX
+    const bool preview = !playback && physicsPreviewAvailable();
     if (_physics)
         paused = _physics->paused();
+    else if (preview)
+        paused = !_scene.editor()->physics.running();
 #endif
     const auto action = _input.shortcut(code, shift, playback, paused);
     switch (action) {
@@ -1290,6 +1375,12 @@ bool ViewerPanels::shortcut(char code, bool shift) {
     case Shortcut::Pause:
     case Shortcut::Step:
 #ifdef KANGENGINE_USE_PHYSX
+        if (preview) {
+            using Action = Scene::ScenePhysicsPreview::Action;
+            applyPreviewAction(action == Shortcut::Step ? Action::Step
+                                                        : Action::Toggle);
+            break;
+        }
         if (_physics) {
             if (action == Shortcut::Step)
                 _physics->step();

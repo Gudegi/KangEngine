@@ -4,6 +4,7 @@
 #include "engine/scene/component/articulation_component.hpp"
 #include "engine/scene/component/mesh_component.hpp"
 #include "engine/scene/component/render_component.hpp"
+#include "engine/scene/component/rigid_body_component.hpp"
 #include "engine/scene/component/selection_component.hpp"
 #include "engine/scene/native/xform_token.hpp"
 #include "scene_document.hpp"
@@ -248,10 +249,15 @@ void writeStringAttributes(const Prim& prim, Write write) {
 }
 
 inline void checkComponents(const Prim& prim) {
-    if (prim.getRigidBody())
+    const auto body = prim.getRigidBodyComponent();
+    const auto articulation = prim.getArticulationComponent();
+    if ((body && body->isRegistered()) ||
+        (articulation && articulation->isRegistered()))
+        throw std::invalid_argument(prim.getPath() +
+                                    ": release scene physics before saving");
+    if (body)
         prim.computeRigidBodyPose();
     const auto type = prim.getType();
-    const auto articulation = prim.getArticulationComponent();
     if ((articulation && !articulation->hasJointTree()) ||
         prim.hasArticulationBindingComponent() ||
         prim.hasCollisionShapeComponent() || prim.hasResourceComponent() ||

@@ -1,7 +1,7 @@
 # Newton Viewer
 
-KangEngine can be used as a viewer for Newton simulations. Newton
-owns the simulation while `NewtonViewer` handles rendering and interaction.
+Run a saved KangEngine scene with Newton or use `NewtonViewer` to render
+an existing Newton simulation.
 
 ![Newton mjcf-test](../../images/newton/mjcf_test.png)
 
@@ -12,6 +12,49 @@ uv pip install "kangengine[newton]"
 ```
 
 From a source checkout, use `uv pip install -e "./python[newton]"` instead.
+
+## Compare PhysX and Newton
+
+Run the same ball drop on CPU with PhysX or Newton's XPBD solver.
+
+```bash
+python python/examples/simulation/scene_runtime.py --backend physx
+python python/examples/simulation/scene_runtime.py --backend newton
+```
+
+The scene starts paused. **Enter** plays or pauses, **Space** pauses or steps
+(1/240 s), and **R** resets and pauses. **File → Open** loads another Z-up
+physics scene with the same backend.
+
+## Run a saved scene
+
+Use an initialized Native App and a Z-up scene in meters. This example
+loads [`robot.kscene`](simulation/ARTICULATION_BUILDER.md#save-a-robot-in-a-scene)
+and displays the pose after four steps.
+
+```python
+import kangengine as ke
+
+app.load_scene(path="robot.kscene")
+root: ke.scene.Prim = app.scene.get_root_prim()
+robot: ke.scene.Prim = app.scene.get_prim_at_path(path="/Robot")
+runtime = ke.physics.create_scene_runtime(root=root, backend="newton", dt=1 / 240)
+try:
+    for _ in range(4):
+        runtime.step()
+    runtime.sync_after_simulation()
+    app.update_and_draw()
+    print(runtime.get_state(prim=robot)["dof_positions"])
+finally:
+    runtime.release()
+```
+
+- Call `sync_after_simulation()` once per displayed frame. Call `release()`
+  before editing, saving, or replacing the scene to restore the original poses.
+- The default Newton solver, Featherstone, ignores joint velocity and effort
+  limits. Pass `solver_factory` to choose another solver.
+- With XPBD on CPU, read joint positions and velocities with `get_state()`.
+  If you use raw Newton buffers, read `runtime.state` again after each step.
 
 ## Basic example
 

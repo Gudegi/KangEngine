@@ -66,21 +66,13 @@ struct FloatVectorView {
 
 inline FloatVectorView floatVectorView(const FloatArray& array,
                                        const char* name) {
-    py::buffer_info info = array.request();
-    if (info.ndim == 0)
+    // FloatArray already owns contiguous float32 data for the call. Reading
+    // its metadata directly avoids a buffer export for every control update.
+    if (array.ndim() == 0)
         throw py::value_error(std::string(name) + " expected a 1D array");
-    if (info.ndim == 1) {
-        return {static_cast<const float*>(info.ptr),
-                static_cast<size_t>(info.shape[0])};
-    }
-    if (info.ndim == 2 && info.shape[0] == 1) {
-        return {static_cast<const float*>(info.ptr),
-                static_cast<size_t>(info.shape[1])};
-    }
-    if (info.ndim == 2 && info.shape[1] == 1) {
-        return {static_cast<const float*>(info.ptr),
-                static_cast<size_t>(info.shape[0])};
-    }
+    if (array.ndim() == 1 ||
+        (array.ndim() == 2 && (array.shape(0) == 1 || array.shape(1) == 1)))
+        return {array.data(), static_cast<size_t>(array.size())};
     throw py::value_error(std::string(name) + " expected shape [N], [1, N], "
                                               "or [N, 1]");
 }

@@ -2,6 +2,7 @@
 #include "animation/skeleton_math.hpp"
 #include "asset/rigid_desc.hpp"
 #include "engine/scene/component/rigid_body_component.hpp"
+#include "engine/scene/component/transform_component.hpp"
 #include "engine/scene/native/prim.hpp"
 
 #include <cmath>
@@ -31,6 +32,9 @@ void ArticulationJoint::validateAndNormalize(const std::string& path) {
     rot0.normalize();
     rot1.normalize();
 
+    if (!std::isfinite(position) || !std::isfinite(velocity))
+        throw std::invalid_argument(path + ": invalid initial state for " +
+                                    joint.name);
     if (joint.type == JointType::Fixed)
         return;
     if ((joint.type != JointType::Revolute &&
@@ -102,7 +106,13 @@ resolveLinkTree(const Prim& root,
                 link.getPath() +
                 ": expected an active dynamic link with inertia");
         link.computeRigidBodyPose();
-        if (!inbound.count(link.getName())) {
+        const auto rigid = link.getRigidBodyComponent();
+        if (inbound.count(link.getName())) {
+            if (rigid->linearVelocity() != glm::vec3(0.f) ||
+                rigid->angularVelocity() != glm::vec3(0.f))
+                throw std::invalid_argument(
+                    link.getPath() + ": set velocities on the free base");
+        } else {
             if (base)
                 throw std::invalid_argument(path +
                                             ": disconnected articulation");
@@ -145,22 +155,155 @@ void ArticulationComponent::setJointTree(
     // Joint frames are immutable after attachment. Only link prims can change.
     for (auto& edge : joints)
         edge.validateAndNormalize(root.getPath());
-    resolveLinkTree(root, joints);
+    // File order only breaks ties between siblings. Keep the edges in DFS
+    // order so resets never rebuild the link tree or consult live poses.
+    const auto links = resolveLinkTree(root, joints);
+    std::vector<ArticulationJoint> ordered;
+    ordered.reserve(joints.size());
+    for (const auto& link : links)
+        if (link.edge)
+            ordered.push_back(std::move(joints[link.edge - joints.data()]));
     if (!component)
         component = root.addArticulationComponent();
     else if (!component->hasJointTree())
         throw std::invalid_argument(root.getPath() +
                                     ": existing articulation visual metadata");
-    component->_joints = std::move(joints);
+    component->_joints = std::move(ordered);
     component->markChanged();
+}
+
+ArticulationComponent::DofState ArticulationComponent::initialDofState() const {
+    requireAttached();
+    if (!hasJointTree())
+        throw std::logic_error(rootPath() + ": missing joint tree");
+    DofState result;
+    for (const auto& edge : _joints) {
+        if (edge.joint.type == JointType::Fixed)
+            continue;
+        result.first.push_back(edge.position);
+        result.second.push_back(edge.velocity);
+    }
+    return result;
+}
+
+void ArticulationComponent::setInitialDofState(
+    const std::vector<float>& positions, const std::vector<float>& velocities) {
+    requireAttached();
+    if (!hasJointTree() || isRegistered())
+        throw std::logic_error(rootPath() +
+                               ": expected an unregistered joint tree");
+    const size_t count =
+        std::count_if(_joints.begin(), _joints.end(), [](const auto& edge) {
+            return edge.joint.type != JointType::Fixed;
+        });
+    if (positions.size() != count || velocities.size() != count)
+        throw std::invalid_argument(rootPath() +
+                                    ": expected one state per DOF");
+    for (size_t i = 0; i < count; ++i)
+        if (!std::isfinite(positions[i]) || !std::isfinite(velocities[i]))
+            throw std::invalid_argument(rootPath() +
+                                        ": invalid initial DOF state");
+
+    prepareJointEdit();
+    size_t idx = 0;
+    for (auto& edge : _joints) {
+        if (edge.joint.type == JointType::Fixed)
+            continue;
+        edge.position = positions[idx];
+        edge.velocity = velocities[idx++];
+    }
+    markChanged();
+}
+
+void ArticulationComponent::setInitialJointState(size_t jointIdx,
+                                                 float position,
+                                                 float velocity) {
+    requireAttached();
+    auto& edge = _joints.at(jointIdx);
+    if (isRegistered() || edge.joint.type == JointType::Fixed ||
+        !std::isfinite(position) || !std::isfinite(velocity))
+        throw std::invalid_argument(rootPath() + ": invalid joint state edit");
+    if (position != edge.position)
+        prepareJointEdit();
+    edge.position = position;
+    edge.velocity = velocity;
+    markChanged();
+}
+
+namespace {
+bool samePose(const glm::mat4& a, const glm::mat4& b) {
+    for (int i = 0; i < 4; ++i)
+        if (!(glm::length(a[i] - b[i]) <= 1e-4f))
+            return false;
+    return true;
+}
+
+// The edges are already in DFS order. A file may store all links at rest
+// or all at the initial coordinates, but not an unrelated or mixed pose.
+bool linksAtRest(const Prim& root,
+                 const std::vector<ArticulationJoint>& joints) {
+    auto* base = root.getChild(joints.front().parent);
+    if (!base || !samePose(base->computeLocalMatrix(), glm::mat4(1.f)))
+        throw std::invalid_argument(root.getPath() +
+                                    ": expected an untransformed base link");
+
+    bool atRest = true, atInitial = true;
+    for (const auto& edge : joints) {
+        auto* parent = root.getChild(edge.parent);
+        auto* child = root.getChild(edge.child);
+        if (!parent || !child)
+            throw std::invalid_argument(root.getPath() +
+                                        ": missing joint link");
+        const auto actual = child->computeLocalMatrix();
+        const auto frame = parent->computeLocalMatrix() *
+                           Animation::transformToMat4(edge.rot0, edge.pos0);
+        const auto inverse = edge.rot1.conjugate();
+        const auto anchor =
+            Animation::transformToMat4(inverse, -(inverse * edge.pos1));
+        const bool rest = samePose(actual, frame * anchor);
+        atRest &= rest;
+        if (edge.position == 0) {
+            atInitial &= rest;
+        } else if (atInitial) {
+            const auto axis = Eigen::Vector3f::Unit(edge.axis);
+            Eigen::Vector3f pos = Eigen::Vector3f::Zero();
+            Eigen::Quaternionf rot = Eigen::Quaternionf::Identity();
+            if (edge.joint.type == JointType::Revolute)
+                rot = Eigen::AngleAxisf(edge.position, axis);
+            else
+                pos = axis * edge.position;
+            atInitial = samePose(
+                actual, frame * Animation::transformToMat4(rot, pos) * anchor);
+        }
+        if (!atRest && !atInitial)
+            throw std::invalid_argument(
+                child->getPath() + ": expected the rest or initial joint pose");
+    }
+    return atRest;
+}
+} // namespace
+
+void ArticulationComponent::prepareJointEdit() {
+    // Rebase imported poses once before replacing their initial coordinates.
+    if (linksAtRest(*owner(), _joints))
+        return;
+    for (const auto& edge : _joints) {
+        const auto pose = owner()->getChild(edge.parent)->computeLocalMatrix();
+        auto* child = owner()->getChild(edge.child);
+        child->setLocalMatrix(
+            pose * Animation::transformToMat4(edge.relativeRotation(),
+                                              edge.relativeTranslation()));
+    }
 }
 
 void ArticulationComponent::validate() const {
     requireAttached();
     resolveLinkTree(*owner(), _joints);
+    linksAtRest(*owner(), _joints);
 }
 
-Asset::ArticulationDesc ArticulationComponent::buildArticulationDesc() const {
+Asset::ArticulationDesc
+ArticulationComponent::buildArticulationDesc(bool validateInitialPose) const {
     requireAttached();
     Asset::ArticulationDesc result;
     result.traversalOrder = "DFS";
@@ -168,8 +311,10 @@ Asset::ArticulationDesc ArticulationComponent::buildArticulationDesc() const {
     std::vector<int> parents, counts;
     std::vector<Eigen::Vector3f> positions;
     std::vector<Eigen::Quaternionf> rotations;
-    for (const auto& [link, edge, parent] :
-         resolveLinkTree(*owner(), _joints)) {
+    const auto links = resolveLinkTree(*owner(), _joints);
+    if (validateInitialPose)
+        linksAtRest(*owner(), _joints);
+    for (const auto& [link, edge, parent] : links) {
         const auto* body = link->getRigidBody();
         const int idx = static_cast<int>(bodies.size());
         bodies.push_back(link->getName());

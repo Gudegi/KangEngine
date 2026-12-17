@@ -6,8 +6,15 @@ from .wrappers import *
 from .d6_batch import D6Batch
 from .articulation_builder import ArticulationBuilder
 from .inspection import PhysXInspectionSource
+from .scene_runtime import create_scene_runtime
 
-__all__ = [*_wrappers.__all__, "D6Batch", "ArticulationBuilder", "PhysXInspectionSource"]
+__all__ = [
+    *_wrappers.__all__,
+    "D6Batch",
+    "ArticulationBuilder",
+    "PhysXInspectionSource",
+    "create_scene_runtime",
+]
 
 for _name in __all__:
     set_public_module(globals()[_name], __name__)

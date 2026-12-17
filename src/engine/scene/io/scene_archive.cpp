@@ -8,6 +8,7 @@
 #include "engine/scene/component/light_component.hpp"
 #include "engine/scene/component/mesh_component.hpp"
 #include "engine/scene/component/render_component.hpp"
+#include "engine/scene/component/rigid_body_component.hpp"
 #include "engine/scene/native/xform_token.hpp"
 #include "engine/scene/component/articulation_component.hpp"
 #include "engine/scene/render/material_texture_slots.hpp"
@@ -760,7 +761,7 @@ std::vector<ArticulationJoint> readArticulation(const Node& nodes,
                      {"name", "type", "parent", "child", "localPos0",
                       "localRot0", "localPos1", "localRot1", "axis",
                       "lowerLimit", "upperLimit", "kp", "kd", "armature",
-                      "effortLimit", "velocityLimit"});
+                      "effortLimit", "velocityLimit", "position", "velocity"});
             if (type != "Revolute" && type != "Prismatic")
                 throw std::invalid_argument(path + ": unsupported joint " +
                                             type);
@@ -773,6 +774,10 @@ std::vector<ArticulationJoint> readArticulation(const Node& nodes,
                                       : -1;
             joint.loLimit = number(node["lowerLimit"]);
             joint.hiLimit = number(node["upperLimit"]);
+            if (node["position"])
+                edge.position = number(node["position"]);
+            if (node["velocity"])
+                edge.velocity = number(node["velocity"]);
             if (node["kp"])
                 joint.kp = number(node["kp"]);
             if (node["kd"])
@@ -820,6 +825,10 @@ Node writeArticulation(const ArticulationComponent& component) {
             node["axis"] = std::string(1, "XYZ"[edge.axis]);
             node["lowerLimit"] = joint.loLimit;
             node["upperLimit"] = joint.hiLimit;
+            if (edge.position)
+                node["position"] = edge.position;
+            if (edge.velocity)
+                node["velocity"] = edge.velocity;
             if (joint.kp)
                 node["kp"] = joint.kp;
             if (joint.kd)
@@ -839,7 +848,9 @@ Node writeArticulation(const ArticulationComponent& component) {
 void readRigidBody(const Node& node, Prim& prim) {
     using Type = Asset::CollisionGeomDesc::Type;
     const auto& path = prim.getPath();
-    checkMap(node, path, {"dynamic", "name", "inertia", "colliders"});
+    checkMap(node, path,
+             {"dynamic", "name", "inertia", "colliders", "linearVelocity",
+              "angularVelocity"});
     Asset::RigidDesc data;
     data.name = node["name"].as<std::string>(prim.getName());
     if (const auto inertia = node["inertia"]) {
@@ -901,11 +912,23 @@ void readRigidBody(const Node& node, Prim& prim) {
         }
     }
     prim.setRigidBody(data, node["dynamic"].as<bool>());
+    if (node["linearVelocity"] || node["angularVelocity"]) {
+        auto velocity = [&](const char* key) {
+            return node[key] ? readVector<glm::vec3>(node[key]) : glm::vec3(0);
+        };
+        prim.getRigidBodyComponent()->setInitialVelocity(
+            velocity("linearVelocity"), velocity("angularVelocity"));
+    }
 }
 
-Node writeRigidBody(const Asset::RigidDesc& data, bool dynamic) {
+Node writeRigidBody(const RigidBodyComponent& body) {
+    const auto& data = body.data();
     Node node;
-    node["dynamic"] = dynamic;
+    node["dynamic"] = body.isDynamic();
+    if (body.linearVelocity() != glm::vec3(0))
+        node["linearVelocity"] = writeVector(body.linearVelocity());
+    if (body.angularVelocity() != glm::vec3(0))
+        node["angularVelocity"] = writeVector(body.angularVelocity());
     node["name"] = data.name;
     if (data.inertial) {
         const auto& body = *data.inertial;
@@ -1242,9 +1265,8 @@ struct Writer {
                         ": articulations require Z-up meters");
                 node["joints"] = writeArticulation(*component);
             }
-            if (const auto* body = prim->getRigidBody())
-                node["rigidBody"] =
-                    writeRigidBody(*body, prim->isDynamicRigidBody());
+            if (const auto body = prim->getRigidBodyComponent())
+                node["rigidBody"] = writeRigidBody(*body);
             const auto nested = writeChildren(*prim);
             if (nested.size())
                 node["children"] = nested;

@@ -17,11 +17,13 @@ class PhysicsComponentBase : public ComponentBase {
 
   private:
     friend class Prim;
+    friend class ScenePhysicsSession;
     friend class ScenePhysicsSystem;
 
     void unregister() {
-        // Unregistration clears the callbacks of all participating links.
-        auto callback = std::move(_onDetach);
+        // A moved-from std::function may still hold a small callback.
+        // Clear registration before notifying the simulation owner.
+        auto callback = std::exchange(_onDetach, {});
         if (callback)
             callback();
     }

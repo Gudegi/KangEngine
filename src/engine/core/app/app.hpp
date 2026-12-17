@@ -34,6 +34,8 @@
 #include "engine/core/app/interaction_controller.hpp"
 #include "engine/core/app/input_controller.hpp"
 #include "engine/core/app/fixed_step_clock.hpp"
+#include "engine/core/app/scene_physics_preview.hpp"
+#include "engine/core/ui/scene_colliders.hpp"
 #include "engine/core/window/window.hpp"
 #include "engine/graphics/backend/base/graphics_device.hpp"
 #include "engine/graphics/backend/graphics_factory.hpp"
@@ -67,6 +69,7 @@ class OpenGLImagePresenter;
 
 class App {
     friend class InspectorPanel;
+    friend class ScenePanel;
     friend class MenuBarPanel;
     friend class ViewportPanel;
 
@@ -103,7 +106,7 @@ class App {
     bool _frameCaptureActive = false;
     bool _mousePickRequested = false;
     bool _showShortcutHelp = false;
-    bool _showSelectedColliders = false;
+    SceneColliders _colliders;
     uint64_t _frameIndex = 0;
     glm::mat4 _viewMatrix,
         _projectionMatrix; // variable to containing main camera's view and
@@ -154,6 +157,7 @@ class App {
     std::shared_ptr<Scene::SceneDocument> _sceneDocument;
     std::vector<std::unique_ptr<Backend::Texture>> _sceneDocumentTextures;
     std::string _scenePath, _pendingScenePath, _sceneFileError;
+    Scene::ScenePhysicsPreview _physicsPreview;
 
     Renderer _renderer;
     Scene::SceneRenderSystem _sceneRenderSystem;
@@ -187,6 +191,7 @@ class App {
     bool writeScreenshotFrame();
     void renderRecordingIndicator();
     void renderViewMenu();
+    bool physicsPreviewAvailable();
     void renderShortcutHelp();
     void renderExitConfirmation();
     static Scene::Prim* manipulationTarget(const RayPickResult& result);

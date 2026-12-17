@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
+#include <glm/mat4x4.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 namespace physx {
 class PxRigidActor;
@@ -12,6 +14,8 @@ class PxRigidDynamic;
 
 namespace KE {
 class PhysicsWorld;
+class ForceDragController;
+struct RayPickResult;
 
 namespace Scene {
 
@@ -37,6 +41,19 @@ class ScenePhysicsSystem {
     void clear();
     size_t registrationCount() const;
 
+    // Snapshot on demand only. Positions refer to body frames, velocities to
+    // COM.
+    struct State {
+        glm::vec3 position;
+        glm::quat rotation;
+        glm::vec3 linearVelocity{0.f}, angularVelocity{0.f};
+        std::vector<float> dofPositions, dofVelocities;
+    };
+    State getState(const Prim& prim) const;
+    void reset();
+    bool beginDrag(ForceDragController& drag, const RayPickResult& pick,
+                   glm::vec3 target);
+
     void syncBeforeSimulation();
     void syncAfterSimulation();
     void step();
@@ -58,11 +75,17 @@ class ScenePhysicsSystem {
     };
 
     struct ArticulationBinding;
+    // Reset data stays outside the per-step arrays.
+    struct Registration {
+        size_t idx;
+        glm::mat4 initialPose;
+    };
     PhysicsWorld& _world;
     std::vector<RigidBinding> _rigids;
-    std::unordered_map<RigidBodyComponent*, size_t> _rigidIndexByComponent;
+    std::unordered_map<RigidBodyComponent*, Registration>
+        _rigidIndexByComponent;
     std::vector<ArticulationBinding> _articulations;
-    std::unordered_map<ArticulationComponent*, size_t>
+    std::unordered_map<ArticulationComponent*, Registration>
         _articulationIndexByComponent;
 };
 

@@ -3,6 +3,7 @@
 #include "usd_scene_data.hpp"
 #include "usd_physics_reader.hpp"
 #include "asset/rigid_desc.hpp"
+#include "engine/scene/component/rigid_body_component.hpp"
 #include "engine/scene/io/scene_validation.hpp"
 #include <pxr/usd/usdGeom/cube.h>
 #include <pxr/usd/usdGeom/sphere.h>
@@ -178,8 +179,6 @@ void readRigidBody(const UsdPrim& source, Prim& target) {
         reject(source, "expected kilogramsPerUnit = 1");
     if (rigid && (!value(rigid.GetRigidBodyEnabledAttr(), true) ||
                   value(rigid.GetKinematicEnabledAttr(), false) ||
-                  rigid.GetVelocityAttr().HasAuthoredValueOpinion() ||
-                  rigid.GetAngularVelocityAttr().HasAuthoredValueOpinion() ||
                   value(rigid.GetStartsAsleepAttr(), false)))
         reject(source, "unsupported rigid body state");
 
@@ -209,14 +208,29 @@ void readRigidBody(const UsdPrim& source, Prim& target) {
             body.collisionGeoms.push_back(
                 USDReader::readCollider(child, false));
     target.setRigidBody(body, bool(rigid));
+    if (rigid)
+        target.getRigidBodyComponent()->setInitialVelocity(
+            vector(value(rigid.GetVelocityAttr(), GfVec3f(0))),
+            glm::radians(
+                vector(value(rigid.GetAngularVelocityAttr(), GfVec3f(0)))));
     target.computeRigidBodyPose();
 }
 
 void writeRigidBody(const Prim& source, const UsdPrim& target) {
     const auto& body = *source.getRigidBody();
     custom(target, "KE:rigidName", SdfValueTypeNames->String, body.name);
-    if (source.isDynamicRigidBody())
-        UsdPhysicsRigidBodyAPI::Apply(target);
+    if (source.isDynamicRigidBody()) {
+        const auto api = UsdPhysicsRigidBodyAPI::Apply(target);
+        const auto component = source.getRigidBodyComponent();
+        if (component->linearVelocity() != glm::vec3(0))
+            api.CreateVelocityAttr().Set(vector(component->linearVelocity()));
+        if (component->angularVelocity() != glm::vec3(0)) {
+            const auto degrees = glm::degrees(component->angularVelocity());
+            if (glm::any(glm::isinf(degrees)))
+                reject(target, "angular velocity exceeds USD float range");
+            api.CreateAngularVelocityAttr().Set(vector(degrees));
+        }
+    }
     if (body.inertial) {
         const auto& inertia = *body.inertial;
         const auto api = UsdPhysicsMassAPI::Apply(target);

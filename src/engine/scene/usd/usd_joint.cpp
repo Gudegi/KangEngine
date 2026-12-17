@@ -77,6 +77,10 @@ ArticulationJoint readJoint(const UsdPrim& prim) {
                                      attr.GetPath().GetString());
         return v * factor;
     };
+    const std::string state =
+        angular ? "state:angular:physics:" : "state:linear:physics:";
+    edge.position = scalar(state + "position", 0, scale);
+    edge.velocity = scalar(state + "velocity", 0, scale);
     joint.loLimit = scalar("physics:lowerLimit", -FLT_MAX, scale);
     joint.hiLimit = scalar("physics:upperLimit", FLT_MAX, scale);
     const std::string prefix =
@@ -181,11 +185,19 @@ void writeArticulation(const ArticulationComponent& source,
         const float scale = angular ? radiansPerDegree : 1.f;
         const auto external = [&](float v) {
             if (!std::isfinite(v / scale))
-                reject(prim, "angular limit exceeds USD float range");
+                reject(prim, "joint value exceeds USD float range");
             return v / scale;
         };
         prim.GetAttribute(TfToken("physics:axis"))
             .Set(TfToken(std::string(1, "XYZ"[edge.axis])));
+        const std::string state =
+            angular ? "state:angular:physics:" : "state:linear:physics:";
+        if (edge.position)
+            custom(prim, (state + "position").c_str(), SdfValueTypeNames->Float,
+                   external(edge.position));
+        if (edge.velocity)
+            custom(prim, (state + "velocity").c_str(), SdfValueTypeNames->Float,
+                   external(edge.velocity));
         if (joint.loLimit != -FLT_MAX)
             prim.GetAttribute(TfToken("physics:lowerLimit"))
                 .Set(external(joint.loLimit));

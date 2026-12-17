@@ -1,11 +1,12 @@
 #include "scene_physics_system.hpp"
 
 #include "engine/scene/component/articulation_component.hpp"
-#include "engine/scene/component/render_component.hpp"
+#include "engine/scene/component/scene_physics_session.hpp"
 #include "engine/scene/component/rigid_body_component.hpp"
 #include "engine/scene/component/transform_component.hpp"
 #include "engine/scene/native/prim.hpp"
 #include "physics/articulation.hpp"
+#include "physics/force_drag_controller.hpp"
 #include <algorithm>
 
 namespace KE {
@@ -19,39 +20,25 @@ Scene::ScenePhysicsSystem& PhysicsWorld::getScenePhysicsSystem() {
 }
 
 namespace {
-void requireSceneTransform(const Scene::Prim& prim) {
-    if (const auto render = prim.getRenderComponent();
-        render && render->transformSource() != TransformSource::SceneGraph)
-        throw std::invalid_argument(
-            prim.getPath() + ": external transforms cannot be synchronized");
+void applyVelocity(PxRigidDynamic& actor,
+                   const Scene::RigidBodyComponent& body) {
+    actor.setLinearVelocity(toPxVec3(body.linearVelocity()));
+    actor.setAngularVelocity(toPxVec3(body.angularVelocity()));
 }
 
-void rejectArticulationAncestor(const Scene::Prim& prim,
-                                const Scene::Prim* parent) {
-    for (auto* p = parent; p; p = p->getParent())
-        if (p->hasArticulationComponent() ||
-            p->hasArticulationBindingComponent())
-            throw std::invalid_argument(
-                prim.getPath() + ": cannot create an independent articulation "
-                                 "link or nested articulation");
-}
-
-Scene::RigidBodyComponent& requireStandaloneBody(const Scene::Prim& prim) {
-    auto body = prim.getRigidBodyComponent();
-    if (!body)
-        throw std::invalid_argument(prim.getPath() + ": missing rigid body");
-    if (body->isRegistered())
-        throw std::invalid_argument(prim.getPath() +
-                                    ": already registered with scene physics");
-    requireSceneTransform(prim);
-    rejectArticulationAncestor(prim, &prim);
-    return *body;
+void applyInitialState(Articulation& robot, const glm::mat4& pose,
+                       const Scene::RigidBodyComponent& base,
+                       const Scene::ArticulationComponent& component) {
+    const auto [positions, velocities] = component.initialDofState();
+    robot.setRootState(toPxTransform(pose), toPxVec3(base.linearVelocity()),
+                       toPxVec3(base.angularVelocity()));
+    robot.setDofState(positions, velocities);
 }
 
 PxRigidActor* createActor(PhysicsWorld& world,
-                          const Scene::RigidBodyComponent& body) {
+                          const Scene::RigidBodyComponent& body,
+                          const glm::mat4& pose) {
     const auto& prim = *body.owner();
-    const auto pose = prim.computeRigidBodyPose();
     const glm::vec3 pos(pose[3]);
     const auto rot = glm::normalize(glm::quat_cast(pose));
     PxRigidActor* actor;
@@ -62,27 +49,18 @@ PxRigidActor* createActor(PhysicsWorld& world,
     if (!actor)
         throw std::runtime_error(prim.getPath() +
                                  ": PhysX failed to create a rigid actor");
+    if (auto* dynamic = actor->is<PxRigidDynamic>())
+        applyVelocity(*dynamic, body);
     return actor;
 }
 
-// Only direct rigid children belong to the joint tree. Subtree registration
-// must not silently skip other physics objects hidden below visual prims.
-void validateDescendants(const Scene::Prim& root, const Scene::Prim& parent) {
-    parent.forEachChild([&](const Scene::Prim& child) {
-        const auto component = child.getArticulationComponent();
-        if ((component && component->hasJointTree()) ||
-            (&parent != &root && child.hasRigidBodyComponent()))
-            throw std::invalid_argument(
-                child.getPath() + ": nested physics under " + root.getPath());
-        validateDescendants(root, child);
-    });
-}
 } // namespace
 
 PxRigidActor* PhysicsWorld::createRigidFromPrim(const Scene::Prim& prim) {
     if (!prim.isActiveInHierarchy())
         throw std::invalid_argument(prim.getPath() + ": inactive rigid body");
-    return createActor(*this, requireStandaloneBody(prim));
+    const auto& body = requireStandaloneBody(prim);
+    return createActor(*this, body, prim.computeRigidBodyPose());
 }
 
 namespace Scene {
@@ -112,6 +90,7 @@ size_t ScenePhysicsSystem::registrationCount() const {
 
 void ScenePhysicsSystem::registerRigidBody(Prim& prim) {
     auto* body = &requireStandaloneBody(prim);
+    const auto pose = prim.computeRigidBodyPose();
     auto* transform = prim.getTransformComponent().get();
     const bool active = prim.isActiveInHierarchy();
 
@@ -121,8 +100,9 @@ void ScenePhysicsSystem::registerRigidBody(Prim& prim) {
         {body, transform, nullptr, nullptr, transform->version(), active});
     auto& entry = _rigids.back();
     try {
-        _rigidIndexByComponent.emplace(body, _rigids.size() - 1);
-        entry.actor = createActor(_world, *body);
+        _rigidIndexByComponent.emplace(body,
+                                       Registration{_rigids.size() - 1, pose});
+        entry.actor = createActor(_world, *body, pose);
         entry.dynamic = entry.actor->is<PxRigidDynamic>();
         body->_onDetach = [this, body] { unregister(*body); };
         if (!active)
@@ -138,23 +118,16 @@ void ScenePhysicsSystem::registerRigidBody(Prim& prim) {
 }
 
 void ScenePhysicsSystem::registerArticulation(Prim& root) {
+    requireArticulationRoot(root);
     auto component = root.getArticulationComponent();
-    if (!component || !component->hasJointTree() || component->isRegistered())
-        throw std::invalid_argument(root.getPath() +
-                                    ": expected an unregistered joint tree");
     if (_world.getUpAxis() != UpAxis::Z)
         throw std::invalid_argument(root.getPath() +
                                     ": articulations require a Z-up world");
-    requireSceneTransform(root);
-    rejectArticulationAncestor(root, root.getParent());
-    validateDescendants(root, root);
     const auto pose = root.computeRigidPose();
     const auto config = ArticulationConfig::freeBase();
     auto model = ArticulationTemplate::create(
-        component->buildArticulationDesc(), config);
+        component->buildArticulationDesc(true), config);
 
-    // PhysX starts at zero joint positions. Reject edited link poses before
-    // allocating an actor rather than snapping them back on the first sync.
     std::vector<ArticulationBinding::Link> links;
     links.reserve(model->numLinks());
     for (int i = 0; i < model->numLinks(); ++i) {
@@ -163,20 +136,13 @@ void ScenePhysicsSystem::registerArticulation(Prim& root) {
         if (!link)
             throw std::invalid_argument(root.getPath() + ": missing link " +
                                         name);
-        requireSceneTransform(*link);
         auto* transform = link->getTransformComponent().get();
-        const auto local = transform->computeLocalMatrix();
-        const auto rest = pxToMat4(model->restTransform(i));
-        for (int column = 0; column < 4; ++column)
-            if (!(glm::length(local[column] - rest[column]) <= 1e-4f))
-                throw std::invalid_argument(link->getPath() +
-                                            ": expected the zero joint pose");
         links.push_back(
             {link->getRigidBodyComponent().get(), transform, nullptr});
     }
 
     auto articulation = Articulation::build(_world, std::move(model), config);
-    articulation.resetRoot(toPxTransform(pose));
+    applyInitialState(articulation, pose, *links.front().body, *component);
     for (int i = 0; i < articulation.numLinks(); ++i)
         links[i].actor = articulation.link(i);
     const bool active = root.isActiveInHierarchy();
@@ -188,8 +154,8 @@ void ScenePhysicsSystem::registerArticulation(Prim& root) {
         {component.get(), root.getTransformComponent().get(),
          std::move(articulation), std::move(links), active});
     try {
-        _articulationIndexByComponent.emplace(component.get(),
-                                              _articulations.size() - 1);
+        _articulationIndexByComponent.emplace(
+            component.get(), Registration{_articulations.size() - 1, pose});
         component->_onDetach = [this, key = component.get()] {
             unregister(*key);
         };
@@ -234,13 +200,14 @@ bool ScenePhysicsSystem::unregister(ArticulationComponent& component) {
     const auto it = _articulationIndexByComponent.find(&component);
     if (it == _articulationIndexByComponent.end())
         return false;
-    const size_t idx = it->second;
+    const size_t idx = it->second.idx;
     component._onDetach = {};
     for (const auto& link : _articulations[idx].links)
         link.body->_onDetach = {};
     if (idx != _articulations.size() - 1) {
         _articulations[idx] = std::move(_articulations.back());
-        _articulationIndexByComponent.at(_articulations[idx].component) = idx;
+        _articulationIndexByComponent.at(_articulations[idx].component).idx =
+            idx;
     }
     _articulations.pop_back();
     _articulationIndexByComponent.erase(it);
@@ -251,13 +218,13 @@ bool ScenePhysicsSystem::unregister(RigidBodyComponent& component) {
     const auto it = _rigidIndexByComponent.find(&component);
     if (it == _rigidIndexByComponent.end())
         return false;
-    const size_t idx = it->second;
+    const size_t idx = it->second.idx;
     component._onDetach = {};
     if (auto* actor = _rigids[idx].actor)
         actor->release();
     if (idx != _rigids.size() - 1) {
         _rigids[idx] = _rigids.back();
-        _rigidIndexByComponent.at(_rigids[idx].component) = idx;
+        _rigidIndexByComponent.at(_rigids[idx].component).idx = idx;
     }
     _rigids.pop_back();
     _rigidIndexByComponent.erase(it);
@@ -279,6 +246,109 @@ void ScenePhysicsSystem::clear() {
         unregister(*_articulations.back().component);
     while (!_rigids.empty())
         unregister(*_rigids.back().component);
+}
+
+ScenePhysicsSystem::State ScenePhysicsSystem::getState(const Prim& prim) const {
+    State state;
+    if (auto it = _articulationIndexByComponent.find(
+            prim.getArticulationComponent().get());
+        it != _articulationIndexByComponent.end()) {
+        const auto& entry = _articulations[it->second.idx];
+        if (!entry.active)
+            throw std::logic_error(prim.getPath() + ": inactive articulation");
+        const auto& robot = entry.articulation;
+        auto* base = robot.link(0);
+        const auto pose = base->getGlobalPose();
+        state.position = pxToGlm(pose.p);
+        state.rotation = pxToGlm(pose.q);
+        state.linearVelocity = pxToGlm(base->getLinearVelocity());
+        state.angularVelocity = pxToGlm(base->getAngularVelocity());
+        state.dofPositions = robot.getDofPositions();
+        state.dofVelocities = robot.getDofVelocities();
+    } else {
+        const auto body =
+            _rigidIndexByComponent.find(prim.getRigidBodyComponent().get());
+        if (body == _rigidIndexByComponent.end())
+            throw std::invalid_argument(prim.getPath() +
+                                        ": unregistered body or root");
+        const auto& entry = _rigids[body->second.idx];
+        const auto pose = entry.actor->getGlobalPose();
+        state.position = pxToGlm(pose.p);
+        state.rotation = pxToGlm(pose.q);
+        if (entry.dynamic) {
+            state.linearVelocity = pxToGlm(entry.dynamic->getLinearVelocity());
+            state.angularVelocity =
+                pxToGlm(entry.dynamic->getAngularVelocity());
+        }
+    }
+    return state;
+}
+
+bool ScenePhysicsSystem::beginDrag(ForceDragController& drag,
+                                   const RayPickResult& pick,
+                                   glm::vec3 target) {
+    drag.clearBindings();
+    // Mesh children can share a batch. Resolve ownership from the picked
+    // prim and bind only this hit, never all instances of its render handle.
+    auto* prim = pick.prim;
+    while (prim && !prim->hasRigidBodyComponent())
+        prim = prim->getParent();
+    if (!prim)
+        return false;
+    auto* body = prim->getRigidBodyComponent().get();
+    if (auto it = _rigidIndexByComponent.find(body);
+        it != _rigidIndexByComponent.end()) {
+        auto& entry = _rigids[it->second.idx];
+        if (!entry.active || !entry.dynamic)
+            return false;
+        drag.registerRigid(*entry.dynamic, pick.handle);
+    } else {
+        auto* parent = prim->getParent();
+        if (!parent)
+            return false;
+        const auto root = _articulationIndexByComponent.find(
+            parent->getArticulationComponent().get());
+        if (root == _articulationIndexByComponent.end())
+            return false;
+        auto& entry = _articulations[root->second.idx];
+        if (!entry.active)
+            return false;
+        std::vector<RenderableHandle> handles(entry.links.size(),
+                                              InvalidHandle);
+        for (size_t i = 0; i < entry.links.size(); ++i)
+            if (entry.links[i].body == body)
+                handles[i] = pick.handle;
+        drag.registerArticulation(entry.articulation, handles);
+    }
+    return drag.begin(pick, target);
+}
+
+void ScenePhysicsSystem::reset() {
+    for (const auto& [body, slot] : _rigidIndexByComponent) {
+        auto& entry = _rigids[slot.idx];
+        if (!entry.dynamic)
+            continue;
+        entry.dynamic->setGlobalPose(toPxTransform(slot.initialPose));
+        if (entry.active) {
+            entry.dynamic->clearForce();
+            entry.dynamic->clearTorque();
+        }
+        applyVelocity(*entry.dynamic, *body);
+        entry.sleeping = false;
+    }
+    for (const auto& [component, slot] : _articulationIndexByComponent) {
+        auto& entry = _articulations[slot.idx];
+        // PhysX only permits reduced-coordinate updates in a scene.
+        auto& robot = entry.articulation;
+        if (!entry.active)
+            _world.getScene()->addArticulation(*robot.raw());
+        applyInitialState(robot, slot.initialPose, *entry.links.front().body,
+                          *component);
+        if (!entry.active)
+            _world.getScene()->removeArticulation(*robot.raw());
+        entry.sleeping = false;
+    }
+    syncAfterSimulation();
 }
 
 void ScenePhysicsSystem::syncBeforeSimulation() {

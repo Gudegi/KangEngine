@@ -6,7 +6,13 @@
 #include "engine/scene/component/rigid_body_component.hpp"
 #include "engine/scene/component/articulation_component.hpp"
 #include "scene_tree.hpp"
+#include "panel_layout.hpp"
+#include "scene_colliders.hpp"
+#ifdef KANGENGINE_USE_PHYSX
+#include "engine/core/app/scene_physics_preview.hpp"
+#endif
 #include <string_view>
+#include <optional>
 #ifndef GLM_ENABLE_EXPERIMENTAL
 #define GLM_ENABLE_EXPERIMENTAL
 #endif
@@ -32,14 +38,99 @@ inline void colliderToggle(bool* showColliders) {
         ImGui::SetTooltip("Show colliders for the current selection");
 }
 
+#ifdef KANGENGINE_USE_PHYSX
+inline std::optional<Scene::ScenePhysicsPreview::Action>
+physicsControls(float right, bool running,
+                const Scene::ScenePhysicsPreview* preview = nullptr) {
+    using Action = Scene::ScenePhysicsPreview::Action;
+    std::optional<Action> action;
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float left = ImGui::GetCursorPosX();
+    // Only the editor owns a snapshot to reset or restore on Stop.
+    const int count = preview ? 4 : 2;
+    const float width = ImGui::GetFrameHeight() * count + spacing * (count - 1);
+    const bool compact = right < left + width;
+    const char* toggle = running ? ICON_FA_PAUSE : ICON_FA_PLAY;
+    const char* label = running ? "Pause Physics" : "Play Physics";
+    const bool failed = preview && !preview->error().empty();
+    const char* icon = failed ? ICON_FA_TRIANGLE_EXCLAMATION : toggle;
+    const char* tip = failed ? preview->error().c_str() : label;
+
+    ImGui::PushID("ScenePhysics");
+    if (compact) {
+        if (PanelLayout::menuBarButton(icon, failed ? tip : "Physics", running))
+            ImGui::OpenPopup("Physics");
+        if (ImGui::BeginPopup("Physics")) {
+            if (ImGui::MenuItem(label))
+                action = Action::Toggle;
+            if (ImGui::MenuItem("Step"))
+                action = Action::Step;
+            if (preview) {
+                if (ImGui::MenuItem("Reset", nullptr, false, preview->active()))
+                    action = Action::Reset;
+                if (ImGui::MenuItem("Stop", nullptr, false, preview->active()))
+                    action = Action::Stop;
+            }
+            ImGui::EndPopup();
+        }
+    } else {
+        ImGui::SetCursorPosX(std::clamp((ImGui::GetWindowWidth() - width) / 2,
+                                        left, right - width));
+        if (PanelLayout::menuBarButton(icon, tip, running))
+            action = Action::Toggle;
+        ImGui::SameLine(0, spacing);
+        if (PanelLayout::menuBarButton(ICON_FA_FORWARD_STEP, "Step Physics"))
+            action = Action::Step;
+        if (preview) {
+            ImGui::BeginDisabled(!preview->active());
+            ImGui::SameLine(0, spacing);
+            if (PanelLayout::menuBarButton(ICON_FA_ROTATE_LEFT, "Reset Physics"))
+                action = Action::Reset;
+            ImGui::SameLine(0, spacing);
+            if (PanelLayout::menuBarButton(ICON_FA_STOP, "Stop Physics"))
+                action = Action::Stop;
+            ImGui::EndDisabled();
+        }
+    }
+    ImGui::PopID();
+    return action;
+}
+#endif
+
+inline bool isChildLink(const Scene::Prim& prim) {
+    auto* parent = prim.getParent();
+    const auto tree = parent ? parent->getArticulationComponent() : nullptr;
+    return tree && std::any_of(tree->joints().begin(), tree->joints().end(),
+                               [&](const auto& edge) {
+                                   return edge.child == prim.getName();
+                               });
+}
+
 inline void physicsSummary(const Scene::Prim& prim, bool* showColliders) {
     if (const auto body = prim.getRigidBodyComponent()) {
         ImGui::SeparatorText("Rigid Body");
         ImGui::Text("Type: %s", body->isDynamic() ? "Dynamic" : "Static");
         ImGui::Text("Colliders: %zu", body->data().collisionGeoms.size());
         colliderToggle(showColliders);
-        if (const auto& inertia = body->data().inertial)
-            ImGui::Text("Mass: %.4g kg", inertia->mass);
+        ImGui::BeginDisabled(body->isRegistered());
+        if (const auto& inertia = body->data().inertial) {
+            float mass = inertia->mass;
+            if (ImGui::DragFloat("Mass (kg)", &mass, 0.01f, 0.001f, FLT_MAX,
+                                 "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+                auto data = body->data();
+                data.inertial->mass = mass;
+                body->setData(data, true);
+            }
+        }
+        if (body->isDynamic() && !isChildLink(prim)) {
+            auto linear = body->linearVelocity();
+            auto angular = body->angularVelocity();
+            bool changed = ImGui::DragFloat3("Initial m/s", &linear.x, 0.01f);
+            changed |= ImGui::DragFloat3("Initial rad/s", &angular.x, 0.01f);
+            if (changed)
+                body->setInitialVelocity(linear, angular);
+        }
+        ImGui::EndDisabled();
         ImGui::Text("Scene physics: %s",
                     body->isRegistered() ? "Registered" : "Unregistered");
     }
@@ -51,9 +142,30 @@ inline void physicsSummary(const Scene::Prim& prim, bool* showColliders) {
         colliderToggle(showColliders);
         ImGui::Text("Scene physics: %s",
                     component->isRegistered() ? "Registered" : "Unregistered");
-        for (const auto& edge : component->joints())
+        ImGui::BeginDisabled(component->isRegistered());
+        const auto& joints = component->joints();
+        for (size_t idx = 0; idx < joints.size(); ++idx) {
+            const auto& edge = joints[idx];
             ImGui::TextWrapped("%s: %s -> %s", edge.joint.name.c_str(),
                                edge.parent.c_str(), edge.child.c_str());
+            using Type = Asset::JointDesc::Type;
+            if (edge.joint.type == Type::Fixed)
+                continue;
+            ImGui::PushID(int(idx));
+            float values[] = {edge.position, edge.velocity};
+            const bool changed = ImGui::DragFloat2(
+                edge.joint.type == Type::Revolute ? "rad, rad/s" : "m, m/s",
+                values, 0.01f);
+            ImGui::PopID();
+            if (changed) {
+                try {
+                    component->setInitialJointState(idx, values[0], values[1]);
+                } catch (const std::invalid_argument& e) {
+                    ImGui::TextWrapped("%s", e.what());
+                }
+            }
+        }
+        ImGui::EndDisabled();
     }
 }
 
@@ -61,6 +173,7 @@ inline void physicsSummary(const Scene::Prim& prim, bool* showColliders) {
 struct ColliderPreview {
     ImDrawList* draw;
     ImVec2 origin, size;
+    ImU32 color;
 
     ImVec2 screen(glm::vec4 v) const {
         return {origin.x + (1 + v.x / v.w) * size.x * 0.5f,
@@ -76,7 +189,7 @@ struct ColliderPreview {
             a = glm::mix(a, b, d0 / (d0 - d1));
         else if (d1 < 0)
             b = glm::mix(b, a, d1 / (d1 - d0));
-        draw->AddLine(screen(a), screen(b), IM_COL32(255, 150, 32, 255), 2.f);
+        draw->AddLine(screen(a), screen(b), color, 2.f);
     }
 
     void box(const glm::mat4& clip, const float (&halfExtents)[3]) const {
@@ -136,19 +249,41 @@ struct ColliderPreview {
     }
 };
 
-inline void drawColliders(Scene::Prim* prim, const glm::mat4& viewProjection,
-                          ImVec2 origin, ImVec2 size) {
-    if (!prim || size.x <= 0 || size.y <= 0 || !prim->isActiveInHierarchy())
+inline void drawColliders(SceneColliders& state, Scene::Prim& root,
+                          Scene::Prim* selected,
+                          const glm::mat4& viewProjection, ImVec2 origin,
+                          ImVec2 size) {
+    if (!state.showSelected)
+        selected = nullptr;
+    if ((!selected && !state.showStatic && !state.showDynamic) || size.x <= 0 ||
+        size.y <= 0)
         return;
-    const ColliderPreview preview{ImGui::GetWindowDrawList(), origin, size};
+
+    const auto tree = selected ? selected->getArticulationComponent() : nullptr;
+    const bool links = tree && tree->hasJointTree();
+    ColliderPreview preview{ImGui::GetWindowDrawList(), origin, size, 0};
     preview.draw->PushClipRect(origin, {origin.x + size.x, origin.y + size.y},
                                true);
-    if (const auto tree = prim->getArticulationComponent();
-        tree && tree->hasJointTree()) {
-        prim->forEachChild(
-            [&](Scene::Prim& child) { preview.body(child, viewProjection); });
-    } else {
-        preview.body(*prim, viewProjection);
+    if (state.showStatic || state.showDynamic) {
+        for (auto* body : state.bodies(root)) {
+            const bool dynamic = body->isDynamicRigidBody();
+            if (!(dynamic ? state.showDynamic : state.showStatic) ||
+                body == selected || (links && body->getParent() == selected) ||
+                !body->isActiveInHierarchy())
+                continue;
+            preview.color = dynamic ? IM_COL32(80, 225, 125, 255)
+                                    : IM_COL32(255, 100, 170, 255);
+            preview.body(*body, viewProjection);
+        }
+    }
+    if (selected && selected->isActiveInHierarchy()) {
+        preview.color = IM_COL32(255, 150, 32, 255);
+        if (links)
+            selected->forEachChild([&](Scene::Prim& child) {
+                preview.body(child, viewProjection);
+            });
+        else
+            preview.body(*selected, viewProjection);
     }
     preview.draw->PopClipRect();
 }

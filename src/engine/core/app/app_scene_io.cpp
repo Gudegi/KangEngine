@@ -246,6 +246,8 @@ void App::bakeMotion(
 
 void App::saveScene(const std::string& path) {
     requireOwnerThread();
+    if (_physicsPreview.active())
+        throw std::runtime_error("Stop scene physics before saving");
     if (!_initialized || !_sceneDocument)
         throw std::runtime_error("Saving requires an initialized Native scene");
 
@@ -386,6 +388,7 @@ void App::loadScene(const std::string& path) {
     _mousePickRequested = _pickIsClick = _pickForceDrag = false;
     for (const auto& component : previous)
         _sceneRenderSystem.unregister(*component);
+    _physicsPreview.stop();
     Scene::ScenePhysicsSystem::detachSubtree(*_scene->getRootPrim());
     _renderer.releaseUnusedSceneBatches();
     releaseSceneDocumentTextures();

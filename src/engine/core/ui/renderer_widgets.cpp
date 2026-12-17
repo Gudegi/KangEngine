@@ -1,4 +1,5 @@
 #include "renderer_widgets.hpp"
+#include "scene_colliders.hpp"
 #include "engine/scene/types/camera.hpp"
 #include <array>
 #define IMVIEWGUIZMO_IMPLEMENTATION
@@ -191,6 +192,68 @@ bool viewGizmo(Camera& camera, ImVec2 imageMin, ImVec2 imageSize, float scale) {
     return false;
 }
 
+void viewMenu(ImVec2 origin, ImVec2 size, bool editor,
+              SceneColliders* colliders, const std::function<void()>& inspector,
+              const std::function<void()>& renderOutput) {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float margin = style.ItemSpacing.x;
+    const float buttonSize = ImGui::GetFrameHeight();
+    const ImVec2 padding = style.FramePadding;
+    float offsetY = 0.0f;
+    if (editor) {
+        const float toolButtonSize = buttonSize + style.FramePadding.x * 2.0f;
+        offsetY = 3 * toolButtonSize + 2 * style.ItemSpacing.y +
+                  2 * style.WindowPadding.y + margin;
+    }
+    if (size.x < buttonSize + 2 * (padding.x + margin) ||
+        size.y < offsetY + buttonSize + 2 * (padding.y + margin))
+        return;
+
+    ImGui::SetNextWindowPos(
+        ImVec2(origin.x + margin, origin.y + margin + offsetY));
+    constexpr ImGuiWindowFlags flags =
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoFocusOnAppearing;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
+    const bool visible = ImGui::Begin("##ViewportViewMenu", nullptr, flags);
+    ImGui::PopStyleVar();
+    if (visible) {
+        if (ImGui::Button(ICON_FA_EYE "##View", ImVec2(buttonSize, buttonSize)))
+            ImGui::OpenPopup("ViewOptions");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+            ImGui::SetTooltip("View");
+        if (ImGui::BeginPopup("ViewOptions")) {
+            if (ImGui::BeginMenu("Physics Inspector", colliders || inspector)) {
+                if (colliders) {
+                    ImGui::PushID("SceneColliders");
+                    if (inspector)
+                        ImGui::SeparatorText("Scene");
+                    ImGui::Checkbox("Static Colliders", &colliders->showStatic);
+                    ImGui::Checkbox("Dynamic Colliders",
+                                    &colliders->showDynamic);
+                    ImGui::PopID();
+                }
+                if (inspector) {
+                    if (colliders)
+                        ImGui::SeparatorText("Runtime");
+                    inspector();
+                }
+                ImGui::EndMenu();
+            }
+            if (!colliders && !inspector &&
+                ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("No physics inspection source connected");
+            if (renderOutput && ImGui::BeginMenu("Render Output")) {
+                renderOutput();
+                ImGui::EndMenu();
+            }
+            ImGui::EndPopup();
+        }
+    }
+    ImGui::End();
+}
+
 void shortcutHelp(bool& open, bool keyboard, bool playback, bool simulation,
                   bool force, bool recording) {
     if (!open)
@@ -245,7 +308,7 @@ void shortcutHelp(bool& open, bool keyboard, bool playback, bool simulation,
         if (playback) {
             shortcut("Space", "Play / Pause");
         } else if (simulation) {
-            shortcut("Enter", "Pause / Resume");
+            shortcut("Enter", "Play / Pause");
             shortcut("Space", "Pause / Step");
         } else {
             shortcut("Enter / Space", "Disabled");

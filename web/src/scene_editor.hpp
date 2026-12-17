@@ -1,6 +1,9 @@
 #pragma once
 
 #include "asset_input.hpp"
+#ifdef KANGENGINE_USE_PHYSX
+#include "engine/core/app/scene_physics_preview.hpp"
+#endif
 
 namespace KE::Web {
 
@@ -17,6 +20,16 @@ class SceneEditor {
     static constexpr int maxDepth = 16;
     static constexpr size_t maxItems = 200;
     AssetScene assets;
+#ifdef KANGENGINE_USE_PHYSX
+    Scene::ScenePhysicsPreview physics;
+#endif
+    bool simulating() const {
+#ifdef KANGENGINE_USE_PHYSX
+        return physics.active();
+#else
+        return false;
+#endif
+    }
     bool dirty = true;
 
     SceneEditor();

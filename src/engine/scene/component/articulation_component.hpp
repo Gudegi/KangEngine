@@ -21,6 +21,9 @@ struct ArticulationJoint {
     // Canonical axis in joint space. JointDesc uses the child body frame.
     int axis = 0;
     Asset::JointDesc joint;
+    // Signed coordinates in radians or meters and their time derivatives.
+    float position = 0;
+    float velocity = 0;
 
     void validateAndNormalize(const std::string& path);
     Eigen::Quaternionf relativeRotation() const {
@@ -42,7 +45,13 @@ class ArticulationComponent : public PhysicsComponentBase {
     bool hasJointTree() const { return !_joints.empty(); }
     const std::vector<ArticulationJoint>& joints() const { return _joints; }
     void validate() const;
-    Asset::ArticulationDesc buildArticulationDesc() const;
+    using DofState = std::pair<std::vector<float>, std::vector<float>>;
+    DofState initialDofState() const;
+    void setInitialDofState(const std::vector<float>& positions,
+                            const std::vector<float>& velocities);
+    void setInitialJointState(size_t jointIdx, float position, float velocity);
+    Asset::ArticulationDesc
+    buildArticulationDesc(bool validateInitialPose = false) const;
 
     const std::string& assetPath() const { return _assetPath; }
     void setAssetPath(std::string assetPath);
@@ -73,6 +82,7 @@ class ArticulationComponent : public PhysicsComponentBase {
     friend class Prim;
 
     explicit ArticulationComponent(Prim* owner);
+    void prepareJointEdit();
     void requireVisualMetadata() const;
 
     // Resolve sibling names on demand so removing a link leaves no dangling

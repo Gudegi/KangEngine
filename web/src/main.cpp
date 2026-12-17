@@ -158,10 +158,7 @@ EM_BOOL frame(double now, void*) {
                 panels->picked(
                     sceneInput.resolvePick(result->hit, pickContext));
 #ifdef KANGENGINE_USE_PHYSX
-                if (physics)
-                    physics->pick(result->hit, sceneInput.selectedPath(),
-                                  camera.getProjMatrix() *
-                                      camera.getViewMatrix());
+                panels->pickPhysics(result->hit);
 #endif
             }
             EM_ASM({ viewer.pickCompleted = (viewer.pickCompleted || 0) + 1; });

@@ -297,6 +297,7 @@ void App::close() {
 
     // Scene registrations and GL owners must be released while the context
     // lives.
+    _physicsPreview.stop();
     _sceneRenderSystem.clear();
     _sceneRenderSystem.bind(nullptr);
     if (_sceneDocument)
@@ -1048,6 +1049,8 @@ void App::executeFrame(bool update, bool displayPaced) {
             auto scope = profile.cpuScope("simulation/pre_update");
             this->preUpdate();
         }
+        if (_physicsPreview.active())
+            _physicsPreview.advance(updateDelta);
         fixedUpdateCount = _fixedStepClock.advance(updateDelta);
         const double fixedDt = _fixedStepClock.getStepInterval();
         for (int i = 0; i < fixedUpdateCount; ++i) {
@@ -1168,8 +1171,11 @@ void App::executeFrame(bool update, bool displayPaced) {
                               : pick;
                 if (_interaction.handlePick(interactionPick, _pickLookDir,
                                             forceDrag)) {
-                    onForceDragBegin(_interaction.forceDragPick(),
-                                     _interaction.forceDragPlanePoint());
+                    if (_physicsPreview.active())
+                        _physicsPreview.beginDrag(_interaction.forceDragPick());
+                    else
+                        onForceDragBegin(_interaction.forceDragPick(),
+                                         _interaction.forceDragPlanePoint());
                 }
                 onRayPicked(_interaction.lastPick());
             }
@@ -1181,8 +1187,12 @@ void App::executeFrame(bool update, bool displayPaced) {
     }
     if (_interaction.isForceDragActive()) {
         glm::vec3 target;
-        if (_interaction.forceDragTarget(getMouseRay(), target))
-            onForceDragUpdate(_interaction.forceDragPick(), target);
+        if (_interaction.forceDragTarget(getMouseRay(), target)) {
+            if (_physicsPreview.active())
+                _physicsPreview.updateDrag(target);
+            else
+                onForceDragUpdate(_interaction.forceDragPick(), target);
+        }
     }
     Camera& frameCamera = useSceneCameraForMainView ? _sceneCamera : _camera;
     _renderer.prepareFrame(frameCamera, _upAxis);
@@ -1352,8 +1362,19 @@ void App::setSimulationHotkeysEnabled(bool enabled) {
     _simulationStepKeyWasDown = false;
 }
 
+bool App::physicsPreviewAvailable() {
+    return _physicsPreview.active() ||
+           (_sceneDocument && getUILayoutMode() == UILayoutMode::Editor &&
+            !_colliders.bodies(*_scene->getRootPrim()).empty());
+}
+
 void App::processPlaybackHotkeys() {
-    if (!_simulationHotkeysEnabled && !_playbackToggle)
+    // Explicit application shortcuts own the keys until a preview starts.
+    const bool application = _simulationHotkeysEnabled || _playbackToggle;
+    const bool preview =
+        _physicsPreview.active() ||
+        (!application && !_hideUI && physicsPreviewAvailable());
+    if (!application && !preview)
         return;
 
     if (!getWindow() && !_uiReadback)
@@ -1386,10 +1407,21 @@ void App::processPlaybackHotkeys() {
                                             ImGuiPopupFlags_AnyPopupLevel))
             return;
     }
-    const auto handle = [this](char key) {
+    const auto handle = [this, preview](char key) {
         using Shortcut = InputController::Shortcut;
-        switch (_input->shortcut(key, false, bool(_playbackToggle),
-                                 isSimulationPaused())) {
+        const bool paused =
+            preview ? !_physicsPreview.running() : isSimulationPaused();
+        const auto action = _input->shortcut(
+            key, false, !preview && bool(_playbackToggle), paused);
+        if (preview &&
+            (action == Shortcut::Pause || action == Shortcut::Step)) {
+            using Action = Scene::ScenePhysicsPreview::Action;
+            _physicsPreview.apply(action == Shortcut::Step ? Action::Step
+                                                           : Action::Toggle,
+                                  *_scene->getRootPrim(), _upAxis);
+            return;
+        }
+        switch (action) {
         case Shortcut::Play:
             if (_playbackToggle)
                 _playbackToggle();
@@ -1631,83 +1663,49 @@ bool App::writeScreenshotFrame() {
 
 void App::renderViewMenu() {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const ImGuiStyle& style = ImGui::GetStyle();
     ImVec2 origin = viewport->WorkPos;
     ImVec2 size = viewport->WorkSize;
-    const float margin = style.ItemSpacing.x;
-    const float buttonSize = ImGui::GetFrameHeight();
-    const ImVec2 padding = style.FramePadding;
-    float offsetY = 0.0f;
-    if (_panelManager.getLayoutMode() == UILayoutMode::Editor) {
-        if (!_editorViewportPanel || !_editorViewportPanel->isOpen() ||
-            _editorViewportPanel->contentSize().x <= 0.0f ||
-            _editorViewportPanel->contentSize().y <= 0.0f)
+    SceneColliders* colliders = nullptr;
+    const bool editor = getUILayoutMode() == UILayoutMode::Editor;
+    if (editor) {
+        if (!_editorViewportPanel || !_editorViewportPanel->isOpen())
             return;
         origin = _editorViewportPanel->imageMin();
         size = _editorViewportPanel->imageSize();
-        const float toolButtonSize = buttonSize + style.FramePadding.x * 2.0f;
-        offsetY = 3 * toolButtonSize + 2 * style.ItemSpacing.y +
-                  2 * style.WindowPadding.y + margin;
+        if (auto* root = _scene->getRootPrim();
+            root && !_colliders.bodies(*root).empty())
+            colliders = &_colliders;
     }
-    if (size.x < buttonSize + 2 * (padding.x + margin) ||
-        size.y < offsetY + buttonSize + 2 * (padding.y + margin))
-        return;
-
-    ImGui::SetNextWindowPos(ImVec2(origin.x + margin,
-                                  origin.y + margin + offsetY));
-    constexpr ImGuiWindowFlags flags =
-        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoFocusOnAppearing;
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
-    const bool visible = ImGui::Begin("##ViewportViewMenu", nullptr, flags);
-    ImGui::PopStyleVar();
-    if (visible) {
-        if (ImGui::Button(ICON_FA_EYE "##View", ImVec2(buttonSize, buttonSize)))
-            ImGui::OpenPopup("ViewOptions");
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-            ImGui::SetTooltip("View");
-        if (ImGui::BeginPopup("ViewOptions")) {
-            if (ImGui::BeginMenu("Physics Inspector", bool(_physicsInspector))) {
-                _physicsInspector();
-                ImGui::EndMenu();
-            }
-            if (!_physicsInspector &&
+    const auto renderOutput = [this] {
+        const auto settings = _renderer.viewSettings();
+        constexpr const char* labels[] = {"RGB", "Depth", "Normals",
+                                          "Object IDs"};
+        for (int i = 0; i < 4; ++i) {
+            const auto mode = static_cast<RenderViewMode>(i);
+            const bool supported = _renderer.supportsViewMode(mode);
+            ImGui::BeginDisabled(!supported);
+            if (ImGui::Selectable(labels[i], settings.mode == mode))
+                _renderer.setViewMode(mode, settings.depthMax);
+            ImGui::EndDisabled();
+            if (!supported &&
                 ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("No physics inspection source connected");
-            if (ImGui::BeginMenu("Render Output")) {
-                const auto settings = _renderer.viewSettings();
-                constexpr const char* labels[] = {"RGB", "Depth", "Normals",
-                                                  "Object IDs"};
-                for (int i = 0; i < 4; ++i) {
-                    const auto mode = static_cast<RenderViewMode>(i);
-                    const bool supported = _renderer.supportsViewMode(mode);
-                    ImGui::BeginDisabled(!supported);
-                    if (ImGui::Selectable(labels[i], settings.mode == mode))
-                        _renderer.setViewMode(mode, settings.depthMax);
-                    ImGui::EndDisabled();
-                    if (!supported &&
-                        ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                        ImGui::SetTooltip("Not supported by this render backend");
-                }
-                if (settings.mode == RenderViewMode::Depth) {
-                    float limit = settings.depthMax;
-                    if (ImGui::InputFloat("Depth limit", &limit) &&
-                        std::isfinite(limit) && limit > 0)
-                        _renderer.setViewMode(settings.mode, limit);
-                    ImGui::TextDisabled("Camera-forward depth in scene units.");
-                    ImGui::TextDisabled("Black: background. White: limit or farther.");
-                } else if (settings.mode == RenderViewMode::Normals) {
-                    ImGui::TextDisabled("World-space normals: XYZ -> RGB.");
-                } else if (settings.mode == RenderViewMode::ObjectIds) {
-                    ImGui::TextDisabled("Instance colors, not semantic labels.");
-                }
-                ImGui::EndMenu();
-            }
-            ImGui::EndPopup();
+                ImGui::SetTooltip("Not supported by this render backend");
         }
-    }
-    ImGui::End();
+        if (settings.mode == RenderViewMode::Depth) {
+            float limit = settings.depthMax;
+            if (ImGui::InputFloat("Depth limit", &limit) &&
+                std::isfinite(limit) && limit > 0)
+                _renderer.setViewMode(settings.mode, limit);
+            ImGui::TextDisabled("Camera-forward depth in scene units.");
+            ImGui::TextDisabled("Black: background. White: limit or farther.");
+        } else if (settings.mode == RenderViewMode::Normals) {
+            ImGui::TextDisabled("World-space normals: XYZ -> RGB.");
+        } else if (settings.mode == RenderViewMode::ObjectIds) {
+            ImGui::TextDisabled("Instance colors, not semantic labels.");
+        }
+    };
+    RendererWidgets::viewMenu(origin, size, editor, colliders,
+                              _physicsInspector, renderOutput);
 }
 
 void App::renderRecordingIndicator() {
@@ -1730,8 +1728,10 @@ void App::renderRecordingIndicator() {
 
 void App::renderShortcutHelp() {
     RendererWidgets::shortcutHelp(_showShortcutHelp, getCameraKeyboardEnabled(),
-                                  bool(_playbackToggle),
-                                  _simulationHotkeysEnabled, true, true);
+                                  _playbackToggle && !_physicsPreview.active(),
+                                  _simulationHotkeysEnabled ||
+                                      physicsPreviewAvailable(),
+                                  true, true);
 }
 
 float App::getDeltaTime() const { return _renderVariable->deltaTime; }
@@ -2447,7 +2447,10 @@ void App::mouseButtonCallback(GLFWwindow*, int button, int action, int mods) {
     _io->isPickMode = false;
     if (_interaction.isForceDragActive()) {
         _interaction.endForceDrag();
-        onForceDragEnd();
+        if (_physicsPreview.active())
+            _physicsPreview.endDrag();
+        else
+            onForceDragEnd();
     }
 }
 
@@ -2551,8 +2554,12 @@ void App::processInput() {
         _io->isPickMode = false;
         bool endedForceDrag = false;
         if (_interaction.cancelActiveInteraction(endedForceDrag)) {
-            if (endedForceDrag)
-                onForceDragEnd();
+            if (endedForceDrag) {
+                if (_physicsPreview.active())
+                    _physicsPreview.endDrag();
+                else
+                    onForceDragEnd();
+            }
         } else {
             if (_hideUI) {
                 // Hidden UI has no ImGui frames to consume queued key events.

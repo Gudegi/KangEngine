@@ -83,6 +83,8 @@ SceneEditor::SceneEditor(std::unique_ptr<SceneDocument> document)
 }
 
 std::string SceneEditor::save(const Orbit& orbit) const {
+    if (simulating())
+        throw std::runtime_error("Stop scene physics before saving");
     checkHierarchy(*assets.scene.getRootPrim());
     SceneEditorState state;
     state.viewport = orbit;
@@ -364,6 +366,14 @@ void SceneEditor::seek(int index) {
 }
 
 bool SceneEditor::tick(double seconds) {
+#ifdef KANGENGINE_USE_PHYSX
+    if (physics.active()) {
+        if (!physics.advance(seconds))
+            return false;
+        dirty = true;
+        return true;
+    }
+#endif
     if (!playing || seconds <= 0 || seconds > 0.25)
         return false;
     const double frames = _fraction + seconds * fps * speed;

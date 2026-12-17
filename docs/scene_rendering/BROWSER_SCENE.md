@@ -258,6 +258,15 @@ To run the demo locally, start the PhysX viewer and open the printed URL.
 make run2_web_physx
 ```
 
+### Preview a saved physics scene
+
+1. Replace `?physics=1` with `?editor=1` in the printed URL.
+2. Drop your editable `.kscene` into the viewer and switch to **Editor**.
+3. Click **Play Physics** in the top bar. **Enter** plays or pauses and
+   **Space** pauses or steps (1/240 s). Click **Stop** before saving.
+
+### Control the built-in demo
+
 - **Pull a body** with Shift + left drag. In **Editor**, select the fist
   icon (**Apply Force**) first. Plain dragging orbits the camera.
 - **Enter** toggles pause. **Space** pauses or advances one step of 1/60 s.

@@ -70,6 +70,11 @@ def add_robot(path):
         app.initialize(width=256, height=192, hide_ui=True, headless=True, up_axis=ke.UpAxis.Z)
         app.load_scene(path)
         builder = ke.physics.ArticulationBuilder()
+        fixed = app.scene.define_prim("/Fixed", ke.scene.PrimType.XFORM)
+        fixed.set_local_translation(ke.Vec3(-1, 0, 0))
+        fixed.set_rigid_body(
+            app.scene.get_prim_at_path("/right").get_rigid_body(), dynamic=False,
+        )
         shape = builder.SphereShape(0.1)
         builder.add_link("base", inertia_diagonal=(1, 1, 1), shapes=[shape])
         builder.add_link("arm", parent="base", position=(0, 0, 1),
@@ -77,9 +82,79 @@ def add_robot(path):
                          inertia_diagonal=(1, 1, 1), shapes=[shape])
         root = app.scene.define_prim("/Robot", ke.scene.PrimType.XFORM)
         root.create_articulation(builder.build())
+        root.get_articulation_component().set_initial_dof_state([0.125], [-0.25])
         app.save_scene(path)
     finally:
         app.close()
+
+
+def check_preview(page, output):
+    # The right mesh is dynamic. Measure its pixels inside the viewport,
+    # independent of the toolbar and the changing performance display.
+    page.gesture(897, 52)  # Editor
+    page.settle()
+
+    def right_mesh(name):
+        image = np.asarray(page.screenshot(output / f"{name}.png"))
+        return image[460:900, 390:445, :3].copy()
+
+    def key(code):
+        for event in ("keyDown", "keyUp"):
+            page.call(
+                "Input.dispatchKeyEvent", type=event, code=code,
+                key=" " if code == "Space" else code,
+            )
+            page.settle()
+
+    original = right_mesh("before")
+    page.gesture(456, 52)  # Play Physics
+    page.settle()
+    key("Space")
+    paused = right_mesh("paused")
+    assert np.count_nonzero(paused != original) > 500
+    page.settle()
+    np.testing.assert_array_equal(right_mesh("held"), paused)
+    key("Space")
+    stepped = right_mesh("stepped")
+    assert np.any(stepped != paused)
+    page.settle()
+    np.testing.assert_array_equal(right_mesh("held-step"), stepped)
+    key("Enter")
+    key("Enter")
+    assert np.any(right_mesh("resumed") != stepped)
+    page.gesture(515, 52)  # Reset
+    np.testing.assert_array_equal(right_mesh("reset"), original)
+    page.gesture(544, 52)  # Stop
+    np.testing.assert_array_equal(right_mesh("stopped"), original)
+    page.gesture(156, 52)  # Close the timeline to give physics the shortcuts.
+    key("Enter")
+    key("Space")
+    assert np.any(right_mesh("started") != original)
+    page.gesture(544, 52)
+    np.testing.assert_array_equal(right_mesh("restored"), original)
+
+    # No selection is required. Each switch should affect only its own group.
+    def outlines(name):
+        image = np.asarray(page.screenshot(output / f"{name}.png"))
+        left = image[530:620, 290:365, :3]
+        right = image[530:620, 386:460, :3]
+        pink = (left[..., 0] > 220) & (left[..., 1] < 140)
+        green = (right[..., 0] < 120) & (right[..., 1] > 200)
+        return bool(pink.any()), bool(green.any())
+
+    page.gesture(30, 352)  # View
+    page.gesture(92, 369)  # Physics Inspector
+    assert outlines("collider-menu") == (False, False)
+    page.gesture(233, 370)
+    assert outlines("static") == (True, False)
+    page.gesture(233, 394)
+    assert outlines("both") == (True, True)
+    page.gesture(233, 370)
+    assert outlines("dynamic") == (False, True)
+    # Enter must not start physics while a menu owns the keyboard.
+    visible = right_mesh("menu-open")
+    key("Enter")
+    np.testing.assert_array_equal(right_mesh("menu-key"), visible)
 
 
 def validate(page, output, url):
@@ -140,8 +215,13 @@ def validate(page, output, url):
         text = save().read_text()
         assert "parent: base" in text and "child: arm" in text and "lowerLimit: -0.5" in text
 
+        assert "position: 0.125" in text and "velocity: -0.25" in text
+        checks = ["native -> web -> native", "Z-up orbit", "articulation export"]
+        if page.evaluate("typeof Module._viewer_physics_start === 'function'"):
+            check_preview(page, output)
+            checks.append("scene physics preview")
         assert not page.errors, page.errors
-    return {"checks": ["native -> web -> native", "Z-up orbit", "articulation export"]}
+    return {"checks": checks}
 
 
 if __name__ == "__main__":

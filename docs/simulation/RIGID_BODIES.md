@@ -102,6 +102,9 @@ box_prim: ke.scene.Prim = app.scene.add_mesh(
 ).prim
 box_prim.set_local_translation(ke.Vec3(0, 0, 1.8))
 box_prim.set_rigid_body(data=box_asset, dynamic=True)
+box_prim.get_rigid_body_component().set_initial_velocity(
+    linear=ke.Vec3(0.5, 0, 0), angular=ke.Vec3(0, 0, -1)
+)
 app.save_scene(path="box.kscene")
 
 app.load_scene(path="box.kscene")
@@ -110,8 +113,25 @@ box_prim = app.scene.get_prim_at_path(path="/Box")
 
 - Use box or sphere colliders on an Xform or Mesh. Keep the body and its
   parents free of scale and shear. Scale visual children separately.
-- In the Editor, select the body and click the eye beside **Colliders**
-  in the Inspector to preview its collision shapes.
+- Set center-of-mass velocity (m/s) and angular velocity (rad/s) in world
+  coordinates. Both default to zero.
+
+## Preview scene physics
+
+Run the ball drop or open your saved scene. USD files require USD support.
+
+```bash
+python python/examples/rendering/view_physics_scene.py
+python python/examples/rendering/view_physics_scene.py box.kscene
+```
+
+- Select a body to edit its initial values in **Inspector**. Click the eye
+  beside **Colliders** to see its shapes in orange.
+- For the whole scene, open **Physics Inspector** in the viewport eye menu.
+  Choose **Static Colliders** (pink) or **Dynamic Colliders** (green).
+- **Enter** plays or pauses. **Space** pauses or steps (1/240 s).
+  **Reset** returns to the initial state. **Stop** restores the original
+  poses and lets you edit or save.
 
 ## Keep scene prims in sync
 
