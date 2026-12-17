@@ -5,11 +5,13 @@
 #include "animation/skeleton_motion.hpp"
 #include "asset/import_diagnostics.hpp"
 #include "geometry/mesh_data.hpp"
+#include "utils/types.hpp"
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
 
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -83,45 +85,58 @@ struct FBXImportResult {
     ImportDiagnostics diagnostics;
 };
 
+// Imports in meters and right-handed Y-up by default. A numeric scale
+// replaces the file's unit conversion. A null upAxis keeps the source axes.
 class FBXLoader {
   public:
     FBXLoader() = delete;
 
-    // Phase-1 import: load FBX transform nodes into KangEngine's SkeletonTree.
-    static Animation::SkeletonTree loadSkeleton(const std::string& fbxPath,
-                                                float scale = 0.01f);
+    static Animation::SkeletonTree
+    loadSkeleton(const std::string& fbxPath,
+                 std::optional<float> scale = std::nullopt,
+                 std::optional<UpAxis> upAxis = UpAxis::Y);
 
     static std::vector<FBXAnimationClipInfo>
     loadAnimationClipInfos(const std::string& fbxPath);
 
-    static Animation::SkeletonMotion loadMotion(const std::string& fbxPath,
-                                                int clipIndex = -1,
-                                                float fps = -1.0f,
-                                                float scale = 0.01f);
+    static Animation::SkeletonMotion
+    loadMotion(const std::string& fbxPath, int clipIndex = -1,
+               float fps = -1.0f, std::optional<float> scale = std::nullopt,
+               std::optional<UpAxis> upAxis = UpAxis::Y);
 
-    static std::vector<FBXStaticMeshInfo> loadMeshes(const std::string& fbxPath,
-                                                     float scale = 0.01f);
+    static std::vector<FBXStaticMeshInfo>
+    loadMeshes(const std::string& fbxPath,
+               std::optional<float> scale = std::nullopt,
+               std::optional<UpAxis> upAxis = UpAxis::Y);
 
     static std::vector<FBXSkinnedMeshInfo>
-    loadSkinnedMeshes(const std::string& fbxPath, float scale = 0.01f,
-                     const Animation::SkeletonTree* skeletonTree = nullptr);
+    loadSkinnedMeshes(const std::string& fbxPath,
+                      std::optional<float> scale = std::nullopt,
+                      const Animation::SkeletonTree* skeletonTree = nullptr,
+                      std::optional<UpAxis> upAxis = UpAxis::Y);
 
     static FBXImportResult parse(const std::string& fbxPath, int clipIndex = -1,
-                                 float fps = -1.0f, float scale = 0.01f);
+                                 float fps = -1.0f,
+                                 std::optional<float> scale = std::nullopt,
+                                 std::optional<UpAxis> upAxis = UpAxis::Y);
 
-    static FBXImportResult parseWithBind(const std::string& motionFbxPath,
-                                         const std::string& bindFbxPath,
-                                         int clipIndex = -1, float fps = -1.0f,
-                                         float scale = 0.01f);
+    static FBXImportResult
+    parseWithBind(const std::string& motionFbxPath,
+                  const std::string& bindFbxPath, int clipIndex = -1,
+                  float fps = -1.0f, std::optional<float> scale = std::nullopt,
+                  std::optional<UpAxis> upAxis = UpAxis::Y);
 
-    static FBXCharacterData loadCharacter(const std::string& fbxPath,
-                                          int clipIndex = -1, float fps = -1.0f,
-                                          float scale = 0.01f);
+    static FBXCharacterData
+    loadCharacter(const std::string& fbxPath, int clipIndex = -1,
+                  float fps = -1.0f, std::optional<float> scale = std::nullopt,
+                  std::optional<UpAxis> upAxis = UpAxis::Y);
 
     static FBXCharacterData
     loadCharacterWithBind(const std::string& motionFbxPath,
                           const std::string& bindFbxPath, int clipIndex = -1,
-                          float fps = -1.0f, float scale = 0.01f);
+                          float fps = -1.0f,
+                          std::optional<float> scale = std::nullopt,
+                          std::optional<UpAxis> upAxis = UpAxis::Y);
 };
 
 namespace FBXDebug {
@@ -141,8 +156,10 @@ struct SkinClusterInfo {
     std::array<double, 3> transformLinkTranslation = {0.0, 0.0, 0.0};
 };
 
-std::vector<SkinClusterInfo> loadSkinClusterInfos(const std::string& fbxPath,
-                                                  float scale = 0.01f);
+std::vector<SkinClusterInfo>
+loadSkinClusterInfos(const std::string& fbxPath,
+                     std::optional<float> scale = std::nullopt,
+                     std::optional<UpAxis> upAxis = UpAxis::Y);
 
 } // namespace FBXDebug
 

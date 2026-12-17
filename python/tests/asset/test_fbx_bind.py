@@ -3,10 +3,10 @@
 import numpy as np
 import pytest
 
-from kangengine import animation, asset, visual
+from kangengine import UpAxis, animation, asset, visual
 
 
-def _write_skin(path, *, inconsistent=False):
+def _write_skin(path, *, inconsistent=False, unit_cm=1, front_sign=1):
     def values(matrix):
         return ",".join(str(v) for v in matrix.T.ravel())
 
@@ -82,7 +82,67 @@ Connections: {
 }
 """
     )
-    path.write_text(text)
+    settings = f"""GlobalSettings: {{
+ Properties70: {{
+  P: "UpAxis", "int", "Integer", "",1
+  P: "FrontAxis", "int", "Integer", "",2
+  P: "FrontAxisSign", "int", "Integer", "",{front_sign}
+  P: "CoordAxis", "int", "Integer", "",0
+  P: "UnitScaleFactor", "double", "Number", "",{unit_cm}
+ }}
+}}
+"""
+    path.write_text(text.replace("Objects:", settings + "Objects:"))
+
+
+def test_units_and_target_axes_match_across_geometry_fk_and_bind(tmp_path):
+    path = tmp_path / "meters.fbx"
+    _write_skin(path, unit_cm=100)
+    source = str(path)
+    result = asset.FBXLoader.parse(source, up_axis=UpAxis.Z)
+    mesh = result.skinned_meshes[0]
+    np.testing.assert_allclose(
+        mesh.vertices, [[5, -7, 6], [7, -7, 6], [5, -7, 9]], atol=1e-6
+    )
+    np.testing.assert_allclose(
+        result.motion.global_positions()[0], [[0, 0, 1], [0, 0, 2]], atol=1e-6
+    )
+    np.testing.assert_allclose(
+        result.motion.frame(0).compute_global_matrices() @ mesh.inverse_bind_matrices,
+        np.stack([np.eye(4)] * 2),
+        atol=1e-6,
+    )
+    static = asset.FBXLoader.load_meshes(source, up_axis=UpAxis.Z)[0]
+    assert static.mesh_data.vertices[2].z == pytest.approx(1)
+    tree = asset.FBXLoader.load_skeleton(source, up_axis=UpAxis.X)
+    assert tree.local_translation(0).x == pytest.approx(1)
+    manual = asset.FBXLoader.load_skinned_meshes(source, 0.5, up_axis=None)[0]
+    np.testing.assert_allclose(manual.vertices[0], [2.5, 3, 3.5])
+
+
+def test_separate_files_resolve_units_independently(tmp_path):
+    motion, bind = tmp_path / "cm.fbx", tmp_path / "meters.fbx"
+    _write_skin(motion)
+    _write_skin(bind, unit_cm=100)
+    character = asset.FBXLoader.load_character_with_bind(
+        str(motion), str(bind), up_axis=UpAxis.Z
+    )
+    np.testing.assert_allclose(
+        character.motion.root_translations()[0], [0, 0, 0.01], atol=1e-7
+    )
+    np.testing.assert_allclose(character.skinned_meshes[0].vertices[0], [5, -7, 6])
+    assert character.skinned_meshes[0].bone_node_indices == [0, 1]
+
+
+def test_left_handed_bind_and_winding(tmp_path):
+    path = tmp_path / "left.fbx"
+    _write_skin(path, front_sign=-1, unit_cm=100)
+    mesh = asset.FBXLoader.load_skinned_meshes(str(path))[0]
+    np.testing.assert_allclose(mesh.vertices[0], [5, 6, -7], atol=1e-6)
+    a, b, c = mesh.vertices[mesh.mesh_data.indices]
+    assert np.cross(b - a, c - a)[2] < 0
+    raw = asset.FBXLoader.load_skinned_meshes(str(path), up_axis=None)[0]
+    np.testing.assert_allclose(raw.vertices[0], [5, 6, 7])
 
 
 def test_bind_baked_once_across_loader_paths_and_surface(tmp_path):

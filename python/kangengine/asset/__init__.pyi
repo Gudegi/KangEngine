@@ -255,7 +255,7 @@ class FBXSkinClusterInfo:
 
 class _FBXDebugModule(ModuleType):
     def load_skin_cluster_infos(
-        self, fbx_path: str, scale: float = 0.01
+        self, fbx_path: str, scale: float | None = None, *, up_axis: UpAxis | None = UpAxis.Y
     ) -> list[FBXSkinClusterInfo]: ...
 
 FBXDebug: _FBXDebugModule
@@ -313,10 +313,15 @@ class FBXImportResult:
     diagnostics: ImportDiagnostics
 
 class FBXLoader:
-    """Load FBX skeletons, animation clips, and character data."""
+    """Import in meters and right-handed Y-up by default.
+
+    A numeric scale replaces unit conversion. Pass up_axis=None to keep source axes.
+    """
 
     @staticmethod
-    def load_skeleton(fbx_path: str, scale: float = 0.01) -> SkeletonTree:
+    def load_skeleton(
+        fbx_path: str, scale: float | None = None, *, up_axis: UpAxis | None = UpAxis.Y
+    ) -> SkeletonTree:
         """Load only the FBX skeleton hierarchy."""
         ...
 
@@ -330,13 +335,17 @@ class FBXLoader:
         fbx_path: str,
         clip_index: int = -1,
         fps: float = -1.0,
-        scale: float = 0.01,
+        scale: float | None = None,
+        *,
+        up_axis: UpAxis | None = UpAxis.Y,
     ) -> SkeletonMotion:
         """Load one FBX animation clip as a ``SkeletonMotion``."""
         ...
 
     @staticmethod
-    def load_meshes(fbx_path: str, scale: float = 0.01) -> list[FBXMeshInfo]:
+    def load_meshes(
+        fbx_path: str, scale: float | None = None, *, up_axis: UpAxis | None = UpAxis.Y
+    ) -> list[FBXMeshInfo]:
         """Load static meshes without animation data."""
         ...
 
@@ -345,7 +354,9 @@ class FBXLoader:
         fbx_path: str,
         clip_index: int = -1,
         fps: float = -1.0,
-        scale: float = 0.01,
+        scale: float | None = None,
+        *,
+        up_axis: UpAxis | None = UpAxis.Y,
     ) -> FBXImportResult:
         """Load FBX character data together with clip metadata and diagnostics."""
         ...
@@ -356,7 +367,9 @@ class FBXLoader:
         bind_fbx_path: str,
         clip_index: int = -1,
         fps: float = -1.0,
-        scale: float = 0.01,
+        scale: float | None = None,
+        *,
+        up_axis: UpAxis | None = UpAxis.Y,
     ) -> FBXImportResult:
         """Parse animation using a separate FBX file for the bind pose."""
         ...
@@ -366,7 +379,9 @@ class FBXLoader:
         fbx_path: str,
         clip_index: int = -1,
         fps: float = -1.0,
-        scale: float = 0.01,
+        scale: float | None = None,
+        *,
+        up_axis: UpAxis | None = UpAxis.Y,
     ) -> FBXCharacterData:
         """Load one animation clip and all associated skinned meshes."""
         ...
@@ -377,14 +392,20 @@ class FBXLoader:
         bind_fbx_path: str,
         clip_index: int = -1,
         fps: float = -1.0,
-        scale: float = 0.01,
+        scale: float | None = None,
+        *,
+        up_axis: UpAxis | None = UpAxis.Y,
     ) -> FBXCharacterData:
         """Load character data using a separate FBX file for the bind pose."""
         ...
 
     @staticmethod
     def load_skinned_meshes(
-        fbx_path: str, scale: float = 0.01, *, skeleton_tree: SkeletonTree | None = None
+        fbx_path: str,
+        scale: float | None = None,
+        *,
+        skeleton_tree: SkeletonTree | None = None,
+        up_axis: UpAxis | None = UpAxis.Y,
     ) -> list[FBXSkinnedMeshInfo]:
         """Load bind-world meshes; optionally map bones to an existing skeleton."""
         ...

@@ -55,7 +55,6 @@ class FbxCharacterCppApp : public App {
     std::string fbxPath = defaultFbxPath();
     int clipIndex = -1;
     float fps = -1.0f;
-    float importScale = 0.01f;
 
     VertexColorMaterial skinnedMaterial{VertexColorStyle::Textured};
     VertexColorMaterial lineMaterial;
@@ -99,7 +98,7 @@ class FbxCharacterCppApp : public App {
 
         character = SkinVisualBridge::fromFBX(
             this, &skinnedMaterial, fbxPath, "/fbx_character", clipIndex,
-            fps, importScale);
+            fps);
         Scene::Prim::defineManipulationGroup(getScene(), "/fbx_character");
         character.setCastsShadow(castShadows);
         updateSkeletonLines(character.motion().sample(0.0f, true));

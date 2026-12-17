@@ -69,21 +69,23 @@ void validateBoneSlots(const SkinVisualBridge::MeshBinding& mesh,
 
 } // namespace
 
-SkinVisualBridge
-SkinVisualBridge::fromFBX(App* app, Material* material,
-                                const std::string& fbxPath,
-                                const std::string& primBasePath, int clipIndex,
-                                float fps, float scale, bool useMaterials,
-                                std::shared_ptr<const Animation::SkeletonTree> skeletonTree) {
+SkinVisualBridge SkinVisualBridge::fromFBX(
+    App* app, Material* material, const std::string& fbxPath,
+    const std::string& primBasePath, int clipIndex, float fps,
+    std::optional<float> scale, bool useMaterials,
+    std::shared_ptr<const Animation::SkeletonTree> skeletonTree,
+    std::optional<UpAxis> upAxis) {
     return fromFBXWithBind(app, material, fbxPath, fbxPath, primBasePath,
-                           clipIndex, fps, scale, useMaterials, std::move(skeletonTree));
+                           clipIndex, fps, scale, useMaterials,
+                           std::move(skeletonTree), upAxis);
 }
 
 SkinVisualBridge SkinVisualBridge::fromFBXWithBind(
     App* app, Material* material, const std::string& motionFbxPath,
     const std::string& bindFbxPath, const std::string& primBasePath,
-    int clipIndex, float fps, float scale, bool useMaterials,
-    std::shared_ptr<const Animation::SkeletonTree> skeletonTree) {
+    int clipIndex, float fps, std::optional<float> scale, bool useMaterials,
+    std::shared_ptr<const Animation::SkeletonTree> skeletonTree,
+    std::optional<UpAxis> upAxis) {
     if (!app)
         throw std::runtime_error(
             "SkinVisualBridge::fromFBX requires App");
@@ -101,14 +103,15 @@ SkinVisualBridge SkinVisualBridge::fromFBXWithBind(
         if (skeletonTree->numJoints() == 0)
             throw std::invalid_argument("SkinVisual requires a nonempty skeleton");
         character.skinnedMeshes = Asset::FBXLoader::loadSkinnedMeshes(
-            bindFbxPath, scale, skeletonTree.get());
+            bindFbxPath, scale, skeletonTree.get(), upAxis);
         bridge._tree = std::move(skeletonTree);
     } else {
         character = (motionFbxPath == bindFbxPath)
-            ? Asset::FBXLoader::loadCharacter(motionFbxPath, clipIndex, fps,
-                                              scale)
-            : Asset::FBXLoader::loadCharacterWithBind(
-                  motionFbxPath, bindFbxPath, clipIndex, fps, scale);
+                        ? Asset::FBXLoader::loadCharacter(
+                              motionFbxPath, clipIndex, fps, scale, upAxis)
+                        : Asset::FBXLoader::loadCharacterWithBind(
+                              motionFbxPath, bindFbxPath, clipIndex, fps, scale,
+                              upAxis);
         bridge._motion = std::move(character.motion);
         bridge._tree = bridge._motion.skeletonTreePtr();
     }
