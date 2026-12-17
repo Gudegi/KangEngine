@@ -1,10 +1,15 @@
 // Stage authored scene resources and batches before retiring the live graph.
 #include "app.hpp"
 
+#include "bridge/scene_motion_bridge.hpp"
+#include "bridge/skeletal_visual_bridge.hpp"
 #include "engine/graphics/renderer/render_backend/native/native_render_system.hpp"
 #include "engine/graphics/renderer/render_backend/native/native_render_extension.hpp"
 #include "engine/scene/component/render_component.hpp"
 #include "engine/scene/io/scene_archive.hpp"
+#include "engine/scene/io/scene_validation.hpp"
+#include "engine/scene/render/material_texture_slots.hpp"
+#include "engine/scene/usd/usd_scene_io.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
@@ -18,8 +23,14 @@ namespace fs = std::filesystem;
 
 fs::path sceneFile(const std::string& path) {
     const fs::path file(path);
-    if (file.extension() != ".kscene")
-        throw std::invalid_argument("Expected a .kscene file");
+    const auto ext = file.extension();
+    if (ext == ".usd" || ext == ".usda" || ext == ".usdc") {
+#ifndef KANGENGINE_USE_USD
+        throw std::runtime_error("USD scene exchange requires USE_USD=ON");
+#endif
+    } else if (ext != ".kscene")
+        throw std::invalid_argument(
+            "Expected a .kscene, .usd, .usda or .usdc file");
     return fs::absolute(file).lexically_normal();
 }
 
@@ -42,35 +53,231 @@ void replaceFile(const fs::path& file, const std::string& text) {
     fs::remove(temp, error);
     throw std::runtime_error("Could not save " + file.string());
 }
+
+void sampleScene(Scene::NativeScene& scene, Scene::SceneEditorState& editor,
+                 Scene::SceneRenderSystem& system, int frame) {
+    using Scene::SceneTimeline;
+    const auto resolve = [&](const std::string& path) {
+        auto* prim = scene.getPrimAtPath(path);
+        if (!prim)
+            throw std::invalid_argument(path + ": missing animation target");
+        return prim;
+    };
+    // Scene readers already applied the initial frame to transform tracks.
+    if (editor.timeline && editor.timeline->frame != frame) {
+        for (const auto& [path, keys] : editor.timeline->tracks)
+            SceneTimeline::apply(*resolve(path), keys, frame);
+    }
+
+    // Evaluate a skeleton once, even when several mesh parts share it.
+    for (auto& [path, skeleton] : editor.skeletons) {
+        const auto world = resolve(path)->computeWorldMatrix();
+        for (size_t i = 0; i < skeleton.joints.size(); ++i) {
+            const auto& joint = skeleton.joints[i];
+            const auto local =
+                joint.keys.empty()
+                    ? joint.rest
+                    : SceneTimeline::sample(joint.keys, frame).matrix();
+            skeleton.pose[i] =
+                (joint.parent < 0 ? world : skeleton.pose[joint.parent]) *
+                local;
+        }
+        for (size_t i = 0; i < skeleton.pose.size(); ++i)
+            skeleton.pose[i] *= skeleton.inverseBind[i];
+    }
+
+    for (auto& [path, skin] : editor.skins) {
+        auto* mesh = resolve(path);
+        const auto component = mesh->getRenderComponent();
+        if (!component)
+            throw std::invalid_argument(path + ": missing skin target");
+        const auto world = mesh->computeWorldMatrix();
+        if (glm::determinant(world) == 0)
+            throw std::invalid_argument(path + ": singular skin transform");
+
+        // The renderer applies the mesh world transform after skinning.
+        const auto inverse = glm::inverse(world);
+        const auto& pose = editor.skeletons.at(skin.skeleton).pose;
+        const auto& nodes = skin.source->boneNodeIndices;
+        bool changed = skin.palette.empty();
+        if (changed)
+            skin.palette.resize(nodes.empty() ? pose.size() : nodes.size());
+        for (size_t i = 0; i < skin.palette.size(); ++i) {
+            const auto joint = nodes.empty() ? i : size_t(nodes[i]);
+            const auto transform = inverse * pose[joint] * skin.geometryBind;
+            changed = changed || skin.palette[i] != transform;
+            skin.palette[i] = transform;
+        }
+        if (changed)
+            system.updateSkinning(*component, skin.palette);
+    }
+    if (editor.timeline)
+        editor.timeline->frame = frame;
+}
 } // namespace
+
+int App::sceneFrame() const {
+    return _sceneDocument && _sceneDocument->editor.timeline
+               ? _sceneDocument->editor.timeline->frame
+               : 0;
+}
+
+int App::sceneEndFrame() const {
+    return _sceneDocument && _sceneDocument->editor.timeline
+               ? _sceneDocument->editor.timeline->endFrame
+               : 0;
+}
+
+void App::setSceneFrame(int frame) {
+    requireOwnerThread();
+    if (frame < 0 || frame > sceneEndFrame())
+        throw std::out_of_range("Scene frame outside timeline");
+    if (!_sceneDocument || frame == sceneFrame())
+        return;
+    sampleScene(_sceneDocument->scene, _sceneDocument->editor,
+                _sceneRenderSystem, frame);
+}
+
+void App::bakeMotion(
+    const std::string& path, const Animation::SkeletonMotion& motion,
+    const std::vector<std::shared_ptr<Scene::RenderComponent>>& parts,
+    const Bridge::SkeletalVisualConfig* config, double duration, bool loop) {
+    requireOwnerThread();
+    if (!_initialized || !_sceneDocument || !getRasterizer() || _inFrame)
+        throw std::runtime_error("Bake motion between frames in a Native App");
+    if (path.size() < 2 || path.front() != '/' || path.back() == '/' ||
+        path.find("//") != std::string::npos || path == "/.Resources" ||
+        path.rfind("/.Resources/", 0) == 0)
+        throw std::invalid_argument("Expected an absolute rig path");
+    const auto last = std::round(duration * Scene::SceneTimeline::fps);
+    if (!std::isfinite(last) || duration < 0 ||
+        last > Scene::SceneTimeline::lastFrame)
+        throw std::invalid_argument("Motion exceeds the scene timeline");
+
+    auto& scene = _sceneDocument->scene;
+    auto& editor = _sceneDocument->editor;
+    auto* root = scene.getPrimAtPath(path);
+    const auto rig = path + "/Skeleton";
+    if (config) {
+        if (root || !parts.empty())
+            throw std::invalid_argument(path + ": markers need a new rig path");
+    } else if (!root || root->getType() != Scene::PrimType::Xform ||
+               parts.empty() || scene.getPrimAtPath(rig)) {
+        throw std::invalid_argument(path + ": expected an unbound rig root");
+    }
+    for (const auto& other : editor.skeletonRoots)
+        if (other == path || other.rfind(path + "/", 0) == 0 ||
+            path.rfind(other + "/", 0) == 0)
+            throw std::invalid_argument(path + ": overlapping skeleton roots");
+
+    Scene::SceneEditorState staged;
+    staged.skeletonRoots.insert(path);
+    const int endFrame = std::max(1, int(last));
+    auto& skeleton = staged.skeletons[rig];
+    skeleton = Bridge::bakeSkeleton(motion, endFrame, loop);
+    std::vector<bool> bound(skeleton.joints.size());
+    for (const auto& part : parts) {
+        if (!part)
+            throw std::invalid_argument(path + ": missing mesh component");
+        const auto& registration =
+            _sceneRenderSystem.requireRegistration(*part);
+        auto* prim = registration.prim;
+        const auto& mesh = prim->getPath();
+        if (mesh.rfind(path + "/", 0) != 0 ||
+            scene.getPrimAtPath(mesh) != prim ||
+            prim->computeWorldMatrix() != root->computeWorldMatrix())
+            throw std::invalid_argument(mesh + ": expected mesh in rig space");
+        if (!registration.skinnedMesh || registration.geometry ||
+            part->transformSource() != TransformSource::SceneGraph)
+            throw std::invalid_argument(mesh + ": expected a fixed bind mesh");
+        auto& skin = staged.skins[mesh];
+        skin.skeleton = rig;
+        skin.source = registration.skinnedMesh;
+        Bridge::bindMotionSkin(skeleton, skin, bound);
+    }
+
+    // Validate and sample only the new rig before publishing its tracks.
+    scene.definePrim(rig, Scene::PrimType::Xform);
+    try {
+        if (config) {
+            scene.getPrimAtPath(path)->setVisible(config->visible);
+            for (bool joints : {false, true}) {
+                if (joints && !config->showJoints)
+                    continue;
+                auto data = Bridge::skeletonMarkers(skeleton, *config, joints);
+                if (data.mesh.vertices.empty())
+                    continue;
+                const auto mesh = path + (joints ? "/joints" : "/bones");
+                auto& skin = staged.skins[mesh];
+                skin.skeleton = rig;
+                skin.source =
+                    std::make_shared<Scene::SkinnedMeshData>(std::move(data));
+                auto* prim = scene.definePrim(mesh, Scene::PrimType::Mesh);
+                prim->setMeshData(std::shared_ptr<Scene::MeshData>(
+                    skin.source, &skin.source->mesh));
+                auto material = std::make_unique<PBRMaterial>();
+                material->baseColor =
+                    joints ? config->jointColor : config->boneColor;
+                prim->setMaterial(rememberMaterial(std::move(material)));
+                auto component = prim->addRenderComponent();
+                component->setCastsShadow(false);
+                if (!_sceneRenderSystem.registerSkinnedRenderable(
+                        component, prim->getMaterial(), skin.source))
+                    throw std::runtime_error("Cannot register " + mesh);
+            }
+        }
+        Scene::SceneValidation::prepareSkeletons(scene, staged);
+        sampleScene(scene, staged, _sceneRenderSystem, sceneFrame());
+    } catch (...) {
+        removePrim(config ? path : rig);
+        throw;
+    }
+
+    editor.skeletonRoots.merge(staged.skeletonRoots);
+    editor.skeletons.merge(staged.skeletons);
+    editor.skins.merge(staged.skins);
+    if (!editor.timeline)
+        editor.timeline.emplace().endFrame = endFrame;
+    else
+        editor.timeline->endFrame =
+            std::max(editor.timeline->endFrame, endFrame);
+}
 
 void App::saveScene(const std::string& path) {
     requireOwnerThread();
-    if (!_initialized || _scene->getBackendType() != Scene::BackendType::Native)
+    if (!_initialized || !_sceneDocument)
         throw std::runtime_error("Saving requires an initialized Native scene");
 
-    _sceneRenderSystem.validateStaticRegistrations();
-
     const auto file = sceneFile(path);
-    Scene::SceneEditorState state;
-    auto& editor = _sceneDocument ? _sceneDocument->editor : state;
+    auto& editor = _sceneDocument->editor;
+    _sceneRenderSystem.validateSceneRegistrations(editor);
     const float scale = _camera.getFarPlane() / 100.f;
     editor.viewport = Scene::SceneViewport{
         _camera.getCameraPos(), _camera.getTargetPos(), scale,
         _camera.getFoV(),       _camera.getNearPlane(), _camera.getFarPlane()};
-    const auto text = Scene::SceneArchive::write(
-        _sceneResourceManager, _upAxis,
-        _sceneDocument ? _sceneDocument->metersPerUnit : 1., file.parent_path(),
-        editor);
-    replaceFile(file, text);
+    const double units = _sceneDocument->metersPerUnit;
+#ifdef KANGENGINE_USE_USD
+    if (file.extension() != ".kscene") {
+        Scene::USDSceneIO::write(file, _sceneResourceManager, _upAxis, units,
+                                 editor);
+    } else
+#endif
+    {
+        const auto text = Scene::SceneArchive::write(
+            _sceneResourceManager, _upAxis, units, file.parent_path(), editor);
+        replaceFile(file, text);
+    }
     _scenePath = file.string();
 }
 
 void App::releaseSceneDocumentTextures() {
     // Python may still hold CPU materials from a retired scene.
-    if (_sceneDocument)
-        for (const auto& material : _sceneDocument->materials)
-            static_cast<PBRMaterial&>(*material).baseColorTexture = nullptr;
+    if (_sceneDocument) {
+        for (const auto& owner : _sceneDocument->materials) {
+            Scene::visitMaterialTextures(
+                *owner, [](auto, auto, auto& texture) { texture = nullptr; });
+        }
+    }
 
     // Recheck borrowed textures at the next scene change or App shutdown.
     auto unused = std::remove_if(
@@ -91,14 +298,20 @@ void App::loadScene(const std::string& path) {
         throw std::runtime_error("Open scenes between frames");
 
     const auto file = sceneFile(path);
-    std::ifstream input(file, std::ios::binary);
-    if (!input)
-        throw std::runtime_error("Cannot open " + file.string());
-
-    std::ostringstream data;
-    data << input.rdbuf();
-    std::shared_ptr<Scene::SceneDocument> next =
-        Scene::SceneArchive::read(data.str(), file.parent_path());
+    std::shared_ptr<Scene::SceneDocument> next;
+#ifdef KANGENGINE_USE_USD
+    if (file.extension() != ".kscene") {
+        next = Scene::USDSceneIO::read(file);
+    } else
+#endif
+    {
+        std::ifstream input(file, std::ios::binary);
+        if (!input)
+            throw std::runtime_error("Cannot open " + file.string());
+        std::ostringstream data;
+        data << input.rdbuf();
+        next = Scene::SceneArchive::read(data.str(), file.parent_path());
+    }
     const auto frame =
         Scene::RenderSceneDataCollector{}.collect(next->scene, next->resources);
     NativeRenderSystem::validateLights(frame.lighting);
@@ -106,25 +319,29 @@ void App::loadScene(const std::string& path) {
     // Native batches read live material pointers. Upload each source only once.
     _window.makeContextCurrent();
     std::vector<std::unique_ptr<Backend::Texture>> textures;
+    const auto resolveTexture = [&](Scene::ResourceHandle handle) {
+        if (auto* bound = next->resources.texture(handle))
+            return bound;
+        auto source = next->resources.textureSource(handle);
+        auto texture = _renderer.native().createTexture(*source);
+        if (!texture)
+            throw std::runtime_error("Cannot upload texture " + source->path);
+        next->resources.bindTexture(handle, texture.get());
+        textures.push_back(std::move(texture));
+        return textures.back().get();
+    };
     for (const auto& owner : next->materials) {
-        auto& material = static_cast<PBRMaterial&>(*owner);
-        const auto it = material.textureResources.find("base_color_texture");
-        if (it == material.textureResources.end())
+        auto& slots = owner->textureResources;
+        if (slots.empty())
             continue;
-        const auto handle = it->second;
-        if (!next->resources.texture(handle)) {
-            auto source = next->resources.textureSource(handle);
-            auto texture = _renderer.native().createTexture(*source);
-            if (!texture)
-                throw std::runtime_error("Cannot upload texture " +
-                                         source->path);
-            next->resources.bindTexture(handle, texture.get());
-            textures.push_back(std::move(texture));
-        }
+        Scene::visitMaterialTextures(
+            *owner, [&](auto slot, auto, auto& texture) {
+                if (const auto it = slots.find(slot); it != slots.end())
+                    texture = resolveTexture(it->second);
+            });
 
         // Resolve the current GPU binding through the catalog when saving.
-        material.baseColorTexture = next->resources.texture(handle);
-        material.textureResources.erase(it);
+        slots.clear();
     }
     _sceneDocumentTextures.reserve(_sceneDocumentTextures.size() +
                                    textures.size());
@@ -137,9 +354,21 @@ void App::loadScene(const std::string& path) {
         registerBuiltinRenderResources();
         for (const auto& object : frame.objects) {
             auto* prim = next->scene.getPrimAtPath(object.path);
-            if (!_sceneRenderSystem.addRenderable(*prim, prim->getMaterial()))
+            const auto skin = next->editor.skins.find(object.path);
+            if (skin != next->editor.skins.end()) {
+                if (!_sceneRenderSystem.registerSkinnedRenderable(
+                        prim->getRenderComponent(), prim->getMaterial(),
+                        skin->second.source))
+                    throw std::runtime_error("Cannot register skin " +
+                                             object.path);
+            } else if (!_sceneRenderSystem.addRenderable(*prim,
+                                                         prim->getMaterial()))
                 throw std::runtime_error("Cannot register " + object.path);
         }
+        if (!next->editor.skeletons.empty())
+            sampleScene(next->scene, next->editor, _sceneRenderSystem,
+                        next->editor.timeline ? next->editor.timeline->frame
+                                              : 0);
     } catch (...) {
         for (const auto& object : frame.objects) {
             auto* prim = next->scene.getPrimAtPath(object.path);
@@ -166,7 +395,8 @@ void App::loadScene(const std::string& path) {
     _sceneDocument = std::move(next);
     std::move(textures.begin(), textures.end(),
               std::back_inserter(_sceneDocumentTextures));
-    _scenePath = file.string();
+    // Save As protects the original USD layer stack after importing a snapshot.
+    _scenePath = file.extension() == ".kscene" ? file.string() : "";
     _upAxis = _sceneDocument->upAxis;
 
     const auto view = _sceneDocument->editor.viewport.value_or(

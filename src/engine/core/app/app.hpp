@@ -53,6 +53,9 @@ namespace KE {
 namespace Animation {
 class SkeletonMotion;
 }
+namespace Bridge {
+struct SkeletalVisualConfig;
+}
 
 class ViewportPanel;
 namespace Scene {
@@ -475,6 +478,13 @@ class App {
     Scene::SceneBackend* getScene() { return _scene.get(); }
     void loadScene(const std::string& path);
     void saveScene(const std::string& path);
+    void bakeMotion(
+        const std::string& path, const Animation::SkeletonMotion& motion,
+        const std::vector<std::shared_ptr<Scene::RenderComponent>>& parts,
+        const Bridge::SkeletalVisualConfig* config, double duration, bool loop);
+    int sceneFrame() const;
+    int sceneEndFrame() const;
+    void setSceneFrame(int frame);
     Backend::Framebuffer* getShadowFbo() { return getRenderer().shadowFbo(); }
 
     RenderableHandle addRenderable(

@@ -1615,10 +1615,15 @@ void MenuBarPanel::buildPanel() {
                                 _app->getScene()->getBackendType() ==
                                     Scene::BackendType::Native;
             const std::filesystem::path file = native ? _app->_scenePath : "";
+#ifdef KANGENGINE_USE_USD
+            constexpr auto filters = ".kscene,.usd,.usda,.usdc";
+#else
+            constexpr auto filters = ".kscene";
+#endif
             if (ImGui::MenuItem("Open...", nullptr, false,
                                 native && _app->getRasterizer())) {
                 _sceneDialog = "OpenScene";
-                dialog.openFile(_sceneDialog, "Open scene", ".kscene",
+                dialog.openFile(_sceneDialog, "Open scene", filters,
                                 file.parent_path().string());
             }
             const bool save = ImGui::MenuItem("Save", nullptr, false, native);
@@ -1626,7 +1631,7 @@ void MenuBarPanel::buildPanel() {
                 ImGui::MenuItem("Save As...", nullptr, false, native);
             if (saveAs || (save && file.empty())) {
                 _sceneDialog = "SaveScene";
-                dialog.openSave(_sceneDialog, "Save scene", ".kscene",
+                dialog.openSave(_sceneDialog, "Save scene", filters,
                                 file.parent_path().string(),
                                 file.empty() ? "scene.kscene"
                                              : file.filename().string());

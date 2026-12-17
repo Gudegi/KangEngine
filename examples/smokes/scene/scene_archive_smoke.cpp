@@ -205,6 +205,57 @@ void checkEditor() {
     reject(broken);
 }
 
+void checkSkinSharing() {
+    const auto doc = SceneArchive::read(R"(version: 1
+upAxis: Y
+metersPerUnit: 1
+resources:
+  meshes:
+    Tri: {vertices: [[0,0,0], [1,0,0], [0,1,0]], indices: [0,1,2]}
+  materials:
+    Red: {type: PBR, baseColor: [1,0,0,1]}
+scene:
+  Rig:
+    type: Xform
+    children:
+      Bones: {type: Xform}
+      A: {type: Mesh, mesh: Tri, material: Red}
+      B: {type: Mesh, mesh: Tri, material: Red}
+      C: {type: Mesh, mesh: Tri, material: Red}
+      Static: {type: Mesh, mesh: Tri, material: Red}
+skeletonRoots: [/Rig]
+skeletons:
+  /Rig/Bones:
+    - name: root
+      parent: -1
+      bind: &identity [[1,0,0,0], [0,1,0,0], [0,0,1,0], [0,0,0,1]]
+      rest: *identity
+    - {name: root/tip, parent: 0, bind: *identity, rest: *identity}
+skins:
+  /Rig/A: &skin
+    skeleton: /Rig/Bones
+    geometryBind: *identity
+    jointIndices: &ids [[0,1,0,0], [0,1,0,0], [0,1,0,0]]
+    jointWeights: [[1,0,0,0], [1,0,0,0], [1,0,0,0]]
+  /Rig/B: *skin
+  /Rig/C:
+    skeleton: /Rig/Bones
+    geometryBind: *identity
+    jointIndices: *ids
+    jointWeights: [[0,1,0,0], [1,0,0,0], [1,0,0,0]]
+)");
+    const auto& skins = doc->editor.skins;
+    const auto& a = skins.at("/Rig/A").source;
+    const auto& c = skins.at("/Rig/C").source;
+    auto* mesh = doc->scene.getPrimAtPath("/Rig/Static");
+    require(mesh->getMeshData().get() == &a->mesh &&
+                skins.at("/Rig/B").source == a,
+            "duplicated bind mesh");
+    require(c != a && c->mesh.vertices == a->mesh.vertices &&
+                c->boneWeights[0].y == 1 && a->boneWeights[0].x == 1,
+            "merged different skin weights");
+}
+
 void checkReferences() {
     const std::string header = "version: 1\nupAxis: Y\nmetersPerUnit: 1\n";
     const auto text = header + R"(resources:
@@ -257,6 +308,7 @@ int main(int argc, char** argv) {
         checkEdits(text);
     }
     checkReferences();
+    checkSkinSharing();
     checkEditor();
     std::cout << "PASS: scene archive\n";
 }

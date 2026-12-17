@@ -1,12 +1,13 @@
 #include "scene_archive.hpp"
+#include "scene_validation.hpp"
 
 #include "asset/mesh_loader.hpp"
 #include "engine/scene/component/camera_component.hpp"
 #include "engine/scene/component/light_component.hpp"
 #include "engine/scene/component/mesh_component.hpp"
 #include "engine/scene/component/render_component.hpp"
-#include "engine/scene/component/selection_component.hpp"
 #include "engine/scene/native/xform_token.hpp"
+#include "engine/scene/render/material_texture_slots.hpp"
 #include "engine/scene/render/scene_render_bridge.hpp"
 #include "geometry/mesh_file_source.hpp"
 #include "geometry/primitive_mesh.hpp"
@@ -16,11 +17,13 @@
 #include <cmath>
 #include <cctype>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_set>
 
 namespace KE::Scene::SceneArchive {
 namespace {
 using YAML::Node;
+using namespace SceneValidation;
 namespace fs = std::filesystem;
 
 void checkMap(const Node& node, const std::string& path,
@@ -40,18 +43,6 @@ void checkMap(const Node& node, const std::string& path,
     }
 }
 
-void checkUnits(double metersPerUnit) {
-    if (!std::isfinite(metersPerUnit) || metersPerUnit <= 0)
-        throw std::invalid_argument("Expected positive metersPerUnit");
-}
-
-void checkName(const Prim& parent, const std::string& name) {
-    if (name.empty() || name.find('/') != std::string::npos ||
-        name.find('\0') != std::string::npos ||
-        (parent.getType() == PrimType::Root && name == ".Resources"))
-        throw std::invalid_argument("Invalid prim name: " + name);
-}
-
 float finiteValue(float value) {
     if (!std::isfinite(value))
         throw std::invalid_argument("Non-finite scene value");
@@ -65,7 +56,10 @@ template <class V> V readVector(const Node& node) {
         throw std::invalid_argument("Invalid scene vector length");
     V value;
     for (int i = 0; i < V::length(); ++i)
-        value[i] = number(node[i]);
+        if constexpr (std::is_same_v<typename V::value_type, int>)
+            value[i] = node[i].as<int>();
+        else
+            value[i] = number(node[i]);
     return value;
 }
 
@@ -73,8 +67,27 @@ template <class V> Node writeVector(const V& value) {
     Node result(YAML::NodeType::Sequence);
     result.SetStyle(YAML::EmitterStyle::Flow);
     for (int i = 0; i < V::length(); ++i)
-        result.push_back(finiteValue(value[i]));
+        if constexpr (std::is_same_v<typename V::value_type, int>)
+            result.push_back(value[i]);
+        else
+            result.push_back(finiteValue(value[i]));
     return result;
+}
+
+glm::mat4 readMatrix(const Node& value, const std::string& path) {
+    if (!value.IsSequence() || value.size() != 4)
+        throw std::invalid_argument(path + ": invalid matrix");
+    glm::mat4 matrix;
+    for (int col = 0; col < 4; ++col)
+        matrix[col] = readVector<glm::vec4>(value[col]);
+    return matrix;
+}
+
+Node writeMatrix(const glm::mat4& matrix) {
+    Node value;
+    for (int col = 0; col < 4; ++col)
+        value.push_back(writeVector(matrix[col]));
+    return value;
 }
 
 // The file keeps authored operations, including inactive ones. Matrices are
@@ -114,13 +127,7 @@ void readTransform(const Node& node, Prim& prim) {
             const auto q = readVector<glm::vec4>(value);
             prim.setAttribute(token, glm::quat(q.w, q.x, q.y, q.z));
         } else if (token == XformTokens::transform) {
-            if (!value.IsSequence() || value.size() != 4)
-                throw std::invalid_argument(prim.getPath() +
-                                            ": invalid matrix");
-            glm::mat4 matrix;
-            for (int col = 0; col < 4; ++col)
-                matrix[col] = readVector<glm::vec4>(value[col]);
-            prim.setAttribute(token, matrix);
+            prim.setAttribute(token, readMatrix(value, prim.getPath()));
         } else {
             prim.setAttribute(token, readVector<glm::vec3>(value));
         }
@@ -145,9 +152,7 @@ Node writeTransform(const Prim& prim) {
             const auto q = prim.getAttribute<glm::quat>(token);
             node[op] = writeVector(glm::vec4(q.x, q.y, q.z, q.w));
         } else if (token == XformTokens::transform) {
-            const auto matrix = prim.getAttribute<glm::mat4>(token);
-            for (int col = 0; col < 4; ++col)
-                node[op].push_back(writeVector(matrix[col]));
+            node[op] = writeMatrix(prim.getAttribute<glm::mat4>(token));
         } else {
             node[op] = writeVector(prim.getAttribute<glm::vec3>(token));
         }
@@ -178,6 +183,16 @@ void readPrimState(const Node& node, Prim& prim) {
         prim.setVisible(node["visible"].as<bool>());
     if (node["transform"])
         readTransform(node["transform"], prim);
+    if (node["pickable"])
+        prim.getSelectionComponent()->setPickable(node["pickable"].as<bool>());
+    if (node["manipulationGroup"].as<bool>(false))
+        prim.setManipulationPolicy(ManipulationPolicy::Root);
+    if (const auto strings = node["stringAttributes"]) {
+        checkMap(strings, prim.getPath());
+        for (const auto& item : strings)
+            setStringAttribute(prim, item.first.as<std::string>(),
+                               item.second.as<std::string>());
+    }
 }
 
 void writePrimState(const Prim& prim, Node node) {
@@ -185,20 +200,16 @@ void writePrimState(const Prim& prim, Node node) {
         node["active"] = false;
     if (!prim.isVisible())
         node["visible"] = false;
+    if (prim.getParent() && !prim.getSelectionComponent()->isPickable())
+        node["pickable"] = false;
+    if (prim.getManipulationPolicy() == ManipulationPolicy::Root)
+        node["manipulationGroup"] = true;
     const auto transform = writeTransform(prim);
     if (transform.size())
         node["transform"] = transform;
-}
-
-void checkMesh(const MeshData& mesh, const std::string& name) {
-    const auto count = mesh.vertices.size();
-    auto mismatch = [count](size_t size) { return size && size != count; };
-    if (!count || mesh.indices.empty() || mesh.indices.size() % 3 ||
-        mismatch(mesh.normals.size()) || mismatch(mesh.uvs.size()) ||
-        mismatch(mesh.colors.size()) || mismatch(mesh.tangents.size()) ||
-        std::any_of(mesh.indices.begin(), mesh.indices.end(),
-                    [count](unsigned i) { return i >= count; }))
-        throw std::invalid_argument(name + ": invalid triangle mesh");
+    writeStringAttributes(prim, [&](const auto& name, const auto& value) {
+        node["stringAttributes"][name] = value;
+    });
 }
 
 bool isObj(const fs::path& path) {
@@ -351,16 +362,18 @@ struct MeshFiles {
 };
 
 ResourceHandle readMesh(const Node& node, const std::string& name,
-                        SceneResourceManager& resources, MeshFiles& files) {
+                        SceneResourceManager& resources, MeshFiles& files,
+                        std::shared_ptr<MeshData> mesh) {
     if (node["source"]) {
         checkMap(node, name, {"source", "subset"});
         const auto source = node["source"].as<std::string>();
-        auto mesh = files.load(source, node["subset"]);
+        mesh = files.load(source, node["subset"]);
         checkMesh(*mesh, name);
         return resources.registerMesh(name, std::move(mesh), source);
     }
 
-    auto mesh = std::make_shared<MeshData>();
+    if (!mesh)
+        mesh = std::make_shared<MeshData>();
     if (node["type"]) {
         *mesh = readPrimitive(node, name);
     } else {
@@ -379,6 +392,8 @@ ResourceHandle readMesh(const Node& node, const std::string& name,
         mesh->indices = node["indices"].as<std::vector<unsigned>>();
     }
     checkMesh(*mesh, name);
+    if (mesh->normals.empty())
+        mesh->fillMissingAttributes();
     return resources.registerMesh(name, std::move(mesh));
 }
 
@@ -431,7 +446,27 @@ Node writeMesh(const SceneResourceManager::Entry& entry,
     return node;
 }
 
-template <class T> T readLight(const Node& node) {
+std::string resolveTexturePath(const std::string& file,
+                               const fs::path& directory) {
+    if (!relativeSource(file) || directory.empty())
+        throw std::invalid_argument("Expected relative texture file: " + file);
+    const auto path = fs::absolute(directory / file).lexically_normal();
+    if (!fs::is_regular_file(path))
+        throw std::invalid_argument("Missing texture " + file);
+    return path.string();
+}
+
+std::string relativeTexturePath(const std::string& source,
+                                const fs::path& directory) {
+    const auto path = fs::absolute(source).lexically_normal();
+    const auto file = path.lexically_relative(directory).generic_string();
+    if (!relativeSource(file) || !fs::is_regular_file(path))
+        throw std::invalid_argument("Cannot reference texture " + source);
+    return file;
+}
+
+template <class T>
+T readLight(const Node& node, const fs::path& directory = {}) {
     T light;
     light.color = readVector<glm::vec3>(node["color"]);
     light.intensity = number(node["intensity"]);
@@ -443,11 +478,14 @@ template <class T> T readLight(const Node& node) {
         light.colorTemperature = number(node["colorTemperature"]);
         light.diffuse = number(node["diffuse"]);
         light.specular = number(node["specular"]);
+        if (node["texture"])
+            light.texturePath = resolveTexturePath(
+                node["texture"].as<std::string>(), directory);
     }
     return light;
 }
 
-void bindLight(Prim& prim, const Node& node) {
+void bindLight(Prim& prim, const Node& node, const fs::path& directory) {
     const auto kind = node["kind"].as<std::string>();
     const auto& path = prim.getPath();
     if (kind == "Directional") {
@@ -476,8 +514,8 @@ void bindLight(Prim& prim, const Node& node) {
         checkMap(node, path,
                  {"kind", "color", "intensity", "exposure", "normalize",
                   "enableColorTemperature", "colorTemperature", "diffuse",
-                  "specular", "width", "height"});
-        auto light = readLight<RectLight>(node);
+                  "specular", "width", "height", "texture"});
+        auto light = readLight<RectLight>(node, directory);
         light.width = number(node["width"]);
         light.height = number(node["height"]);
         prim.setRectLight(light);
@@ -485,8 +523,8 @@ void bindLight(Prim& prim, const Node& node) {
         checkMap(node, path,
                  {"kind", "color", "intensity", "exposure", "normalize",
                   "enableColorTemperature", "colorTemperature", "diffuse",
-                  "specular", "textureFormat"});
-        auto light = readLight<DomeLight>(node);
+                  "specular", "textureFormat", "texture"});
+        auto light = readLight<DomeLight>(node, directory);
         light.textureFormat = node["textureFormat"].as<std::string>();
         prim.setDomeLight(light);
     } else {
@@ -494,7 +532,7 @@ void bindLight(Prim& prim, const Node& node) {
     }
 }
 
-Node writeLight(const Prim& prim) {
+Node writeLight(const Prim& prim, const fs::path& directory) {
     const auto component = prim.getLightComponent();
     if (!component)
         throw std::invalid_argument(prim.getPath() + ": missing light");
@@ -507,8 +545,8 @@ Node writeLight(const Prim& prim) {
         if constexpr (std::is_base_of_v<LightEmission,
                                         std::decay_t<decltype(light)>>) {
             if (!light.texturePath.empty())
-                throw std::invalid_argument(prim.getPath() +
-                                            ": unsupported light texture");
+                node["texture"] =
+                    relativeTexturePath(light.texturePath, directory);
             node["exposure"] = light.exposure;
             node["normalize"] = light.normalize;
             node["enableColorTemperature"] = light.enableColorTemperature;
@@ -563,14 +601,8 @@ ResourceHandle readTexture(const Node& node, const std::string& name,
     TextureSourceResource source;
     if (node["source"]) {
         checkMap(node, name, {"source", "srgb", "flip"});
-        const auto file = node["source"].as<std::string>();
-        if (!relativeSource(file) || directory.empty())
-            throw std::invalid_argument(name +
-                                        ": expected relative texture file");
-        const auto path = fs::absolute(directory / file).lexically_normal();
-        if (!fs::is_regular_file(path))
-            throw std::invalid_argument(name + ": missing texture " + file);
-        source.path = path.string();
+        source.path =
+            resolveTexturePath(node["source"].as<std::string>(), directory);
     } else {
         checkMap(node, name,
                  {"width", "height", "channels", "pixels", "srgb", "flip"});
@@ -588,12 +620,7 @@ ResourceHandle readTexture(const Node& node, const std::string& name,
 
 Node writeTexture(const TextureSourceResource& source,
                   const fs::path& directory) {
-    const Backend::SamplerDesc defaults;
-    const auto& sampler = source.sampler;
-    if (sampler.wrapU != defaults.wrapU || sampler.wrapV != defaults.wrapV ||
-        sampler.minFilter != defaults.minFilter ||
-        sampler.magFilter != defaults.magFilter)
-        throw std::invalid_argument("Unsupported texture sampler");
+    checkSampler(source);
 
     Node node;
     if (source.path.empty()) {
@@ -603,12 +630,7 @@ Node writeTexture(const TextureSourceResource& source,
         node["pixels"] =
             YAML::Binary(source.pixels.data(), source.pixels.size());
     } else {
-        const auto path = fs::absolute(source.path).lexically_normal();
-        const auto file = path.lexically_relative(directory).generic_string();
-        if (!relativeSource(file) || !fs::is_regular_file(path))
-            throw std::invalid_argument("Cannot reference texture " +
-                                        source.path);
-        node["source"] = file;
+        node["source"] = relativeTexturePath(source.path, directory);
     }
     node["srgb"] = source.srgb;
     node["flip"] = source.flip;
@@ -618,33 +640,65 @@ Node writeTexture(const TextureSourceResource& source,
 Material*
 readMaterial(const Node& node, const std::string& name, SceneDocument& doc,
              const std::unordered_map<std::string, ResourceHandle>& textures) {
-    checkMap(node, name,
-             {"type", "baseColor", "metallic", "roughness", "emissiveColor",
-              "emissiveStrength", "unlit", "baseColorTexture"});
-    if (node["type"].as<std::string>() != "PBR")
-        throw std::invalid_argument(name + ": expected PBR material");
-
-    auto material = std::make_unique<PBRMaterial>();
-    if (node["baseColor"])
-        material->baseColor = readVector<glm::vec4>(node["baseColor"]);
-    if (node["metallic"])
-        material->metallic = number(node["metallic"]);
-    if (node["roughness"])
-        material->roughness = number(node["roughness"]);
-    if (node["emissiveColor"])
-        material->emissiveColor = readVector<glm::vec3>(node["emissiveColor"]);
-    if (node["emissiveStrength"])
-        material->emissiveStrength = number(node["emissiveStrength"]);
+    const auto type = node["type"].as<std::string>();
+    std::unique_ptr<Material> material;
+    if (type == "PBR") {
+        checkMap(node, name,
+                 {"type", "baseColor", "metallic", "roughness", "emissiveColor",
+                  "emissiveStrength", "unlit", "baseColorTexture",
+                  "normalTexture", "metallicRoughnessTexture",
+                  "metallicTexture", "roughnessTexture", "aoTexture",
+                  "ormTexture", "emissiveTexture", "opacityTexture"});
+        auto pbr = std::make_unique<PBRMaterial>();
+        if (node["baseColor"])
+            pbr->baseColor = readVector<glm::vec4>(node["baseColor"]);
+        if (node["metallic"])
+            pbr->metallic = number(node["metallic"]);
+        if (node["roughness"])
+            pbr->roughness = number(node["roughness"]);
+        if (node["emissiveColor"])
+            pbr->emissiveColor = readVector<glm::vec3>(node["emissiveColor"]);
+        if (node["emissiveStrength"])
+            pbr->emissiveStrength = number(node["emissiveStrength"]);
+        material = std::move(pbr);
+    } else if (type == "Phong") {
+        checkMap(node, name,
+                 {"type", "ambient", "diffuse", "specular", "shininess",
+                  "unlit", "diffuseMap", "specularMap", "alphaMap",
+                  "normalMap"});
+        auto phong = std::make_unique<PhongMaterial>();
+        if (node["ambient"])
+            phong->ambient = readVector<glm::vec3>(node["ambient"]);
+        if (node["diffuse"])
+            phong->diffuse = readVector<glm::vec3>(node["diffuse"]);
+        if (node["specular"])
+            phong->specular = readVector<glm::vec3>(node["specular"]);
+        if (node["shininess"])
+            phong->shininess = number(node["shininess"]);
+        material = std::move(phong);
+    } else if (type == "Color") {
+        checkMap(
+            node, name,
+            {"type", "style", "unlit", "baseColorTexture", "normalTexture"});
+        material = std::make_unique<ColorMaterial>(
+            parseColorStyle(node["style"].as<std::string>("untextured")));
+    } else {
+        throw std::invalid_argument(name + ": unsupported material " + type);
+    }
     if (node["unlit"])
         material->setUnlit(node["unlit"].as<bool>());
 
-    if (node["baseColorTexture"]) {
-        const auto texture = node["baseColorTexture"].as<std::string>();
+    visitMaterialTextures(*material, [&](const char* slot, const char* key,
+                                         auto) {
+        const auto ref = node[key];
+        if (!ref)
+            return;
+        const auto texture = ref.as<std::string>();
         const auto found = textures.find(texture);
         if (found == textures.end())
             throw std::invalid_argument(name + ": unknown texture " + texture);
-        material->textureResources["base_color_texture"] = found->second;
-    }
+        material->textureResources[slot] = found->second;
+    });
 
     doc.materials.push_back(std::move(material));
     auto* result = doc.materials.back().get();
@@ -653,20 +707,31 @@ readMaterial(const Node& node, const std::string& name, SceneDocument& doc,
 }
 
 Node writeMaterial(const SceneResourceManager::Entry& entry) {
-    const auto* pbr = dynamic_cast<const PBRMaterial*>(entry.material);
-    if (!pbr)
-        throw std::invalid_argument(entry.name + ": expected PBR material");
-
     Node node;
-    node["type"] = "PBR";
-    node["baseColor"] = writeVector(pbr->baseColor);
-    node["metallic"] = finiteValue(pbr->metallic);
-    node["roughness"] = finiteValue(pbr->roughness);
-    if (pbr->emissiveColor != glm::vec3(0))
-        node["emissiveColor"] = writeVector(pbr->emissiveColor);
-    if (pbr->emissiveStrength != 0)
-        node["emissiveStrength"] = finiteValue(pbr->emissiveStrength);
-    if (pbr->isUnlit())
+    if (const auto* pbr = dynamic_cast<const PBRMaterial*>(entry.material)) {
+        node["type"] = "PBR";
+        node["baseColor"] = writeVector(pbr->baseColor);
+        node["metallic"] = finiteValue(pbr->metallic);
+        node["roughness"] = finiteValue(pbr->roughness);
+        if (pbr->emissiveColor != glm::vec3(0))
+            node["emissiveColor"] = writeVector(pbr->emissiveColor);
+        if (pbr->emissiveStrength != 0)
+            node["emissiveStrength"] = finiteValue(pbr->emissiveStrength);
+    } else if (const auto* phong =
+                   dynamic_cast<const PhongMaterial*>(entry.material)) {
+        node["type"] = "Phong";
+        node["ambient"] = writeVector(phong->ambient);
+        node["diffuse"] = writeVector(phong->diffuse);
+        node["specular"] = writeVector(phong->specular);
+        node["shininess"] = finiteValue(phong->shininess);
+    } else if (const auto* color =
+                   dynamic_cast<const ColorMaterial*>(entry.material)) {
+        node["type"] = "Color";
+        node["style"] = colorStyleName(color->colorStyle());
+    } else {
+        throw std::invalid_argument(entry.name + ": unsupported material");
+    }
+    if (entry.material->isUnlit())
         node["unlit"] = true;
     return node;
 }
@@ -674,9 +739,13 @@ Node writeMaterial(const SceneResourceManager::Entry& entry) {
 // Resolve file-local names only after all source resources are registered.
 struct Reader {
     SceneDocument& doc;
+    const fs::path& directory;
     std::unordered_map<std::string, ResourceHandle> meshes, textures;
     std::unordered_map<std::string, Material*> materials;
     std::unordered_set<int> primOffsets;
+    std::unordered_map<std::string, std::shared_ptr<SkinnedMeshData>>
+        bindMeshes;
+    std::vector<std::pair<Prim*, Node>> pendingMeshes;
 
     void readResources(const Node& node, MeshFiles& files) {
         checkMap(node, "resources", {"meshes", "materials", "textures"});
@@ -693,8 +762,12 @@ struct Reader {
             checkMap(entries, "meshes");
             for (const auto& item : entries) {
                 const auto name = item.first.as<std::string>();
-                meshes.emplace(
-                    name, readMesh(item.second, name, doc.resources, files));
+                std::shared_ptr<MeshData> mesh;
+                if (const auto bind = bindMeshes.find(name);
+                    bind != bindMeshes.end())
+                    mesh = {bind->second, &bind->second->mesh};
+                meshes.emplace(name, readMesh(item.second, name, doc.resources,
+                                              files, std::move(mesh)));
             }
         }
         if (const auto entries = node["materials"]) {
@@ -705,6 +778,21 @@ struct Reader {
                     name, readMaterial(item.second, name, doc, textures));
             }
         }
+    }
+
+    void queueMesh(Prim& prim, const Node& node) {
+        pendingMeshes.emplace_back(&prim, node);
+        const auto skin = doc.editor.skins.find(prim.getPath());
+        if (skin == doc.editor.skins.end())
+            return;
+
+        // Clones can share bind geometry and weights, but never the pose.
+        auto& source = skin->second.source;
+        const auto [it, first] =
+            bindMeshes.try_emplace(node["mesh"].as<std::string>(), source);
+        if (!first && source->boneIndices == it->second->boneIndices &&
+            source->boneWeights == it->second->boneWeights)
+            source = it->second;
     }
 
     void bindMesh(Prim& prim, const Node& node) const {
@@ -732,6 +820,13 @@ struct Reader {
             render->setDoubleSided(node["doubleSided"].as<bool>());
         if (node["castsShadow"])
             render->setCastsShadow(node["castsShadow"].as<bool>());
+        if (node["alphaMode"] || node["alphaCutoff"]) {
+            const auto mode = node["alphaMode"].as<std::string>("opaque");
+            const float cutoff =
+                node["alphaCutoff"] ? node["alphaCutoff"].as<float>() : 0.5f;
+            checkAlphaCutoff(cutoff, prim.getPath());
+            render->setAlphaMode(parseAlphaMode(mode), cutoff);
+        }
     }
 
     void readChildren(Prim& parent, const Node& children) {
@@ -747,31 +842,42 @@ struct Reader {
             const auto type = node["type"].as<std::string>();
             Prim* prim = nullptr;
             if (type == "Xform") {
-                checkMap(
-                    node, name,
-                    {"type", "active", "visible", "transform", "children"});
+                checkMap(node, name,
+                         {"type", "active", "visible", "transform", "children",
+                          "stringAttributes", "pickable", "manipulationGroup"});
                 prim = parent.addChild(name, PrimType::Xform);
             } else if (type == "Mesh") {
                 checkMap(node, name,
                          {"type", "active", "visible", "transform", "children",
+                          "stringAttributes", "pickable", "manipulationGroup",
                           "mesh", "material", "displayColor", "doubleSided",
-                          "castsShadow"});
+                          "castsShadow", "alphaMode", "alphaCutoff"});
                 prim = parent.addChild(name, PrimType::Mesh);
-                bindMesh(*prim, node);
+                if (doc.editor.skins.empty())
+                    bindMesh(*prim, node);
+                else
+                    queueMesh(*prim, node);
             } else if (type == "Light") {
                 checkMap(node, name,
                          {"type", "active", "visible", "transform", "children",
+                          "stringAttributes", "pickable", "manipulationGroup",
                           "light"});
                 prim = parent.addChild(name, PrimType::Light);
-                bindLight(*prim, node["light"]);
+                bindLight(*prim, node["light"], directory);
             } else if (type == "Camera") {
                 checkMap(node, name,
                          {"type", "active", "visible", "transform", "children",
-                          "verticalFovDegrees", "nearPlane", "farPlane"});
+                          "stringAttributes", "pickable", "manipulationGroup",
+                          "verticalFovDegrees", "nearPlane", "farPlane",
+                          "filmAperture"});
                 prim = parent.addChild(name, PrimType::Camera);
-                prim->addCameraComponent()->setPerspective(
-                    number(node["verticalFovDegrees"]),
-                    number(node["nearPlane"]), number(node["farPlane"]));
+                const auto camera = prim->addCameraComponent();
+                camera->setPerspective(number(node["verticalFovDegrees"]),
+                                       number(node["nearPlane"]),
+                                       number(node["farPlane"]));
+                if (node["filmAperture"])
+                    camera->setFilmAperture(
+                        readVector<glm::vec2>(node["filmAperture"]));
             } else {
                 throw std::invalid_argument(name + ": unsupported prim type " +
                                             type);
@@ -783,35 +889,6 @@ struct Reader {
         }
     }
 };
-
-void checkComponents(const Prim& prim) {
-    const auto type = prim.getType();
-    if (prim.hasCustomAttributes() || prim.hasArticulationComponent() ||
-        prim.hasArticulationBindingComponent() ||
-        prim.hasCollisionShapeComponent() || prim.hasResourceComponent() ||
-        (prim.hasLightComponent() && type != PrimType::Light) ||
-        (prim.hasCameraComponent() && type != PrimType::Camera) ||
-        (type != PrimType::Mesh &&
-         (prim.hasMeshComponent() || prim.hasRenderComponent() ||
-          prim.hasMaterialBindingComponent())))
-        throw std::invalid_argument(prim.getPath() +
-                                    ": unsupported scene data");
-
-    const auto selection = prim.getSelectionComponent();
-    const bool interactive = type != PrimType::Root;
-    const auto kind =
-        interactive ? InteractionKind::ScenePrim : InteractionKind::Helper;
-    if (!selection || selection->isPickable() != interactive ||
-        selection->isSelectable() != interactive ||
-        selection->isManipulatable() != interactive ||
-        selection->isForceDraggable() != interactive ||
-        selection->interactionKind() != kind || selection->envId() != -1 ||
-        selection->objId() != -1 || selection->bodyId() != -1 ||
-        !selection->userTag().empty() ||
-        prim.getManipulationPolicy() != ManipulationPolicy::Inherit)
-        throw std::invalid_argument(prim.getPath() +
-                                    ": unsupported interaction settings");
-}
 
 struct Writer {
     const SceneResourceManager& resources;
@@ -852,35 +929,26 @@ struct Writer {
             if (source.values.hasNativeTextures)
                 throw std::invalid_argument(name +
                                             ": unresolved texture source");
-            for (const auto& [slot, texture] : source.textures) {
-                if (slot != "base_color_texture")
-                    throw std::invalid_argument(
-                        name + ": unsupported texture " + slot);
-                node["baseColorTexture"] =
-                    reference(*resources.entry(texture.first));
-            }
+            size_t count = 0;
+            visitMaterialTextures(
+                *entry.material, [&](auto slot, auto key, auto) {
+                    const auto it = source.textures.find(slot);
+                    if (it == source.textures.end())
+                        return;
+                    node[key] = reference(*resources.entry(it->second.first));
+                    ++count;
+                });
+            if (count != source.textures.size())
+                throw std::invalid_argument(name +
+                                            ": unsupported material texture");
             materials.force_insert(name, node);
         }
         return name;
     }
 
     void writeBinding(const Prim& prim, Node node) {
-        const auto component = prim.getMeshComponent();
+        const auto [mesh, material] = checkedBinding(prim, resources);
         const auto render = prim.getRenderComponent();
-        if (!component || !render ||
-            render->transformSource() != TransformSource::SceneGraph ||
-            render->alphaMode() != AlphaMode::Opaque ||
-            !component->meshSourcePath().empty())
-            throw std::invalid_argument(prim.getPath() +
-                                        ": expected a static opaque mesh");
-
-        const auto* mesh = resources.entry(component->resourceHandle());
-        const auto* material =
-            resources.entry(resources.materialHandle(prim.getMaterial()));
-        if (!mesh || !mesh->mesh || mesh->mesh != component->meshData() ||
-            !material)
-            throw std::invalid_argument(prim.getPath() +
-                                        ": unregistered mesh or material");
 
         node["mesh"] = reference(*mesh);
         node["material"] = reference(*material);
@@ -890,6 +958,10 @@ struct Writer {
             node["doubleSided"] = true;
         if (!render->castsShadow())
             node["castsShadow"] = false;
+        if (render->alphaMode() != AlphaMode::Opaque)
+            node["alphaMode"] = alphaModeName(render->alphaMode());
+        if (render->alphaCutoff() != 0.5f)
+            node["alphaCutoff"] = finiteValue(render->alphaCutoff());
     }
 
     Node writeChildren(const Prim& parent) {
@@ -912,7 +984,7 @@ struct Writer {
                 node["type"] = "Xform";
             } else if (prim->getType() == PrimType::Light) {
                 node["type"] = "Light";
-                node["light"] = writeLight(*prim);
+                node["light"] = writeLight(*prim, directory);
             } else if (prim->getType() == PrimType::Camera) {
                 const auto camera = prim->getCameraComponent();
                 if (!camera || camera->projectionType() !=
@@ -921,6 +993,9 @@ struct Writer {
                         prim->getPath() + ": expected perspective camera");
                 node["type"] = "Camera";
                 node["verticalFovDegrees"] = camera->verticalFovDegrees();
+                const auto aperture = camera->filmAperture();
+                if (aperture != CameraComponent::defaultFilmAperture)
+                    node["filmAperture"] = writeVector(aperture);
                 node["nearPlane"] = camera->nearPlane();
                 node["farPlane"] = camera->farPlane();
             } else {
@@ -937,29 +1012,109 @@ struct Writer {
     }
 };
 
-void checkViewport(const SceneViewport& view) {
-    const auto offset = view.position - view.target;
-    if (view.scale <= 0 || !std::isfinite(view.scale * 100) ||
-        view.verticalFovDegrees < 10 || view.verticalFovDegrees > 90 ||
-        view.nearPlane <= 0 || view.farPlane <= view.nearPlane ||
-        !std::isfinite(glm::length(offset) / view.scale) ||
-        offset == glm::vec3(0))
-        throw std::invalid_argument("Invalid scene viewport");
-}
-
-void checkTimeline(const SceneTimeline& timeline) {
-    if (timeline.frame < 0 || timeline.endFrame < 1 ||
-        timeline.frame > timeline.endFrame ||
-        timeline.endFrame > SceneTimeline::lastFrame ||
-        !std::isfinite(timeline.speed) || timeline.speed < 0.1f ||
-        timeline.speed > 4)
-        throw std::invalid_argument("Invalid scene timeline");
-}
-
 void checkKey(int frame, const glm::quat& rotation) {
     if (frame < 0 || frame > SceneTimeline::lastFrame ||
         std::abs(glm::length(rotation) - 1.f) > 0.001f)
         throw std::invalid_argument("Invalid transform key");
+}
+
+void readTrack(const Node& values, const std::string& path,
+               SceneTimeline::Track& track) {
+    checkMap(values, path);
+    if (values.size() == 0)
+        throw std::invalid_argument(path + ": empty transform track");
+
+    for (const auto& key : values) {
+        const auto frame = key.first.as<int>();
+        const auto pose = key.second;
+        checkMap(pose, path, {"translate", "scale", "rotateQuaternion"});
+        const auto q = readVector<glm::vec4>(pose["rotateQuaternion"]);
+        TransformKey value{readVector<glm::vec3>(pose["translate"]),
+                           readVector<glm::vec3>(pose["scale"]),
+                           glm::quat(q.w, q.x, q.y, q.z)};
+        checkKey(frame, value.rotation);
+        if (!track.emplace(frame, value).second)
+            throw std::invalid_argument(path + ": duplicate keyframe");
+    }
+}
+
+void writeTrack(Node values, const SceneTimeline::Track& track) {
+    for (const auto& [frame, pose] : track) {
+        const auto& q = pose.rotation;
+        checkKey(frame, q);
+        auto key = values[std::to_string(frame)];
+        key["translate"] = writeVector(pose.translation);
+        key["rotateQuaternion"] = writeVector(glm::vec4(q.x, q.y, q.z, q.w));
+        key["scale"] = writeVector(pose.scale);
+    }
+}
+
+void readSkeletons(const Node& root, SceneEditorState& editor) {
+    if (const auto roots = root["skeletonRoots"])
+        for (const auto& path : roots.as<std::vector<std::string>>())
+            editor.skeletonRoots.insert(path);
+    if (const auto skeletons = root["skeletons"]) {
+        checkMap(skeletons, "skeletons");
+        for (const auto& item : skeletons) {
+            const auto path = item.first.as<std::string>();
+            auto& skeleton = editor.skeletons[path];
+            if (!item.second.IsSequence() ||
+                item.second.size() > MaxSkinningBones)
+                throw std::invalid_argument(path + ": invalid joints");
+            for (const auto& node : item.second) {
+                checkMap(node, path,
+                         {"name", "parent", "bind", "rest", "keys"});
+                auto& joint = skeleton.joints.emplace_back();
+                joint.name = node["name"].as<std::string>();
+                joint.parent = node["parent"].as<int>();
+                joint.bind = readMatrix(node["bind"], path);
+                joint.rest = readMatrix(node["rest"], path);
+                if (node["keys"])
+                    readTrack(node["keys"], path, joint.keys);
+            }
+        }
+    }
+    if (const auto skins = root["skins"]) {
+        checkMap(skins, "skins");
+        for (const auto& item : skins) {
+            const auto path = item.first.as<std::string>();
+            const auto node = item.second;
+            checkMap(
+                node, path,
+                {"skeleton", "geometryBind", "jointIndices", "jointWeights"});
+            auto& skin = editor.skins[path];
+            skin.skeleton = node["skeleton"].as<std::string>();
+            skin.geometryBind = readMatrix(node["geometryBind"], path);
+            skin.source = std::make_shared<SkinnedMeshData>();
+            readVectors(node["jointIndices"], skin.source->boneIndices);
+            readVectors(node["jointWeights"], skin.source->boneWeights);
+        }
+    }
+}
+
+void writeSkeletons(Node root, const SceneEditorState& editor) {
+    for (const auto& path : editor.skeletonRoots)
+        root["skeletonRoots"].push_back(path);
+    for (const auto& [path, skeleton] : editor.skeletons) {
+        auto joints = root["skeletons"][path];
+        for (const auto& joint : skeleton.joints) {
+            Node node;
+            node["name"] = joint.name;
+            node["parent"] = joint.parent;
+            node["bind"] = writeMatrix(joint.bind);
+            node["rest"] = writeMatrix(joint.rest);
+            if (!joint.keys.empty())
+                writeTrack(node["keys"], joint.keys);
+            joints.push_back(node);
+        }
+    }
+    for (const auto& [path, skin] : editor.skins) {
+        auto node = root["skins"][path];
+        node["skeleton"] = skin.skeleton;
+        node["geometryBind"] = writeMatrix(skin.geometryBind);
+        writeVectors(node, "jointIndices", skin.jointIndices());
+        writeVectors(node, "jointWeights", skin.source->boneWeights);
+    }
 }
 
 void readEditor(const Node& root, SceneDocument& doc) {
@@ -997,26 +1152,13 @@ void readEditor(const Node& root, SceneDocument& doc) {
     checkMap(tracks, "tracks");
     for (const auto& item : tracks) {
         const auto path = item.first.as<std::string>();
-        const auto* prim = doc.scene.getPrimAtPath(path);
+        auto* prim = doc.scene.getPrimAtPath(path);
         if (!prim || !prim->getParent() || path != prim->getPath() ||
             path == "/.Resources" || path.rfind("/.Resources/", 0) == 0)
             throw std::invalid_argument(path + ": invalid track target");
-        checkMap(item.second, path);
-        if (item.second.size() == 0)
-            throw std::invalid_argument(path + ": empty transform track");
         auto& track = timeline.tracks[path];
-        for (const auto& key : item.second) {
-            const auto frame = key.first.as<int>();
-            const auto pose = key.second;
-            checkMap(pose, path, {"translate", "scale", "rotateQuaternion"});
-            const auto q = readVector<glm::vec4>(pose["rotateQuaternion"]);
-            TransformKey value{readVector<glm::vec3>(pose["translate"]),
-                               readVector<glm::vec3>(pose["scale"]),
-                               glm::quat(q.w, q.x, q.y, q.z)};
-            checkKey(frame, value.rotation);
-            if (!track.emplace(frame, value).second)
-                throw std::invalid_argument(path + ": duplicate keyframe");
-        }
+        readTrack(item.second, path, track);
+        SceneTimeline::apply(*prim, track, timeline.frame);
     }
 }
 
@@ -1044,15 +1186,7 @@ void writeEditor(Node root, const SceneEditorState& editor,
     for (const auto& [path, track] : timeline.tracks) {
         if (!scene.getPrimAtPath(path))
             throw std::invalid_argument(path + ": missing track target");
-        for (const auto& [frame, pose] : track) {
-            const auto& q = pose.rotation;
-            checkKey(frame, q);
-            auto key = node["tracks"][path][std::to_string(frame)];
-            key["translate"] = writeVector(pose.translation);
-            key["rotateQuaternion"] =
-                writeVector(glm::vec4(q.x, q.y, q.z, q.w));
-            key["scale"] = writeVector(pose.scale);
-        }
+        writeTrack(node["tracks"][path], track);
     }
 }
 
@@ -1068,7 +1202,8 @@ std::unique_ptr<SceneDocument> readDocument(std::string_view text,
     const auto& root = documents.front();
     checkMap(root, ".kscene",
              {"version", "upAxis", "metersPerUnit", "resources", "root",
-              "scene", "viewport", "timeline"});
+              "scene", "viewport", "timeline", "skeletonRoots", "skeletons",
+              "skins"});
     if (root["version"].as<int>() != 1)
         throw std::invalid_argument("Unsupported .kscene version");
 
@@ -1080,17 +1215,37 @@ std::unique_ptr<SceneDocument> readDocument(std::string_view text,
     doc->metersPerUnit = root["metersPerUnit"].as<double>();
     checkUnits(doc->metersPerUnit);
 
-    Reader reader{*doc};
-    if (root["resources"])
-        reader.readResources(root["resources"], files);
-
+    readSkeletons(root, doc->editor);
+    Reader reader{*doc, files.directory};
     auto& sceneRoot = *doc->scene.getRootPrim();
     if (const auto state = root["root"]) {
-        checkMap(state, "root", {"active", "visible", "transform"});
+        checkMap(state, "root",
+                 {"active", "visible", "transform", "stringAttributes"});
         readPrimState(state, sceneRoot);
     }
-    reader.readChildren(sceneRoot, root["scene"]);
+    // Resolve bind mesh owners before allocating inline vertex arrays.
+    const bool skinned = !doc->editor.skins.empty();
+    if (skinned)
+        reader.readChildren(sceneRoot, root["scene"]);
+    if (root["resources"])
+        reader.readResources(root["resources"], files);
+    if (!skinned) {
+        reader.readChildren(sceneRoot, root["scene"]);
+    } else {
+        for (const auto& [prim, node] : reader.pendingMeshes)
+            reader.bindMesh(*prim, node);
+        for (auto& [path, skin] : doc->editor.skins) {
+            auto* prim = doc->scene.getPrimAtPath(path);
+            const auto mesh = prim ? prim->getMeshData() : nullptr;
+            if (!mesh)
+                throw std::invalid_argument(path + ": missing skin mesh");
+            // File-backed meshes and different weights need a separate payload.
+            if (skin.source->mesh.vertices.empty())
+                skin.source->mesh = *mesh;
+        }
+    }
     readEditor(root, *doc);
+    prepareSkeletons(doc->scene, doc->editor);
     return doc;
 }
 
@@ -1138,6 +1293,7 @@ std::string write(const SceneResourceManager& resources, UpAxis upAxis,
         root["root"] = state;
     root["scene"] = scene;
     writeEditor(root, editor, *resources.scene());
+    writeSkeletons(root, editor);
     return YAML::Dump(root) + "\n";
 }
 

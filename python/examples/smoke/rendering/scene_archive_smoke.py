@@ -73,13 +73,16 @@ def check_scene(app, path, before):
     assert restored.get_material().base_color.x == 0
     assert not np.array_equal(capture(app, edited.with_suffix(".png")), before)
 
-    app.scene.add_mesh("/Unsupported", a.get_mesh_data(), app.create_phong_material())
+    invalid_light = app.scene.define_prim("/Missing", ke.scene.PrimType.LIGHT)
+    dome = ke.scene.DomeLight()
+    dome.texture_path = str(path.with_suffix(".hdr"))
+    invalid_light.set_dome_light(dome)
     try:
         app.save_scene(path)
     except ValueError:
         pass
     else:
-        raise AssertionError("Unsupported material silently saved")
+        raise AssertionError("Missing light texture silently saved")
     assert path.read_text() == original
 
 
@@ -107,6 +110,27 @@ def check_resource_reuse(app, path):
     assert second.base_color_texture is restored.base_color_texture
 
 
+def check_materials(app, path):
+    app.load_scene(path)
+    box = app.scene.get_prim_at_path("/World/A")
+    texture = box.get_material().base_color_texture
+    phong = app.create_phong_material(diffuse_map=texture, shininess=18)
+    color = app.create_color_material(style=ke.material.ColorStyle.TEXTURED)
+    color.base_color_texture = texture
+    for name, material in (("Phong", phong), ("Color", color)):
+        app.scene.add_mesh("/" + name, box.get_mesh_data(), material)
+
+    edited = path.with_name("materials.kscene")
+    app.save_scene(edited)
+    assert edited.read_text().count("pixels:") == 1
+    app.load_scene(edited)
+    find = app.scene.get_prim_at_path
+    restored = find("/Phong").get_material()
+    assert restored.shininess == 18
+    assert restored.diffuse_map is find("/Color").get_material().base_color_texture
+    assert restored.diffuse_map is find("/World/A").get_material().base_color_texture
+
+
 def check_texture_edits(app, path):
     app.load_scene(path)
     material = app.scene.get_prim_at_path("/World/A").get_material()
@@ -131,6 +155,28 @@ def check_texture_edits(app, path):
     assert original.width == 4
 
 
+def check_initial_frame(app, path):
+    path.write_text("""version: 1
+upAxis: Y
+metersPerUnit: 1
+scene:
+  Moving: {type: Xform}
+timeline:
+  frame: 30
+  endFrame: 60
+  loop: true
+  speed: 1
+  tracks:
+    /Moving:
+      0: {translate: [1, 0, 0], rotateQuaternion: [0, 0, 0, 1], scale: [1, 1, 1]}
+      60: {translate: [3, 0, 0], rotateQuaternion: [0, 0, 0, 1], scale: [1, 1, 1]}
+""")
+    app.load_scene(path)
+    assert app.scene_frame == 30
+    moving = app.scene.get_prim_at_path("/Moving")
+    np.testing.assert_allclose(np.asarray(moving.compute_world_matrix())[:3, 3], [2, 0, 0])
+
+
 def main():
     with TemporaryDirectory() as directory:
         path = Path(directory) / "shared.kscene"
@@ -147,7 +193,9 @@ def main():
             app.initialize(width=256, height=192, hide_ui=True, headless=True)
             check_scene(app, path, before)
             check_resource_reuse(app, path)
+            check_materials(app, path)
             check_texture_edits(app, path)
+            check_initial_frame(app, path.with_name("animated.kscene"))
         finally:
             app.close()
     print("PASS: native scene files")

@@ -111,6 +111,7 @@ NATIVE_CASES = (
     Case(PY + "rendering/render_scene_data_collector_smoke.py", ("render", "core")),
     Case(PY + "rendering/renderer_profiler_smoke.py", ("render",), ("opengl",)),
     Case(PY + "rendering/scene_archive_smoke.py", ("render",), ("opengl",)),
+    Case(PY + "rendering/usd_scene_archive_smoke.py", ("render",), ("opengl", "usd")),
     Case(PY + "rendering/scene_binding_updates_smoke.py", ("render",), ("opengl",)),
     Case(PY + "rendering/scene_hook_custom_pipeline_smoke.py", ("render",), ("opengl",)),
     Case(PY + "rendering/scene_light_sync_smoke.py", ("render",), ("opengl",)),

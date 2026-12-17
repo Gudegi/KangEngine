@@ -29,6 +29,8 @@ from .playback_controller import PlaybackController
 
 if TYPE_CHECKING:
     from .mcp.scenario import McpScenarioTarget
+    from ..animation import SkeletonMotion
+    from ..visual import SkeletalVisualConfig, SkinnedSurface
     from ..visual.physics_inspector import PhysicsInspector
 
 keys = _ke.keys
@@ -1061,12 +1063,68 @@ class App(_NativeApp):
         return self._physics_inspector
 
     def load_scene(self, path: str | Path) -> None:
-        """Open a .kscene between frames. Look up prims again after loading."""
+        """Open .kscene or .usd/.usda/.usdc (USD builds) between frames.
+
+        Look up prims again after loading.
+        """
         super().load_scene(os.fspath(path))
 
     def save_scene(self, path: str | Path) -> None:
-        """Save the current static scene as editable .kscene YAML."""
+        """Save .kscene YAML or export ASCII (.usda) or binary (.usd, .usdc) USD."""
         super().save_scene(os.fspath(path))
+
+    def bake_motion(
+        self,
+        path: str,
+        motion: SkeletonMotion,
+        *,
+        surface: SkinnedSurface | None = None,
+        config: SkeletalVisualConfig | None = None,
+        duration: float | None = None,
+        loop: bool = False,
+    ) -> None:
+        """Bake a motion into the Native scene timeline at 60 fps.
+
+        Args:
+            path: Rig root. Place the rig by transforming this prim.
+            motion: Local joint rotations and root translations.
+            surface: Skinned meshes under the root, in rig space. Omit to
+                create a new rig with visible bones and joints.
+            config: Marker style for a rig without a surface.
+            duration: Seconds to bake. Defaults to the last source key.
+            loop: Repeat the clip when baking beyond its duration.
+        """
+        parts = []
+        if surface is None:
+            if config is None:
+                config = _ke.animation.SkeletalVisualConfig()
+        else:
+            if config is not None:
+                raise ValueError("config only applies to skeleton markers")
+            tree = surface.skeleton_tree
+            if (
+                tree.node_names() != motion.node_names()
+                or tree.parent_indices() != motion.parent_indices()
+            ):
+                raise ValueError("Motion and surface must share the joint hierarchy")
+            parts = [view.component for view in surface.views]
+
+        if duration is None:
+            duration = motion.duration()
+        self._bake_motion(path, motion, parts, config, duration, loop)
+
+    @property
+    def scene_frame(self) -> int:
+        return super().scene_frame
+
+    @property
+    def scene_end_frame(self) -> int:
+        """Last frame of the scene timeline, or zero for a static scene."""
+        return super().scene_end_frame
+
+    def set_scene_frame(self, frame: int) -> None:
+        """Sample the scene at 60 fps, from zero through scene_end_frame."""
+        super().set_scene_frame(frame)
 
     def _on_scene_replaced(self, up_axis) -> None:
         # File -> Open and load_scene() both replace scene-local handles.

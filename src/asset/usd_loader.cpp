@@ -13,6 +13,7 @@
 #include <unordered_set>
 
 #ifdef KANGENGINE_USE_USD
+#include "engine/scene/usd/usd_reader.hpp"
 #include <pxr/base/vt/array.h>
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/stage.h>
@@ -27,7 +28,6 @@
 #include <pxr/usd/usdPhysics/metrics.h>
 #include <pxr/usd/usdPhysics/joint.h>
 #include <pxr/usd/usdPhysics/collisionAPI.h>
-#include <pxr/usd/usdGeom/primvarsAPI.h>
 #include <pxr/usd/usdGeom/subset.h>
 #include <pxr/usd/usdGeom/xformCache.h>
 #include <pxr/usd/usdShade/material.h>
@@ -39,15 +39,6 @@ namespace KE {
 namespace Asset {
 namespace {
 
-std::string primNameFromPath(const std::string& primPath) {
-    const size_t pos = primPath.find_last_of('/');
-    if (pos == std::string::npos)
-        return primPath;
-    if (pos + 1 >= primPath.size())
-        return {};
-    return primPath.substr(pos + 1);
-}
-
 void applyScale(Scene::MeshData& mesh, float scale) {
     if (scale == 1.0f)
         return;
@@ -56,264 +47,11 @@ void applyScale(Scene::MeshData& mesh, float scale) {
 }
 
 #ifdef KANGENGINE_USE_USD
-std::string assetPathString(const pxr::SdfAssetPath& path) {
-    if (!path.GetResolvedPath().empty())
-        return path.GetResolvedPath();
-    return path.GetAssetPath();
-}
-
-std::string resolveUsdTexturePath(const std::string& usdPath,
-                                  const std::string& assetPath) {
-    if (assetPath.empty())
-        return {};
-    std::filesystem::path path(assetPath);
-    if (path.is_absolute())
-        return path.string();
-
-    std::string normalized = assetPath;
-    for (char& ch : normalized) {
-        if (ch == '\\')
-            ch = '/';
-    }
-    return (std::filesystem::path(usdPath).parent_path() / normalized).string();
-}
-
-struct PreviewTexture {
-    std::string path;
-    pxr::TfToken channel;
-    pxr::GfVec4f scale{1.0f};
-    pxr::GfVec4f bias{0.0f};
-    pxr::TfToken colorSpace{"auto"};
-};
-
-PreviewTexture readPreviewTexture(const pxr::UsdShadeInput& input,
-                                  const std::string& usdPath,
-                                  ImportDiagnostics& diagnostics, bool report) {
-    if (!input || !input.HasConnectedSource())
-        return {};
-    // Resolve NodeGraph forwarding to the shader output that supplies the value.
-    const auto sources = input.GetValueProducingAttributes(true);
-    auto warn = [&](const std::string& message) {
-        if (report)
-            diagnostics.warnings.push_back(message + ": " + input.GetAttr().GetPath().GetString());
-    };
-    if (sources.size() != 1) {
-        warn("Unsupported USD texture connection");
-        return {};
-    }
-    const auto& source = sources.front();
-    pxr::UsdShadeShader texture(source.GetPrim());
-    pxr::TfToken id;
-    if (!texture || !texture.GetIdAttr().Get(&id) || id != pxr::TfToken("UsdUVTexture")) {
-        warn("Unsupported USD texture node (expected UsdUVTexture)");
-        return {};
-    }
-    PreviewTexture result;
-    pxr::SdfAssetPath file;
-    const auto fileInput = texture.GetInput(pxr::TfToken("file"));
-    if (fileInput)
-        fileInput.Get(&file);
-    result.path = resolveUsdTexturePath(usdPath, assetPathString(file));
-    result.channel = pxr::UsdShadeOutput(source).GetBaseName();
-    if (const auto value = texture.GetInput(pxr::TfToken("scale")))
-        value.Get(&result.scale);
-    if (const auto value = texture.GetInput(pxr::TfToken("bias")))
-        value.Get(&result.bias);
-    if (const auto value = texture.GetInput(pxr::TfToken("sourceColorSpace")))
-        value.Get(&result.colorSpace);
-    if (result.path.empty() || !std::filesystem::exists(result.path)) {
-        warn("USD texture file missing: " + result.path);
-        result.path.clear();
-    }
-    return result;
-}
+namespace USDReader = Scene::USDReader;
 
 pxr::UsdShadeMaterial boundMaterial(const pxr::UsdPrim& prim) {
     pxr::UsdShadeMaterialBindingAPI binding(prim);
     return binding.ComputeBoundMaterial();
-}
-
-glm::vec3 transformPoint(const pxr::GfMatrix4d& matrix,
-                         const pxr::GfVec3f& point) {
-    const pxr::GfVec3d world =
-        matrix.Transform(pxr::GfVec3d(point[0], point[1], point[2]));
-    return glm::vec3(world[0], world[1], world[2]);
-}
-
-glm::vec3 transformNormal(const pxr::GfMatrix4d& matrix,
-                          const pxr::GfVec3f& normal) {
-    const pxr::GfVec3d world =
-        matrix.TransformDir(pxr::GfVec3d(normal[0], normal[1], normal[2]));
-    const glm::vec3 out(world[0], world[1], world[2]);
-    const float len = glm::length(out);
-    return len > 1e-8f ? out / len : glm::vec3(0.0f, 1.0f, 0.0f);
-}
-
-bool readIndexedValueIndex(const pxr::VtArray<int>& indices, size_t srcIndex,
-                           size_t valueCount, size_t& outIndex) {
-    if (!indices.empty()) {
-        if (srcIndex >= indices.size() || indices[srcIndex] < 0)
-            return false;
-        outIndex = static_cast<size_t>(indices[srcIndex]);
-    } else {
-        outIndex = srcIndex;
-    }
-    return outIndex < valueCount;
-}
-
-Scene::MeshData loadMeshData(const pxr::UsdPrim& prim,
-                             const std::unordered_set<size_t>* selectedFaces) {
-    Scene::MeshData meshData;
-    pxr::UsdGeomMesh mesh(prim);
-    if (!mesh)
-        return meshData;
-
-    pxr::VtArray<int> faceVertexCounts;
-    pxr::VtArray<int> faceVertexIndices;
-    pxr::VtArray<pxr::GfVec3f> points;
-    mesh.GetFaceVertexCountsAttr().Get(&faceVertexCounts);
-    mesh.GetFaceVertexIndicesAttr().Get(&faceVertexIndices);
-    mesh.GetPointsAttr().Get(&points);
-    if (faceVertexCounts.empty() || faceVertexIndices.empty() || points.empty())
-        return meshData;
-
-    pxr::UsdGeomXformCache xformCache(pxr::UsdTimeCode::Default());
-    const pxr::GfMatrix4d localToWorld =
-        xformCache.GetLocalToWorldTransform(prim);
-    const pxr::GfMatrix4d normalToWorld =
-        localToWorld.GetInverse().GetTranspose();
-
-    pxr::VtArray<pxr::GfVec3f> normals;
-    mesh.GetNormalsAttr().Get(&normals);
-    const pxr::TfToken normalInterpolation = mesh.GetNormalsInterpolation();
-
-    pxr::VtArray<pxr::GfVec2f> uvs;
-    pxr::VtArray<int> uvIndices;
-    pxr::TfToken uvInterpolation;
-    pxr::UsdGeomPrimvar st =
-        pxr::UsdGeomPrimvarsAPI(prim).GetPrimvar(pxr::TfToken("st"));
-    if (st) {
-        st.Get(&uvs);
-        st.GetIndices(&uvIndices);
-        uvInterpolation = st.GetInterpolation();
-    }
-
-    std::vector<size_t> faceOffsets(faceVertexCounts.size(), 0);
-    size_t offset = 0;
-    size_t triangulatedIndexCount = 0;
-    for (size_t face = 0; face < faceVertexCounts.size(); ++face) {
-        faceOffsets[face] = offset;
-        const int count = faceVertexCounts[face];
-        if (count > 0)
-            offset += static_cast<size_t>(count);
-        if (selectedFaces && selectedFaces->count(face) == 0)
-            continue;
-        if (count >= 3)
-            triangulatedIndexCount += static_cast<size_t>(count - 2) * 3;
-    }
-    if (offset > faceVertexIndices.size())
-        return meshData;
-
-    meshData.vertices.reserve(triangulatedIndexCount);
-    meshData.indices.reserve(triangulatedIndexCount);
-    if (!normals.empty())
-        meshData.normals.reserve(triangulatedIndexCount);
-    if (!uvs.empty())
-        meshData.uvs.reserve(triangulatedIndexCount);
-
-    const bool normalsFaceVarying =
-        normalInterpolation == pxr::TfToken("faceVarying") &&
-        normals.size() == faceVertexIndices.size();
-    const bool normalsVertex =
-        !normals.empty() && normals.size() == points.size();
-    const bool useNormals = normalsFaceVarying || normalsVertex;
-
-    const bool uvFaceVarying =
-        uvInterpolation == pxr::TfToken("faceVarying") ||
-        uvs.size() == faceVertexIndices.size() ||
-        (!uvIndices.empty() && uvIndices.size() == faceVertexIndices.size());
-    const bool uvVertex = !uvs.empty() && uvs.size() == points.size();
-    const bool useUvs = !uvs.empty();
-
-    auto emitCorner = [&](size_t cornerOffset) -> bool {
-        if (cornerOffset >= faceVertexIndices.size() ||
-            faceVertexIndices[cornerOffset] < 0)
-            return false;
-        const size_t pointIndex =
-            static_cast<size_t>(faceVertexIndices[cornerOffset]);
-        if (pointIndex >= points.size())
-            return false;
-
-        meshData.vertices.push_back(
-            transformPoint(localToWorld, points[pointIndex]));
-
-        if (useNormals) {
-            const size_t normalIndex =
-                normalsFaceVarying ? cornerOffset : pointIndex;
-            meshData.normals.push_back(
-                transformNormal(normalToWorld, normals[normalIndex]));
-        }
-
-        if (useUvs) {
-            glm::vec2 uv(0.0f);
-            size_t uvIndex = 0;
-            if (uvFaceVarying && readIndexedValueIndex(uvIndices, cornerOffset,
-                                                       uvs.size(), uvIndex)) {
-                uv = glm::vec2(uvs[uvIndex][0], uvs[uvIndex][1]);
-            } else if (uvVertex && pointIndex < uvs.size()) {
-                uv = glm::vec2(uvs[pointIndex][0], uvs[pointIndex][1]);
-            } else if (uvs.size() == 1) {
-                uv = glm::vec2(uvs[0][0], uvs[0][1]);
-            }
-            meshData.uvs.push_back(uv);
-        }
-        return true;
-    };
-
-    for (size_t face = 0; face < faceVertexCounts.size(); ++face) {
-        if (selectedFaces && selectedFaces->count(face) == 0)
-            continue;
-        const int count = faceVertexCounts[face];
-        if (count < 3)
-            continue;
-
-        const size_t faceOffset = faceOffsets[face];
-        for (int i = 1; i + 1 < count; ++i) {
-            const unsigned int base =
-                static_cast<unsigned int>(meshData.vertices.size());
-            if (!emitCorner(faceOffset) ||
-                !emitCorner(faceOffset + static_cast<size_t>(i)) ||
-                !emitCorner(faceOffset + static_cast<size_t>(i + 1))) {
-                return Scene::MeshData();
-            }
-            meshData.indices.push_back(base);
-            meshData.indices.push_back(base + 1);
-            meshData.indices.push_back(base + 2);
-        }
-    }
-
-    meshData.fillMissingAttributes();
-    Scene::MeshData deduped = deduplicateMeshData(meshData);
-    Geometry::computeTangents(deduped);
-    return deduped;
-}
-
-std::unordered_set<size_t> faceSetFromSubset(const pxr::UsdPrim& subsetPrim) {
-    std::unordered_set<size_t> faces;
-    pxr::VtArray<int> indices;
-    subsetPrim.GetAttribute(pxr::TfToken("indices")).Get(&indices);
-    faces.reserve(indices.size());
-    for (const int index : indices) {
-        if (index >= 0)
-            faces.insert(static_cast<size_t>(index));
-    }
-    return faces;
-}
-
-size_t faceCount(const pxr::UsdPrim& prim) {
-    pxr::VtArray<int> faceVertexCounts;
-    pxr::UsdGeomMesh(prim).GetFaceVertexCountsAttr().Get(&faceVertexCounts);
-    return faceVertexCounts.size();
 }
 
 void assignMaterial(USDMeshInfo& info, const pxr::UsdShadeMaterial& material,
@@ -343,7 +81,7 @@ void assignMaterial(USDMeshInfo& info, const pxr::UsdShadeMaterial& material,
                 } else {
                     pxr::SdfAssetPath file;
                     value.Get(&file);
-                    const auto path = resolveUsdTexturePath(usdPath, assetPathString(file));
+                    const auto path = USDReader::texturePath(file, usdPath);
                     if (!path.empty() && std::filesystem::exists(path)) {
                         info.diffuseTexturePath = path;
                         const auto colorSpace = value.GetAttr().GetColorSpace();
@@ -370,153 +108,82 @@ void assignMaterial(USDMeshInfo& info, const pxr::UsdShadeMaterial& material,
         warn("Unsupported USD surface (expected UsdPreviewSurface)");
         return;
     }
-    auto input = [&](const char* name) { return shader.GetInput(pxr::TfToken(name)); };
-    auto scalar = [&](const char* name, float fallback) {
-        float value = fallback;
-        if (const auto attr = input(name))
-            attr.Get(&value);
-        return value;
-    };
-    auto texture = [&](const char* name) {
-        return readPreviewTexture(input(name), usdPath, diagnostics, report);
-    };
-    auto color = [&](const char* name, const PreviewTexture& map, glm::vec3 fallback) {
-        pxr::GfVec3f value(fallback.x, fallback.y, fallback.z);
-        if (!map.path.empty()) {
-            if (map.channel != pxr::TfToken("rgb") || map.bias != pxr::GfVec4f(0))
-                warn(std::string("Unsupported USD color channel/bias for ") + name);
-            return glm::vec3(map.scale[0], map.scale[1], map.scale[2]);
-        }
-        if (const auto attr = input(name))
-            attr.Get(&value);
-        return glm::vec3(value[0], value[1], value[2]);
-    };
-    const auto diffuse = texture("diffuseColor");
-    const auto normal = texture("normal");
-    const auto metallic = texture("metallic");
-    const auto roughness = texture("roughness");
-    const auto emissive = texture("emissiveColor");
-    info.diffuseTexturePath = diffuse.path;
-    info.normalTexturePath = normal.path;
-    info.emissiveTexturePath = emissive.path;
-    info.diffuseTextureSrgb = diffuse.colorSpace != pxr::TfToken("raw");
-    info.emissiveTextureSrgb = emissive.colorSpace != pxr::TfToken("raw");
-    info.baseColor = glm::vec4(color("diffuseColor", diffuse, glm::vec3(0.18f)), scalar("opacity", 1.0f));
-    info.emissiveColor = color("emissiveColor", emissive, glm::vec3(0.0f));
-    info.metallic = scalar("metallic", 0.0f);
-    info.roughness = scalar("roughness", 0.5f);
-    info.opacityThreshold = scalar("opacityThreshold", 0.0f);
 
-    // Native PBR decodes normal maps from [0,1] to [-1,1] itself.
-    if (!normal.path.empty() && (normal.channel != pxr::TfToken("rgb") ||
-        pxr::GfVec3f(normal.scale[0], normal.scale[1], normal.scale[2]) != pxr::GfVec3f(2.0f) ||
-        pxr::GfVec3f(normal.bias[0], normal.bias[1], normal.bias[2]) != pxr::GfVec3f(-1.0f)))
-        warn("USD normal map differs from the supported scale=2, bias=-1 encoding");
-
-    // Preserve packed G roughness/B metallic without treating absent metallic as 1.
-    const bool packed = !roughness.path.empty() && roughness.channel == pxr::TfToken("g") &&
-        ((!metallic.path.empty() && metallic.path == roughness.path && metallic.channel == pxr::TfToken("b")) ||
-         (metallic.path.empty() && info.metallic == 0.0f));
-    if (packed) {
-        info.metallicRoughnessTexturePath = roughness.path;
-        info.roughness = roughness.scale[1];
-        if (!metallic.path.empty())
-            info.metallic = metallic.scale[2];
-    } else {
-        if (!roughness.path.empty()) {
-            if (roughness.channel == pxr::TfToken("r") || roughness.channel == pxr::TfToken("rgb")) {
-                info.roughnessTexturePath = roughness.path;
-                info.roughness = roughness.scale[0];
-            } else {
-                warn("Unsupported USD roughness channel/packing");
-            }
-        }
-        if (!metallic.path.empty()) {
-            if (metallic.channel == pxr::TfToken("r") || metallic.channel == pxr::TfToken("rgb")) {
-                info.metallicTexturePath = metallic.path;
-                info.metallic = metallic.scale[0];
-            } else {
-                warn("Unsupported USD metallic channel/packing");
-            }
-        }
-    }
-    if (metallic.bias != pxr::GfVec4f(0) || roughness.bias != pxr::GfVec4f(0))
-        warn("USD metallic/roughness texture bias is unsupported");
-    const auto opacity = texture("opacity");
-    if (!opacity.path.empty()) {
-        if ((opacity.channel == pxr::TfToken("r") || opacity.channel == pxr::TfToken("rgb")) &&
-            opacity.bias[0] == 0.0f) {
-            info.opacityTexturePath = opacity.path;
-            info.baseColor.a = opacity.scale[0];
-        } else {
-            warn("Unsupported USD opacity channel/bias");
-        }
-    }
-    int specularWorkflow = 0;
-    if (const auto attr = input("useSpecularWorkflow"))
-        attr.Get(&specularWorkflow);
-    if (specularWorkflow != 0)
+    const auto surface = USDReader::readPreviewSurface(shader, usdPath, warn);
+    if (surface.useSpecularWorkflow)
         warn("USD specular workflow is unsupported; using metallic workflow");
+    const auto& color = surface.diffuse;
+    const auto& emission = surface.emissive;
+    info.baseColor = {color[0], color[1], color[2], surface.opacity};
+    info.emissiveColor = {emission[0], emission[1], emission[2]};
+    info.metallic = surface.metallic;
+    info.roughness = surface.roughness;
+    info.opacityThreshold = surface.opacityThreshold;
+    info.diffuseTexturePath = surface.diffuseMap.path;
+    info.normalTexturePath = surface.normalMap.path;
+    info.emissiveTexturePath = surface.emissiveMap.path;
+    if (surface.opacityMap.channel != pxr::TfToken("a"))
+        info.opacityTexturePath = surface.opacityMap.path;
+    info.diffuseTextureSrgb = surface.diffuseMap.colorSpace != pxr::TfToken("raw");
+    info.emissiveTextureSrgb = surface.emissiveMap.colorSpace != pxr::TfToken("raw");
+    if (surface.packedMetallicRoughness)
+        info.metallicRoughnessTexturePath = surface.roughnessMap.path;
+    else {
+        info.metallicTexturePath = surface.metallicMap.path;
+        info.roughnessTexturePath = surface.roughnessMap.path;
+    }
 }
 
-void readLight(const pxr::UsdPrim& prim, float scale, const std::string& usdPath,
+void readLight(const pxr::UsdPrim& prim, float scale,
+               const std::string& usdPath, pxr::UsdGeomXformCache& cache,
                USDImportResult& result) {
     USDLightInfo info;
     info.primPath = prim.GetPath().GetString();
-    pxr::UsdLuxLightAPI api(prim);
     const pxr::UsdLuxRectLight rect(prim);
     const pxr::UsdLuxDomeLight dome(prim);
     if (!rect && !dome) {
-        result.diagnostics.warnings.push_back("Unsupported USD light type: " + info.primPath);
+        result.diagnostics.warnings.push_back("Unsupported USD light type: " +
+                                              info.primPath);
         return;
     }
-    Scene::LightEmission* emission;
     pxr::SdfAssetPath texture;
     if (rect) {
         info.type = Scene::LightType::Rect;
-        rect.GetWidthAttr().Get(&info.rect.width);
-        rect.GetHeightAttr().Get(&info.rect.height);
+        USDReader::readLight(rect, info.rect);
         rect.GetTextureFileAttr().Get(&texture);
-        emission = &info.rect;
     } else {
         info.type = Scene::LightType::Dome;
+        USDReader::readLight(dome, info.dome);
         dome.GetTextureFileAttr().Get(&texture);
-        pxr::TfToken textureFormat;
-        dome.GetTextureFormatAttr().Get(&textureFormat);
-        info.dome.textureFormat = textureFormat.GetString();
-        emission = &info.dome;
     }
-    pxr::GfVec3f color(1);
-    api.GetColorAttr().Get(&color);
-    emission->color = glm::vec3(color[0], color[1], color[2]);
-    api.GetIntensityAttr().Get(&emission->intensity);
-    api.GetExposureAttr().Get(&emission->exposure);
-    api.GetNormalizeAttr().Get(&emission->normalize);
-    api.GetEnableColorTemperatureAttr().Get(&emission->enableColorTemperature);
-    api.GetColorTemperatureAttr().Get(&emission->colorTemperature);
-    api.GetDiffuseAttr().Get(&emission->diffuse);
-    api.GetSpecularAttr().Get(&emission->specular);
     auto& texturePath = rect ? info.rect.texturePath : info.dome.texturePath;
-    texturePath = resolveUsdTexturePath(usdPath, assetPathString(texture));
+    texturePath = USDReader::texturePath(texture, usdPath);
     if (!texturePath.empty())
-        result.diagnostics.warnings.push_back("USD light texture retained but not rendered: " + info.primPath);
+        result.diagnostics.warnings.push_back(
+            "USD light texture retained but not rendered: " + info.primPath);
     if (prim.HasAPI<pxr::UsdLuxShapingAPI>())
-        result.diagnostics.warnings.push_back("USD light shaping is not rendered: " + info.primPath);
-    pxr::UsdGeomXformCache cache;
+        result.diagnostics.warnings.push_back(
+            "USD light shaping is not rendered: " + info.primPath);
+
     const auto matrix = cache.GetLocalToWorldTransform(prim);
     // USD uses row vectors; GLM uses column vectors. Uniform import scale
     // applies to the emitting rectangle as well as its translated position.
     for (int column = 0; column < 4; ++column)
         for (int row = 0; row < 4; ++row)
-            info.worldTransform[column][row] = static_cast<float>(matrix[column][row]) * (row < 3 ? scale : 1.0f);
+            info.worldTransform[column][row] =
+                static_cast<float>(matrix[column][row]) *
+                (row < 3 ? scale : 1.0f);
     const pxr::UsdGeomImageable imageable(prim);
     const auto purpose = imageable.ComputePurpose();
-    info.visible = imageable.ComputeVisibility() != pxr::UsdGeomTokens->invisible &&
-        (purpose == pxr::UsdGeomTokens->default_ || purpose == pxr::UsdGeomTokens->render);
+    info.visible =
+        imageable.ComputeVisibility() != pxr::UsdGeomTokens->invisible &&
+        (purpose == pxr::UsdGeomTokens->default_ ||
+         purpose == pxr::UsdGeomTokens->render);
     result.lights.push_back(std::move(info));
 }
 
-void readCamera(const pxr::UsdPrim& prim, float scale, USDImportResult& result) {
+void readCamera(const pxr::UsdPrim& prim, float scale,
+                pxr::UsdGeomXformCache& cache, USDImportResult& result) {
     const pxr::UsdGeomCamera camera(prim);
     // Ignore empty editor-camera placeholders with no authored lens.
     if (!camera || !camera.GetFocalLengthAttr().HasAuthoredValueOpinion())
@@ -525,22 +192,21 @@ void readCamera(const pxr::UsdPrim& prim, float scale, USDImportResult& result) 
     camera.GetProjectionAttr().Get(&projection);
     if (projection != pxr::UsdGeomTokens->perspective)
         return;
-    float focalLength = 0, aperture = 0;
+    USDCameraInfo info;
     pxr::GfVec2f clipping;
-    camera.GetFocalLengthAttr().Get(&focalLength);
-    camera.GetVerticalApertureAttr().Get(&aperture);
-    camera.GetClippingRangeAttr().Get(&clipping);
-    if (focalLength <= 0 || aperture <= 0 || clipping[0] <= 0 || clipping[1] <= clipping[0]) {
-        result.diagnostics.warnings.push_back("Invalid USD camera lens/clipping: " + prim.GetPath().GetString());
+    if (!USDReader::readLens(camera, info.verticalFov, clipping)) {
+        result.diagnostics.warnings.push_back(
+            "Invalid USD camera lens/clipping: " + prim.GetPath().GetString());
         return;
     }
-    pxr::UsdGeomXformCache cache;
+
     const auto transform = cache.GetLocalToWorldTransform(prim);
-    USDCameraInfo info;
     info.primPath = prim.GetPath().GetString();
-    info.position = transformPoint(transform, pxr::GfVec3f(0)) * scale;
-    info.target = info.position + transformNormal(transform, pxr::GfVec3f(0, 0, -1)) * scale;
-    info.verticalFov = 2.0f * std::atan(aperture / (2.0f * focalLength)) * 180.0f / 3.14159265358979323846f;
+    info.position =
+        USDReader::transformPoint(transform, pxr::GfVec3f(0)) * scale;
+    info.target =
+        info.position +
+        USDReader::transformNormal(transform, pxr::GfVec3f(0, 0, -1)) * scale;
     info.nearPlane = clipping[0] * scale;
     info.farPlane = clipping[1] * scale;
     camera.GetExposureAttr().Get(&info.exposure);
@@ -549,8 +215,10 @@ void readCamera(const pxr::UsdPrim& prim, float scale, USDImportResult& result) 
     camera.GetExposureFStopAttr().Get(&info.exposureFStop);
     camera.GetExposureResponsivityAttr().Get(&info.exposureResponsivity);
     info.linearExposureScale = camera.ComputeLinearExposureScale();
-    if (!std::isfinite(info.linearExposureScale) || info.linearExposureScale < 0)
-        throw std::runtime_error("Invalid USD camera exposure: " + info.primPath);
+    if (!std::isfinite(info.linearExposureScale) ||
+        info.linearExposureScale < 0)
+        throw std::runtime_error("Invalid USD camera exposure: " +
+                                 info.primPath);
     result.cameras.push_back(info);
 }
 #endif
@@ -579,9 +247,10 @@ USDImportResult USDLoader::parse(const std::string& usdPath, float scale) {
     result.upAxis = pxr::UsdGeomGetStageUpAxis(stage) == pxr::UsdGeomTokens->z ? UpAxis::Z : UpAxis::Y;
     result.metersPerUnit = pxr::UsdGeomGetStageMetersPerUnit(stage);
     std::unordered_set<std::string> inspectedMaterials;
+    pxr::UsdGeomXformCache cache;
     for (const pxr::UsdPrim& prim : pxr::UsdPrimRange(stage->GetPseudoRoot(), pxr::UsdTraverseInstanceProxies())) {
         if (prim.HasAPI<pxr::UsdLuxLightAPI>()) {
-            readLight(prim, scale, usdPath, result);
+            readLight(prim, scale, usdPath, cache, result);
             continue;
         }
         const pxr::UsdGeomImageable imageable(prim);
@@ -592,100 +261,57 @@ USDImportResult USDLoader::parse(const std::string& usdPath, float scale) {
                 continue;
         }
         if (prim.IsA<pxr::UsdGeomCamera>()) {
-            readCamera(prim, scale, result);
+            readCamera(prim, scale, cache, result);
             continue;
         }
         if (!prim.IsA<pxr::UsdGeomMesh>())
             continue;
 
-        const std::string primPath = prim.GetPath().GetString();
-        const size_t numFaces = faceCount(prim);
-        std::vector<bool> coveredFaces(numFaces, false);
-        size_t emittedSubsetCount = 0;
+        // Read geometry once, even when a mesh uses several materials.
+        const pxr::UsdGeomMesh mesh(prim);
+        const USDReader::Mesh source(mesh);
+        const auto transform = cache.GetLocalToWorldTransform(prim);
+        const auto name = prim.GetName().GetString();
+        bool doubleSided = false;
+        mesh.GetDoubleSidedAttr().Get(&doubleSided);
 
-        for (const pxr::UsdPrim& child : prim.GetChildren()) {
-            if (!child.IsA<pxr::UsdGeomSubset>())
-                continue;
+        auto appendMesh = [&](const pxr::UsdPrim& owner,
+                              const std::string& meshName,
+                              const pxr::UsdShadeMaterial& material,
+                              const USDReader::FaceGroup* faces) {
+            auto triangles = source.triangulate(transform, faces);
+            if (triangles.indices.empty())
+                return false;
 
-            const pxr::UsdShadeMaterial material = boundMaterial(child);
-            if (!material)
-                continue;
-
-            const std::unordered_set<size_t> faces = faceSetFromSubset(child);
-            if (faces.empty())
-                continue;
-
-            Scene::MeshData meshData = loadMeshData(prim, &faces);
-            if (meshData.vertices.empty() || meshData.indices.empty()) {
-                result.diagnostics.warnings.push_back(
-                    "Skipped unsupported or empty USD material subset: " +
-                    child.GetPath().GetString());
-                continue;
-            }
-
-            for (const size_t face : faces) {
-                if (face < coveredFaces.size())
-                    coveredFaces[face] = true;
-            }
-
-            applyScale(meshData, scale);
             USDMeshInfo info;
-            pxr::UsdGeomMesh(prim).GetDoubleSidedAttr().Get(&info.doubleSided);
-            info.primPath = child.GetPath().GetString();
-            info.name = primNameFromPath(primPath) + "_" +
-                        primNameFromPath(info.primPath);
-            info.meshData = std::move(meshData);
+            info.primPath = owner.GetPath().GetString();
+            info.name = meshName;
+            info.doubleSided = doubleSided;
+            info.meshData = deduplicateMeshData(triangles);
+            Geometry::computeTangents(info.meshData);
+            applyScale(info.meshData, scale);
             assignMaterial(info, material, usdPath, result.diagnostics,
                            inspectedMaterials);
             result.meshes.push_back(std::move(info));
-            ++emittedSubsetCount;
+            return true;
+        };
+
+        const auto warn = [&](const std::string& message) {
+            result.diagnostics.warnings.push_back(message);
+        };
+        const auto groups = source.materialGroups(prim, warn);
+        if (groups.empty()) {
+            if (!appendMesh(prim, name, boundMaterial(prim), nullptr))
+                warn("Skipped unsupported or empty USD mesh: " +
+                     prim.GetPath().GetString());
         }
-
-        if (emittedSubsetCount > 0) {
-            std::unordered_set<size_t> remainingFaces;
-            for (size_t face = 0; face < coveredFaces.size(); ++face) {
-                if (!coveredFaces[face])
-                    remainingFaces.insert(face);
-            }
-            if (remainingFaces.empty())
-                continue;
-
-            Scene::MeshData meshData = loadMeshData(prim, &remainingFaces);
-            if (meshData.vertices.empty() || meshData.indices.empty()) {
-                result.diagnostics.warnings.push_back(
-                    "Skipped unsupported or empty USD unbound subset: " +
-                    primPath);
-                continue;
-            }
-
-            applyScale(meshData, scale);
-            USDMeshInfo info;
-            pxr::UsdGeomMesh(prim).GetDoubleSidedAttr().Get(&info.doubleSided);
-            info.primPath = primPath;
-            info.name = primNameFromPath(primPath) + "_unbound";
-            info.meshData = std::move(meshData);
-            assignMaterial(info, boundMaterial(prim), usdPath,
-                           result.diagnostics, inspectedMaterials);
-            result.meshes.push_back(std::move(info));
-            continue;
+        for (const auto& group : groups) {
+            const auto& owner = group.owner;
+            const auto suffix = owner == prim ? "unbound" : owner.GetName().GetString();
+            if (!appendMesh(owner, name + "_" + suffix, boundMaterial(owner), &group))
+                warn("Skipped unsupported or empty USD subset: " +
+                     owner.GetPath().GetString());
         }
-
-        Scene::MeshData meshData = loadMeshData(prim, nullptr);
-        if (meshData.vertices.empty() || meshData.indices.empty()) {
-            result.diagnostics.warnings.push_back(
-                "Skipped unsupported or empty USD mesh: " + primPath);
-            continue;
-        }
-
-        applyScale(meshData, scale);
-        USDMeshInfo info;
-        pxr::UsdGeomMesh(prim).GetDoubleSidedAttr().Get(&info.doubleSided);
-        info.primPath = primPath;
-        info.name = primNameFromPath(primPath);
-        info.meshData = std::move(meshData);
-        assignMaterial(info, boundMaterial(prim), usdPath, result.diagnostics,
-                       inspectedMaterials);
-        result.meshes.push_back(std::move(info));
     }
 
     result.diagnostics.printWarnings("USDLoader " + usdPath);
@@ -998,8 +624,10 @@ USDLoader::parseArticulation(const std::string& usdPath,
             continue;
         }
         int i = indices.at(owner.GetPath().GetString());
-        // loadMeshData returns world geometry; undo the authored body pose.
-        auto mesh = loadMeshData(p, nullptr);
+        // Undo the body pose before computing body-local tangents.
+        const USDReader::Mesh geometry{UsdGeomMesh(p)};
+        auto mesh = deduplicateMeshData(
+            geometry.triangulate(cache.GetLocalToWorldTransform(p)));
         auto inv = cache.GetLocalToWorldTransform(owner).GetInverse();
         auto normal = inv.GetInverse().GetTranspose();
         for (auto& v : mesh.vertices) {

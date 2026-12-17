@@ -88,8 +88,13 @@ static Scene::TextureSourceResource readImage(const std::string& path) {
 AssetScene::AssetScene(std::unique_ptr<Scene::SceneDocument> loaded)
     : document(std::move(loaded)), scene(document->scene),
       resources(document->resources) {
+    if (!document->editor.skeletonRoots.empty())
+        throw std::invalid_argument("Open skinned scenes in the Native App");
     // The browser deletes the import directory after this call.
     for (const auto& material : document->materials) {
+        if (material->shadingModel() != MaterialShadingModel::PBR)
+            throw std::invalid_argument(
+                "Open non-PBR materials in the Native App");
         for (const auto& [slot, handle] : material->textureResources) {
             auto& source = resources.entry(handle)->textureSource;
             if (source->path.empty())

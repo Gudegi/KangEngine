@@ -106,6 +106,20 @@ python ./python/examples/view_bvh_character.py /path/to/motion.bvh
 
 ![BVH skeleton and motion sequencer](../images/animation/bvh_motion.png)
 
+## Save motion with a scene
+
+In an initialized Native App, bake a `SkeletonMotion` at 60 fps before saving.
+For a skinned character, use the parent path of the surface meshes. To show
+bones and joints, omit `surface` and use a new path.
+
+```python
+app.bake_motion(path="/Character", motion=motion, surface=surface)
+app.save_scene(path="character.kscene")
+```
+
+After loading, use `app.set_scene_frame(frame=0)` for the first frame or
+`app.set_scene_frame(frame=app.scene_end_frame)` for the last.
+
 ## Play multiple motion formats together
 
 `view_motion_party.py` loads BVH, FBX, and AMASS/SMPL-X motion into the same
@@ -124,6 +138,14 @@ python ./python/examples/view_motion_party.py \
 The SMPL-X neutral model is resolved from KangEngine's repository model
 location. Use the command-line path options when the example assets or AMASS
 dataset are stored elsewhere.
+
+With a USD-enabled build, add `--export output/motion_party.usdc` to save the
+scene at 60 fps. Shorter clips repeat until the longest clip ends.
+Keep the `textures/` folder beside the file.
+
+```bash
+python python/examples/view_usd_scene.py output/motion_party.usdc --timeline
+```
 
 <details>
 <summary>Complete source: <code>view_motion_party.py</code></summary>

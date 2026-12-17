@@ -1,5 +1,6 @@
 // Collects instance state and converts material values for renderers.
 #include "scene_render_bridge.hpp"
+#include "material_texture_slots.hpp"
 
 #include "engine/graphics/material/material.hpp"
 #include "engine/scene/component/mesh_component.hpp"
@@ -81,29 +82,10 @@ RenderMaterialData SceneRenderBridge::materialData(const Material& material) {
 std::vector<std::pair<const char*, Backend::Texture*>>
 SceneRenderBridge::materialTextures(const Material& material) {
     std::vector<std::pair<const char*, Backend::Texture*>> textures;
-    auto add = [&](const char* slot, Backend::Texture* texture) {
+    visitMaterialTextures(material, [&](auto slot, auto, auto texture) {
         if (texture)
             textures.emplace_back(slot, texture);
-    };
-    if (const auto* color = dynamic_cast<const ColorMaterial*>(&material)) {
-        add("base_color_texture", color->baseColorTexture);
-        add("normal_texture", color->normalTexture);
-    } else if (const auto* phong = dynamic_cast<const PhongMaterial*>(&material)) {
-        add("diffuse_map", phong->diffuseMap);
-        add("specular_map", phong->specularMap);
-        add("alpha_map", phong->alphaMap);
-        add("normal_map", phong->normalMap);
-    } else if (const auto* pbr = dynamic_cast<const PBRMaterial*>(&material)) {
-        add("base_color_texture", pbr->baseColorTexture);
-        add("normal_texture", pbr->normalTexture);
-        add("metallic_roughness_texture", pbr->metallicRoughnessTexture);
-        add("metallic_texture", pbr->metallicTexture);
-        add("roughness_texture", pbr->roughnessTexture);
-        add("ao_texture", pbr->aoTexture);
-        add("orm_texture", pbr->ormTexture);
-        add("emissive_texture", pbr->emissiveTexture);
-        add("opacity_texture", pbr->opacityTexture);
-    }
+    });
     return textures;
 }
 

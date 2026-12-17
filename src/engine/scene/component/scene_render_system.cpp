@@ -6,6 +6,7 @@
 #include "engine/scene/component/mesh_component.hpp"
 #include "engine/scene/component/selection_component.hpp"
 #include "engine/scene/native/prim.hpp"
+#include "engine/scene/io/scene_document.hpp"
 #include "engine/scene/scene_resource_manager.hpp"
 
 #include <stdexcept>
@@ -135,7 +136,8 @@ SceneRenderSystem::addSkinnedRenderable(Prim& prim, Material* material,
         component = prim.addRenderComponent();
     try {
         component->setTransformSource(source);
-        if (!registerSkinnedRenderable(component, material, skinnedMesh)) {
+        auto sourceMesh = std::make_shared<SkinnedMeshData>(skinnedMesh);
+        if (!registerSkinnedRenderable(component, material, std::move(sourceMesh))) {
             if (created)
                 prim.removeRenderComponent();
             return nullptr;
@@ -175,7 +177,7 @@ SceneRenderSystem::addRenderable(Prim& prim, Material* material,
 void SceneRenderSystem::finishRegistration(
     const std::shared_ptr<RenderComponent>& component,
     RenderableHandle renderable, Material* material,
-    const SkinnedMeshData* skinnedMesh) {
+    std::shared_ptr<SkinnedMeshData> skinnedMesh) {
     Registration registration;
     registration.component = component;
     registration.prim = component->owner();
@@ -184,9 +186,8 @@ void SceneRenderSystem::finishRegistration(
     registration.material = material;
     registration.state = {component->isDoubleSided(), component->castsShadow(),
                           component->alphaMode(), component->alphaCutoff()};
-    if (skinnedMesh)
-        registration.skinnedMesh = *skinnedMesh;
-    _registrations.emplace(component.get(), registration);
+    registration.skinnedMesh = std::move(skinnedMesh);
+    _registrations.emplace(component.get(), std::move(registration));
     component->setRegistrationCallbacks(
         [this](RenderComponent& detached) { unregister(detached); },
         [this](RenderComponent& changed) { syncState(changed); });
@@ -225,15 +226,15 @@ bool SceneRenderSystem::registerRenderable(
 
 bool SceneRenderSystem::registerSkinnedRenderable(
     const std::shared_ptr<RenderComponent>& component, Material* material,
-    const SkinnedMeshData& skinnedMesh) {
+    std::shared_ptr<SkinnedMeshData> skinnedMesh) {
     validateRegistration(component);
     registerResources(*component, material);
     const auto handle = _renderer->addSkinnedRenderable(
-        material, component->owner(), skinnedMesh,
+        material, component->owner(), *skinnedMesh,
         component->transformSource());
     if (handle == InvalidHandle)
         return false;
-    finishRegistration(component, handle, material, &skinnedMesh);
+    finishRegistration(component, handle, material, std::move(skinnedMesh));
     return true;
 }
 
@@ -504,9 +505,17 @@ RenderableHandle SceneRenderSystem::handle(const RenderComponent& component,
     return it->second.handle;
 }
 
-void SceneRenderSystem::validateStaticRegistrations() const {
+void SceneRenderSystem::validateSceneRegistrations(
+    const SceneEditorState& editor) const {
     for (const auto& [component, registration] : _registrations) {
-        if (registration.skinnedMesh || registration.geometry ||
+        if (registration.skinnedMesh) {
+            const auto it = editor.skins.find(registration.prim->getPath());
+            if (it == editor.skins.end() ||
+                it->second.source != registration.skinnedMesh)
+                throw std::invalid_argument(registration.prim->getPath() +
+                                            ": runtime skin cannot be saved");
+        }
+        if (registration.geometry ||
             !registration.textureBindings.empty())
             throw std::invalid_argument(
                 registration.prim->getPath() +

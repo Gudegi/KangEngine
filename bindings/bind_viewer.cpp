@@ -874,9 +874,16 @@ void bind_viewer(py::module& m) {
         "Native application shell with a window, scene, renderer, and input.")
         .def(py::init<>(), "Create an uninitialized application.")
         .def("load_scene", &App::loadScene, py::arg("path"),
-             "Open an editable .kscene between frames.")
+             "Open an editable scene between frames.")
         .def("save_scene", &App::saveScene, py::arg("path"),
-             "Save the authored scene as .kscene YAML.")
+             "Save the authored scene.")
+        .def("_bake_motion", &App::bakeMotion, py::arg("path"),
+             py::arg("motion"), py::arg("parts"), py::arg("config"),
+             py::arg("duration"), py::arg("loop"))
+        .def_property_readonly("scene_frame", &App::sceneFrame)
+        .def_property_readonly("scene_end_frame", &App::sceneEndFrame)
+        .def("set_scene_frame", &App::setSceneFrame, py::arg("frame"),
+             "Sample local transforms and skinning at 60 fps.")
         .def("_add_scene_prim", &MenuBarPanel::addScenePrim, py::arg("kind"))
         .def(
             "initialize",

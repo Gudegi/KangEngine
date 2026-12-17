@@ -4,6 +4,7 @@
 #include "engine/scene/component/component.hpp"
 
 #include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
 namespace KE {
@@ -14,7 +15,7 @@ enum class CameraProjectionType {
     Orthographic,
 };
 
-// Owns camera projection settings; position and orientation come from Prim transforms.
+// Owns projection settings. The Prim supplies the camera pose.
 class CameraComponent : public ComponentBase {
   public:
     CameraProjectionType projectionType() const;
@@ -23,6 +24,11 @@ class CameraComponent : public ComponentBase {
                         float farPlane);
     void setOrthographic(float verticalSize, float nearPlane, float farPlane);
 
+    // Film dimensions in tenths of a scene unit. The viewport sets render
+    // aspect.
+    static constexpr glm::vec2 defaultFilmAperture{36.0f, 24.0f};
+    void setFilmAperture(glm::vec2 aperture);
+    glm::vec2 filmAperture() const;
     float verticalFovDegrees() const;
     float orthographicSize() const;
     float nearPlane() const;
@@ -42,6 +48,7 @@ class CameraComponent : public ComponentBase {
     void detach();
 
     CameraProjectionType _projectionType = CameraProjectionType::Perspective;
+    glm::vec2 _filmAperture = defaultFilmAperture;
     float _verticalFovDegrees = 45.0f;
     float _orthographicSize = 5.0f;
     float _nearPlane = 0.1f;

@@ -38,6 +38,13 @@ void checkHierarchy(Prim& root) {
         for (auto* child : parent.getChildren()) {
             if (child->getPath() == "/.Resources")
                 continue;
+            if (child->hasLightComponent() &&
+                ((child->getLightType() == LightType::Dome &&
+                  !child->getDomeLight().texturePath.empty()) ||
+                 (child->getLightType() == LightType::Rect &&
+                  !child->getRectLight().texturePath.empty())))
+                throw std::invalid_argument(
+                    "Open textured lights in the Native App");
             if (++count > SceneEditor::maxItems ||
                 depth >= SceneEditor::maxDepth ||
                 child->getName().size() > 1024)
@@ -349,20 +356,7 @@ void SceneEditor::seek(int index) {
     frame = std::clamp(index, 0, endFrame);
     _fraction = 0;
     for (const auto& [prim, keys] : _tracks) {
-        const auto next = keys.upper_bound(frame);
-        const auto prev = next == keys.begin() ? next : std::prev(next);
-        auto pose = prev->second;
-        if (next != keys.end() && next != prev) {
-            const float t =
-                float(frame - prev->first) / (next->first - prev->first);
-            pose.translation =
-                glm::mix(pose.translation, next->second.translation, t);
-            pose.scale = glm::mix(pose.scale, next->second.scale, t);
-            pose.rotation = glm::slerp(pose.rotation, next->second.rotation, t);
-        }
-        const auto local = glm::translate(glm::mat4(1), pose.translation) *
-                           glm::mat4_cast(pose.rotation) *
-                           glm::scale(glm::mat4(1), pose.scale);
+        const auto local = Scene::SceneTimeline::sample(keys, frame).matrix();
         // Held keys must not invalidate an otherwise static scene every frame.
         if (prim->computeLocalMatrix() != local)
             edit(*prim).setLocalMatrix(local);

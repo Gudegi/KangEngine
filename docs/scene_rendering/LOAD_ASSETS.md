@@ -8,11 +8,26 @@ that data is displayed.
 
 ## Editable scenes
 
-Use **File → Open** or **Save As** in the Native App to work with
-`.kscene` files. Static meshes, opaque PBR materials, base-color textures,
-perspective cameras, and untextured lights can be
-[edited in the browser](BROWSER_SCENE.md).
-Keep referenced OBJ files and images alongside the scene.
+Use **File → Open** or **Save As** in the Native App for `.kscene` files.
+USD-enabled builds also open and save USD scenes. Choose `.usda` for text
+or `.usd` and `.usdc` for binary output.
+
+In Python, call these methods between frames after initializing the App.
+Look up prims again after loading.
+
+```python
+app.load_scene(path="lab.usda")
+app.save_scene(path="lab.kscene")
+app.save_scene(path="lab.usdc")
+```
+
+- Keep referenced OBJ files and images with `.kscene` files. See
+  [browser editing](BROWSER_SCENE.md) for supported features.
+- Keep the generated `textures/` folder beside exported USD files.
+- Native preserves HDRI and rectangle light textures but renders without them.
+- Both formats support transform animation and linear skinning at 60 fps,
+  with up to 128 joints per skeleton and four influences per vertex.
+- Keep the original USD for blend shapes, physics, layers, references and variants.
 
 ## OBJ with materials
 
@@ -174,7 +189,7 @@ for i, mesh in enumerate(meshes):
     )
 ```
 
-## USD scenes
+## Static USD scenes
 
 Build with USD support (`make build_usd_python`), then open the scene's root
 layer. Referenced layers and textures must remain in their original relative

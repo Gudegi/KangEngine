@@ -409,7 +409,14 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
     _hideUI = hideUI;
     _upAxis = upAxis;
 
-    _scene = Scene::SceneFactory::createBackend(sceneBackendType);
+    if (sceneBackendType == Scene::BackendType::Native) {
+        _sceneDocument = std::make_shared<Scene::SceneDocument>();
+        _sceneDocument->upAxis = upAxis;
+        _scene = std::shared_ptr<Scene::SceneBackend>(_sceneDocument,
+                                                      &_sceneDocument->scene);
+    } else {
+        _scene = Scene::SceneFactory::createBackend(sceneBackendType);
+    }
     if (!_scene) {
         std::cerr << "Failed to create scene" << std::endl;
         return;
@@ -1873,6 +1880,14 @@ bool App::removePrim(const std::string& path) {
     if (!prim)
         return false;
 
+    if (_sceneDocument && !_sceneDocument->editor.skins.empty()) {
+        const auto within = [&](const std::string& name) {
+            return name == path || name.rfind(path + "/", 0) == 0;
+        };
+        for (const auto& [mesh, skin] : _sceneDocument->editor.skins)
+            if (within(skin.skeleton) && !within(mesh))
+                throw std::invalid_argument("Skeleton still bound to " + mesh);
+    }
     std::vector<Scene::Prim*> subtree;
     prim->traverse([&](Scene::Prim* child) {
         if (child)
@@ -1902,13 +1917,17 @@ bool App::removePrim(const std::string& path) {
         }
     }
 
-    if (_sceneDocument && _sceneDocument->editor.timeline) {
-        auto& tracks = _sceneDocument->editor.timeline->tracks;
-        tracks.erase(path);
-        const auto prefix = path + "/";
-        auto it = tracks.lower_bound(prefix);
-        while (it != tracks.end() && it->first.rfind(prefix, 0) == 0)
-            it = tracks.erase(it);
+    if (_sceneDocument && (_sceneDocument->editor.timeline ||
+                           !_sceneDocument->editor.skeletonRoots.empty())) {
+        auto& editor = _sceneDocument->editor;
+        for (const auto* child : subtree) {
+            const auto& name = child->getPath();
+            editor.skeletonRoots.erase(name);
+            editor.skeletons.erase(name);
+            editor.skins.erase(name);
+            if (editor.timeline)
+                editor.timeline->tracks.erase(name);
+        }
     }
     const bool removed = _scene->removePrim(path);
     if (removed)
