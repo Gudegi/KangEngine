@@ -29,7 +29,7 @@ class FbxMotionViewer(ke.App):
         fbx_file: Path,
         clip_index: int,
         fps: float,
-        scale: float,
+        scale: float | None,
         line_radius: float,
     ):
         super().__init__()
@@ -168,7 +168,7 @@ def main():
     parser.add_argument("--fbx-file", default=str(default_fbx_file()))
     parser.add_argument("--clip-index", type=int, default=-1)
     parser.add_argument("--fps", type=float, default=-1.0)
-    parser.add_argument("--scale", type=float, default=0.01)
+    parser.add_argument("--scale", type=float, help="Override FBX unit conversion")
     parser.add_argument("--line-radius", type=float, default=0.01)
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)

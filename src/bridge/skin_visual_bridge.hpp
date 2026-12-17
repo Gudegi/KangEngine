@@ -4,11 +4,13 @@
 #include "animation/skeleton_motion.hpp"
 #include "engine/graphics/renderer/rasterizer.hpp"
 #include "engine/scene/scene_backend.hpp"
+#include "utils/types.hpp"
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -46,19 +48,22 @@ class SkinVisualBridge {
         std::shared_ptr<Scene::RenderComponent> component;
     };
 
-    static SkinVisualBridge
-    fromFBX(App* app, Material* material, const std::string& fbxPath,
-            const std::string& primBasePath = "/fbx_character",
-            int clipIndex = -1, float fps = -1.0f, float scale = 0.01f,
-            bool useMaterials = true,
-            std::shared_ptr<const Animation::SkeletonTree> skeletonTree = nullptr);
+    static SkinVisualBridge fromFBX(
+        App* app, Material* material, const std::string& fbxPath,
+        const std::string& primBasePath = "/fbx_character", int clipIndex = -1,
+        float fps = -1.0f, std::optional<float> scale = std::nullopt,
+        bool useMaterials = true,
+        std::shared_ptr<const Animation::SkeletonTree> skeletonTree = nullptr,
+        std::optional<UpAxis> upAxis = UpAxis::Y);
 
     static SkinVisualBridge fromFBXWithBind(
         App* app, Material* material, const std::string& motionFbxPath,
         const std::string& bindFbxPath,
         const std::string& primBasePath = "/fbx_character", int clipIndex = -1,
-        float fps = -1.0f, float scale = 0.01f, bool useMaterials = true,
-        std::shared_ptr<const Animation::SkeletonTree> skeletonTree = nullptr);
+        float fps = -1.0f, std::optional<float> scale = std::nullopt,
+        bool useMaterials = true,
+        std::shared_ptr<const Animation::SkeletonTree> skeletonTree = nullptr,
+        std::optional<UpAxis> upAxis = UpAxis::Y);
 
     Animation::SkeletonState applyTime(float time, bool loop = true);
     Animation::SkeletonState applyState(const Animation::SkeletonState& state);

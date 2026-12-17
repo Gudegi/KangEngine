@@ -38,18 +38,54 @@ enum class LoadContent { Skeleton, Motion, StaticMeshes, Meshes, Character };
 
 using ScenePtr = std::unique_ptr<ufbx_scene, decltype(&ufbx_free_scene)>;
 
+ufbx_coordinate_axes targetAxes(UpAxis upAxis) {
+    switch (upAxis) {
+    case UpAxis::Y:
+        return ufbx_axes_right_handed_y_up;
+    case UpAxis::Z:
+        return ufbx_axes_right_handed_z_up;
+    case UpAxis::X:
+        // Match upAxisRotation(): rotate Y-up by -90 degrees about Z.
+        return {UFBX_COORDINATE_AXIS_NEGATIVE_Y,
+                UFBX_COORDINATE_AXIS_POSITIVE_X,
+                UFBX_COORDINATE_AXIS_POSITIVE_Z};
+    }
+    throw std::invalid_argument("Invalid FBX up axis");
+}
+
+float importScale(const ufbx_scene& scene, std::optional<float> scale) {
+    if (scale)
+        return *scale;
+    const float meters = static_cast<float>(scene.settings.unit_meters);
+    if (!std::isfinite(meters) || meters <= 0.0f)
+        throw std::runtime_error(
+            "Invalid FBX unit size. Specify an explicit scale.");
+    return meters;
+}
+
 ScenePtr loadSceneOrThrow(const std::string& fbxPath, LoadContent content,
+                          std::optional<UpAxis> upAxis,
                           ImportDiagnostics* diagnostics = nullptr) {
     ufbx_load_opts opts{};
     opts.file_format = UFBX_FILE_FORMAT_FBX;
     opts.ignore_geometry =
         content == LoadContent::Skeleton || content == LoadContent::Motion;
     opts.ignore_embedded = opts.ignore_geometry;
+    opts.retain_vertex_attrib_w = !opts.ignore_geometry;
     opts.skip_skin_vertices =
         opts.ignore_geometry || content == LoadContent::StaticMeshes;
     opts.clean_skin_weights = true;
     opts.ignore_animation =
         content != LoadContent::Motion && content != LoadContent::Character;
+
+    // The synthetic scene root is absent from SkeletonTree. Apply the basis
+    // change to the authored nodes and bind matrices instead. Unit conversion
+    // stays in the shared vertex/translation path, including manual overrides.
+    if (upAxis) {
+        opts.target_axes = targetAxes(*upAxis);
+        opts.space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
+        opts.handedness_conversion_axis = UFBX_MIRROR_AXIS_X;
+    }
 
     ufbx_error error{};
     ScenePtr scene(ufbx_load_file(fbxPath.c_str(), &opts, &error),
@@ -59,15 +95,9 @@ ScenePtr loadSceneOrThrow(const std::string& fbxPath, LoadContent content,
                                              fbxPath, error.description.data));
     }
 
-    // The public scale argument operates on source units, including bind poses.
-    const auto axes = scene->settings.axes;
-    const auto expected = ufbx_axes_right_handed_y_up;
-    if (ufbx_coordinate_axes_valid(axes) &&
-        (axes.up != expected.up || axes.right != expected.right ||
-         axes.front != expected.front)) {
+    if (upAxis && !ufbx_coordinate_axes_valid(scene->settings.axes)) {
         const auto message = fmt::format(
-            "'{}' uses a different axis convention. KangEngine assumes Y-up, "
-            "right-handed data and does not apply automatic axis conversion.",
+            "'{}' has incomplete axis metadata. Keeping the source axes.",
             fbxPath);
         if (diagnostics)
             diagnostics->warnings.push_back(message);
@@ -165,6 +195,7 @@ SkeletonTree skeletonFromNodes(SkeletonNodes& joints,
 struct AnimationClips {
     std::vector<FBXAnimationClipInfo> infos;
     std::vector<const ufbx_anim_stack*> stacks;
+    size_t animatedCount = 0;
 };
 
 AnimationClips clipsFromScene(const ufbx_scene& scene) {
@@ -173,15 +204,16 @@ AnimationClips clipsFromScene(const ufbx_scene& scene) {
         clips.stacks.push_back(stack);
 
     // Some exporters put an empty default take before the authored clips.
-    std::stable_partition(clips.stacks.begin(), clips.stacks.end(),
-                          [](const ufbx_anim_stack* stack) {
-                              for (const ufbx_anim_layer* layer :
-                                   stack->layers) {
-                                  if (layer->anim_props.count)
-                                      return true;
-                              }
-                              return false;
-                          });
+    const auto emptyBegin = std::stable_partition(
+        clips.stacks.begin(), clips.stacks.end(),
+        [](const ufbx_anim_stack* stack) {
+            for (const ufbx_anim_layer* layer : stack->layers) {
+                if (layer->anim_props.count)
+                    return true;
+            }
+            return false;
+        });
+    clips.animatedCount = emptyBegin - clips.stacks.begin();
     for (const ufbx_anim_stack* stack : clips.stacks) {
         clips.infos.push_back({stack->name.data, stack->time_begin,
                                stack->time_end,
@@ -190,8 +222,8 @@ AnimationClips clipsFromScene(const ufbx_scene& scene) {
     return clips;
 }
 
-int resolveClipIndex(const std::vector<FBXAnimationClipInfo>& clips,
-                     int requestedClipIndex) {
+int resolveClipIndex(const AnimationClips& takes, int requestedClipIndex) {
+    const auto& clips = takes.infos;
     if (clips.empty()) {
         throw std::runtime_error("FBX file has no animation clips");
     }
@@ -205,9 +237,11 @@ int resolveClipIndex(const std::vector<FBXAnimationClipInfo>& clips,
         return requestedClipIndex;
     }
 
+    // Static takes remain selectable, including files without animation curves.
+    const size_t count = takes.animatedCount ? takes.animatedCount : clips.size();
     int longestIndex = 0;
     double longestDuration = clips[0].endTime - clips[0].startTime;
-    for (int i = 1; i < static_cast<int>(clips.size()); ++i) {
+    for (int i = 1; i < static_cast<int>(count); ++i) {
         const double duration = clips[i].endTime - clips[i].startTime;
         if (duration > longestDuration) {
             longestDuration = duration;
@@ -509,7 +543,7 @@ glm::mat4 glmMat4FromRowMajorArray(const std::array<float, 16>& a) {
 struct MeshVertexKey {
     uint32_t controlPoint;
     glm::uvec3 normal;
-    glm::uvec3 tangent;
+    glm::uvec4 tangent;
     glm::uvec2 uv;
 
     bool operator==(const MeshVertexKey& other) const {
@@ -526,6 +560,7 @@ struct MeshVertexKeyHash {
             mix(key.normal[i]);
             mix(key.tangent[i]);
         }
+        mix(key.tangent.w);
         mix(key.uv.x);
         mix(key.uv.y);
         return h;
@@ -539,6 +574,9 @@ void triangulateMeshGeometry(
     const bool hasNormals = mesh.vertex_normal.exists;
     const bool hasTangents = mesh.vertex_tangent.exists;
     const bool hasUVs = mesh.vertex_uv.exists;
+    const bool hasFrame =
+        hasNormals && hasTangents && mesh.vertex_bitangent.exists;
+    const bool needsTangents = hasTangents || hasUVs;
     const size_t indexCount =
         (partition ? partition->num_triangles : mesh.num_triangles) * 3;
     if (!indexCount)
@@ -550,7 +588,7 @@ void triangulateMeshGeometry(
     meshData.vertices.reserve(vertexCount);
     if (hasNormals)
         meshData.normals.reserve(vertexCount);
-    if (hasTangents)
+    if (needsTangents)
         meshData.tangents.reserve(vertexCount);
     if (hasUVs)
         meshData.uvs.reserve(vertexCount);
@@ -566,17 +604,31 @@ void triangulateMeshGeometry(
     auto matches = [&](uint32_t i, const MeshVertexKey& key) {
         return glm::floatBitsToUint(meshData.normals[i]) == key.normal &&
                (!hasUVs || glm::floatBitsToUint(meshData.uvs[i]) == key.uv) &&
-               (!hasTangents || glm::floatBitsToUint(glm::vec3(
-                                    meshData.tangents[i])) == key.tangent);
+               (!needsTangents ||
+                glm::floatBitsToUint(meshData.tangents[i]) == key.tangent);
     };
-    auto appendCorner = [&](uint32_t src) {
+    auto appendCorner = [&](uint32_t src, float uvSign) {
         const uint32_t point = mesh.vertex_indices[src];
         const auto normal = hasNormals
                                 ? glmNormalFromFbx(mesh.vertex_normal[src])
                                 : glm::vec3(0.0f);
-        const auto tangent = hasTangents
-                                 ? glmNormalFromFbx(mesh.vertex_tangent[src])
-                                 : glm::vec3(0.0f);
+        // Split mirrored seams even when MikkTSpace will generate tangents.
+        glm::vec4 tangent(0.0f, 0.0f, 0.0f, uvSign);
+        if (hasTangents) {
+            const auto t = glmNormalFromFbx(mesh.vertex_tangent[src]);
+            double sign = 0.0;
+            if (hasFrame) {
+                const auto b = glmNormalFromFbx(mesh.vertex_bitangent[src]);
+                sign = glm::dot(glm::cross(normal, t), b);
+            }
+            if (sign == 0.0) {
+                sign = ufbx_get_vertex_w_vec3(&mesh.vertex_tangent, src);
+                if (mesh.reversed_winding)
+                    sign = -sign;
+            }
+            tangent = glm::vec4(t, sign == 0.0 ? uvSign
+                                               : (sign < 0.0 ? -1.0f : 1.0f));
+        }
         const auto uv =
             hasUVs ? glmVec2FromFbx(mesh.vertex_uv[src]) : glm::vec2(0.0f);
 
@@ -606,12 +658,26 @@ void triangulateMeshGeometry(
             glmVec3FromFbx(mesh.vertices[point], scale));
         if (hasNormals)
             meshData.normals.push_back(normal);
-        if (hasTangents)
-            meshData.tangents.emplace_back(tangent, 1.0f);
+        if (needsTangents)
+            meshData.tangents.push_back(tangent);
         if (hasUVs)
             meshData.uvs.push_back(uv);
         if (renderToControlPoint)
             renderToControlPoint->push_back(point);
+    };
+
+    auto appendTriangle = [&](uint32_t a, uint32_t b, uint32_t c) {
+        float sign = 1.0f;
+        if (hasUVs && !hasFrame) {
+            const auto uv = glmVec2FromFbx(mesh.vertex_uv[a]);
+            const auto u = glmVec2FromFbx(mesh.vertex_uv[b]) - uv;
+            const auto v = glmVec2FromFbx(mesh.vertex_uv[c]) - uv;
+            if (u.x * v.y < u.y * v.x)
+                sign = -1.0f;
+        }
+        appendCorner(a, sign);
+        appendCorner(b, sign);
+        appendCorner(c, sign);
     };
 
     std::vector<uint32_t> corners(mesh.max_face_triangles * 3);
@@ -624,15 +690,14 @@ void triangulateMeshGeometry(
             if (face.num_indices < 3)
                 continue;
             if (face.num_indices == 3) {
-                appendCorner(face.index_begin);
-                appendCorner(face.index_begin + 1);
-                appendCorner(face.index_begin + 2);
+                appendTriangle(face.index_begin, face.index_begin + 1,
+                               face.index_begin + 2);
                 continue;
             }
             const size_t triangles = ufbx_triangulate_face(
                 corners.data(), corners.size(), &mesh, face);
-            for (size_t i = 0; i < triangles * 3; ++i)
-                appendCorner(corners[i]);
+            for (size_t i = 0; i < triangles * 3; i += 3)
+                appendTriangle(corners[i], corners[i + 1], corners[i + 2]);
         }
     }
 
@@ -649,7 +714,7 @@ SkeletonMotion loadMotionFromScene(const std::string& fbxPath,
                                    const ufbx_scene& scene,
                                    const AnimationClips& clips, int clipIndex,
                                    float fps, float scale) {
-    clipIndex = resolveClipIndex(clips.infos, clipIndex);
+    clipIndex = resolveClipIndex(clips, clipIndex);
 
     const FBXAnimationClipInfo& clip = clips.infos[clipIndex];
     if (fps <= 0.0f)
@@ -750,8 +815,22 @@ void remapSkinnedMeshesByName(std::vector<FBXSkinnedMeshInfo>& meshes,
 }
 
 void transformMeshData(Scene::MeshData& meshData, const glm::mat4& transform) {
-    const glm::mat3 normalTransform =
-        glm::transpose(glm::inverse(glm::mat3(transform)));
+    if (transform == glm::mat4(1.0f))
+        return;
+
+    const glm::mat3 linear(transform);
+    const bool reflected = glm::determinant(linear) < 0.0f;
+    if (reflected) {
+        for (size_t i = 0; i + 2 < meshData.indices.size(); i += 3)
+            std::swap(meshData.indices[i + 1], meshData.indices[i + 2]);
+    }
+
+    // Cofactors give the inverse transpose up to scale and also handle
+    // a flattened axis without dividing by a zero determinant.
+    const float sign = reflected ? -1.0f : 1.0f;
+    const glm::mat3 normalTransform(sign * glm::cross(linear[1], linear[2]),
+                                    sign * glm::cross(linear[2], linear[0]),
+                                    sign * glm::cross(linear[0], linear[1]));
 
     for (glm::vec3& position : meshData.vertices) {
         const glm::vec4 p = transform * glm::vec4(position, 1.0f);
@@ -761,24 +840,24 @@ void transformMeshData(Scene::MeshData& meshData, const glm::mat4& transform) {
     for (glm::vec3& normal : meshData.normals) {
         const glm::vec3 n = normalTransform * normal;
         const float len = glm::length(n);
-        normal = (len > 1e-8f) ? (n / len) : glm::vec3(0.0f, 1.0f, 0.0f);
+        normal = (len > 0.0f) ? (n / len) : glm::vec3(0.0f, 1.0f, 0.0f);
     }
 
-    if (meshData.tangents.size() == meshData.vertices.size()) {
-        const glm::mat3 tangentTransform = glm::mat3(transform);
-        for (size_t i = 0; i < meshData.tangents.size(); ++i) {
-            glm::vec4& tangent = meshData.tangents[i];
-            const glm::vec3 t = tangentTransform * glm::vec3(tangent);
-            const glm::vec3 n = i < meshData.normals.size()
-                                    ? meshData.normals[i]
-                                    : glm::vec3(0.0f, 1.0f, 0.0f);
-            const glm::vec3 ortho = t - glm::dot(t, n) * n;
-            const float len = glm::length(ortho);
-            tangent = glm::vec4(len > 1e-8f ? ortho / len
-                                            : glm::vec3(1.0f, 0.0f, 0.0f),
-                                tangent.w);
-        }
-    }
+    for (glm::vec4& tangent : meshData.tangents)
+        tangent = glm::vec4(linear * glm::vec3(tangent), sign * tangent.w);
+    Geometry::orthonormalizeTangents(meshData);
+}
+
+void bakeStaticTransform(Scene::MeshData& mesh, const ufbx_node& node,
+                         float scale) {
+    // Vertex positions already use the requested units. Scale only the
+    // translation of the combined geometry, node and parent transform.
+    const auto& world = node.geometry_to_world;
+    glm::mat4 transform(1.0f);
+    for (int col = 0; col < 3; ++col)
+        transform[col] = glm::vec4(glmVec3FromFbx(world.cols[col], 1.0f), 0.0f);
+    transform[3] = glm::vec4(glmVec3FromFbx(world.cols[3], scale), 1.0f);
+    transformMeshData(mesh, transform);
 }
 
 void bakeBindMeshTransforms(std::vector<FBXSkinnedMeshInfo>& meshes) {
@@ -839,6 +918,7 @@ loadSkinnedMeshesFromScene(const std::string& fbxPath, const ufbx_scene& scene,
 
         const auto* skin = skinForMesh(*node->mesh);
         if (!skin) {
+            bakeStaticTransform(data.mesh, *node, scale);
             info.unweightedVertexCount = info.metadata.vertexCount;
             result.push_back(std::move(info));
             continue;
@@ -902,28 +982,33 @@ loadSkinnedMeshesFromScene(const std::string& fbxPath, const ufbx_scene& scene,
 
 } // namespace
 
-SkeletonTree FBXLoader::loadSkeleton(const std::string& fbxPath, float scale) {
-    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Skeleton);
+SkeletonTree FBXLoader::loadSkeleton(const std::string& fbxPath,
+                                     std::optional<float> scale,
+                                     std::optional<UpAxis> upAxis) {
+    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Skeleton, upAxis);
     auto joints = orderedImportNodes(*scene);
-    return skeletonFromNodes(joints, fbxPath, scale);
+    return skeletonFromNodes(joints, fbxPath, importScale(*scene, scale));
 }
 
 std::vector<FBXAnimationClipInfo>
 FBXLoader::loadAnimationClipInfos(const std::string& fbxPath) {
-    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Motion);
+    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Motion, std::nullopt);
     return clipsFromScene(*scene).infos;
 }
 
 SkeletonMotion FBXLoader::loadMotion(const std::string& fbxPath, int clipIndex,
-                                     float fps, float scale) {
-    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Motion);
+                                     float fps, std::optional<float> scale,
+                                     std::optional<UpAxis> upAxis) {
+    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Motion, upAxis);
     return loadMotionFromScene(fbxPath, *scene, clipsFromScene(*scene),
-                               clipIndex, fps, scale);
+                               clipIndex, fps, importScale(*scene, scale));
 }
 
-std::vector<FBXStaticMeshInfo> FBXLoader::loadMeshes(const std::string& fbxPath,
-                                                     float scale) {
-    auto scene = loadSceneOrThrow(fbxPath, LoadContent::StaticMeshes);
+std::vector<FBXStaticMeshInfo>
+FBXLoader::loadMeshes(const std::string& fbxPath, std::optional<float> scale,
+                      std::optional<UpAxis> upAxis) {
+    auto scene = loadSceneOrThrow(fbxPath, LoadContent::StaticMeshes, upAxis);
+    const float factor = importScale(*scene, scale);
     TextureResolver textures{fbxPath, nullptr};
     std::vector<FBXStaticMeshInfo> result;
     for (const ufbx_node* node : scene->nodes) {
@@ -945,11 +1030,12 @@ std::vector<FBXStaticMeshInfo> FBXLoader::loadMeshes(const std::string& fbxPath,
                                            "material_" + std::to_string(i));
                 info.metadata.primaryMaterialIndex = i;
             }
-            triangulateMeshGeometry(*node->mesh, scale, info.meshData, nullptr,
+            triangulateMeshGeometry(*node->mesh, factor, info.meshData, nullptr,
                                     split ? &node->mesh->material_parts[i]
                                           : nullptr);
             if (info.meshData.vertices.empty())
                 continue;
+            bakeStaticTransform(info.meshData, *node, factor);
             info.metadata.vertexCount =
                 static_cast<int>(info.meshData.vertices.size());
             info.metadata.indexCount =
@@ -961,27 +1047,30 @@ std::vector<FBXStaticMeshInfo> FBXLoader::loadMeshes(const std::string& fbxPath,
     return result;
 }
 
-std::vector<FBXSkinnedMeshInfo>
-FBXLoader::loadSkinnedMeshes(const std::string& fbxPath, float scale,
-                             const SkeletonTree* skeletonTree) {
-    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Meshes);
-    auto meshes = loadSkinnedMeshesFromScene(fbxPath, *scene, scale);
+std::vector<FBXSkinnedMeshInfo> FBXLoader::loadSkinnedMeshes(
+    const std::string& fbxPath, std::optional<float> scale,
+    const SkeletonTree* skeletonTree, std::optional<UpAxis> upAxis) {
+    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Meshes, upAxis);
+    auto meshes =
+        loadSkinnedMeshesFromScene(fbxPath, *scene, importScale(*scene, scale));
     if (skeletonTree)
         remapSkinnedMeshesByName(meshes, *skeletonTree);
     return meshes;
 }
 
 FBXImportResult FBXLoader::parse(const std::string& fbxPath, int clipIndex,
-                                 float fps, float scale) {
+                                 float fps, std::optional<float> scale,
+                                 std::optional<UpAxis> upAxis) {
     FBXImportResult result;
-    auto scene =
-        loadSceneOrThrow(fbxPath, LoadContent::Character, &result.diagnostics);
+    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Character, upAxis,
+                                  &result.diagnostics);
+    const float factor = importScale(*scene, scale);
     auto clips = clipsFromScene(*scene);
     result.character.motion =
-        loadMotionFromScene(fbxPath, *scene, clips, clipIndex, fps, scale);
+        loadMotionFromScene(fbxPath, *scene, clips, clipIndex, fps, factor);
     result.clips = std::move(clips.infos);
-    result.character.skinnedMeshes =
-        loadSkinnedMeshesFromScene(fbxPath, *scene, scale, &result.diagnostics);
+    result.character.skinnedMeshes = loadSkinnedMeshesFromScene(
+        fbxPath, *scene, factor, &result.diagnostics);
     result.diagnostics.printWarnings("FBXLoader " + fbxPath);
     return result;
 }
@@ -989,21 +1078,24 @@ FBXImportResult FBXLoader::parse(const std::string& fbxPath, int clipIndex,
 FBXImportResult FBXLoader::parseWithBind(const std::string& motionFbxPath,
                                          const std::string& bindFbxPath,
                                          int clipIndex, float fps,
-                                         float scale) {
+                                         std::optional<float> scale,
+                                         std::optional<UpAxis> upAxis) {
     if (motionFbxPath == bindFbxPath)
-        return parse(motionFbxPath, clipIndex, fps, scale);
+        return parse(motionFbxPath, clipIndex, fps, scale, upAxis);
 
     FBXImportResult result;
     auto motionScene = loadSceneOrThrow(motionFbxPath, LoadContent::Motion,
-                                        &result.diagnostics);
-    auto bindScene =
-        loadSceneOrThrow(bindFbxPath, LoadContent::Meshes, &result.diagnostics);
+                                        upAxis, &result.diagnostics);
+    auto bindScene = loadSceneOrThrow(bindFbxPath, LoadContent::Meshes, upAxis,
+                                      &result.diagnostics);
     auto clips = clipsFromScene(*motionScene);
-    result.character.motion = loadMotionFromScene(motionFbxPath, *motionScene,
-                                                  clips, clipIndex, fps, scale);
+    result.character.motion =
+        loadMotionFromScene(motionFbxPath, *motionScene, clips, clipIndex, fps,
+                            importScale(*motionScene, scale));
     result.clips = std::move(clips.infos);
     result.character.skinnedMeshes = loadSkinnedMeshesFromScene(
-        bindFbxPath, *bindScene, scale, &result.diagnostics);
+        bindFbxPath, *bindScene, importScale(*bindScene, scale),
+        &result.diagnostics);
     remapSkinnedMeshesByName(result.character.skinnedMeshes,
                              result.character.motion.skeletonTree());
     result.diagnostics.printWarnings("FBXLoader " + motionFbxPath);
@@ -1012,24 +1104,28 @@ FBXImportResult FBXLoader::parseWithBind(const std::string& motionFbxPath,
 
 FBXCharacterData FBXLoader::loadCharacter(const std::string& fbxPath,
                                           int clipIndex, float fps,
-                                          float scale) {
-    return std::move(parse(fbxPath, clipIndex, fps, scale).character);
+                                          std::optional<float> scale,
+                                          std::optional<UpAxis> upAxis) {
+    return std::move(parse(fbxPath, clipIndex, fps, scale, upAxis).character);
 }
 
 FBXCharacterData
 FBXLoader::loadCharacterWithBind(const std::string& motionFbxPath,
                                  const std::string& bindFbxPath, int clipIndex,
-                                 float fps, float scale) {
+                                 float fps, std::optional<float> scale,
+                                 std::optional<UpAxis> upAxis) {
     return std::move(
-        parseWithBind(motionFbxPath, bindFbxPath, clipIndex, fps, scale)
+        parseWithBind(motionFbxPath, bindFbxPath, clipIndex, fps, scale, upAxis)
             .character);
 }
 
 namespace FBXDebug {
 
-std::vector<SkinClusterInfo> loadSkinClusterInfos(const std::string& fbxPath,
-                                                  float scale) {
-    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Meshes);
+std::vector<SkinClusterInfo>
+loadSkinClusterInfos(const std::string& fbxPath, std::optional<float> scale,
+                     std::optional<UpAxis> upAxis) {
+    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Meshes, upAxis);
+    const float factor = importScale(*scene, scale);
     std::vector<SkinClusterInfo> result;
     for (const ufbx_node* node : scene->nodes) {
         if (!node->mesh)
@@ -1060,9 +1156,9 @@ std::vector<SkinClusterInfo> loadSkinClusterInfos(const std::string& fbxPath,
             }
             for (int i = 0; i < 3; ++i) {
                 info.transformTranslation[i] =
-                    cluster->geometry_to_bone.cols[3].v[i] * scale;
+                    cluster->geometry_to_bone.cols[3].v[i] * factor;
                 info.transformLinkTranslation[i] =
-                    cluster->bind_to_world.cols[3].v[i] * scale;
+                    cluster->bind_to_world.cols[3].v[i] * factor;
             }
             result.push_back(std::move(info));
         }

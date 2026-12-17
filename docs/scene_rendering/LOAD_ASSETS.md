@@ -33,7 +33,7 @@ app.save_scene(path="lab.usdc")
 
 The OBJ and FBX snippets run inside `App.setup()`, with
 `import kangengine as ke`. Set `obj_file` or `fbx_file` to your asset path
-and `scale` to its unit conversion factor (use `1.0` for meter-scale assets).
+and set `scale` for OBJ unit conversion (use `1.0` for meter-scale assets).
 The FBX snippet also uses a material created through the App; see
 [Materials and Textures](MATERIALS_TEXTURES.md).
 
@@ -176,10 +176,20 @@ conversion from a single-body `ArticulationDesc` is needed.
 
 ## FBX mesh
 
+`load_meshes()` applies parent, node, and geometric transforms to each mesh.
+By default it returns world coordinates in meters with right-handed Y-up axes.
+Keep the meshes under a common parent to move the whole model.
+
+- Omit `scale` to read units from the file. Missing units default to centimeters.
+- A numeric `scale` replaces the unit conversion for vertices and translations.
+  Use `scale=1.0` to keep the original units.
+- Use `up_axis=ke.UpAxis.Z` for a Z-up scene or `up_axis=None` to preserve
+  the source axes. Incomplete axis metadata leaves the source axes unchanged.
+- Use `scale=0.01, up_axis=None` to reproduce the previous import defaults.
+
 ```python
 meshes: list[ke.asset.FBXMeshInfo] = ke.asset.FBXLoader.load_meshes(
     fbx_path=fbx_file,
-    scale=scale,
 )
 for i, mesh in enumerate(meshes):
     self.scene.add_mesh(

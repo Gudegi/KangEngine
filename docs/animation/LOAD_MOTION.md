@@ -21,7 +21,6 @@ fbx_motion: ke.animation.SkeletonMotion = ke.asset.FBXLoader.load_motion(
     fbx_path="character.fbx",
     clip_index=0,
     fps=60.0,
-    scale=0.01,
 )
 
 # AMASS poses mapped onto a selected body-model skeleton
@@ -34,12 +33,21 @@ amass_motion: ke.animation.SkeletonMotion = ke.asset.AMASSLoader.load_motion(
 )
 ```
 
-For FBX, `clip_index=-1` selects the longest take. To select a take by name,
-look up its index with `ke.asset.FBXLoader.load_animation_clip_infos(fbx_path=...)`.
-Takes with animated properties appear before empty takes. Each sample combines
+For FBX, `clip_index=-1` selects the longest take with animated properties.
+If all takes are empty, it selects the longest available take. To select a
+specific take, including an empty one, look up its index with
+`ke.asset.FBXLoader.load_animation_clip_infos(fbx_path=...)`. Takes with
+animated properties appear before empty takes. Each sample combines
 the clip's animation layers and stores root translation and local joint rotations.
-The loader preserves the source axes and applies `scale` to translations.
 Use joint names to match skeletons across files, as sibling order can differ.
+
+FBX motion, skeletons, and skin bindings use meters and right-handed Y-up
+axes by default. Pass `up_axis=ke.UpAxis.Z` for Z-up or `up_axis=None` to
+keep the source axes. A numeric `scale` overrides unit detection. With
+separate motion and bind files, omit `scale` to read each file's units
+independently. Use the same target axes for both files and any external skeleton.
+See [FBX mesh](../scene_rendering/LOAD_ASSETS.md#fbx-mesh) for unit overrides
+and missing metadata.
 
 Use `load_skeleton()` when only the hierarchy is needed. Use `parse()` when
 import diagnostics or source metadata are also needed:

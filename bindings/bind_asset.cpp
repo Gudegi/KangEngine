@@ -790,67 +790,79 @@ void bind_asset(py::module& m) {
     py::class_<FBXLoader>(asset, "FBXLoader",
                           "Loader for FBX skeletons, motions, and meshes.")
         .def_static("load_skeleton", &FBXLoader::loadSkeleton,
-                    py::arg("fbx_path"), py::arg("scale") = 0.01f,
+                    py::arg("fbx_path"), py::arg("scale") = py::none(),
+                    py::kw_only(), py::arg("up_axis") = UpAxis::Y,
                     "Load only the skeleton hierarchy from an FBX file.")
         .def_static("load_animation_clip_infos",
                     &FBXLoader::loadAnimationClipInfos, py::arg("fbx_path"),
                     "List animation clips available in an FBX file.")
         .def_static("load_motion", &FBXLoader::loadMotion, py::arg("fbx_path"),
                     py::arg("clip_index") = -1, py::arg("fps") = -1.0f,
-                    py::arg("scale") = 0.01f,
+                    py::arg("scale") = py::none(), py::kw_only(),
+                    py::arg("up_axis") = UpAxis::Y,
                     "Load skeleton motion from an FBX file.")
         .def_static(
             "load_meshes",
-            [](const std::string& fbxPath, float scale) {
+            [](const std::string& fbxPath, std::optional<float> scale,
+               std::optional<UpAxis> upAxis) {
                 py::list result;
-                for (auto& mesh : FBXLoader::loadMeshes(fbxPath, scale)) {
+                for (auto& mesh :
+                     FBXLoader::loadMeshes(fbxPath, scale, upAxis)) {
                     result.append(
                         std::make_shared<FBXStaticMeshInfo>(std::move(mesh)));
                 }
                 return result;
             },
-            py::arg("fbx_path"), py::arg("scale") = 0.01f,
+            py::arg("fbx_path"), py::arg("scale") = py::none(), py::kw_only(),
+            py::arg("up_axis") = UpAxis::Y,
             "Load static meshes from an FBX file.")
         .def_static(
             "parse", &FBXLoader::parse, py::arg("fbx_path"),
             py::arg("clip_index") = -1, py::arg("fps") = -1.0f,
-            py::arg("scale") = 0.01f,
+            py::arg("scale") = py::none(), py::kw_only(),
+            py::arg("up_axis") = UpAxis::Y,
             "Parse an FBX file and return character data plus diagnostics.")
         .def_static("parse_with_bind", &FBXLoader::parseWithBind,
                     py::arg("motion_fbx_path"), py::arg("bind_fbx_path"),
                     py::arg("clip_index") = -1, py::arg("fps") = -1.0f,
-                    py::arg("scale") = 0.01f,
+                    py::arg("scale") = py::none(), py::kw_only(),
+                    py::arg("up_axis") = UpAxis::Y,
                     "Parse FBX motion with a separate bind-pose FBX file.")
         .def_static("load_character", &FBXLoader::loadCharacter,
                     py::arg("fbx_path"), py::arg("clip_index") = -1,
-                    py::arg("fps") = -1.0f, py::arg("scale") = 0.01f,
+                    py::arg("fps") = -1.0f, py::arg("scale") = py::none(),
+                    py::kw_only(), py::arg("up_axis") = UpAxis::Y,
                     "Load FBX character data without diagnostics.")
         .def_static("load_character_with_bind",
                     &FBXLoader::loadCharacterWithBind,
                     py::arg("motion_fbx_path"), py::arg("bind_fbx_path"),
                     py::arg("clip_index") = -1, py::arg("fps") = -1.0f,
-                    py::arg("scale") = 0.01f,
+                    py::arg("scale") = py::none(), py::kw_only(),
+                    py::arg("up_axis") = UpAxis::Y,
                     "Load FBX character data using a separate bind-pose file.")
         .def_static(
             "load_skinned_meshes",
-            [](const std::string& fbxPath, float scale,
-               const Animation::SkeletonTree* skeletonTree) {
+            [](const std::string& fbxPath, std::optional<float> scale,
+               const Animation::SkeletonTree* skeletonTree,
+               std::optional<UpAxis> upAxis) {
                 py::list result;
-                for (auto& mesh :
-                     FBXLoader::loadSkinnedMeshes(fbxPath, scale, skeletonTree)) {
+                for (auto& mesh : FBXLoader::loadSkinnedMeshes(
+                         fbxPath, scale, skeletonTree, upAxis)) {
                     result.append(
                         std::make_shared<FBXSkinnedMeshInfo>(std::move(mesh)));
                 }
                 return result;
             },
-            py::arg("fbx_path"), py::arg("scale") = 0.01f,
-            py::kw_only(), py::arg("skeleton_tree") = nullptr,
-            "Load bind-world meshes, optionally remapping bone names to an existing skeleton.");
+            py::arg("fbx_path"), py::arg("scale") = py::none(), py::kw_only(),
+            py::arg("skeleton_tree") = nullptr, py::arg("up_axis") = UpAxis::Y,
+            "Load bind-world meshes, optionally remapping bone names to an "
+            "existing skeleton.");
 
     py::module_ fbxDebug = asset.def_submodule(
         "FBXDebug", "FBX debug and importer inspection helpers.");
     fbxDebug.def("load_skin_cluster_infos", &FBXDebug::loadSkinClusterInfos,
-                 py::arg("fbx_path"), py::arg("scale") = 0.01f,
+                 py::arg("fbx_path"), py::arg("scale") = py::none(),
+                 py::kw_only(), py::arg("up_axis") = UpAxis::Y,
                  "Load FBX skin cluster diagnostics.");
 
     py::class_<USDMeshInfo, std::shared_ptr<USDMeshInfo>>(
@@ -863,27 +875,41 @@ void bind_asset(py::module& m) {
                       "Resolved diffuse texture path.")
         .def_readonly("normal_texture_path", &USDMeshInfo::normalTexturePath,
                       "Resolved normal texture path.")
-        .def_readonly("metallic_roughness_texture_path", &USDMeshInfo::metallicRoughnessTexturePath)
-        .def_readonly("metallic_texture_path", &USDMeshInfo::metallicTexturePath)
-        .def_readonly("roughness_texture_path", &USDMeshInfo::roughnessTexturePath)
-        .def_readonly("emissive_texture_path", &USDMeshInfo::emissiveTexturePath)
+        .def_readonly("metallic_roughness_texture_path",
+                      &USDMeshInfo::metallicRoughnessTexturePath)
+        .def_readonly("metallic_texture_path",
+                      &USDMeshInfo::metallicTexturePath)
+        .def_readonly("roughness_texture_path",
+                      &USDMeshInfo::roughnessTexturePath)
+        .def_readonly("emissive_texture_path",
+                      &USDMeshInfo::emissiveTexturePath)
         .def_readonly("opacity_texture_path", &USDMeshInfo::opacityTexturePath)
         .def_readonly("diffuse_texture_srgb", &USDMeshInfo::diffuseTextureSrgb)
-        .def_readonly("emissive_texture_srgb", &USDMeshInfo::emissiveTextureSrgb)
-        .def_property_readonly("base_color", [](const USDMeshInfo& self) {
-            return py::make_tuple(self.baseColor.r, self.baseColor.g, self.baseColor.b, self.baseColor.a);
-        })
-        .def_property_readonly("emissive_color", [](const USDMeshInfo& self) {
-            return py::make_tuple(self.emissiveColor.r, self.emissiveColor.g, self.emissiveColor.b);
-        })
+        .def_readonly("emissive_texture_srgb",
+                      &USDMeshInfo::emissiveTextureSrgb)
+        .def_property_readonly("base_color",
+                               [](const USDMeshInfo& self) {
+                                   return py::make_tuple(
+                                       self.baseColor.r, self.baseColor.g,
+                                       self.baseColor.b, self.baseColor.a);
+                               })
+        .def_property_readonly("emissive_color",
+                               [](const USDMeshInfo& self) {
+                                   return py::make_tuple(self.emissiveColor.r,
+                                                         self.emissiveColor.g,
+                                                         self.emissiveColor.b);
+                               })
         .def_readonly("metallic", &USDMeshInfo::metallic)
         .def_readonly("roughness", &USDMeshInfo::roughness)
         .def_readonly("opacity_threshold", &USDMeshInfo::opacityThreshold)
         .def_readonly("double_sided", &USDMeshInfo::doubleSided)
-        .def_property_readonly("bounds", [](const USDMeshInfo& self) {
-            const auto bounds = self.meshData.computeLocalAABB();
-            return py::make_tuple(bounds.min, bounds.max);
-        }, "Axis-aligned bounds in scaled scene coordinates.")
+        .def_property_readonly(
+            "bounds",
+            [](const USDMeshInfo& self) {
+                const auto bounds = self.meshData.computeLocalAABB();
+                return py::make_tuple(bounds.min, bounds.max);
+            },
+            "Axis-aligned bounds in scaled scene coordinates.")
         .def_property_readonly("mesh_data",
                                [](std::shared_ptr<USDMeshInfo> self) {
                                    return std::shared_ptr<KE::Scene::MeshData>(

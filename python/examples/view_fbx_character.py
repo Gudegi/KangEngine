@@ -37,7 +37,7 @@ class FbxCharacterViewer(ke.App):
         fbx_file: Path,
         clip_index: int,
         fps: float,
-        scale: float,
+        scale: float | None,
         line_radius: float,
     ):
         super().__init__()
@@ -77,7 +77,7 @@ class FbxCharacterViewer(ke.App):
         camera.set_target_pos(ke.Vec3(0.0, 0.85, 0.0))
 
         self.clips = asset.FBXLoader.load_animation_clip_infos(self.fbx_file)
-        if self.clip_index == -1 and self.fps <= 0.0 and self.scale == 0.01:
+        if self.clip_index == -1 and self.fps <= 0.0 and self.scale is None:
             self.load_call = "FBXLoader.load_character(path)"
             character = asset.FBXLoader.load_character(self.fbx_file)
         else:
@@ -105,9 +105,8 @@ class FbxCharacterViewer(ke.App):
         print(f"FBX character loaded: {Path(self.fbx_file).name}")
         print(f"load: {self.load_call}")
         fps_text = "source" if self.fps <= 0.0 else f"{self.fps:g}"
-        print(
-            f"request: clip_index={self.clip_index} fps={fps_text} scale={self.scale:g}"
-        )
+        scale_text = "auto" if self.scale is None else f"{self.scale:g}"
+        print(f"request: clip_index={self.clip_index} fps={fps_text} scale={scale_text}")
         print("clips:")
         for idx, clip in enumerate(self.clips):
             duration = clip.end_time - clip.start_time
@@ -474,7 +473,7 @@ def main():
     parser.add_argument("--fbx-file", default=str(default_fbx_file()))
     parser.add_argument("--clip-index", type=int, default=-1)
     parser.add_argument("--fps", type=float, default=-1.0)
-    parser.add_argument("--scale", type=float, default=0.01)
+    parser.add_argument("--scale", type=float, help="Override FBX unit conversion")
     parser.add_argument("--line-radius", type=float, default=0.008)
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)

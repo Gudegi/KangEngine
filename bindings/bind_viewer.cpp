@@ -1756,8 +1756,9 @@ void bind_viewer(py::module& m) {
             [](App* app, Material* material, const std::string& fbxPath,
                const std::optional<std::string>& bindFbxPath,
                const std::string& primBasePath, int clipIndex, float fps,
-               float scale, bool useMaterials,
-               std::shared_ptr<Animation::SkeletonTree> skeletonTree) {
+               std::optional<float> scale, bool useMaterials,
+               std::shared_ptr<Animation::SkeletonTree> skeletonTree,
+               std::optional<UpAxis> upAxis) {
                 if (skeletonTree &&
                     (bindFbxPath || clipIndex != -1 || fps != -1.0f))
                     throw py::value_error(
@@ -1769,14 +1770,14 @@ void bind_viewer(py::module& m) {
                     Bridge::SkinVisualBridge::fromFBXWithBind(
                         app, material, fbxPath, resolvedBindPath, primBasePath,
                         clipIndex, fps, scale, useMaterials,
-                        std::move(skeletonTree)));
+                        std::move(skeletonTree), upAxis));
             },
             py::arg("app"), py::arg("material"), py::arg("fbx_path"),
             py::arg("bind_fbx_path") = py::none(),
             py::arg("path") = "/fbx_character", py::arg("clip_index") = -1,
-            py::arg("fps") = -1.0f, py::arg("scale") = 0.01f,
+            py::arg("fps") = -1.0f, py::arg("scale") = py::none(),
             py::arg("use_materials") = true, py::kw_only(),
-            py::arg("skeleton_tree") = nullptr,
+            py::arg("skeleton_tree") = nullptr, py::arg("up_axis") = UpAxis::Y,
             "Load an FBX skin and clip, or connect only its skin to "
             "skeleton_tree by bone name. "
             "External skeletons use apply_state/apply_pose, not "

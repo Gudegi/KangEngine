@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy.typing as npt
 
-from .. import Vec4
+from .. import UpAxis, Vec4
 from ..animation import SkeletonMotion, SkeletonState, SkeletonTree
 from ..app import App
 from ..material import Material
@@ -27,10 +27,11 @@ class SkinVisual:
         path: str = "/fbx_character",
         clip_index: int = -1,
         fps: float = -1.0,
-        scale: float = 0.01,
+        scale: float | None = None,
         use_materials: bool = True,
         *,
         skeleton_tree: SkeletonTree | None = None,
+        up_axis: UpAxis | None = UpAxis.Y,
     ) -> SkinVisual: ...
 
     def apply_time(self, time: float, loop: bool = True) -> SkeletonState: ...

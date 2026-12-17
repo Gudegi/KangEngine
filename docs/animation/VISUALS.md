@@ -59,6 +59,10 @@ character.apply_time(time=time, loop=True)
 motion: ke.animation.SkeletonMotion = character.motion()
 ```
 
+`SkinVisual.from_fbx()` uses the same [units and axes](../scene_rendering/LOAD_ASSETS.md#fbx-mesh)
+as `FBXLoader`. Pass `up_axis=ke.UpAxis.Z` for Z-up. If you supply a
+`skeleton_tree`, its units and axes must already match the imported skin.
+
 Use `SkinnedSurface` when FBX must follow the same surface API as SMPL or custom
 characters, or when instances, motion trails, bind-geometry updates, or direct
 `SkeletonState` application are needed:

@@ -24,7 +24,7 @@ def default_fbx_file() -> Path:
 
 
 class FBXMeshViewer(ke.App):
-    def __init__(self, fbx_file: Path, scale: float, show_ground: bool):
+    def __init__(self, fbx_file: Path, scale: float | None, show_ground: bool):
         super().__init__()
         self.fbx_file = str(fbx_file)
         self.scale = scale
@@ -211,7 +211,7 @@ def _material_texture_path(mesh, texture_kind: str) -> str:
 def main():
     parser = render_example_parser()
     parser.add_argument("--fbx-file", default=str(default_fbx_file()))
-    parser.add_argument("--scale", type=float, default=0.01)
+    parser.add_argument("--scale", type=float, help="Override FBX unit conversion")
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--no-ground", action="store_true")

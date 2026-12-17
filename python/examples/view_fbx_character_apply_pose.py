@@ -48,7 +48,7 @@ class FbxCharacterApplyPoseViewer(ke.App):
         bind_file: Path | None,
         clip_index: int,
         fps: float,
-        scale: float,
+        scale: float | None,
         line_radius: float,
         material_mode: str,
         interpolate: bool,
@@ -324,7 +324,7 @@ def main():
     parser.add_argument("--bind-file", default=None)
     parser.add_argument("--clip-index", type=int, default=-1)
     parser.add_argument("--fps", type=float, default=0.0)
-    parser.add_argument("--scale", type=float, default=0.01)
+    parser.add_argument("--scale", type=float, help="Override FBX unit conversion")
     parser.add_argument("--line-radius", type=float, default=0.008)
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
