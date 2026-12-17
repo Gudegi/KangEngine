@@ -786,6 +786,7 @@ class SimWorldVisualizer:
         inspector = self.app._physics_inspector
         if inspector is not None and inspector.source is self._inspection_source:
             inspector.set_source(None)
+        self._inspection_source = None
         for config in self._frame_axes.values():
             for path in config["paths"]:
                 self.app.debug.overlay.clear(path)
