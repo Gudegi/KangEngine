@@ -19,6 +19,10 @@
 #include "asset/heightmap_loader.hpp"
 #include "asset/articulation_desc.hpp"
 #include "asset/rigid_desc.hpp"
+#include "engine/scene/native/prim.hpp"
+#include "engine/scene/component/articulation_component.hpp"
+#include "engine/scene/component/rigid_body_component.hpp"
+#include "engine/scene/component/scene_physics_system.hpp"
 #include "physics/articulation.hpp"
 #include "physics/articulation_collision_query.hpp"
 #include "physics/d6_joint.hpp"
@@ -1159,6 +1163,34 @@ void bind_physics(py::module& m) {
         .def("set_frames", &D6Joint::setFrames, py::arg("frame0"), py::arg("frame1"))
         .def("release", &D6Joint::release);
 
+    using Scene::ScenePhysicsSystem;
+    py::class_<ScenePhysicsSystem>(
+        physics, "ScenePhysicsSystem",
+        "Optional CPU rigid-body and articulation synchronization.")
+        .def("register_rigid_body", &ScenePhysicsSystem::registerRigidBody,
+             py::arg("prim"))
+        .def("register_articulation", &ScenePhysicsSystem::registerArticulation,
+             py::arg("root"))
+        .def("register_subtree", &ScenePhysicsSystem::registerSubtree,
+             py::arg("root"))
+        .def("unregister",
+             py::overload_cast<Scene::RigidBodyComponent&>(
+                 &ScenePhysicsSystem::unregister),
+             py::arg("component"))
+        .def("unregister",
+             py::overload_cast<Scene::ArticulationComponent&>(
+                 &ScenePhysicsSystem::unregister),
+             py::arg("component"))
+        .def("clear", &ScenePhysicsSystem::clear)
+        .def_property_readonly("registration_count",
+                               &ScenePhysicsSystem::registrationCount)
+        .def("sync_before_simulation",
+             &ScenePhysicsSystem::syncBeforeSimulation)
+        .def("sync_after_simulation", &ScenePhysicsSystem::syncAfterSimulation)
+        .def("step", &ScenePhysicsSystem::step,
+             "Sync active and static state, step the world once and publish "
+             "dynamic poses.");
+
     py::class_<PhysicsWorld>(
         physics, "PhysicsWorld",
         "PhysX simulation world for rigid bodies and articulations.")
@@ -1883,6 +1915,20 @@ void bind_physics(py::module& m) {
                 const std::vector<CollisionMaterialOverride>& overrides) {
                  return self.setRigidCollisionMaterialOverrides(rigid, data, overrides);
              }, py::arg("rigid"), py::arg("data"), py::arg("material_overrides"))
+        .def("get_scene_physics_system", &PhysicsWorld::getScenePhysicsSystem,
+             py::return_value_policy::reference_internal)
+        .def(
+            "create_rigid_from_prim",
+            [](PhysicsWorld& self, const Scene::Prim& prim) {
+                auto* actor = self.createRigidFromPrim(prim);
+                if (auto* dynamic = actor->is<PxRigidDynamic>())
+                    return py::cast(dynamic,
+                                    py::return_value_policy::reference);
+                return py::cast(actor->is<PxRigidStatic>(),
+                                py::return_value_policy::reference);
+            },
+            py::arg("prim"),
+            "Create an independent actor at the active prim's world pose.")
         .def(
             "create_dynamic_rigid",
             [](PhysicsWorld& self, const Asset::RigidDesc& data,

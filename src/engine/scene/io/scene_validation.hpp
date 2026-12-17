@@ -1,17 +1,43 @@
 #pragma once
 
 // Shared constraints for editable scenes in YAML and USD.
+#include "engine/scene/component/articulation_component.hpp"
 #include "engine/scene/component/mesh_component.hpp"
 #include "engine/scene/component/render_component.hpp"
 #include "engine/scene/component/selection_component.hpp"
 #include "engine/scene/native/xform_token.hpp"
 #include "scene_document.hpp"
+#include "physics/physics_material.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <utility>
 
 namespace KE::Scene::SceneValidation {
+
+inline const char* combineName(Physics::MaterialCombineMode mode) {
+    using Mode = Physics::MaterialCombineMode;
+    switch (mode) {
+    case Mode::Min:
+        return "min";
+    case Mode::Max:
+        return "max";
+    case Mode::Average:
+        return "average";
+    case Mode::Multiply:
+        return "multiply";
+    }
+    throw std::invalid_argument("Invalid physics material combine mode");
+}
+
+inline Physics::MaterialCombineMode combineMode(const std::string& name,
+                                                const std::string& path) {
+    using Mode = Physics::MaterialCombineMode;
+    for (auto mode : {Mode::Min, Mode::Max, Mode::Average, Mode::Multiply})
+        if (name == combineName(mode))
+            return mode;
+    throw std::invalid_argument(path + ": unknown combine mode " + name);
+}
 
 inline void checkTimeline(const SceneTimeline& timeline) {
     if (timeline.frame < 0 || timeline.endFrame < 1 ||
@@ -222,8 +248,11 @@ void writeStringAttributes(const Prim& prim, Write write) {
 }
 
 inline void checkComponents(const Prim& prim) {
+    if (prim.getRigidBody())
+        prim.computeRigidBodyPose();
     const auto type = prim.getType();
-    if (prim.hasArticulationComponent() ||
+    const auto articulation = prim.getArticulationComponent();
+    if ((articulation && !articulation->hasJointTree()) ||
         prim.hasArticulationBindingComponent() ||
         prim.hasCollisionShapeComponent() || prim.hasResourceComponent() ||
         (prim.hasLightComponent() && type != PrimType::Light) ||
@@ -233,6 +262,8 @@ inline void checkComponents(const Prim& prim) {
           prim.hasMaterialBindingComponent())))
         throw std::invalid_argument(prim.getPath() +
                                     ": unsupported scene data");
+    if (articulation)
+        articulation->validate();
 
     const auto selection = prim.getSelectionComponent();
     const bool interactive = type != PrimType::Root;

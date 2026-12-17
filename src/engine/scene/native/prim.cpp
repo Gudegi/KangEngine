@@ -3,6 +3,7 @@
 ///
 
 #include "prim.hpp"
+#include "engine/scene/component/rigid_body_component.hpp"
 #include "engine/scene/component/transform_component.hpp"
 #include "engine/scene/component/mesh_component.hpp"
 #include "engine/scene/component/render_component.hpp"
@@ -74,6 +75,8 @@ Prim::Prim(const std::string& name, PrimType type, Prim* parent)
 }
 
 Prim::~Prim() {
+    if (_rigidBodyComponent)
+        _rigidBodyComponent->detach();
     if (_transformComponent)
         _transformComponent->detach();
     if (_meshComponent)
@@ -127,6 +130,11 @@ bool Prim::removeChild(const std::string& name) {
 }
 
 bool Prim::reparent(Prim& parent) {
+    // Registered links must stay siblings for the lifetime of their binding.
+    if (_rigidBodyComponent && _rigidBodyComponent->isRegistered() &&
+        ((_parent && _parent->hasArticulationComponent()) ||
+         parent.hasArticulationComponent()))
+        return false;
     if (!_parent || !_transformComponent || !parent._transformComponent ||
         parent.getChild(_name))
         return false;
@@ -458,12 +466,14 @@ bool Prim::removeSelectionComponent() {
 }
 
 std::shared_ptr<ArticulationComponent> Prim::addArticulationComponent() {
+    if (_rigidBodyComponent)
+        throw std::invalid_argument(
+            getPath() + ": a rigid body cannot own an articulation");
     if (_articulationComponent)
         throw std::runtime_error("Prim '" + _path +
                                  "' already has an ArticulationComponent");
     _articulationComponent =
-        std::shared_ptr<ArticulationComponent>(
-            new ArticulationComponent(this));
+        std::shared_ptr<ArticulationComponent>(new ArticulationComponent(this));
     return _articulationComponent;
 }
 
@@ -501,6 +511,71 @@ bool Prim::removeArticulationBindingComponent() {
         return false;
     _articulationBindingComponent->detach();
     _articulationBindingComponent.reset();
+    return true;
+}
+
+std::shared_ptr<RigidBodyComponent>
+Prim::addRigidBodyComponent(const Asset::RigidDesc& data, bool dynamic) {
+    if (_rigidBodyComponent || _articulationComponent ||
+        (_type != PrimType::Xform && _type != PrimType::Mesh))
+        throw std::invalid_argument(getPath() +
+                                    ": expected an unbound Xform or Mesh");
+    _rigidBodyComponent = std::shared_ptr<RigidBodyComponent>(
+        new RigidBodyComponent(this, data, dynamic));
+    return _rigidBodyComponent;
+}
+
+void Prim::setRigidBody(const Asset::RigidDesc& data, bool dynamic) {
+    if (_rigidBodyComponent)
+        _rigidBodyComponent->setData(data, dynamic);
+    else
+        addRigidBodyComponent(data, dynamic);
+}
+
+const Asset::RigidDesc* Prim::getRigidBody() const {
+    return _rigidBodyComponent ? &_rigidBodyComponent->data() : nullptr;
+}
+
+bool Prim::isDynamicRigidBody() const {
+    return _rigidBodyComponent && _rigidBodyComponent->isDynamic();
+}
+
+glm::mat4 Prim::computeRigidBodyPose() const {
+    if (!_rigidBodyComponent)
+        throw std::invalid_argument(getPath() + ": missing rigid body");
+    return computeRigidPose();
+}
+
+glm::mat4 Prim::computeRigidPose() const {
+    for (const auto* parent = _parent; parent; parent = parent->_parent)
+        if (parent->getRigidBody())
+            throw std::invalid_argument(getPath() + ": nested rigid bodies");
+
+    // Scale belongs on visual children or in the collider dimensions.
+    // Actor poses contain only translation and a proper rotation.
+    const auto world = _transformComponent->computeWorldMatrix();
+    // Inverting a rotated parent can round the affine row during world sync.
+    const glm::vec4 affineRow(world[0][3], world[1][3], world[2][3],
+                              world[3][3]);
+    if (!(glm::length(affineRow - glm::vec4(0, 0, 0, 1)) <= 1e-5f))
+        throw std::invalid_argument(getPath() + ": invalid rigid transform");
+    const glm::mat3 axes(world);
+    const auto gram = glm::transpose(axes) * axes;
+    for (int i = 0; i < 3; ++i)
+        if (!std::isfinite(world[3][i]) ||
+            !(glm::length(gram[i] - glm::mat3(1)[i]) < 1e-4f))
+            throw std::invalid_argument(getPath() +
+                                        ": expected a rigid transform");
+    if (glm::determinant(axes) < 0)
+        throw std::invalid_argument(getPath() + ": invalid rigid transform");
+    return world;
+}
+
+bool Prim::removeRigidBodyComponent() {
+    if (!_rigidBodyComponent)
+        return false;
+    _rigidBodyComponent->detach();
+    _rigidBodyComponent.reset();
     return true;
 }
 

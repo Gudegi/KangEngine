@@ -1017,6 +1017,9 @@ Articulation::build(PhysicsWorld& physics,
             joint->setMotion(axis, PxArticulationMotion::eLIMITED);
             PhysXCompat::setArticulationLimit(*joint, axis, jd.loLimit,
                                               jd.hiLimit);
+            if (jd.velocityLimit != FLT_MAX)
+                PhysXCompat::setArticulationVelocityLimit(*joint, axis,
+                                                          jd.velocityLimit);
         } else {
             joint->setJointType(PxArticulationJointType::eSPHERICAL);
             const auto& jointOffset = jit->second[0].jointOffset;

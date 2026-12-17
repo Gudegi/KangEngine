@@ -1,4 +1,5 @@
 #include "physics.hpp"
+#include "engine/scene/component/scene_physics_system.hpp"
 #include "material_utils.hpp"
 #include "d6_joint.hpp"
 #include "PxBroadPhase.h"
@@ -321,8 +322,19 @@ PhysicsWorld::PhysicsWorld(PhysicsConfig config) {
 
     _foundation =
         PxCreateFoundation(PX_PHYSICS_VERSION, _allocator, _errorCallback);
+    // PhysX permits one foundation per process. A borrowed scene system
+    // can keep the previous world and its allocator alive.
+    if (!_foundation)
+        throw std::runtime_error(
+            "Could not create PhysX foundation. Release the previous "
+            "PhysicsWorld and its scene physics system before creating "
+            "another.");
     _physics = PxCreatePhysics(PX_PHYSICS_VERSION, *_foundation,
                                PxTolerancesScale(), true);
+    if (!_physics) {
+        _foundation->release();
+        throw std::runtime_error("Could not initialize PhysX");
+    }
     PxInitExtensions(*_physics, nullptr);
 
     PxSceneDesc sceneDesc(_physics->getTolerancesScale());
@@ -423,6 +435,7 @@ void PhysicsWorld::untrackD6Joint(const D6Joint* joint) noexcept {
 }
 
 PhysicsWorld::~PhysicsWorld() {
+    _scenePhysics.reset();
     // Remove each entry before release(), which also unregisters itself.
     while (!_d6Joints.empty()) {
         auto it = _d6Joints.begin();
@@ -947,16 +960,9 @@ PxRigidDynamic* PhysicsWorld::createDynamicRigid(
     const std::vector<std::string> bodyNames{data.name};
 
     // Validate authored mass properties before allocating a PhysX actor.
-    if (data.inertial) {
-        const auto& inertia = *data.inertial;
-        if (!std::isfinite(inertia.mass) || inertia.mass <= 0.f ||
-            !inertia.diagInertia.allFinite() ||
-            (inertia.diagInertia.array() <= 0.f).any() ||
-            2.f * inertia.diagInertia.maxCoeff() > inertia.diagInertia.sum() + 1e-6f ||
-            !inertia.com.allFinite() || !inertia.quat.coeffs().allFinite() ||
-            std::abs(inertia.quat.squaredNorm() - 1.f) > 1e-3f)
-            throw std::invalid_argument("Invalid rigid mass, inertia, or center-of-mass frame");
-    }
+    if (data.inertial && !Asset::validRigidInertia(*data.inertial))
+        throw std::invalid_argument(
+            "Invalid rigid mass, inertia, or center-of-mass frame");
 
     // Cook triangle geometry before allocating the actor, then enable its mode
     // before attaching shapes: PhysX rejects non-SDF triangles on dynamic bodies.

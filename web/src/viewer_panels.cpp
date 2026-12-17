@@ -658,6 +658,11 @@ void ViewerPanels::buildViewport() {
     ImVec2 contentMin, contentSize;
     RendererWidgets::viewport(_renderer.presentedTexture(), true, contentMin,
                               contentSize, _imageMin, _imageSize);
+    if (_showSelectedColliders && _scene.editor() && !_selected.empty())
+        SceneWidgets::drawColliders(_scene.editor()->find(_selected),
+                                    _camera.getProjMatrix() *
+                                        _camera.getViewMatrix(),
+                                    _imageMin, _imageSize);
 
     // Keep the tools accessible below floating playback and simulation
     // controls.
@@ -925,6 +930,11 @@ void ViewerPanels::buildInspector() {
     }
     if (_local && !SceneTree::isResource(_selected))
         buildLocalInspector();
+    if (auto* editor = _scene.editor()) {
+        if (auto* prim = editor->find(_selected))
+            SceneWidgets::physicsSummary(
+                *prim, editorViewport() ? &_showSelectedColliders : nullptr);
+    }
 }
 
 const char* ViewerPanels::deleteReason(const Node& node) const {

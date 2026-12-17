@@ -94,6 +94,7 @@ set(VIEWER_SOURCES
     "${SCENE_DIR}/component/articulation_component.cpp"
     "${SCENE_DIR}/component/articulation_binding_component.cpp"
     "${SCENE_DIR}/component/collision_shape_component.cpp"
+    "${SCENE_DIR}/component/rigid_body_component.cpp"
 
     # Geometry
     "${SRC_DIR}/geometry/bounds.cpp"

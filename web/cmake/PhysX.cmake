@@ -67,6 +67,7 @@ function(build_web_physx)
         "${SRC_DIR}/bridge/physics_bridge.cpp"
         "${SRC_DIR}/physics/force_drag_controller.cpp"
         "${SRC_DIR}/physics/physics.cpp"
+        "${SRC_DIR}/engine/scene/component/scene_physics_system.cpp"
         "${SRC_DIR}/physics/articulation.cpp"
         "${SRC_DIR}/physics/d6_joint.cpp"
         "${SRC_DIR}/engine/core/app/fixed_step_clock.cpp"

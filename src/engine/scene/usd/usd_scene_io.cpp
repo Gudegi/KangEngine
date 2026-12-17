@@ -10,8 +10,12 @@
 #include <pxr/base/gf/quath.h>
 #include <pxr/usd/pcp/errors.h>
 #include <pxr/usd/usdGeom/metrics.h>
+#include <pxr/usd/usdGeom/mesh.h>
 #include <pxr/usd/usdGeom/xform.h>
 #include <pxr/usd/usdLux/lightAPI.h>
+#include <pxr/usd/usdPhysics/collisionAPI.h>
+#include <pxr/usd/usdPhysics/articulationRootAPI.h>
+#include <pxr/usd/usdPhysics/joint.h>
 #include <pxr/usd/usdShade/material.h>
 #include <pxr/usd/usdShade/shader.h>
 #include <algorithm>
@@ -27,6 +31,7 @@ namespace {
 
 constexpr int version = 1;
 const TfToken emitterAttr("KE:emitter");
+const TfToken visualAttr("KE:rigidVisual");
 const TfToken stringAttributes("KE:stringAttributes");
 
 void checkStage(const UsdStageRefPtr& stage, TfErrorMark& mark,
@@ -173,25 +178,35 @@ void writeTransform(const Prim& source, const UsdPrim& target) {
     xform.GetXformOpOrderAttr().Set(ops);
 }
 
-void checkAttributes(const UsdPrim& prim,
+// Only scene prims can own editable bodies or animation tracks. Embedded
+// visual meshes and light emitters share their owner's state.
+bool checkAttributes(const UsdPrim& prim,
                      const std::vector<UsdAttribute>& attributes,
-                     bool* animated = nullptr) {
+                     bool scenePrim = false) {
     for (const auto& schema : prim.GetAppliedSchemas()) {
         const auto& name = schema.GetString();
+        if (scenePrim &&
+            (name == "PhysicsRigidBodyAPI" || name == "PhysicsMassAPI" ||
+             name == "PhysicsCollisionAPI" ||
+             (name == "PhysicsArticulationRootAPI" &&
+              prim.IsA<UsdGeomXform>())))
+            continue;
         if (TfStringStartsWith(name, "Physics") ||
             TfStringStartsWith(name, "Physx"))
             reject(prim, "unsupported schema " + name);
     }
+    bool animated = false;
     for (const auto& attr : attributes) {
         // Bounds are derived from the current geometry and joint palette.
         if (!attr.GetNumTimeSamples() || attr.GetName() == TfToken("extent") ||
             attr.GetName() == TfToken("extentsHint"))
             continue;
-        if (!animated ||
+        if (!scenePrim ||
             !TfStringStartsWith(attr.GetName().GetString(), "xformOp:"))
             reject(prim, "time samples on " + attr.GetName().GetString());
-        *animated = true;
+        animated = true;
     }
+    return animated;
 }
 
 glm::vec3 emitterDirection(const UsdPrim& emitter) {
@@ -212,8 +227,8 @@ glm::vec3 emitterDirection(const UsdPrim& emitter) {
 
 void readState(const UsdPrim& prim, Prim& target, SceneEditorState& editor,
                const std::vector<UsdAttribute>& attributes) {
-    bool animated = false;
-    checkAttributes(prim, attributes, target.getParent() ? &animated : nullptr);
+    const bool animated =
+        checkAttributes(prim, attributes, target.getParent() != nullptr);
     target.setVisible(value(UsdGeomImageable(prim).GetVisibilityAttr(),
                             TfToken()) != UsdGeomTokens->invisible);
     if (target.getParent()) {
@@ -291,11 +306,23 @@ void readViewport(const UsdPrim& root, SceneDocument& doc) {
 } // namespace
 
 void Importer::readChildren(const UsdPrim& parent, Prim& target,
-                            const UsdPrim& emitter) {
+                            const UsdPrim& embedded) {
+    bool articulated = parent.HasAPI<UsdPhysicsArticulationRootAPI>();
     // Activation recomposes the subtree, so iterate a snapshot of its names.
     for (const auto& id : parent.GetAllChildrenNames()) {
         const auto child = parent.GetChild(id);
-        if (child == emitter || child.IsAbstract() || !child.IsDefined() ||
+        if (child.IsA<UsdPhysicsJoint>()) {
+            articulated = true;
+            continue;
+        }
+        // A visible external collider doubles as a visual mesh. Only hidden
+        // collision geometry is fully represented by the parent's descriptor.
+        const bool collider =
+            target.getRigidBody() && child.HasAPI<UsdPhysicsCollisionAPI>();
+        if (collider && value(UsdGeomImageable(child).GetVisibilityAttr(),
+                              TfToken()) == UsdGeomTokens->invisible)
+            continue;
+        if (child == embedded || child.IsAbstract() || !child.IsDefined() ||
             child.IsA<UsdShadeMaterial>() || child.IsA<UsdShadeShader>() ||
             child.GetTypeName() == TfToken("NodeGraph") ||
             (parent.GetTypeName() == TfToken("Mesh") &&
@@ -314,7 +341,7 @@ void Importer::readChildren(const UsdPrim& parent, Prim& target,
             reject(child, "duplicate scene name " + name);
 
         const auto type = child.GetTypeName().GetString();
-        UsdPrim lightSource;
+        UsdPrim part;
         Prim* prim;
         if (type == "SkelAnimation") {
             animations.insert(child.GetPath());
@@ -336,20 +363,36 @@ void Importer::readChildren(const UsdPrim& parent, Prim& target,
         } else if (child.HasAPI<UsdLuxLightAPI>()) {
             prim = target.addChild(name, PrimType::Light);
             readLight(child, *prim);
+        } else if (type == "Xform" && child.HasAttribute(visualAttr)) {
+            part = child.GetChild(
+                value(child.GetAttribute(visualAttr), TfToken()));
+            if (!part || !part.IsActive() || !part.IsA<UsdGeomMesh>() ||
+                !part.GetAllChildrenNames().empty() ||
+                !value(UsdGeomXformable(part).GetXformOpOrderAttr(),
+                       VtTokenArray())
+                     .empty() ||
+                value(UsdGeomImageable(part).GetVisibilityAttr(), TfToken()) ==
+                    UsdGeomTokens->invisible)
+                reject(child, "expected an untransformed rigid visual mesh");
+            const auto visualAttributes = part.GetAuthoredAttributes();
+            checkAttributes(part, visualAttributes);
+            prim = readMesh(part, target, name, visualAttributes);
         } else if (type == "Xform" && child.HasAttribute(emitterAttr)) {
-            lightSource = child.GetChild(
+            part = child.GetChild(
                 value(child.GetAttribute(emitterAttr), TfToken()));
-            if (!lightSource || !lightSource.HasAPI<UsdLuxLightAPI>())
+            if (!part || !part.HasAPI<UsdLuxLightAPI>())
                 reject(child, "missing light emitter");
             prim = target.addChild(name, PrimType::Light);
-            readLight(lightSource, *prim, emitterDirection(lightSource));
+            readLight(part, *prim, emitterDirection(part));
         } else if (type.empty() || type == "Xform" || type == "Scope") {
             prim = target.addChild(name, PrimType::Xform);
         } else {
             reject(child, "unsupported USD type " + type);
         }
         readState(child, *prim, doc.editor, attributes);
-        readChildren(child, *prim, lightSource);
+        if (!collider)
+            readRigidBody(child, *prim);
+        readChildren(child, *prim, part);
         prim->setActive(active && (inactiveRigPrims.empty() ||
                                    !inactiveRigPrims.count(child.GetPath())));
 
@@ -359,6 +402,8 @@ void Importer::readChildren(const UsdPrim& parent, Prim& target,
             inactiveRigPrims.clear();
         }
     }
+    if (articulated)
+        readArticulation(parent, target);
 }
 
 void Exporter::writeChildren(const Prim& parent, const UsdPrim& target) {
@@ -366,6 +411,8 @@ void Exporter::writeChildren(const Prim& parent, const UsdPrim& target) {
     if (parent.getType() == PrimType::Light && target.IsA<UsdGeomXform>())
         names.insert(
             value(target.GetAttribute(emitterAttr), TfToken()).GetString());
+    if (parent.getType() == PrimType::Mesh && parent.getRigidBody())
+        names.insert("Visual");
     for (const auto* child : parent.getChildren()) {
         if (child->getPath() == "/.Resources")
             continue;
@@ -388,7 +435,19 @@ void Exporter::writeChildren(const Prim& parent, const UsdPrim& target) {
             prim = UsdGeomXform::Define(stage, path).GetPrim();
             break;
         case PrimType::Mesh:
-            prim = writeMesh(*child, path);
+            if (child->getRigidBody()) {
+                // USD forbids nesting collider Gprims under a visual Mesh.
+                if (editor.skins.count(child->getPath()))
+                    throw std::invalid_argument(child->getPath() +
+                                                ": skinned rigid body");
+                prim = UsdGeomXform::Define(stage, path).GetPrim();
+                const TfToken visual("Visual");
+                writeMesh(*child, path.AppendChild(visual));
+                custom(prim, "KE:rigidVisual", SdfValueTypeNames->Token,
+                       visual);
+            } else {
+                prim = writeMesh(*child, path);
+            }
             break;
         case PrimType::Camera:
             prim = writeCamera(*child, stage, path);
@@ -409,6 +468,10 @@ void Exporter::writeChildren(const Prim& parent, const UsdPrim& target) {
             rigPrims.emplace(nativePath, prim);
         writeState(*child, prim, editor);
         writeChildren(*child, prim);
+        if (const auto component = child->getArticulationComponent())
+            writeArticulation(*component, prim);
+        if (child->getRigidBody())
+            writeRigidBody(*child, prim);
         if (!child->isActive())
             inactive.push_back(prim);
     }

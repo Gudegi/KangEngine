@@ -1308,7 +1308,12 @@ void InspectorPanel::buildPanel() {
         ImGui::TextDisabled("No SelectionComponent");
     }
 
-    if (auto articulationRoot = prim->getArticulationComponent()) {
+    SceneWidgets::physicsSummary(*prim,
+                                 _app->getUILayoutMode() == UILayoutMode::Editor
+                                     ? &_app->_showSelectedColliders
+                                     : nullptr);
+    if (auto articulationRoot = prim->getArticulationComponent();
+        articulationRoot && !articulationRoot->hasJointTree()) {
         ImGui::SeparatorText("Articulation");
         ImGui::Text(
             "Component: attached=%s version=%llu",
@@ -1730,6 +1735,11 @@ void ViewportPanel::buildPanel() {
                               _contentMin, _contentSize, _imageMin, _imageSize);
 
     if (_app) {
+        if (_app->_showSelectedColliders && _app->hasSelection())
+            SceneWidgets::drawColliders(_app->getSelection().prim,
+                                        _app->getProjectionMatrix() *
+                                            _app->getViewMatrix(),
+                                        _imageMin, _imageSize);
         const bool picking = _app->getRenderer().capabilities().screenPicking;
         const auto mode = RendererWidgets::viewportToolbox(
             _imageMin, _imageSize, _app->getInteractionMode(), _app->_gizmo,

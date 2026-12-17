@@ -252,7 +252,6 @@ def test_joint_frames_mass_units_and_instance_mesh(tmp_path):
 
 @pytest.mark.parametrize("old,new,error", [
     ('metersPerUnit = 1', 'metersPerUnit = 0.01', 'meter units'),
-    ('point3f physics:localPos1 = (0,0,0)', 'point3f physics:localPos1 = (1,0,0)', 'child joint anchor'),
     ('PhysicsRevoluteJoint', 'PhysicsSphericalJoint', 'Unsupported USD joint'),
     ('"convexHull"', '"convexDecomposition"', 'convexHull'),
     ('float physics:mass = 2', 'float physics:mass = 0', 'positive USD mass'),
@@ -260,6 +259,23 @@ def test_joint_frames_mass_units_and_instance_mesh(tmp_path):
 def test_unsupported_physics_fails_explicitly(tmp_path, old, new, error):
     with pytest.raises(RuntimeError, match=error):
         load(tmp_path, USD.replace(old, new))
+
+
+@pytest.mark.parametrize("joint_type", ["PhysicsRevoluteJoint", "PhysicsPrismaticJoint"])
+def test_negative_joint_velocity_limit_is_rejected(tmp_path, joint_type):
+    source = USD.replace("PhysicsRevoluteJoint", joint_type).replace(
+        "float physics:upperLimit = 45", "float physxJoint:maxJointVelocity = -90"
+    )
+    with pytest.raises(ValueError, match="invalid velocity limit for hinge"):
+        load(tmp_path, source)
+
+
+def test_child_anchor_preserves_joint_offset_and_zero_pose(tmp_path):
+    source = USD.replace("physics:localPos1 = (0,0,0)", "physics:localPos1 = (0,1,0)")
+    data = load(tmp_path, source).articulation
+    np.testing.assert_allclose(data.joints[1][0].joint_offset, [0, 1, 0])
+    # The child frame rotates 90 degrees about X. Its inverse maps +Y to -Z.
+    np.testing.assert_allclose(xyz(data.skeleton_tree.local_translation(1)), [0, 0, 4], atol=1e-6)
 
 
 def test_prismatic_uses_meters_and_fixed_joint_has_no_dof(tmp_path):

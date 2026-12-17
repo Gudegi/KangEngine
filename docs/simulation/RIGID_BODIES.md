@@ -91,6 +91,54 @@ the visual has a transformed parent. Parts retain their authored local poses,
 scales, and materials. Multiple visuals can share `box_asset` and use different
 poses. Remove them with `box_visual.remove()` when finished.
 
+## Save a rigid body in a scene
+
+Use `mesh` and `box_asset` from the preparation example in a Z-up Native App.
+Set `dynamic=False` for a fixed body such as a floor.
+
+```python
+box_prim: ke.scene.Prim = app.scene.add_mesh(
+    path="/Box", mesh_data=mesh, material=app.create_pbr_material()
+).prim
+box_prim.set_local_translation(ke.Vec3(0, 0, 1.8))
+box_prim.set_rigid_body(data=box_asset, dynamic=True)
+app.save_scene(path="box.kscene")
+
+app.load_scene(path="box.kscene")
+box_prim = app.scene.get_prim_at_path(path="/Box")
+```
+
+- Use box or sphere colliders on an Xform or Mesh. Keep the body and its
+  parents free of scale and shear. Scale visual children separately.
+- In the Editor, select the body and click the eye beside **Colliders**
+  in the Inspector to preview its collision shapes.
+
+## Keep scene prims in sync
+
+Register the loaded box in a fresh CPU world. Each `system.step()` advances
+physics and updates the prim's pose.
+
+```python
+physics: ke.physics.PhysicsWorld = ke.physics.PhysicsWorld(
+    config=ke.physics.PhysicsConfig.z_up()
+)
+system: ke.physics.ScenePhysicsSystem = physics.get_scene_physics_system()
+system.register_rigid_body(prim=box_prim)
+try:
+    system.step()
+    print(box_prim.get_world_translation().z)  # below 1.8 m after one step
+finally:
+    system.clear()
+    del system, physics
+```
+
+- To simulate several bodies and [robots](ARTICULATION_BUILDER.md#simulate-the-loaded-robot)
+  together, use `system.register_subtree(root=group)` on their common parent.
+- For multiple steps per draw, call `system.sync_before_simulation()` once,
+  run `physics.step()` for each substep, then call `system.sync_after_simulation()`.
+- To simulate a separate copy without updating the prim, use
+  `physics.create_rigid_from_prim(prim=box_prim)` instead of registering it.
+
 ## Register a body
 
 For physics, use the same `box_asset` prepared above:

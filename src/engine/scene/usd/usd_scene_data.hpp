@@ -75,7 +75,7 @@ struct Importer {
     void resolveSkeletons();
 
     void readChildren(const pxr::UsdPrim& parent, Prim& target,
-                      const pxr::UsdPrim& emitter = {});
+                      const pxr::UsdPrim& embedded = {});
     Prim* readMesh(const pxr::UsdPrim& source, Prim& parent,
                    const std::string& name,
                    const std::vector<pxr::UsdAttribute>& attributes);
@@ -106,6 +106,11 @@ struct Exporter {
 };
 
 void readCamera(const pxr::UsdPrim& source, Prim& target);
+void readRigidBody(const pxr::UsdPrim& source, Prim& target);
+void writeRigidBody(const Prim& source, const pxr::UsdPrim& target);
+void readArticulation(const pxr::UsdPrim& source, Prim& target);
+void writeArticulation(const ArticulationComponent& source,
+                       const pxr::UsdPrim& target);
 void readLight(const pxr::UsdPrim& source, Prim& target,
                glm::vec3 direction = {0, 0, -1});
 pxr::UsdPrim writeCamera(const Prim& source, const pxr::UsdStageRefPtr& stage,

@@ -41,6 +41,10 @@ class TransformComponent : public ComponentBase {
 
   private:
     friend class Prim;
+    friend class ScenePhysicsSystem;
+
+    void setWorldMatrixWithParentInverse(const glm::mat4& matrix,
+                                         const glm::mat4& inverseParent);
 
     explicit TransformComponent(Prim* owner);
     void detach();

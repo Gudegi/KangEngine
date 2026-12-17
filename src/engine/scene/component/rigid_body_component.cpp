@@ -1,0 +1,50 @@
+#include "rigid_body_component.hpp"
+#include "engine/scene/native/prim.hpp"
+
+namespace KE::Scene {
+
+RigidBodyComponent::RigidBodyComponent(Prim* owner,
+                                       const Asset::RigidDesc& data,
+                                       bool dynamic)
+    : PhysicsComponentBase(owner, "RigidBodyComponent") {
+    setData(data, dynamic);
+}
+
+void RigidBodyComponent::setData(const Asset::RigidDesc& data, bool dynamic) {
+    requireAttached();
+    const auto& path = owner()->getPath();
+    if (isRegistered())
+        throw std::logic_error(path +
+                               ": unregister the rigid body before editing it");
+    if (data.collisionGeoms.empty())
+        throw std::invalid_argument(path + ": missing rigid body colliders");
+    if (data.inertial &&
+        (!dynamic || !Asset::validRigidInertia(*data.inertial)))
+        throw std::invalid_argument(path + ": invalid rigid body inertia");
+
+    using Type = Asset::CollisionGeomDesc::Type;
+    for (const auto& shape : data.collisionGeoms) {
+        if ((shape.type != Type::Box && shape.type != Type::Sphere) ||
+            shape.hasFromTo || shape.isFallback || shape.condim != -1 ||
+            shape.margin != -1)
+            throw std::invalid_argument(path + ": unsupported rigid collider");
+        for (int i = 0; i < (shape.type == Type::Box ? 3 : 1); ++i)
+            if (!std::isfinite(shape.size[i]) || shape.size[i] <= 0)
+                throw std::invalid_argument(path + ": invalid collider size");
+        if (!shape.pos.allFinite() || !shape.quat.coeffs().allFinite() ||
+            std::abs(shape.quat.squaredNorm() - 1.f) > 1e-3f)
+            throw std::invalid_argument(path + ": invalid collider pose");
+        Physics::validateMaterial(shape.physicsMaterial, path);
+    }
+
+    // Copy only physical data. A failed edit leaves the existing body intact.
+    Asset::RigidDesc next;
+    next.name = data.name;
+    next.inertial = data.inertial;
+    next.collisionGeoms = data.collisionGeoms;
+    _data = std::move(next);
+    _dynamic = dynamic;
+    markChanged();
+}
+
+} // namespace KE::Scene

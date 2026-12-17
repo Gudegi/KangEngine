@@ -128,6 +128,7 @@ class ViewerPanels : public Panel {
     void buildCameraView();
     void buildTimeline(SceneEditor& editor);
     bool _timeline = false;
+    bool _showSelectedColliders = false;
     CameraViewControls _cameraControls;
     std::string _previewPath;
     // The renderer owns this texture until the next preview render.

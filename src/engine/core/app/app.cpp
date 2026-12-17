@@ -7,6 +7,7 @@
 #include "engine/scene/component/camera_component.hpp"
 #include "engine/scene/component/light_component.hpp"
 #include "engine/scene/component/render_component.hpp"
+#include "engine/scene/component/scene_physics_system.hpp"
 #include "engine/scene/component/selection_component.hpp"
 #include "engine/scene/io/scene_document.hpp"
 #include "engine/scene/native/prim.hpp"
@@ -298,6 +299,9 @@ void App::close() {
     // lives.
     _sceneRenderSystem.clear();
     _sceneRenderSystem.bind(nullptr);
+    if (_sceneDocument)
+        Scene::ScenePhysicsSystem::detachSubtree(
+            *_sceneDocument->scene.getRootPrim());
     _sceneResourceManager.clear();
     _sceneResourceManager.bindScene(nullptr);
     releaseSceneDocumentTextures();

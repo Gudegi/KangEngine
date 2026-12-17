@@ -1,12 +1,15 @@
 #include "scene_archive.hpp"
 #include "scene_validation.hpp"
 
+#include "animation/skeleton_math.hpp"
 #include "asset/mesh_loader.hpp"
+#include "asset/rigid_desc.hpp"
 #include "engine/scene/component/camera_component.hpp"
 #include "engine/scene/component/light_component.hpp"
 #include "engine/scene/component/mesh_component.hpp"
 #include "engine/scene/component/render_component.hpp"
 #include "engine/scene/native/xform_token.hpp"
+#include "engine/scene/component/articulation_component.hpp"
 #include "engine/scene/render/material_texture_slots.hpp"
 #include "engine/scene/render/scene_render_bridge.hpp"
 #include "geometry/mesh_file_source.hpp"
@@ -736,6 +739,209 @@ Node writeMaterial(const SceneResourceManager::Entry& entry) {
     return node;
 }
 
+std::vector<ArticulationJoint> readArticulation(const Node& nodes,
+                                                const std::string& path) {
+    using JointType = Asset::JointDesc::Type;
+    if (!nodes.IsSequence())
+        throw std::invalid_argument(path + ": expected a joint list");
+    std::vector<ArticulationJoint> joints;
+    joints.reserve(nodes.size());
+    for (const auto& node : nodes) {
+        auto& edge = joints.emplace_back();
+        auto& joint = edge.joint;
+        const auto type = node["type"].as<std::string>();
+        if (type == "Fixed") {
+            checkMap(node, path,
+                     {"name", "type", "parent", "child", "localPos0",
+                      "localRot0", "localPos1", "localRot1"});
+            joint.type = JointType::Fixed;
+        } else {
+            checkMap(node, path,
+                     {"name", "type", "parent", "child", "localPos0",
+                      "localRot0", "localPos1", "localRot1", "axis",
+                      "lowerLimit", "upperLimit", "kp", "kd", "armature",
+                      "effortLimit", "velocityLimit"});
+            if (type != "Revolute" && type != "Prismatic")
+                throw std::invalid_argument(path + ": unsupported joint " +
+                                            type);
+            joint.type =
+                type == "Revolute" ? JointType::Revolute : JointType::Prismatic;
+            const auto axis = node["axis"].as<std::string>();
+            edge.axis = axis == "X"   ? 0
+                        : axis == "Y" ? 1
+                        : axis == "Z" ? 2
+                                      : -1;
+            joint.loLimit = number(node["lowerLimit"]);
+            joint.hiLimit = number(node["upperLimit"]);
+            if (node["kp"])
+                joint.kp = number(node["kp"]);
+            if (node["kd"])
+                joint.kd = number(node["kd"]);
+            if (node["armature"])
+                joint.armature = number(node["armature"]);
+            if (node["effortLimit"])
+                joint.effortLimit = number(node["effortLimit"]);
+            if (node["velocityLimit"])
+                joint.velocityLimit = number(node["velocityLimit"]);
+        }
+        joint.name = node["name"].as<std::string>();
+        edge.parent = node["parent"].as<std::string>();
+        edge.child = node["child"].as<std::string>();
+        edge.pos0 =
+            Animation::fromGlm(readVector<glm::vec3>(node["localPos0"]));
+        edge.pos1 =
+            Animation::fromGlm(readVector<glm::vec3>(node["localPos1"]));
+        edge.rot0 =
+            Animation::fromGlm(readVector<glm::quat>(node["localRot0"]));
+        edge.rot1 =
+            Animation::fromGlm(readVector<glm::quat>(node["localRot1"]));
+    }
+    return joints;
+}
+
+Node writeArticulation(const ArticulationComponent& component) {
+    using JointType = Asset::JointDesc::Type;
+    Node nodes(YAML::NodeType::Sequence);
+    for (const auto& edge : component.joints()) {
+        const auto& joint = edge.joint;
+        Node node;
+        node["name"] = joint.name;
+        node["parent"] = edge.parent;
+        node["child"] = edge.child;
+        node["localPos0"] = writeVector(Animation::toGlm(edge.pos0));
+        node["localRot0"] = writeVector(Animation::toGlm(edge.rot0));
+        node["localPos1"] = writeVector(Animation::toGlm(edge.pos1));
+        node["localRot1"] = writeVector(Animation::toGlm(edge.rot1));
+        if (joint.type == JointType::Fixed) {
+            node["type"] = "Fixed";
+        } else {
+            node["type"] =
+                joint.type == JointType::Revolute ? "Revolute" : "Prismatic";
+            node["axis"] = std::string(1, "XYZ"[edge.axis]);
+            node["lowerLimit"] = joint.loLimit;
+            node["upperLimit"] = joint.hiLimit;
+            if (joint.kp)
+                node["kp"] = joint.kp;
+            if (joint.kd)
+                node["kd"] = joint.kd;
+            if (joint.armature)
+                node["armature"] = joint.armature;
+            if (joint.effortLimit != FLT_MAX)
+                node["effortLimit"] = joint.effortLimit;
+            if (joint.velocityLimit != FLT_MAX)
+                node["velocityLimit"] = joint.velocityLimit;
+        }
+        nodes.push_back(node);
+    }
+    return nodes;
+}
+
+void readRigidBody(const Node& node, Prim& prim) {
+    using Type = Asset::CollisionGeomDesc::Type;
+    const auto& path = prim.getPath();
+    checkMap(node, path, {"dynamic", "name", "inertia", "colliders"});
+    Asset::RigidDesc data;
+    data.name = node["name"].as<std::string>(prim.getName());
+    if (const auto inertia = node["inertia"]) {
+        checkMap(inertia, path,
+                 {"mass", "centerOfMass", "diagonalInertia", "principalAxes"});
+        auto& body = data.inertial.emplace();
+        body.mass = number(inertia["mass"]);
+        body.diagInertia = Animation::fromGlm(
+            readVector<glm::vec3>(inertia["diagonalInertia"]));
+        if (inertia["centerOfMass"])
+            body.com = Animation::fromGlm(
+                readVector<glm::vec3>(inertia["centerOfMass"]));
+        if (inertia["principalAxes"])
+            body.quat = Animation::fromGlm(
+                readVector<glm::quat>(inertia["principalAxes"]));
+    }
+    const auto shapes = node["colliders"];
+    if (!shapes.IsSequence())
+        throw std::invalid_argument(path + ": expected a collider list");
+    for (const auto& item : shapes) {
+        checkMap(item, path,
+                 {"type", "name", "position", "rotation", "halfExtents",
+                  "radius", "material"});
+        auto& shape = data.collisionGeoms.emplace_back();
+        shape.name = item["name"].as<std::string>("");
+        const auto type = item["type"].as<std::string>();
+        if (type == "Box" && !item["radius"]) {
+            shape.type = Type::Box;
+            const auto size = readVector<glm::vec3>(item["halfExtents"]);
+            for (int i = 0; i < 3; ++i)
+                shape.size[i] = size[i];
+        } else if (type == "Sphere" && !item["halfExtents"]) {
+            shape.type = Type::Sphere;
+            shape.size[0] = number(item["radius"]);
+        } else {
+            throw std::invalid_argument(path + ": invalid collider " + type);
+        }
+        if (item["position"])
+            shape.pos =
+                Animation::fromGlm(readVector<glm::vec3>(item["position"]));
+        if (item["rotation"])
+            shape.quat =
+                Animation::fromGlm(readVector<glm::quat>(item["rotation"]));
+        if (const auto material = item["material"]) {
+            checkMap(material, path,
+                     {"staticFriction", "dynamicFriction", "restitution",
+                      "frictionCombine", "restitutionCombine"});
+            auto& m = shape.physicsMaterial;
+            m.staticFriction = number(material["staticFriction"]);
+            m.dynamicFriction = number(material["dynamicFriction"]);
+            m.restitution = number(material["restitution"]);
+            if (material["frictionCombine"])
+                m.frictionCombineMode = combineMode(
+                    material["frictionCombine"].as<std::string>(), path);
+            if (material["restitutionCombine"])
+                m.restitutionCombineMode = combineMode(
+                    material["restitutionCombine"].as<std::string>(), path);
+            shape.friction = m.dynamicFriction;
+        }
+    }
+    prim.setRigidBody(data, node["dynamic"].as<bool>());
+}
+
+Node writeRigidBody(const Asset::RigidDesc& data, bool dynamic) {
+    Node node;
+    node["dynamic"] = dynamic;
+    node["name"] = data.name;
+    if (data.inertial) {
+        const auto& body = *data.inertial;
+        auto inertia = node["inertia"];
+        inertia["mass"] = body.mass;
+        inertia["centerOfMass"] = writeVector(Animation::toGlm(body.com));
+        inertia["diagonalInertia"] =
+            writeVector(Animation::toGlm(body.diagInertia));
+        inertia["principalAxes"] = writeVector(Animation::toGlm(body.quat));
+    }
+    for (const auto& shape : data.collisionGeoms) {
+        Node item;
+        if (!shape.name.empty())
+            item["name"] = shape.name;
+        if (shape.type == Asset::CollisionGeomDesc::Type::Box) {
+            item["type"] = "Box";
+            item["halfExtents"] = writeVector(
+                glm::vec3(shape.size[0], shape.size[1], shape.size[2]));
+        } else {
+            item["type"] = "Sphere";
+            item["radius"] = shape.size[0];
+        }
+        item["position"] = writeVector(Animation::toGlm(shape.pos));
+        item["rotation"] = writeVector(Animation::toGlm(shape.quat));
+        const auto& m = shape.physicsMaterial;
+        auto material = item["material"];
+        material["staticFriction"] = m.staticFriction;
+        material["dynamicFriction"] = m.dynamicFriction;
+        material["restitution"] = m.restitution;
+        material["frictionCombine"] = combineName(m.frictionCombineMode);
+        material["restitutionCombine"] = combineName(m.restitutionCombineMode);
+        node["colliders"].push_back(item);
+    }
+    return node;
+}
+
 // Resolve file-local names only after all source resources are registered.
 struct Reader {
     SceneDocument& doc;
@@ -844,14 +1050,16 @@ struct Reader {
             if (type == "Xform") {
                 checkMap(node, name,
                          {"type", "active", "visible", "transform", "children",
-                          "stringAttributes", "pickable", "manipulationGroup"});
+                          "stringAttributes", "pickable", "manipulationGroup",
+                          "rigidBody", "joints"});
                 prim = parent.addChild(name, PrimType::Xform);
             } else if (type == "Mesh") {
                 checkMap(node, name,
                          {"type", "active", "visible", "transform", "children",
                           "stringAttributes", "pickable", "manipulationGroup",
-                          "mesh", "material", "displayColor", "doubleSided",
-                          "castsShadow", "alphaMode", "alphaCutoff"});
+                          "rigidBody", "mesh", "material", "displayColor",
+                          "doubleSided", "castsShadow", "alphaMode",
+                          "alphaCutoff"});
                 prim = parent.addChild(name, PrimType::Mesh);
                 if (doc.editor.skins.empty())
                     bindMesh(*prim, node);
@@ -884,14 +1092,38 @@ struct Reader {
             }
 
             readPrimState(node, *prim);
+            if (node["rigidBody"]) {
+                try {
+                    readRigidBody(node["rigidBody"], *prim);
+                } catch (const YAML::Exception& error) {
+                    throw std::invalid_argument(prim->getPath() + ": " +
+                                                error.what());
+                }
+                prim->computeRigidBodyPose();
+            }
             if (node["children"])
                 readChildren(*prim, node["children"]);
+            if (node["joints"]) {
+                if (doc.upAxis != UpAxis::Z || doc.metersPerUnit != 1.)
+                    throw std::invalid_argument(
+                        prim->getPath() +
+                        ": articulations require Z-up meters");
+                try {
+                    ArticulationComponent::setJointTree(
+                        *prim,
+                        readArticulation(node["joints"], prim->getPath()));
+                } catch (const YAML::Exception& error) {
+                    throw std::invalid_argument(prim->getPath() + ": " +
+                                                error.what());
+                }
+            }
         }
     }
 };
 
 struct Writer {
     const SceneResourceManager& resources;
+    bool zUpMeters;
     fs::path directory;
     Node meshes{YAML::NodeType::Map};
     Node textures{YAML::NodeType::Map};
@@ -1003,6 +1235,16 @@ struct Writer {
                                             ": unsupported prim type");
             }
             writePrimState(*prim, node);
+            if (const auto component = prim->getArticulationComponent()) {
+                if (!zUpMeters)
+                    throw std::invalid_argument(
+                        prim->getPath() +
+                        ": articulations require Z-up meters");
+                node["joints"] = writeArticulation(*component);
+            }
+            if (const auto* body = prim->getRigidBody())
+                node["rigidBody"] =
+                    writeRigidBody(*body, prim->isDynamicRigidBody());
             const auto nested = writeChildren(*prim);
             if (nested.size())
                 node["children"] = nested;
@@ -1270,9 +1512,10 @@ std::string write(const SceneResourceManager& resources, UpAxis upAxis,
         throw std::invalid_argument("Expected Y or Z upAxis");
     checkUnits(metersPerUnit);
 
-    Writer writer{resources, directory.empty()
-                                 ? fs::path{}
-                                 : fs::absolute(directory).lexically_normal()};
+    Writer writer{resources, upAxis == UpAxis::Z && metersPerUnit == 1.,
+                  directory.empty()
+                      ? fs::path{}
+                      : fs::absolute(directory).lexically_normal()};
     const auto& sceneRoot = *resources.scene()->getRootPrim();
     checkComponents(sceneRoot);
     Node state(YAML::NodeType::Map);

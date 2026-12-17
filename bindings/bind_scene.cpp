@@ -10,6 +10,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include "engine/scene/scene_backend.hpp"
+#include "asset/rigid_desc.hpp"
 #include "engine/graphics/backend/base/graphics_device.hpp"
 #include "engine/scene/types/camera.hpp"
 #include "engine/scene/types/light.hpp"
@@ -22,6 +23,7 @@
 #include "engine/scene/component/resource_component.hpp"
 #include "engine/scene/component/selection_component.hpp"
 #include "engine/scene/component/articulation_component.hpp"
+#include "engine/scene/component/rigid_body_component.hpp"
 #include "engine/scene/component/articulation_binding_component.hpp"
 #include "engine/scene/component/collision_shape_component.hpp"
 #include "engine/scene/scene_resource_manager.hpp"
@@ -428,10 +430,29 @@ void bind_scene(py::module& m) {
                    "' version=" + std::to_string(c.version()) + ">";
         });
 
+    using KE::Scene::RigidBodyComponent;
+    py::class_<RigidBodyComponent, std::shared_ptr<RigidBodyComponent>>(
+        scene, "RigidBodyComponent",
+        "Authored physics properties and body-local colliders.")
+        .def_property_readonly("attached", &RigidBodyComponent::isAttached)
+        .def_property_readonly("owner", &RigidBodyComponent::owner,
+                               py::return_value_policy::reference)
+        .def_property_readonly("version", &RigidBodyComponent::version)
+        .def_property_readonly("dynamic", &RigidBodyComponent::isDynamic)
+        .def_property_readonly("registered", &RigidBodyComponent::isRegistered)
+        .def_property_readonly("data", &RigidBodyComponent::data,
+                               py::return_value_policy::copy)
+        .def("set_data", &RigidBodyComponent::setData, py::arg("data"),
+             py::kw_only(), py::arg("dynamic"));
+
     py::class_<KE::Scene::ArticulationComponent,
                std::shared_ptr<KE::Scene::ArticulationComponent>>(
         scene, "ArticulationComponent",
-        "Root-level metadata for an articulated object subtree.")
+        "Authored joint tree or imported articulation visual metadata.")
+        .def_property_readonly("has_joint_tree",
+                               &KE::Scene::ArticulationComponent::hasJointTree)
+        .def_property_readonly("registered",
+                               &KE::Scene::ArticulationComponent::isRegistered)
         .def_property_readonly("attached",
                                &KE::Scene::ArticulationComponent::isAttached,
                                "Return whether this component is attached.")
@@ -945,6 +966,45 @@ void bind_scene(py::module& m) {
         .def("remove_articulation_binding_component",
              &KE::Scene::Prim::removeArticulationBindingComponent,
              "Detach this prim's articulation binding component.")
+        .def("add_rigid_body_component",
+             &KE::Scene::Prim::addRigidBodyComponent, py::arg("data"),
+             py::kw_only(), py::arg("dynamic"))
+        .def("get_rigid_body_component",
+             &KE::Scene::Prim::getRigidBodyComponent)
+        .def("has_rigid_body_component",
+             &KE::Scene::Prim::hasRigidBodyComponent)
+        .def("remove_rigid_body_component",
+             &KE::Scene::Prim::removeRigidBodyComponent)
+        .def("set_rigid_body", &KE::Scene::Prim::setRigidBody, py::arg("data"),
+             py::kw_only(), py::arg("dynamic"),
+             "Copy colliders and inertia from a RigidDesc. Visuals remain on "
+             "scene prims.")
+        .def("get_rigid_body", &KE::Scene::Prim::getRigidBody,
+             py::return_value_policy::copy,
+             "Return a copy of the authored RigidDesc, or None.")
+        .def("is_dynamic_rigid_body", &KE::Scene::Prim::isDynamicRigidBody)
+        .def("create_articulation", &KE::Scene::ArticulationComponent::create,
+             py::arg("data"),
+             "Create physical links on an empty Xform. Author visuals "
+             "separately.")
+        .def(
+            "get_articulation",
+            [](const KE::Scene::Prim& prim) -> py::object {
+                const auto component = prim.getArticulationComponent();
+                return component && component->hasJointTree()
+                           ? py::cast(component->buildArticulationDesc())
+                           : py::none();
+            },
+            "Build the DFS physics description from the current links and "
+            "joint frames.")
+        .def(
+            "remove_articulation",
+            [](KE::Scene::Prim& prim) {
+                const auto component = prim.getArticulationComponent();
+                return component && component->hasJointTree() &&
+                       prim.removeArticulationComponent();
+            },
+            "Remove the joints and keep the rigid body prims.")
         .def("add_collision_shape_component",
              &KE::Scene::Prim::addCollisionShapeComponent,
              "Attach and return this prim's collision shape metadata "

@@ -6,6 +6,7 @@
 #include "engine/graphics/renderer/render_backend/native/native_render_system.hpp"
 #include "engine/graphics/renderer/render_backend/native/native_render_extension.hpp"
 #include "engine/scene/component/render_component.hpp"
+#include "engine/scene/component/scene_physics_system.hpp"
 #include "engine/scene/io/scene_archive.hpp"
 #include "engine/scene/io/scene_validation.hpp"
 #include "engine/scene/render/material_texture_slots.hpp"
@@ -385,6 +386,7 @@ void App::loadScene(const std::string& path) {
     _mousePickRequested = _pickIsClick = _pickForceDrag = false;
     for (const auto& component : previous)
         _sceneRenderSystem.unregister(*component);
+    Scene::ScenePhysicsSystem::detachSubtree(*_scene->getRootPrim());
     _renderer.releaseUnusedSceneBatches();
     releaseSceneDocumentTextures();
 

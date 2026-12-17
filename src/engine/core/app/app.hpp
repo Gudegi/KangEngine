@@ -66,6 +66,7 @@ class OpenGLImagePresenter;
 }
 
 class App {
+    friend class InspectorPanel;
     friend class MenuBarPanel;
     friend class ViewportPanel;
 
@@ -102,6 +103,7 @@ class App {
     bool _frameCaptureActive = false;
     bool _mousePickRequested = false;
     bool _showShortcutHelp = false;
+    bool _showSelectedColliders = false;
     uint64_t _frameIndex = 0;
     glm::mat4 _viewMatrix,
         _projectionMatrix; // variable to containing main camera's view and

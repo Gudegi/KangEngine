@@ -14,6 +14,7 @@
 
 #ifdef KANGENGINE_USE_USD
 #include "engine/scene/usd/usd_reader.hpp"
+#include "engine/scene/usd/usd_physics_reader.hpp"
 #include <pxr/base/vt/array.h>
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/stage.h>
@@ -471,6 +472,8 @@ USDLoader::parseArticulation(const std::string& usdPath,
             throw std::runtime_error(
                 "USD articulation requires enabled dynamic bodies: " + path);
         std::string name = p.GetName().GetString();
+        if (const auto original = attr(p, "KE:originalName"))
+            original.Get(&name);
         if (std::find(names.begin(), names.end(), name) != names.end())
             throw std::runtime_error("Duplicate USD body names");
         names.push_back(name);
@@ -482,67 +485,12 @@ USDLoader::parseArticulation(const std::string& usdPath,
         // frames. The root stays at identity; its world pose is caller-owned.
         if (parent >= 0) {
             auto j = inbound.at(path);
-            auto q0 = quat(j, "physics:localRot0"),
-                 q1 = quat(j, "physics:localRot1");
-            auto p1 = vec(j, "physics:localPos1");
-            rot = q0 * q1.conjugate();
-            pos = vec(j, "physics:localPos0") - rot * p1;
-            if (j.GetTypeName() != TfToken("PhysicsFixedJoint")) {
-                if (p1.norm() > 1e-7)
-                    throw std::runtime_error("Nonzero movable child joint "
-                                             "anchor is not representable yet");
-                // Fixed joints add no DOF. Movable joints contribute one axis
-                // expressed in the child body's frame.
-                JointDesc d;
-                d.name = j.GetName().GetString();
-                bool revolute =
-                    j.GetTypeName() == TfToken("PhysicsRevoluteJoint");
-                d.type = revolute ? JointDesc::Type::Revolute
-                                  : JointDesc::Type::Prismatic;
-                TfToken axis("X");
-                attr(j, "physics:axis").Get(&axis);
-                if (axis != TfToken("X") && axis != TfToken("Y") &&
-                    axis != TfToken("Z"))
-                    throw std::runtime_error("Invalid USD joint axis");
-                Eigen::Vector3f unit =
-                    axis == TfToken("X")   ? Eigen::Vector3f::UnitX()
-                    : axis == TfToken("Y") ? Eigen::Vector3f::UnitY()
-                                           : Eigen::Vector3f::UnitZ();
-                d.axis = q1 * unit;
-                // USD angular limits/velocities use degrees; engine values use
-                // radians. Prismatic values already use the validated meter unit.
-                float conversion = revolute ? float(M_PI / 180.) : 1.f;
-                d.loLimit =
-                    scalar(j, "physics:lowerLimit", -FLT_MAX) * conversion;
-                d.hiLimit =
-                    scalar(j, "physics:upperLimit", FLT_MAX) * conversion;
-                if (d.loLimit > d.hiLimit)
-                    throw std::runtime_error("Invalid USD joint limits");
-                // Import force-drive gains, effort limits and PhysX joint data;
-                // reject drive/friction modes the descriptor cannot represent.
-                auto prefix = revolute ? "drive:angular:physics:"
-                                       : "drive:linear:physics:";
-                TfToken driveType("force");
-                auto driveTypeAttr =
-                    attr(j, (std::string(prefix) + "type").c_str());
-                if (driveTypeAttr)
-                    driveTypeAttr.Get(&driveType);
-                if (driveType != TfToken("force"))
-                    throw std::runtime_error(
-                        "USD acceleration drives are not supported");
-                if (scalar(j, "physxJoint:jointFriction", 0) != 0)
-                    throw std::runtime_error("USD joint friction is not "
-                                             "represented by ArticulationDesc");
-                d.kp =
-                    scalar(j, (std::string(prefix) + "stiffness").c_str(), 0);
-                d.kd = scalar(j, (std::string(prefix) + "damping").c_str(), 0);
-                d.effortLimit = scalar(
-                    j, (std::string(prefix) + "maxForce").c_str(), FLT_MAX);
-                d.armature = scalar(j, "physxJoint:armature", 0);
-                d.velocityLimit =
-                    scalar(j, "physxJoint:maxJointVelocity", FLT_MAX) *
-                    conversion;
-                out.joints[i].push_back(d);
+            auto edge = USDReader::readJoint(j);
+            edge.validateAndNormalize(j.GetPath().GetString());
+            rot = edge.relativeRotation();
+            pos = edge.relativeTranslation();
+            if (edge.joint.type != JointDesc::Type::Fixed) {
+                out.joints[i].push_back(edge.childJoint());
                 n = 1;
             }
         }
@@ -613,6 +561,13 @@ USDLoader::parseArticulation(const std::string& usdPath,
         if (p.HasAPI<UsdPhysicsCollisionAPI>())
             UsdPhysicsCollisionAPI(p).GetCollisionEnabledAttr().Get(&collision);
         if (!p.IsA<UsdGeomMesh>()) {
+            if (collision && p.GetParent() == owner &&
+                (p.GetTypeName() == TfToken("Cube") ||
+                 p.GetTypeName() == TfToken("Sphere"))) {
+                out.collisionGeoms[indices.at(owner.GetPath().GetString())]
+                    .push_back(USDReader::readCollider(p, false));
+                continue;
+            }
             if (collision)
                 throw std::runtime_error(
                     "USD articulation collider type unsupported: " +
@@ -706,8 +661,9 @@ USDLoader::parseArticulation(const std::string& usdPath,
     result.diagnostics.warnings.push_back(
         "USD articulation: root pose, initial joint state, drive targets, "
         "damping, solver settings and self-collision are supplied by the "
-        "caller. Physics material bindings, rest offsets, collision filtering, "
-        "opacity maps/cutout and per-face materials are not imported.");
+        "caller. Mesh physics material bindings, rest offsets, collision "
+        "filtering, opacity maps/cutout and per-face materials are not "
+        "imported.");
     return result;
 #endif
 }

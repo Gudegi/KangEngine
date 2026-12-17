@@ -27,7 +27,11 @@ app.save_scene(path="lab.usdc")
 - Native preserves HDRI and rectangle light textures but renders without them.
 - Both formats support transform animation and linear skinning at 60 fps,
   with up to 128 joints per skeleton and four influences per vertex.
-- Keep the original USD for blend shapes, physics, layers, references and variants.
+- Save [rigid bodies](../simulation/RIGID_BODIES.md#save-a-rigid-body-in-a-scene)
+  and [articulations](../simulation/ARTICULATION_BUILDER.md#save-a-robot-in-a-scene).
+  Loading restores the setup. Start the simulation separately.
+- Keep the original USD for other physics schemas, blend shapes, layers,
+  references and variants.
 
 ## OBJ with materials
 

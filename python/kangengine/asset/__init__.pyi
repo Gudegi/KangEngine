@@ -11,6 +11,7 @@ from ..animation import SkeletonMotion, SkeletonTree
 from ..utils import CoordinateSystem
 from ..scene import MeshData, SkinnedMeshData, LightType, RectLight, DomeLight
 from ..material import Material, NativeMaterial
+from ..physics import PhysicsMaterialDesc
 from . import amass as amass, smpl as smpl
 from .amass import AMASSInfo as AMASSInfo, AMASSLoader as AMASSLoader
 from .rigid_asset import load_obj_rigid as load_obj_rigid, rigid_from_terrain_mesh as rigid_from_terrain_mesh
@@ -59,6 +60,7 @@ class RigidDesc:
     def from_articulation(data: ArticulationDesc) -> RigidDesc: ...
 class CollisionGeomDesc:
     type: CollisionGeomDescType
+    physics_material: PhysicsMaterialDesc
     name: str
     mesh_file: str
     mesh_data: MeshData | None
@@ -93,6 +95,17 @@ class JointDescType:
     REVOLUTE: JointDescType
     PRISMATIC: JointDescType
 class JointDesc:
+    name: str
+    type: JointDescType
+    axis: Vec3
+    joint_offset: npt.NDArray
+    lo_limit: float
+    hi_limit: float
+    kp: float
+    kd: float
+    armature: float
+    effort_limit: float
+    velocity_limit: float
     def __init__(self, name: str, *, type: JointDescType, axis: Sequence[float],
                  joint_offset: Sequence[float], lo_limit: float, hi_limit: float,
                  kp: float = 0., kd: float = 0.) -> None: ...
