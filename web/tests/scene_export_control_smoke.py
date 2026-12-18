@@ -51,11 +51,21 @@ def main():
         )
         child.prim.set_manipulation_policy(ke.scene.ManipulationPolicy.PARENT)
         assert _gizmo_target(child.prim) == parent
-        app.enable_scene_controls()
+        reset = Mock()
+        app.enable_scene_controls(reset=reset)
         app.select_prim(child.prim)
         owner, observer = Mock(state=State.OPEN), Mock(state=State.OPEN)
         controls._clients.update((owner, observer))
         controls._execute(app, owner, {"command": "claim"})
+        controls._execute(app, owner, {"command": "resume"})
+        controls._execute(app, owner, {"command": "restart"})
+        assert not app.is_simulation_paused()
+        reset.assert_called_once_with()
+        controls._execute(app, owner, {"command": "pause_step"})
+        assert app.is_simulation_paused() and app.consume_simulation_step()
+        controls._execute(app, owner, {"command": "resume"})
+        controls._execute(app, owner, {"command": "reset"})
+        assert app.is_simulation_paused() and reset.call_count == 2
         for kind in ("Camera", "Point", "Directional", "Spot", "Rect", "Dome"):
             controls._execute(app, owner, {"command": "add", "path": kind})
             created = app.get_selection().prim

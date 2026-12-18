@@ -26,6 +26,11 @@ The scene starts paused. **Enter** plays or pauses, **Space** pauses or steps
 (1/240 s), and **R** resets and pauses. **File → Open** loads another Z-up
 physics scene with the same backend.
 
+Open the viewport eye menu → **Physics Inspector** → **Contacts** to see
+contact normals. Force and contact mode require a solver that reports forces.
+In the Newton visualizer on CUDA, enable the collider display to inspect shape
+details. The Inspector skips live velocities on CUDA.
+
 ## Run a saved scene
 
 Use an initialized Native App and a Z-up scene in meters. This example

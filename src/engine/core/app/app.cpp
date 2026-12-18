@@ -290,6 +290,11 @@ void App::close() {
     _frameCaptureActive = false;
     _playbackToggle = {};
     _input->cameraInput = {};
+    _colliders.readContacts = {};
+    _colliders.contactDisplay.reset();
+    _colliders.readMotion = {};
+    _colliders.clearInspection();
+    _inspectSelection = {};
     _physicsInspector = {};
     _physicsInspectorSync = {};
     _physicsInspectorPick = {};
@@ -1121,17 +1126,23 @@ void App::executeFrame(bool update, bool displayPaced) {
         if (_renderer.buildPrimSelection(*selection.prim, current))
             _interaction.select(current);
     }
+    if (_mousePickRequested && _colliders.picking() && !_physicsInspectorPick &&
+        getUILayoutMode() == UILayoutMode::Editor &&
+        _interaction.mode() == InteractionMode::Inspect) {
+        auto* hit = _colliders.pickBody(*_scene->getRootPrim(),
+                                       _projectionMatrix * _viewMatrix,
+                                       _io->pickNDC);
+        const int shapeIdx = _colliders.pickedShapeIdx;
+        selectPrim(hit);
+        _colliders.pickedShapeIdx = shapeIdx;
+        _mousePickRequested = false;
+        _io->forcePickRequested = false;
+    }
     if (_mousePickRequested && _physicsInspectorPick &&
         _interaction.mode() == InteractionMode::Inspect) {
-        const glm::mat4 inverse = glm::inverse(_projectionMatrix * _viewMatrix);
-        glm::vec4 near = inverse * glm::vec4(_io->pickNDC, -1, 1);
-        glm::vec4 far = inverse * glm::vec4(_io->pickNDC, 1, 1);
-        near /= near.w;
-        far /= far.w;
-        const glm::vec3 delta = glm::vec3(far - near);
-        const float length = glm::length(delta);
+        const InspectionRay ray(_projectionMatrix * _viewMatrix, _io->pickNDC);
         const bool hit =
-            _physicsInspectorPick(glm::vec3(near), delta / length, length);
+            _physicsInspectorPick(ray.origin, ray.direction, ray.length);
         selectPrim(hit ? _scene->getPrimAtPath("/.Resources/PhysicsInspection")
                        : nullptr);
         _mousePickRequested = false;
@@ -1161,6 +1172,8 @@ void App::executeFrame(bool update, bool displayPaced) {
         if (!response->hit.hit ||
             (mousePick.hit && isPickablePrim(mousePick.prim))) {
             if (_pickIsClick) {
+                _colliders.pickedShapeIdx = -1;
+                _colliders.clearInspection();
                 const RayPickResult pick = selectablePick(mousePick);
                 const bool forceDrag =
                     _pickForceDrag &&
@@ -2696,6 +2709,8 @@ bool App::setActiveSceneCamera(Scene::Prim* prim) {
 void App::clearActiveSceneCamera() { _activeSceneCameraPath.clear(); }
 
 void App::selectPrim(Scene::Prim* prim) {
+    _colliders.pickedShapeIdx = -1;
+    _colliders.clearInspection();
     _renderer.cancelPick();
     if (!prim || !isSelectablePrim(prim)) {
         _interaction.clearSelection();

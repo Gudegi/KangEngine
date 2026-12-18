@@ -8,6 +8,7 @@
 #include "physics/articulation.hpp"
 #include "physics/force_drag_controller.hpp"
 #include <algorithm>
+#include <unordered_set>
 
 namespace KE {
 
@@ -79,7 +80,18 @@ struct ScenePhysicsSystem::ArticulationBinding {
     std::vector<Link> links;
     bool active;
     bool sleeping = false;
+
+    void detach() {
+        component->_onDetach = {};
+        for (const auto& link : links)
+            link.body->_onDetach = {};
+    }
 };
+
+void ScenePhysicsSystem::RigidBinding::detach() {
+    component->_onDetach = {};
+    actor->release();
+}
 
 ScenePhysicsSystem::ScenePhysicsSystem(PhysicsWorld& world) : _world(world) {}
 ScenePhysicsSystem::~ScenePhysicsSystem() { clear(); }
@@ -201,9 +213,12 @@ bool ScenePhysicsSystem::unregister(ArticulationComponent& component) {
     if (it == _articulationIndexByComponent.end())
         return false;
     const size_t idx = it->second.idx;
-    component._onDetach = {};
-    for (const auto& link : _articulations[idx].links)
-        link.body->_onDetach = {};
+    auto& entry = _articulations[idx];
+    if (_world.hasContactSamples()) {
+        const auto& links = entry.articulation.links();
+        _world.discardContacts({links.begin(), links.end()});
+    }
+    entry.detach();
     if (idx != _articulations.size() - 1) {
         _articulations[idx] = std::move(_articulations.back());
         _articulationIndexByComponent.at(_articulations[idx].component).idx =
@@ -219,9 +234,9 @@ bool ScenePhysicsSystem::unregister(RigidBodyComponent& component) {
     if (it == _rigidIndexByComponent.end())
         return false;
     const size_t idx = it->second.idx;
-    component._onDetach = {};
-    if (auto* actor = _rigids[idx].actor)
-        actor->release();
+    if (_world.hasContactSamples())
+        _world.discardContacts({_rigids[idx].actor});
+    _rigids[idx].detach();
     if (idx != _rigids.size() - 1) {
         _rigids[idx] = _rigids.back();
         _rigidIndexByComponent.at(_rigids[idx].component).idx = idx;
@@ -241,11 +256,65 @@ void ScenePhysicsSystem::detachSubtree(Prim& root) {
     root.forEachChild(detachSubtree);
 }
 
+void ScenePhysicsSystem::discardContacts(bool includeStatic) {
+    if (!_world.hasContactSamples() || !registrationCount())
+        return;
+    // Filter once for the whole batch. Reset leaves static colliders in place,
+    // including ground shared with actors outside the scene registry.
+    std::unordered_set<const PxActor*> actors;
+    actors.reserve(_rigids.size() + _articulations.size());
+    for (const auto& entry : _rigids)
+        if (includeStatic || entry.dynamic)
+            actors.insert(entry.actor);
+    for (const auto& entry : _articulations) {
+        const auto& links = entry.articulation.links();
+        actors.insert(links.begin(), links.end());
+    }
+    _world.discardContacts(actors);
+}
+
 void ScenePhysicsSystem::clear() {
-    while (!_articulations.empty())
-        unregister(*_articulations.back().component);
-    while (!_rigids.empty())
-        unregister(*_rigids.back().component);
+    discardContacts(true);
+    for (auto& entry : _articulations)
+        entry.detach();
+    _articulations.clear();
+    _articulationIndexByComponent.clear();
+    for (auto& entry : _rigids)
+        entry.detach();
+    _rigids.clear();
+    _rigidIndexByComponent.clear();
+}
+
+std::optional<BodyMotion>
+ScenePhysicsSystem::inspectMotion(const Prim& prim) const {
+    auto* body = prim.getRigidBodyComponent().get();
+    if (!body || !body->isDynamic())
+        return std::nullopt;
+
+    // A selected link needs only its own velocity, not the robot's DOF arrays.
+    const PxRigidBody* actor = nullptr;
+    if (auto it = _rigidIndexByComponent.find(body);
+        it != _rigidIndexByComponent.end()) {
+        const auto& entry = _rigids[it->second.idx];
+        if (entry.active)
+            actor = entry.dynamic;
+    } else if (auto* parent = prim.getParent()) {
+        auto it = _articulationIndexByComponent.find(
+            parent->getArticulationComponent().get());
+        if (it != _articulationIndexByComponent.end()) {
+            const auto& entry = _articulations[it->second.idx];
+            if (entry.active)
+                for (const auto& link : entry.links)
+                    if (link.body == body) {
+                        actor = link.actor;
+                        break;
+                    }
+        }
+    }
+    if (!actor)
+        return std::nullopt;
+    return BodyMotion{actor->getMass(), pxToGlm(actor->getLinearVelocity()),
+                      pxToGlm(actor->getAngularVelocity())};
 }
 
 ScenePhysicsSystem::State ScenePhysicsSystem::getState(const Prim& prim) const {
@@ -324,6 +393,7 @@ bool ScenePhysicsSystem::beginDrag(ForceDragController& drag,
 }
 
 void ScenePhysicsSystem::reset() {
+    discardContacts(false);
     for (const auto& [body, slot] : _rigidIndexByComponent) {
         auto& entry = _rigids[slot.idx];
         if (!entry.dynamic)
@@ -366,6 +436,8 @@ void ScenePhysicsSystem::syncBeforeSimulation() {
         if (!active || entry.dynamic ||
             entry.transform->version() == entry.transformVersion)
             continue;
+        if (_world.hasContactSamples())
+            _world.discardContacts({entry.actor});
         entry.actor->setGlobalPose(toPxTransform(prim.computeRigidBodyPose()));
         entry.transformVersion = entry.transform->version();
     }

@@ -173,6 +173,9 @@ class App {
     // Optional viewport inspector; physics state stays with its provider.
     std::function<void()> _physicsInspector;
     std::function<void()> _physicsInspectorSync;
+    using InspectionCallback = std::function<std::pair<
+        std::shared_ptr<Scene::InspectedBody>, std::optional<Scene::BodyMotion>>()>;
+    InspectionCallback _inspectSelection;
     std::function<bool(glm::vec3, glm::vec3, float)> _physicsInspectorPick;
     std::string _activeSceneCameraPath;
 
@@ -349,6 +352,8 @@ class App {
         return _interaction.selection();
     }
     void clearSelection() {
+        _colliders.clearInspection();
+        _colliders.pickedShapeIdx = -1;
         _renderer.cancelPick();
         _interaction.clearSelection();
     }
@@ -431,10 +436,13 @@ class App {
     void setPlaybackToggleCallback(std::function<void()> callback) {
         _playbackToggle = std::move(callback);
     }
-    void setPhysicsInspectorCallback(std::function<void()> callback) {
+    void setPhysicsInspectorCallback(std::function<void()> callback,
+                                     InspectionCallback selection) {
         if (callback && _physicsInspector)
             throw std::logic_error("An App can have only one physics inspector");
         _physicsInspector = std::move(callback);
+        _inspectSelection = std::move(selection);
+        _colliders.clearInspection();
     }
     void setPhysicsInspectorPickCallback(
         std::function<bool(glm::vec3, glm::vec3, float)> callback);

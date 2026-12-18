@@ -63,6 +63,11 @@ def main():
             external_batches = [viewer.add(robots, path="/external/robots"),
                                 viewer.add(rigids, path="/external/rigids")]
             assert all(batch.body_handles for batch in external_batches)
+            # All environments share one flat set of read-only link prims.
+            root = app.scene.get_prim_at_path("/external/robots")
+            assert {link.get_name() for link in root.get_children()} == {"base", "arm"}
+            assert root.get_child("arm").resolve_manipulation_target() is None
+            assert not root.get_articulation_component().has_joint_tree
             for first, second in zip(scene_robots[0].render_prims, scene_robots[1].render_prims):
                 assert first.get_mesh_component().resource_handle == second.get_mesh_component().resource_handle
             for prim in scene_rigids[0].body_prims + scene_rigids[1].body_prims:

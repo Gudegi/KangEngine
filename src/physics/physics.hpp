@@ -109,6 +109,18 @@ struct ContactPoint {
     float separation = 0.0f;
     PxActor* actor0 = nullptr;
     PxActor* actor1 = nullptr;
+
+    // Post-step velocity at the contact, actor 0 minus actor 1. Both actors
+    // must still be alive when requesting inspection data.
+    glm::vec3 relativeVelocity() const;
+};
+
+// Held by the viewport only while contact inspection is enabled. The first
+// sleepingCount rows are retained samples, never returned by getContacts().
+struct ContactDisplayData {
+    std::vector<ContactPoint> points;
+    size_t sleepingCount = 0;
+    float dt = 0;
 };
 
 class PhysicsWorld {
@@ -176,6 +188,7 @@ class PhysicsWorld {
     PxVec3 _gravity;
     PxVec3 _friction;
     std::vector<ContactPoint> _contacts;
+    std::weak_ptr<ContactDisplayData> _contactDisplay;
     std::unordered_set<const PxActor*> _groundActors;
     std::unordered_map<MaterialKey, PxMaterial*, MaterialKeyHash>
         _materialCache;
@@ -309,10 +322,14 @@ class PhysicsWorld {
 
     const std::vector<ContactPoint>& getContacts() const { return _contacts; }
     PxU32 numContacts() const { return static_cast<PxU32>(_contacts.size()); }
-    void clearContacts() {
-        _contacts.clear();
-        ++_contactRevision;
+    void clearContacts();
+    bool hasContactSamples() const {
+        return !_contacts.empty() || !_contactDisplay.expired();
     }
+    std::vector<PxRigidActor*> inspectionActors() const;
+    std::shared_ptr<ContactDisplayData> inspectContacts();
+    // Invalidate only pairs involving actors that moved or will be released.
+    void discardContacts(const std::unordered_set<const PxActor*>& actors);
     uint64_t contactRevision() const { return _contactRevision; }
     float contactDt() const { return _contactDt; }
     bool contactReportsEnabled() const { return bool(_contactCallback); }

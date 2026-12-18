@@ -74,6 +74,14 @@ void SelectionComponent::setBodyId(int bodyId) {
     markChanged();
 }
 
+void SelectionComponent::setBatchInstanceCount(uint32_t count) {
+    requireAttached();
+    if (_batchInstanceCount == count)
+        return;
+    _batchInstanceCount = count;
+    markChanged();
+}
+
 void SelectionComponent::setUserTag(std::string tag) {
     requireAttached();
     if (_userTag == tag)

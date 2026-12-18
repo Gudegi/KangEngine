@@ -138,6 +138,8 @@ class MinimalSimWorldApp(ke.App):
         imgui.end()
 
     def cleanup(self):
+        if hasattr(self, "visual"):
+            self.visual.release()
         if hasattr(self, "world"):
             self.world.release()
 

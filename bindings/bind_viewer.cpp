@@ -9,6 +9,8 @@
 #include "engine/graphics/material/phongMaterials.hpp"
 #include "engine/core/ui/file_dialog.hpp"
 #include "engine/core/ui/base_panel.hpp"
+#include "engine/core/ui/collider_lines.hpp"
+#include "engine/core/ui/renderer_widgets.hpp"
 #include "engine/core/ui/imgui_rhi_renderer.hpp"
 #include "py_array_view.hpp"
 #include "py_render_image.hpp"
@@ -865,6 +867,102 @@ void bind_keys(py::module& m) {
 }
 
 void bind_viewer(py::module& m) {
+    // The runtime caches these actor-local segments until a shape refresh.
+    m.def("_collider_lines", [](ColliderLines::Type type,
+                                const std::array<float, 3>& size, bool simple) {
+        const auto& edges = ColliderLines::unitLines(type, simple);
+        py::array_t<float> lines({int(edges.size()), 2, 3});
+        auto out = lines.mutable_unchecked<3>();
+        for (size_t i = 0; i < edges.size(); ++i) {
+            for (int j = 0; j < 2; ++j) {
+                const auto p = ColliderLines::scale(
+                    edges[i][j], type, {size[0], size[1], size[2]});
+                for (int k = 0; k < 3; ++k)
+                    out(i, j, k) = p[k];
+            }
+        }
+        return lines;
+    });
+
+    py::class_<Scene::BodyMotion>(m, "_BodyMotion")
+        .def(py::init([](float mass, std::array<float, 3> linear,
+                         std::array<float, 3> angular) {
+            return Scene::BodyMotion{mass, {linear[0], linear[1], linear[2]},
+                                     {angular[0], angular[1], angular[2]}};
+        }));
+    py::class_<Scene::InspectedBody, std::shared_ptr<Scene::InspectedBody>>(
+        m, "_InspectedBody")
+        .def(py::init([](const py::dict& info) {
+            auto body = std::make_shared<Scene::InspectedBody>();
+            auto id = [&](const char* key) {
+                return info.contains(key) && !info[key].is_none()
+                           ? info[key].cast<int>() : -1;
+            };
+            body->kind = info["kind"].cast<std::string>();
+            body->available = info["available"].cast<bool>();
+            body->envId = id("env_id");
+            body->objId = id("obj_id");
+            body->bodyId = id("body_id");
+            body->instanceIdx = id("instance_index");
+            body->pickedShapeIdx = id("picked_shape_idx");
+            if (!body->available)
+                return body;
+            for (auto value : info["shapes"]) {
+                const auto shape = value.cast<py::dict>();
+                auto& row = body->shapes.emplace_back();
+                row.idx = shape["shape_idx"].cast<int>();
+                row.type = shape["type"].cast<std::string>();
+                const auto pose = shape["local_pose"].cast<std::array<float, 7>>();
+                row.localPosition = {pose[0], pose[1], pose[2]};
+                row.localRotation = {pose[6], pose[3], pose[4], pose[5]};
+                if (shape.contains("half_extents")) {
+                    const auto h = shape["half_extents"].cast<std::array<float, 3>>();
+                    row.size = 2.f * glm::vec3(h[0], h[1], h[2]);
+                }
+                if (shape.contains("radius"))
+                    row.size.x = shape["radius"].cast<float>();
+                if (shape.contains("half_height"))
+                    row.size.y = 2.f * shape["half_height"].cast<float>();
+                if (shape.contains("vertices")) {
+                    row.vertices = py::len(shape["vertices"]);
+                    row.triangles = py::len(shape["triangles"]);
+                }
+                if (shape.contains("mesh_scale")) {
+                    const auto s = shape["mesh_scale"].cast<std::array<float, 3>>();
+                    row.meshScale = {s[0], s[1], s[2]};
+                }
+            }
+            return body;
+        }));
+
+    using Options = PhysicsDisplayOptions;
+    py::class_<Options>(m, "_PhysicsDisplayOptions")
+        .def(py::init<>())
+        .def_readwrite("static_visible", &Options::showStatic)
+        .def_readwrite("dynamic_visible", &Options::showDynamic)
+        .def_readwrite("simple_static", &Options::simpleStatic)
+        .def_readwrite("simple_dynamic", &Options::simpleDynamic)
+        .def_readwrite("contacts_visible", &Options::contacts)
+        .def_readwrite("body_com_visible", &Options::bodyCOM)
+        .def_readwrite("articulation_com_visible", &Options::robotCOM)
+        .def_readwrite("body_frames_visible", &Options::bodyAxes)
+        .def_readwrite("joint_frames_visible", &Options::jointAxes)
+        .def_readwrite("collider_picking", &Options::pick)
+        .def_readwrite("normal", &Options::normal)
+        .def_readwrite("force", &Options::force)
+        .def_readwrite("mode", &Options::mode)
+        .def_readwrite("scale", &Options::scale)
+        .def_readwrite("force_scale", &Options::forceScale)
+        .def_readwrite("thickness", &Options::thickness)
+        .def_readwrite("has_dynamic", &Options::hasDynamic)
+        .def_readwrite("has_contacts", &Options::hasContacts)
+        .def_readwrite("has_force", &Options::hasForce)
+        .def_readwrite("has_com", &Options::hasCOM)
+        .def_readwrite("has_frames", &Options::hasFrames)
+        .def_readwrite("contact_count", &Options::contactCount)
+        .def_readwrite("sleeping_count", &Options::sleepingCount)
+        .def("draw", &RendererWidgets::physicsInspector);
+
     py::enum_<InteractionMode>(m, "InteractionMode")
         .value("INSPECT", InteractionMode::Inspect)
         .value("EDIT", InteractionMode::Edit)
@@ -1049,6 +1147,56 @@ void bind_viewer(py::module& m) {
         .def("get_simulation_hotkeys_enabled",
              &App::getSimulationHotkeysEnabled)
         .def("_set_playback_toggle_callback", &App::setPlaybackToggleCallback)
+        .def("_set_scene_inspection", [](App& app, py::object source, bool forces,
+                 py::object motion) {
+            auto& display = app._colliders;
+            display.readContacts = {};
+            display.contactDisplay.reset();
+            display.clearInspection();
+            display.readMotion = {};
+            if (!motion.is_none()) {
+                display.readMotion = [motion = std::move(motion)](const Scene::Prim& prim) {
+                    py::gil_scoped_acquire gil;
+                    return motion(py::cast(&prim, py::return_value_policy::reference))
+                        .cast<std::optional<Scene::BodyMotion>>();
+                };
+            }
+            display.hasForce = forces;
+            if (source.is_none())
+                return;
+            // Same CPU [position, normal, impulse/force, separation, velocity]
+            // rows as PhysicsInspectionSource. Never request a GPU readback.
+            display.readContacts = [source = std::move(source)](
+                SceneColliders& state, bool velocities) {
+                auto& points = state.points;
+                py::gil_scoped_acquire gil;
+                auto result = source(velocities).cast<py::tuple>();
+                if (result.size() != 2 && result.size() != 3)
+                    throw py::value_error("Expected contact rows, timestep and optional display data");
+                auto rows = result[0].cast<FloatArray>();
+                const float dt = result[1].cast<float>();
+                if (rows.ndim() != 2 || rows.shape(1) != 13)
+                    throw py::value_error("Expected contact data [N, 13]");
+                const float gain = dt > 0 ? 1.f / dt : 1.f;
+#ifdef KANGENGINE_USE_PHYSX
+                if (result.size() == 3) {
+                    state.contactDisplay =
+                        result[2].cast<std::shared_ptr<ContactDisplayData>>();
+                    if (!state.contactDisplay ||
+                        state.contactDisplay->sleepingCount > static_cast<size_t>(rows.shape(0)))
+                        throw py::value_error("Invalid sleeping contact data");
+                    state.sleepingCount = state.contactDisplay->sleepingCount;
+                }
+#endif
+                points.resize(rows.shape(0));
+                for (size_t i = 0; i < points.size(); ++i) {
+                    const auto* p = rows.data() + 13 * i;
+                    points[i] = {{p[0], p[1], p[2]}, {p[3], p[4], p[5]},
+                                 glm::vec3(p[6], p[7], p[8]) * gain,
+                                 {p[10], p[11], p[12]}, p[9]};
+                }
+            };
+        })
         .def("_set_physics_inspector_callback", &App::setPhysicsInspectorCallback)
         .def("_set_physics_inspector_sync_callback",
              &App::setPhysicsInspectorSyncCallback)

@@ -39,30 +39,6 @@ namespace py = pybind11;
 #ifdef KANGENGINE_USE_PHYSX
 namespace {
 
-std::vector<physx::PxRigidActor*> inspectionActors(KE::PhysicsWorld& world) {
-    using namespace physx;
-
-    auto* scene = world.getScene();
-    const auto flags =
-        PxActorTypeFlag::eRIGID_STATIC | PxActorTypeFlag::eRIGID_DYNAMIC;
-    std::vector<PxActor*> actors(scene->getNbActors(flags));
-    scene->getActors(flags, actors.data(), static_cast<PxU32>(actors.size()));
-    std::vector<PxRigidActor*> result;
-    for (auto* actor : actors)
-        result.push_back(static_cast<PxRigidActor*>(actor));
-
-    std::vector<PxArticulationReducedCoordinate*> articulations(
-        scene->getNbArticulations());
-    scene->getArticulations(articulations.data(),
-                            static_cast<PxU32>(articulations.size()));
-    for (auto* articulation : articulations) {
-        std::vector<PxArticulationLink*> links(articulation->getNbLinks());
-        articulation->getLinks(links.data(), static_cast<PxU32>(links.size()));
-        result.insert(result.end(), links.begin(), links.end());
-    }
-    return result;
-}
-
 py::list queryShapeInfo(const std::vector<KE::Physics::QueryShape>& shapes,
                        bool includeMeshData, bool includeActorPose = true) {
     py::list result;
@@ -1181,6 +1157,7 @@ void bind_physics(py::module& m) {
              py::overload_cast<Scene::ArticulationComponent&>(
                  &ScenePhysicsSystem::unregister),
              py::arg("component"))
+        .def("_inspection_motion", &ScenePhysicsSystem::inspectMotion)
         .def("clear", &ScenePhysicsSystem::clear)
         .def("reset", &ScenePhysicsSystem::reset)
         .def(
@@ -1209,6 +1186,10 @@ void bind_physics(py::module& m) {
         .def("step", &ScenePhysicsSystem::step,
              "Sync active and static state, step the world once and publish "
              "dynamic poses.");
+
+    py::class_<ContactDisplayData, std::shared_ptr<ContactDisplayData>>(
+        physics, "_ContactDisplayData")
+        .def_readonly("sleeping_count", &ContactDisplayData::sleepingCount);
 
     py::class_<PhysicsWorld>(
         physics, "PhysicsWorld",
@@ -1256,7 +1237,7 @@ void bind_physics(py::module& m) {
                 std::vector<std::shared_ptr<JointBody>> bodies;
                 std::vector<int> jointBodyIds;
                 std::vector<std::array<float, 7>> jointFrames;
-                for (auto* actor : inspectionActors(world)) {
+                for (auto* actor : world.inspectionActors()) {
                     if (!actor->is<PxRigidBody>())
                         continue;
 
@@ -1282,7 +1263,7 @@ void bind_physics(py::module& m) {
                  std::vector<int> groups;
                  std::unordered_map<const PxArticulationReducedCoordinate*, int>
                      robots;
-                 for (auto* actor : inspectionActors(world)) {
+                 for (auto* actor : world.inspectionActors()) {
                      auto* body = actor->is<PxRigidBody>();
                      if (!body)
                          continue;
@@ -1309,7 +1290,7 @@ void bind_physics(py::module& m) {
                  std::vector<std::array<float, 3>> centers;
                  std::vector<float> radii;
                  float mass = 0.0f;
-                 for (auto* actor : inspectionActors(world)) {
+                 for (auto* actor : world.inspectionActors()) {
                      if (auto* body = actor->is<PxRigidBody>()) {
                          bodies.push_back(
                              std::make_shared<JointBody>(world, actor));
@@ -1354,38 +1335,18 @@ void bind_physics(py::module& m) {
              })
         .def("_get_contact_display_data",
              [](PhysicsWorld& world, bool velocities) {
-                 if (world.isGpuEnabled())
-                     throw std::runtime_error(
-                         "GPU contact inspection requires PhysicsGpuSystem");
-                 if (world.getContacts().empty())
-                     return py::array_t<float>(std::vector<py::ssize_t>{0, 13});
-
-                 const auto actors = inspectionActors(world);
-                 const std::unordered_set<const PxActor*> alive(actors.begin(),
-                                                                actors.end());
-                 std::vector<const ContactPoint*> contacts;
-                 for (const auto& contact : world.getContacts())
-                     if (alive.count(contact.actor0) &&
-                         alive.count(contact.actor1))
-                         contacts.push_back(&contact);
-
+                 auto display = world.inspectContacts();
+                 const auto& contacts = display->points;
                  py::array_t<float> result(
                      {static_cast<py::ssize_t>(contacts.size()),
                       py::ssize_t(13)});
                  auto out = result.mutable_unchecked<2>();
                  for (size_t i = 0; i < contacts.size(); ++i) {
-                     const auto& c = *contacts[i];
-                     PxVec3 relative(0.0f);
-                     if (velocities) {
-                         const PxVec3 point(c.position.x, c.position.y,
-                                            c.position.z);
-                         if (auto* body = c.actor0->is<PxRigidBody>())
-                             relative +=
-                                 PxRigidBodyExt::getVelocityAtPos(*body, point);
-                         if (auto* body = c.actor1->is<PxRigidBody>())
-                             relative -=
-                                 PxRigidBodyExt::getVelocityAtPos(*body, point);
-                     }
+                     const auto& c = contacts[i];
+                     const auto relative =
+                         velocities && i >= display->sleepingCount
+                             ? c.relativeVelocity()
+                             : glm::vec3(0.f);
                      for (int axis = 0; axis < 3; ++axis) {
                          out(i, axis) = c.position[axis];
                          out(i, 3 + axis) = c.normal[axis];
@@ -1394,7 +1355,7 @@ void bind_physics(py::module& m) {
                      }
                      out(i, 9) = c.separation;
                  }
-                 return result;
+                 return py::make_tuple(result, display);
              })
         .def("_pick_collision_body",
              [](PhysicsWorld& world, const glm::vec3& origin,
@@ -1454,9 +1415,21 @@ void bind_physics(py::module& m) {
                      std::make_shared<JointBody>(world, actor),
                      int(found - shapes.begin()));
              })
+        .def("_inspection_motion", [](PhysicsWorld& world,
+                  const std::shared_ptr<JointBody>& body)
+                  -> std::optional<Scene::BodyMotion> {
+            if (world.isGpuEnabled() || !body || !body->valid())
+                return std::nullopt;
+            auto* actor = body->actor()->is<PxRigidBody>();
+            if (!actor || actor->getScene() != world.getScene())
+                return std::nullopt;
+            return Scene::BodyMotion{actor->getMass(),
+                                     pxToGlm(actor->getLinearVelocity()),
+                                     pxToGlm(actor->getAngularVelocity())};
+        })
         .def("_get_collision_body_geometry",
-             [](PhysicsWorld& world,
-                const std::shared_ptr<JointBody>& body) -> py::object {
+             [](PhysicsWorld& world, const std::shared_ptr<JointBody>& body,
+                bool includeMeshData) -> py::object {
                  if (!body || !body->valid())
                      return py::none();
                  const auto* actor = body->actor();
@@ -1481,9 +1454,10 @@ void bind_physics(py::module& m) {
                  result["available"] = true;
                  std::vector<Physics::QueryShape> snapshot;
                  appendCollisionGeometry(*actor, 0, -1, snapshot, readPose);
-                 result["shapes"] = queryShapeInfo(snapshot, true, readPose);
+                 result["shapes"] = queryShapeInfo(snapshot, includeMeshData, readPose);
                  return result;
-             })
+             },
+             py::arg("body"), py::arg("include_mesh_data") = true)
         .def("_get_dynamic_collision_geometry",
              [](PhysicsWorld& world) {
                  auto* scene = world.getScene();

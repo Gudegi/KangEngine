@@ -873,12 +873,14 @@ class SimWorldVisualizer:
             )
         if "collision_path" in kwargs:
             kwargs["collision_base_path"] = kwargs.pop("collision_path")
-        return add_batch(
+        batch = add_batch(
             sim_handle,
             mjcf_path,
             prim_base_path=base_path,
             **kwargs,
         )
+        self.scene.get_prim_at_path(base_path)._set_visual_batch(batch.num_envs)
+        return batch
 
     def add_scene_graph(
         self,

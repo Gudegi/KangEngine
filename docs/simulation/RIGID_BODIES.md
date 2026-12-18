@@ -126,9 +126,12 @@ python python/examples/rendering/view_physics_scene.py box.kscene
 ```
 
 - Select a body to edit its initial values in **Inspector**. Click the eye
-  beside **Colliders** to see its shapes in orange.
+  beside **Colliders** to see its shapes in orange. During playback, **Physics
+  Inspection** shows current velocities separately from the initial values.
 - For the whole scene, open **Physics Inspector** in the viewport eye menu.
-  Choose **Static Colliders** (pink) or **Dynamic Colliders** (green).
+  Choose static or dynamic colliders, with **(Simple)** for outlines.
+  Use **Pick Colliders** to select by collision shape in Inspect mode.
+  You can also show centers of mass, axes, and contacts during playback.
 - **Enter** plays or pauses. **Space** pauses or steps (1/240 s).
   **Reset** returns to the initial state. **Stop** restores the original
   poses and lets you edit or save.

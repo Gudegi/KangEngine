@@ -1,5 +1,7 @@
 #pragma once
 
+#include "physics_inspection_component.hpp"
+#include <optional>
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
@@ -50,6 +52,7 @@ class ScenePhysicsSystem {
         std::vector<float> dofPositions, dofVelocities;
     };
     State getState(const Prim& prim) const;
+    std::optional<BodyMotion> inspectMotion(const Prim& prim) const;
     void reset();
     bool beginDrag(ForceDragController& drag, const RayPickResult& pick,
                    glm::vec3 target);
@@ -61,6 +64,7 @@ class ScenePhysicsSystem {
   private:
     friend class KE::PhysicsWorld;
     explicit ScenePhysicsSystem(PhysicsWorld& world);
+    void discardContacts(bool includeStatic);
 
     // Keep the hot loop homogeneous. Only registration and removal look up
     // indices. Other simulation types can own separate batches.
@@ -72,6 +76,7 @@ class ScenePhysicsSystem {
         uint64_t transformVersion;
         bool active;
         bool sleeping = false;
+        void detach();
     };
 
     struct ArticulationBinding;

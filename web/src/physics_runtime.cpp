@@ -1,6 +1,7 @@
 #include "physics_runtime.hpp"
 #include "asset_input.hpp"
 #include "bridge/physics_bridge.hpp"
+#include "engine/core/ui/scene_widgets.hpp"
 #include "engine/scene/component/mesh_component.hpp"
 #include "geometry/primitive_mesh.hpp"
 #include "physics/articulation.hpp"
@@ -53,6 +54,13 @@ struct PhysicsRuntime::State {
                 return &box;
         return nullptr;
     }
+    physx::PxRigidBody* selectedBody(const std::string& path) {
+        if (auto* box = selectedBox(path))
+            return box->actor;
+        auto it = linkByPath.find(path);
+        return it != linkByPath.end() ? robot.link(it->second) : nullptr;
+    }
+
     std::string impulsePath;
     physx::PxVec3 impulse{0};
 
@@ -198,10 +206,12 @@ ImportedAsset PhysicsRuntime::load(const std::string& path) {
     // Keep the current scene and its actor bindings until the new one is valid.
     next->initialize(*_world, _fixedBase);
     ImportedAsset asset(next->snapshot());
+    _world->clearContacts();
     _state = std::move(next);
     _world->getScene()->setGravity({0, _state->gravity, 0});
     _clock.reset();
-    _clock.setPaused(_reset || bool(_state->model));
+    if (!_reset)
+        _clock.setPaused(bool(_state->model));
     _reset = false;
     _dragging = false;
     return asset;
@@ -280,18 +290,96 @@ bool PhysicsRuntime::advance(double delta, SceneInput& scene,
                 gravity : $7,
                 actors : $8,
                 fixedBase : !!$10,
-                resources : $11
+                resources : $11,
+                contacts : $12
             });
             viewer.objects = $9;
         },
         s.steps, _clock.isPaused(), s.boxes.size(), s.robot.numLinks(),
         s.targets.size(), pos.y, s.drag.active(), s.gravity,
         _world->numBodyActors(), scene.objectCount(), _fixedBase,
-        s.assets.resources.size());
+        s.assets.resources.size(), _world->numContacts());
     return reset;
 }
 
-void PhysicsRuntime::drawInspector(const std::string& selection) {
+// Demo geometry stays fixed until the simulation is rebuilt.
+static std::shared_ptr<const Scene::InspectedBody>
+inspectBody(const physx::PxRigidBody* actor, int pickedShapeIdx) {
+    auto body = std::make_shared<Scene::InspectedBody>();
+    body->pickedShapeIdx = pickedShapeIdx;
+    if (!actor) {
+        body->kind = "static";
+        body->shapes.push_back({0, "plane"});
+        return body;
+    }
+
+    body->kind = "dynamic";
+    for (physx::PxU32 i = 0; i < actor->getNbShapes(); ++i) {
+        physx::PxShape* shape;
+        if (!actor->getShapes(&shape, 1, i))
+            continue;
+        auto& row = body->shapes.emplace_back();
+        row.idx = static_cast<int>(i);
+        const auto pose = shape->getLocalPose();
+        row.localPosition = pxToGlm(pose.p);
+        row.localRotation = pxToGlm(pose.q);
+        const auto& geometry = shape->getGeometry();
+        using Type = physx::PxGeometryType;
+        if (geometry.getType() == Type::eBOX) {
+            row.type = "box";
+            row.size =
+                2.f * pxToGlm(static_cast<const physx::PxBoxGeometry&>(geometry)
+                                  .halfExtents);
+        } else if (geometry.getType() == Type::eSPHERE) {
+            row.type = "sphere";
+            row.size.x =
+                static_cast<const physx::PxSphereGeometry&>(geometry).radius;
+        } else if (geometry.getType() == Type::eCAPSULE) {
+            const auto& cap =
+                static_cast<const physx::PxCapsuleGeometry&>(geometry);
+            row.type = "capsule";
+            row.size = {cap.radius, 2.f * cap.halfHeight, 0};
+        } else if (geometry.getType() == Type::eCONVEXMESH) {
+            const auto& hull =
+                static_cast<const physx::PxConvexMeshGeometry&>(geometry);
+            row.type = "convex_mesh";
+            row.meshScale = pxToGlm(hull.scale.scale);
+            const auto& mesh = *hull.convexMesh;
+            row.vertices = mesh.getNbVertices();
+            for (physx::PxU32 p = 0; p < mesh.getNbPolygons(); ++p) {
+                physx::PxHullPolygon face;
+                if (mesh.getPolygonData(p, face))
+                    row.triangles += face.mNbVerts - 2;
+            }
+        } else {
+            row.type = "unknown";
+        }
+    }
+    return body;
+}
+
+void PhysicsRuntime::drawInspector(const std::string& selection,
+                                   SceneColliders& display) {
+    auto* prim = _state->assets.scene.getPrimAtPath(selection);
+    auto* body = _state->selectedBody(selection);
+    if (!prim || (!body && selection != "/floor")) {
+        display.clearInspection();
+        return;
+    }
+    drawBodyEditor(selection);
+    auto current = prim->getPhysicsInspectionComponent();
+    auto info =
+        current ? current->body() : inspectBody(body, display.pickedShapeIdx);
+    std::optional<Scene::BodyMotion> motion;
+    if (body)
+        motion = Scene::BodyMotion{body->getMass(),
+                                   pxToGlm(body->getLinearVelocity()),
+                                   pxToGlm(body->getAngularVelocity())};
+    display.inspect(*prim, std::move(info), motion);
+    SceneWidgets::runtimeDetails(*prim);
+}
+
+void PhysicsRuntime::drawBodyEditor(const std::string& selection) {
     auto& s = *_state;
     auto* box = s.selectedBox(selection);
     if (!box)
@@ -323,6 +411,7 @@ void PhysicsRuntime::drawInspector(const std::string& selection) {
     ImGui::DragFloat("Mass (kg)", &s.mass, 0.01f, 0.001f, 10000, "%.3f", clamp);
     if (ImGui::Button("Apply body")) {
         pointer({}, false);
+        _world->discardContacts({&actor});
         const glm::quat q(glm::radians(s.rotation));
         actor.setGlobalPose(physx::PxTransform(
             toPxVec3(s.position), physx::PxQuat(q.x, q.y, q.z, q.w)));
@@ -336,25 +425,171 @@ void PhysicsRuntime::drawInspector(const std::string& selection) {
     }
 }
 
+// The standalone demo owns live actors, without authored rigid components.
+// Read their shapes only when the viewport requests a debug overlay.
+void PhysicsRuntime::drawInspection(SceneColliders& display,
+                                    const glm::mat4& vp, ImVec2 origin,
+                                    ImVec2 size,
+                                    const std::string& selection) const {
+    display.hasContacts = _world->contactReportsEnabled();
+    if (!display.visible() || !_state || size.x <= 0 || size.y <= 0)
+        return;
+
+    SceneWidgets::ColliderPreview preview{ImGui::GetWindowDrawList(), origin,
+                                          size, 0};
+    preview.draw->PushClipRect(origin, {origin.x + size.x, origin.y + size.y},
+                               true);
+    if (display.staticVisible()) {
+        // Limit the infinite plane outline to the visible floor mesh.
+        preview.tint(selection == "/floor" && display.pickedShapeIdx == 0
+                         ? ColorType::YELLOW
+                         : ColorType::PINK);
+        const glm::vec4 corners[] = {
+            {-6, 0, -6, 1}, {6, 0, -6, 1}, {6, 0, 6, 1}, {-6, 0, 6, 1}};
+        for (int i = 0; i < 4; ++i)
+            preview.line(vp * corners[i], vp * corners[(i + 1) % 4]);
+        if (display.showStatic)
+            preview.line(vp * corners[0], vp * corners[2]);
+    }
+    const auto* selected =
+        display.pickedShapeIdx < 0 ? nullptr : _state->selectedBody(selection);
+    glm::vec4 weighted(0);
+    auto drawBody = [&](const physx::PxRigidBody& body, bool robot) {
+        const auto clip = vp * pxToMat4(body.getGlobalPose());
+        if (display.bodyAxes)
+            preview.axes(clip);
+        if (display.bodyCOM || (robot && display.robotCOM)) {
+            const auto center =
+                clip * glm::vec4(pxToGlm(body.getCMassLocalPose().p), 1);
+            if (display.bodyCOM)
+                preview.marker(center, ColorType::PASTEL_YELLOW);
+            if (robot)
+                weighted += center * body.getMass();
+        }
+        if (!display.dynamicVisible())
+            return;
+        const auto count = body.getNbShapes();
+        for (physx::PxU32 i = 0; i < count; ++i) {
+            physx::PxShape* shape;
+            if (!body.getShapes(&shape, 1, i))
+                continue;
+            preview.tint(selected == &body &&
+                                 static_cast<int>(i) == display.pickedShapeIdx
+                             ? ColorType::YELLOW
+                             : ColorType::GREEN);
+            const auto local = clip * pxToMat4(shape->getLocalPose());
+            const auto& geometry = shape->getGeometry();
+            using Type = physx::PxGeometryType;
+            using Primitive = ColliderLines::Type;
+            auto draw = [&](Primitive type, glm::vec3 dimensions) {
+                preview.primitive(local, type, dimensions, display.showDynamic,
+                                  display.simpleDynamic);
+            };
+            if (geometry.getType() == Type::eBOX) {
+                const auto& box =
+                    static_cast<const physx::PxBoxGeometry&>(geometry);
+                draw(Primitive::Box, pxToGlm(box.halfExtents));
+            } else if (geometry.getType() == Type::eSPHERE) {
+                const auto& ball =
+                    static_cast<const physx::PxSphereGeometry&>(geometry);
+                draw(Primitive::Sphere, {ball.radius, 0, 0});
+            } else if (geometry.getType() == Type::eCAPSULE) {
+                const auto& cap =
+                    static_cast<const physx::PxCapsuleGeometry&>(geometry);
+                draw(Primitive::Capsule, {cap.radius, cap.halfHeight, 0});
+            } else if (geometry.getType() == Type::eCONVEXMESH) {
+                const auto& hull =
+                    static_cast<const physx::PxConvexMeshGeometry&>(geometry);
+                const auto& mesh = *hull.convexMesh;
+                for (physx::PxU32 p = 0; p < mesh.getNbPolygons(); ++p) {
+                    physx::PxHullPolygon face;
+                    if (!mesh.getPolygonData(p, face))
+                        continue;
+                    const auto* indices =
+                        mesh.getIndexBuffer() + face.mIndexBase;
+                    auto vertex = [&](int j) {
+                        const auto v = mesh.getVertices()[indices[j]];
+                        return local *
+                               glm::vec4(pxToGlm(hull.scale.transform(v)), 1);
+                    };
+                    for (int j = 0; j < face.mNbVerts; ++j) {
+                        preview.line(vertex(j),
+                                     vertex((j + 1) % face.mNbVerts));
+                        if (display.showDynamic && j > 1 &&
+                            j + 1 < face.mNbVerts)
+                            preview.line(vertex(0), vertex(j));
+                    }
+                }
+            }
+        }
+    };
+    if (display.dynamicVisible() || display.bodyAxes || display.bodyCOM)
+        for (const auto& box : _state->boxes)
+            drawBody(*box.actor, false);
+    if (_state->model &&
+        (display.dynamicVisible() || display.bodyAxes || display.bodyCOM ||
+         display.robotCOM || display.jointAxes)) {
+        for (int i = 0; i < _state->robot.numLinks(); ++i) {
+            const auto* link = _state->robot.link(i);
+            drawBody(*link, true);
+            if (display.jointAxes && link->getInboundJoint())
+                preview.axes(vp *
+                             pxToMat4(link->getGlobalPose() *
+                                      link->getInboundJoint()->getChildPose()));
+        }
+        if (display.robotCOM && weighted.w > 0)
+            preview.marker(weighted, ColorType::PASTEL_PURPLE, 7.f);
+    }
+    SceneWidgets::drawContacts(preview, display, _world.get(), vp);
+    preview.draw->PopClipRect();
+}
+
+std::string PhysicsRuntime::pickCollider(SceneColliders& display,
+                                         const glm::mat4& vp,
+                                         glm::vec2 ndc) const {
+    display.pickedShapeIdx = -1;
+    const InspectionRay ray(vp, ndc);
+    physx::PxQueryFilterData filter;
+    if (!display.staticVisible())
+        filter.flags.clear(physx::PxQueryFlag::eSTATIC);
+    if (!display.dynamicVisible())
+        filter.flags.clear(physx::PxQueryFlag::eDYNAMIC);
+    physx::PxRaycastBuffer hit;
+    if (!_state || !_world->getScene()->raycast(
+                       toPxVec3(ray.origin), toPxVec3(ray.direction),
+                       ray.length, hit, physx::PxHitFlag::eDEFAULT, filter))
+        return {};
+    auto* actor = hit.block.actor;
+    for (physx::PxU32 i = 0; i < actor->getNbShapes(); ++i) {
+        physx::PxShape* shape;
+        if (actor->getShapes(&shape, 1, i) && shape == hit.block.shape) {
+            display.pickedShapeIdx = static_cast<int>(i);
+            break;
+        }
+    }
+    if (actor->is<physx::PxRigidStatic>())
+        return "/floor";
+    for (const auto& box : _state->boxes)
+        if (box.actor == actor)
+            return box.prim->getPath();
+    for (const auto& [path, index] : _state->linkByPath)
+        if (_state->robot.link(index) == actor)
+            return path;
+    return {};
+}
+
 void PhysicsRuntime::drawPanel(const std::string& selection) {
     if (!ImGui::CollapsingHeader("PhysX CPU", ImGuiTreeNodeFlags_DefaultOpen))
         return;
     auto& s = *_state;
-    if (ImGui::Button(paused() ? "Run" : "Pause"))
-        togglePause();
-    ImGui::SameLine();
-    if (ImGui::Button("Step"))
-        step();
-    ImGui::SameLine();
-    if (ImGui::Button("Reset"))
-        _reset = true;
+    ImGui::TextUnformatted(paused() ? "Paused" : "Running");
     ImGui::Text("%.0f Hz   %u steps   %.2f s", StepHz, s.steps,
                 s.steps / StepHz);
     s.gravityChanged |=
         ImGui::SliderFloat("Gravity Y", &s.gravity, -20, 10, "%.2f");
     if (s.model) {
         if (ImGui::Checkbox("Fixed base", &_fixedBase))
-            _reset = true;
+            reset(true);
         ImGui::Text("%d links / %d DOFs", s.robot.numLinks(),
                     s.robot.numDofs());
         if (!s.targets.empty()) {
@@ -370,6 +605,8 @@ void PhysicsRuntime::drawPanel(const std::string& selection) {
             ImGui::BeginDisabled(!_clock.isPaused());
             if (ImGui::Button("Apply joint pose")) {
                 pointer({}, false);
+                const auto& links = s.robot.links();
+                _world->discardContacts({links.begin(), links.end()});
                 s.robot.setDofState(s.targets,
                                     std::vector<float>(s.targets.size(), 0.f));
                 s.poseChanged = true;

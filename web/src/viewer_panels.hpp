@@ -89,7 +89,7 @@ class ViewerPanels : public Panel {
     void command(const char* action, const std::string& path = {},
                  bool visible = true);
     bool contains(float x, float y) const;
-    void selectPath(const std::string& path);
+    void selectPath(const std::string& path, int pickedShapeIdx = -1);
     void requestSelection(const std::string& path);
     std::unique_ptr<ImGuiRhiRenderer> _ui;
     PanelLayout _layout;

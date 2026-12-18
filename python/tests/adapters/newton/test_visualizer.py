@@ -147,6 +147,18 @@ def test_inspector_colliders_com_and_state_swap(device):
         assert source._com is None
         assert source._pose_buffers == {}
 
+        # Inspecting a single instance must not initialize the debug display.
+        body = source._reference(root)
+        if model.device.is_cpu:
+            shape, = source.body_info(body)["shapes"]
+            assert shape["type"] == "box"
+            assert source.body_motion(body) is not None
+        else:
+            with patch.object(wp.array, "numpy", side_effect=AssertionError("Readback")):
+                assert not source.body_info(body)["available"]
+                assert source.body_motion(body) is None
+        assert source._shapes is None
+
         inspector.set_static_visible(True)
         inspector.set_dynamic_visible(True)
         assert len(inspector._dynamic_bodies) == 2

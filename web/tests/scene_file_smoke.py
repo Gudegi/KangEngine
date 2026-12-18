@@ -134,16 +134,22 @@ def check_preview(page, output):
     np.testing.assert_array_equal(right_mesh("restored"), original)
 
     # No selection is required. Each switch should affect only its own group.
+    def open_inspector():
+        page.gesture(30, 352)
+        page.gesture(92, 369)
+
     def outlines(name):
+        # Close the popup so it cannot hide the static collider.
+        page.gesture(650, 710)
         image = np.asarray(page.screenshot(output / f"{name}.png"))
+        open_inspector()
         left = image[530:620, 290:365, :3]
         right = image[530:620, 386:460, :3]
         pink = (left[..., 0] > 220) & (left[..., 1] < 140)
         green = (right[..., 0] < 120) & (right[..., 1] > 200)
         return bool(pink.any()), bool(green.any())
 
-    page.gesture(30, 352)  # View
-    page.gesture(92, 369)  # Physics Inspector
+    open_inspector()
     assert outlines("collider-menu") == (False, False)
     page.gesture(233, 370)
     assert outlines("static") == (True, False)
@@ -151,6 +157,13 @@ def check_preview(page, output):
     assert outlines("both") == (True, True)
     page.gesture(233, 370)
     assert outlines("dynamic") == (False, True)
+    page.gesture(233, 394)
+    page.gesture(233, 418)
+    assert outlines("simple-static") == (True, False)
+    page.gesture(233, 442)
+    assert outlines("simple-both") == (True, True)
+    page.gesture(233, 418)
+    assert outlines("simple-dynamic") == (False, True)
     # Enter must not start physics while a menu owns the keyboard.
     visible = right_mesh("menu-open")
     key("Enter")

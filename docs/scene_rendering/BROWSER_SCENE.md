@@ -156,8 +156,8 @@ Open [the live viewer](http://localhost:8080/?stream=ws). You should see
 moving cubes and a deforming mesh.
 
 1. Choose **Controls → Take control**.
-2. Click **Pause**, then **Step** to advance one simulation step.
-   Choose **Resume** to continue or **Reset** to return to the initial pose.
+2. In the top bar, click **Step Physics** to advance one step and pause.
+   Click **Play Physics** to resume or **Stop Physics** to reset and pause.
 3. Toggle visibility in **Scene**. The App controls the two lower cubes.
    You can hide the pair but cannot move each cube independently.
 4. Choose **Release control** to let another viewer take over. Up to four
@@ -175,9 +175,11 @@ app.initialize(
 app.enable_scene_controls()
 ```
 
-Pass `reset=reset_simulation` to `enable_scene_controls()` to supply a
-zero-argument reset callback. Pause and step affect simulation time. Use
-`fixed_update` for animation that should pause with the simulation. Custom
+Pass `reset=reset_simulation` to `enable_scene_controls()` to enable **Reset Physics**
+and **Stop Physics**. Both call your function without arguments. **Stop Physics**
+pauses first.
+
+Use `fixed_update` for animation that should pause with the simulation. Custom
 loops must honor `app.is_simulation_paused()` and `app.consume_simulation_step()`.
 For CUDA data, provide a synchronized CPU copy before drawing or recording.
 
@@ -263,21 +265,25 @@ make run2_web_physx
 1. Replace `?physics=1` with `?editor=1` in the printed URL.
 2. Drop your editable `.kscene` into the viewer and switch to **Editor**.
 3. Click **Play Physics** in the top bar. **Enter** plays or pauses and
-   **Space** pauses or steps (1/240 s). Click **Stop** before saving.
+   **Space** pauses or steps (1/240 s). Click **Stop Physics** before saving.
 
 ### Control the built-in demo
 
 - **Pull a body** with Shift + left drag. In **Editor**, select the fist
   icon (**Apply Force**) first. Plain dragging orbits the camera.
 - **Enter** toggles pause. **Space** pauses or advances one step of 1/60 s.
+  **Reset Physics** restores the starting scene. **Stop Physics** also pauses playback.
   Gravity, impulses, and new boxes take effect on the next step.
+- In **Editor**, open the viewport eye menu → **Physics Inspector** to show
+  collision meshes or **(Simple)** outlines, contacts, centers of mass, or axes.
+  Blue contact markers show the last sample captured before sleep.
 - While paused, select a box and use **Inspector → Rigid body → Apply body**
   to set its pose, velocity, or mass. Physics owns these transforms, so
   the usual transform handles are disabled.
 - To try a robot, open the `assets/characters/g1` folder and select
   `g1_29dof.xml`. Choose a **DOF**, change its **PD target**, and click
-  **Run**. Use radians for revolute joints and meters for prismatic joints.
+  **Play Physics**. Use radians for revolute joints and meters for prismatic joints.
   **Apply joint pose** sets all targets immediately while paused.
 - Changing **Fixed base** resets the robot. A free-base robot can fall.
   Reload to return to the boxes. If you scroll the demo out of view,
-  click **Run** when you return.
+  click **Play Physics** when you return.

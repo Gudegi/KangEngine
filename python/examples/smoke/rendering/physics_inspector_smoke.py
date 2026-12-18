@@ -218,6 +218,15 @@ def check_visualizer_selection(app, world, capture):
                          for idx, rigid in enumerate(rigids)]
         visualizer.sync()
         capture()
+        # The right Inspector works before any collision overlay is enabled.
+        app.select_prim(scene_visuals[0].body_prims[0])
+        details, motion = inspector._inspection_details()
+        assert details is not None and motion is not None
+        assert inspector._inspection_details()[0] is details
+        assert inspector._selected_lines is None
+        app.clear_selection()
+        assert inspector._inspection_details() == (None, None)
+
         inspector.set_dynamic_visible(True)
         for idx, visual in enumerate(scene_visuals):
             app.select_prim(visual.body_prims[0])
@@ -252,6 +261,7 @@ def check_visualizer_selection(app, world, capture):
         info = inspector._selected_info
         assert (info["kind"], info["body_id"]) == ("articulation", 1)
         assert info["shapes"][0]["type"] == "sphere"
+        assert inspector._inspection_details()[1] is not None
         world.release()
         inspector.sync()
         assert inspector._selected_info is None

@@ -251,6 +251,16 @@ contactReportFilterShader(PxFilterObjectAttributes attributes0,
     return flags;
 }
 
+glm::vec3 ContactPoint::relativeVelocity() const {
+    const PxVec3 point(position.x, position.y, position.z);
+    PxVec3 velocity(0.f);
+    if (auto* body = actor0->is<PxRigidBody>())
+        velocity += PxRigidBodyExt::getVelocityAtPos(*body, point);
+    if (auto* body = actor1->is<PxRigidBody>())
+        velocity -= PxRigidBodyExt::getVelocityAtPos(*body, point);
+    return pxToGlm(velocity);
+}
+
 class PhysicsWorld::ContactReportCallback : public PxSimulationEventCallback {
   public:
     explicit ContactReportCallback(std::vector<ContactPoint>& contacts)
@@ -435,6 +445,8 @@ void PhysicsWorld::untrackD6Joint(const D6Joint* joint) noexcept {
 }
 
 PhysicsWorld::~PhysicsWorld() {
+    // No contact snapshot needs to survive teardown of the entire world.
+    _contacts.clear();
     _scenePhysics.reset();
     // Remove each entry before release(), which also unregisters itself.
     while (!_d6Joints.empty()) {
@@ -715,8 +727,124 @@ bool PhysicsWorld::canUseGpuEnvironmentFiltering() const {
            (shader == kangFilterShader || shader == contactReportFilterShader);
 }
 
+std::vector<PxRigidActor*> PhysicsWorld::inspectionActors() const {
+    const auto flags =
+        PxActorTypeFlag::eRIGID_STATIC | PxActorTypeFlag::eRIGID_DYNAMIC;
+    std::vector<PxActor*> actors(_scene->getNbActors(flags));
+    _scene->getActors(flags, actors.data(), static_cast<PxU32>(actors.size()));
+    std::vector<PxRigidActor*> result;
+    for (auto* actor : actors)
+        result.push_back(static_cast<PxRigidActor*>(actor));
+
+    std::vector<PxArticulationReducedCoordinate*> articulations(
+        _scene->getNbArticulations());
+    _scene->getArticulations(articulations.data(),
+                            static_cast<PxU32>(articulations.size()));
+    for (auto* articulation : articulations) {
+        std::vector<PxArticulationLink*> links(articulation->getNbLinks());
+        articulation->getLinks(links.data(), static_cast<PxU32>(links.size()));
+        result.insert(result.end(), links.begin(), links.end());
+    }
+    return result;
+}
+
+std::shared_ptr<ContactDisplayData> PhysicsWorld::inspectContacts() {
+    if (isGpuEnabled())
+        throw std::runtime_error("GPU contact inspection requires PhysicsGpuSystem");
+
+    auto display = _contactDisplay.lock();
+    if (!display) {
+        display = std::make_shared<ContactDisplayData>();
+        _contactDisplay = display;
+    }
+    auto& points = display->points;
+    if (points.empty() && _contacts.empty()) {
+        display->sleepingCount = 0;
+        return display;
+    }
+
+    // Non-owning endpoints may have been released between rendered frames.
+    const auto actors = inspectionActors();
+    const std::unordered_set<const PxActor*> alive(actors.begin(), actors.end());
+    const auto valid = [&](const ContactPoint& c) {
+        return alive.count(c.actor0) && alive.count(c.actor1);
+    };
+    if (!points.empty()) {
+        // A fresh report replaces the old manifold. A shared static floor must
+        // not evict other sleeping bodies that rest on it.
+        std::unordered_set<const PxActor*> reporting;
+        for (const auto& c : _contacts) {
+            reporting.insert(c.actor0);
+            reporting.insert(c.actor1);
+        }
+        const auto resting = [&](const PxActor* actor) {
+            if (actor->is<PxRigidStatic>())
+                return true;
+            if (reporting.count(actor))
+                return false;
+            if (auto* body = actor->is<PxRigidDynamic>())
+                return body->isSleeping();
+            auto* link = actor->is<PxArticulationLink>();
+            return link && link->getArticulation().isSleeping();
+        };
+        points.erase(std::remove_if(points.begin(), points.end(),
+                                    [&](const ContactPoint& c) {
+                                        return !valid(c) || !resting(c.actor0) ||
+                                               !resting(c.actor1);
+                                    }),
+                     points.end());
+        // Preserve the measured force if the timestep has changed.
+        if (display->dt != _contactDt && display->dt > 0)
+            for (auto& c : points)
+                c.impulse *= _contactDt / display->dt;
+    }
+    display->sleepingCount = points.size();
+    display->dt = _contactDt;
+    for (const auto& c : _contacts)
+        if (valid(c))
+            points.push_back(c);
+    return display;
+}
+
+void PhysicsWorld::clearContacts() {
+    _contacts.clear();
+    ++_contactRevision;
+    if (auto display = _contactDisplay.lock()) {
+        display->points.clear();
+        display->sleepingCount = 0;
+    }
+}
+
+void PhysicsWorld::discardContacts(
+    const std::unordered_set<const PxActor*>& actors) {
+    if (actors.empty())
+        return;
+    // The reports borrow both actors. Compare addresses without reading them.
+    const auto discard = [&](std::vector<ContactPoint>& points) {
+        const auto end = std::remove_if(
+            points.begin(), points.end(), [&](const ContactPoint& c) {
+                return actors.count(c.actor0) || actors.count(c.actor1);
+            });
+        const bool changed = end != points.end();
+        points.erase(end, points.end());
+        return changed;
+    };
+    bool changed = discard(_contacts);
+    if (auto display = _contactDisplay.lock()) {
+        if (discard(display->points)) {
+            // The next inspection rebuilds the sleeping prefix.
+            display->sleepingCount = 0;
+            changed = true;
+        }
+    }
+    if (changed)
+        ++_contactRevision;
+}
+
 void PhysicsWorld::step() {
-    clearContacts();
+    // Only explicit clears discard the viewport's last sleeping samples.
+    _contacts.clear();
+    ++_contactRevision;
     _contactDt = _dt;
     _scene->simulate(_dt); // _dt is already deltaTime (1/60)
     PxU32 error = 0;

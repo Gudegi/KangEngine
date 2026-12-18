@@ -57,6 +57,32 @@ def validate(page, output, url):
     # Force mode reserves Shift + left drag for pulling. A plain click still selects.
     camera = page.camera()
     click(1178, 52)
+    # The demo's bodies are owned by PhysX, not by an editable scene.
+    # Ignore the open popup at the left edge of the viewport.
+    plain = shot("editor")[:, 90:]
+    click(30, 432)  # View
+    click(92, 448)  # Physics Inspector
+    click(233, 474)  # Dynamic Colliders
+    outlines = shot("editor-colliders")[:, 90:]
+    green = (outlines[..., 0] < 120) & (outlines[..., 1] > 200)
+    assert np.count_nonzero(green & (plain[..., 1] < 180)) > 200
+    click(233, 474)
+    click(233, 522)  # Dynamic Colliders (Simple)
+    simple = shot("editor-simple")[:, 90:]
+    assert np.count_nonzero(simple != plain) > 200
+    assert np.count_nonzero(simple != outlines) > 200
+    click(233, 522)
+    click(233, 550)  # Contacts
+    click(850, 665)
+    click(655, 52)  # Reset while running so the inspector observes the landing.
+    page.wait("viewer.physics.steps > 145 && viewer.physics.contacts === 0", timeout=8)
+    sleeping = shot("editor-sleeping")[:, 90:]
+    blue = (sleeping[..., 2] > 190) & (sleeping[..., 0] < 100)
+    assert np.count_nonzero(blue & (plain[..., 0] > 110)) > 100
+    click(30, 432)
+    click(92, 448)
+    click(233, 550)
+    click(850, 665)
     click(37, 388)
     assert page.evaluate("Module._viewer_force_mode() && !viewer.pickCompleted")
     click(472, 482)
@@ -121,12 +147,13 @@ def validate(page, output, url):
         clickCount=1,
     )
     page.wait("!viewer.physics.dragging")
-    click(43, 133)
+    play, step, reset, stop = 596, 625, 655, 684
+    click(play, 52)
     assert page.evaluate("viewer.physics.paused")
     paused = page.evaluate("viewer.physics.steps")
     settle()
     assert page.evaluate("viewer.physics.steps") == paused
-    click(74, 133)
+    click(step, 52)
     assert page.evaluate("viewer.physics.steps") == paused + 1
     for code, symbol in (("Space", " "), ("Enter", "Enter"), ("Space", " ")):
         for event in ("keyDown", "keyUp"):
@@ -137,7 +164,7 @@ def validate(page, output, url):
         else:
             assert page.evaluate("viewer.physics.paused")
             assert page.evaluate("viewer.physics.steps") >= paused + 2
-    click(128, 133)
+    click(reset, 52)
     assert page.evaluate("viewer.physics.steps === 0 && viewer.physics.paused")
     assert np.count_nonzero(shot("reset") != settled) > 2000
     click(1040, 168)
@@ -150,9 +177,19 @@ def validate(page, output, url):
         mobile=False,
     )
     settle()
-    page.gesture(1080, 786, dx=50)
+
+    # Only the edited box touches the floor. Moving it away while paused
+    # must invalidate the last step's contacts without advancing the clock.
+    page.gesture(1080, 786, dx=-180)
     click(1018, 906)
-    assert page.evaluate("viewer.physics.steps === 0 && viewer.physics.y > 2.3")
+    assert page.evaluate("viewer.physics.steps === 0 && viewer.physics.y < 0.26")
+    click(step, 52)
+    assert page.evaluate("viewer.physics.steps === 1 && viewer.physics.contacts > 0")
+    page.gesture(1080, 786, dx=150)
+    page.gesture(1080, 786, dx=90)
+    click(1018, 906)
+    assert page.evaluate("viewer.physics.steps === 1 && viewer.physics.contacts === 0")
+    assert page.evaluate("viewer.physics.y > 2.3")
     page.call(
         "Emulation.setDeviceMetricsOverride",
         width=1280,
@@ -163,30 +200,30 @@ def validate(page, output, url):
     settle()
     click(125, 243)
     click(44, 204)
-    assert page.evaluate("viewer.physics.boxes === 10 && viewer.physics.steps === 0")
-    click(74, 133)
+    assert page.evaluate("viewer.physics.boxes === 10 && viewer.physics.steps === 1")
+    click(step, 52)
     assert page.evaluate("viewer.physics.boxes === 11 && viewer.physics.y > 2")
     click(191, 178)
-    click(38, 133)
+    click(play, 52)
     page.wait(
         "viewer.physics.steps > 35 && viewer.physics.gravity > 0 && viewer.physics.y > 3",
         timeout=5,
     )
-    click(131, 133)
+    click(stop, 52)
     assert page.evaluate("viewer.physics.boxes === 10 && viewer.physics.actors === 10")
     resources = page.evaluate("viewer.physics.resources")
     assert resources > 0
     for _ in range(3):
         click(121, 203)
-        click(74, 133)
+        click(step, 52)
         assert page.evaluate(
             "viewer.physics.boxes === 100 && viewer.physics.actors === 100"
         )
-        click(120, 133)
+        click(stop, 52)
         assert page.evaluate("viewer.physics.actors === 10 && viewer.objects === 11")
         assert page.evaluate("viewer.physics.resources") == resources
     click(110, 203)
-    click(37, 133)
+    click(play, 52)
     page.wait("viewer.physics.steps > 90 && viewer.physics.boxes === 100")
     shot("hundred")
     start = time.monotonic()
@@ -248,7 +285,7 @@ def validate(page, output, url):
     click(84, 310)  # Apply joint pose without advancing simulation time.
     assert page.evaluate("viewer.physics.paused && viewer.physics.steps === 0")
     assert np.count_nonzero(shot("joint-pose") != cart_rest) > 1000
-    click(38, 133)
+    click(play, 52)
     page.wait("viewer.physics.steps >= 75")
     assert np.count_nonzero(shot("cartpole-running") != cart_rest) > 1000
     # Preserve the relative mesh directory during a real folder import.
@@ -269,7 +306,7 @@ def validate(page, output, url):
     assert page.evaluate("viewer.physics.dofs === 29 && viewer.physics.paused")
     g1 = shot("g1")
     click(155, 287)
-    click(35, 133)
+    click(play, 52)
     page.wait("viewer.physics.steps >= 60", timeout=6)
     assert np.count_nonzero(shot("g1-moving") != g1) > 1000
     click(30, 203)
@@ -277,7 +314,7 @@ def validate(page, output, url):
         "viewer.physics.steps === 0 && viewer.physics.paused && !viewer.physics.fixedBase"
     )
     root_y = page.evaluate("viewer.physics.y")
-    click(35, 133)
+    click(play, 52)
     page.wait("viewer.physics.steps >= 120", timeout=6)
     shot("g1-free")
     assert abs(page.evaluate("viewer.physics.y") - root_y) > 0.01

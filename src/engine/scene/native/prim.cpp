@@ -4,6 +4,7 @@
 
 #include "prim.hpp"
 #include "engine/scene/component/rigid_body_component.hpp"
+#include "engine/scene/component/physics_inspection_component.hpp"
 #include "engine/scene/component/transform_component.hpp"
 #include "engine/scene/component/mesh_component.hpp"
 #include "engine/scene/component/render_component.hpp"
@@ -75,6 +76,7 @@ Prim::Prim(const std::string& name, PrimType type, Prim* parent)
 }
 
 Prim::~Prim() {
+    removePhysicsInspectionComponent();
     if (_rigidBodyComponent)
         _rigidBodyComponent->detach();
     if (_transformComponent)
@@ -578,6 +580,22 @@ bool Prim::removeRigidBodyComponent() {
     _rigidBodyComponent->detach();
     _rigidBodyComponent.reset();
     markStructureChanged();
+    return true;
+}
+
+std::shared_ptr<PhysicsInspectionComponent> Prim::addPhysicsInspectionComponent() {
+    if (_physicsInspectionComponent)
+        throw std::logic_error("Prim already has a PhysicsInspectionComponent");
+    _physicsInspectionComponent = std::shared_ptr<PhysicsInspectionComponent>(
+        new PhysicsInspectionComponent(this));
+    return _physicsInspectionComponent;
+}
+
+bool Prim::removePhysicsInspectionComponent() {
+    if (!_physicsInspectionComponent)
+        return false;
+    _physicsInspectionComponent->detach();
+    _physicsInspectionComponent.reset();
     return true;
 }
 

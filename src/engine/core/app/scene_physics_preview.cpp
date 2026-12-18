@@ -26,6 +26,10 @@ struct ScenePhysicsPreview::Session {
 ScenePhysicsPreview::ScenePhysicsPreview() = default;
 ScenePhysicsPreview::~ScenePhysicsPreview() { stop(); }
 
+PhysicsWorld* ScenePhysicsPreview::world() const {
+    return _session ? &_session->world : nullptr;
+}
+
 bool ScenePhysicsPreview::paused() const {
     return _session && _session->clock.isPaused();
 }

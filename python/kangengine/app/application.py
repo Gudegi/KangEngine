@@ -1998,7 +1998,7 @@ class App(_NativeApp):
 
         Args:
             reset: Optional no-argument callback on the App thread. It resets
-                application-owned simulation state and leaves the App paused.
+                application-owned state. Stop pauses before calling it.
         """
         self._check_owner_thread()
         if self._scene_stream is None:

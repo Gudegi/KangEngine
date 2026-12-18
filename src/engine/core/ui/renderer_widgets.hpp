@@ -8,6 +8,7 @@ class Camera;
 class GizmoController;
 class Renderer;
 class SceneColliders;
+struct PhysicsDisplayOptions;
 enum class InteractionMode;
 namespace Backend {
 class Texture;
@@ -15,6 +16,7 @@ class Texture;
 
 namespace RendererWidgets {
 
+void physicsInspector(PhysicsDisplayOptions& options);
 void viewMenu(ImVec2 origin, ImVec2 size, bool editor, SceneColliders* colliders,
               const std::function<void()>& inspector = {},
               const std::function<void()>& renderOutput = {});

@@ -19,6 +19,8 @@ class PhysicsInspectionSource(Protocol):
         - contact_revision changes on step/reset/clear without device queries.
         - contact_display_settings() returns glyph length and force gain.
         - clear_contact_cache() releases cached contact data.
+        - sleeping_contact_count optionally counts the leading rows retained
+          from the last observation of sleeping pairs, separate from live reports.
 
         contact_data(velocities=...) returns an (N, 13) NumPy/CUDA array and
         the last physics dt in seconds. Columns are:

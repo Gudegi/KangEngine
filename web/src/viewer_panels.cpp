@@ -453,11 +453,34 @@ void ViewerPanels::buildPanel() {
             _interaction =
                 RendererWidgets::transformMenuBar(_interaction, _gizmo);
         _layout.layoutButtons([&](float right) {
+            using Action = Scene::ScenePhysicsPreview::Action;
+            if (!_local && _mode == ControlState::Owned) {
+                ImGui::BeginDisabled(_pending);
+                const auto action =
+                    SceneWidgets::physicsControls(right, !_paused, _reset);
+                ImGui::EndDisabled();
+                if (action == Action::Toggle)
+                    command(_paused ? "resume" : "pause");
+                else if (action == Action::Step)
+                    command(_paused ? "step" : "pause_step");
+                else if (action == Action::Reset || action == Action::Stop)
+                    command(action == Action::Stop ? "reset" : "restart");
+            }
 #ifdef KANGENGINE_USE_PHYSX
-            if (physicsPreviewAvailable()) {
+            else if (_physics) {
+                const auto action = SceneWidgets::physicsControls(
+                    right, !_physics->paused(), true);
+                if (action == Action::Toggle)
+                    _physics->togglePause();
+                else if (action == Action::Step)
+                    _physics->step();
+                else if (action == Action::Reset || action == Action::Stop)
+                    _physics->reset(action == Action::Stop);
+            } else if (physicsPreviewAvailable()) {
                 auto& preview = editor->physics;
                 if (auto action = SceneWidgets::physicsControls(
-                        right, preview.running(), &preview))
+                        right, preview.running(), preview.active(),
+                        preview.error().c_str()))
                     applyPreviewAction(*action);
             }
 #endif
@@ -646,20 +669,6 @@ void ViewerPanels::buildSimulation() {
         } else if (ImGui::Button("Take control"))
             command("claim");
         ImGui::EndDisabled();
-        ImGui::BeginDisabled(_pending || _mode != ControlState::Owned);
-        if (ImGui::Button(_paused ? "Resume" : "Pause"))
-            command(_paused ? "resume" : "pause");
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!_paused);
-        if (ImGui::Button("Step"))
-            command("step");
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!_reset);
-        if (ImGui::Button("Reset"))
-            command("reset");
-        ImGui::EndDisabled();
-        ImGui::EndDisabled();
     }
     if (!_error.empty())
         ImGui::TextWrapped("%s", _error.c_str());
@@ -671,12 +680,20 @@ void ViewerPanels::buildViewport() {
                               contentSize, _imageMin, _imageSize);
     auto* editor = _scene.editor();
     auto* root = editor ? editor->assets.scene.getRootPrim() : nullptr;
-    if (root)
-        SceneWidgets::drawColliders(
-            _colliders, *root,
-            _colliders.showSelected ? editor->find(_selected) : nullptr,
-            _camera.getProjMatrix() * _camera.getViewMatrix(), _imageMin,
-            _imageSize);
+    PhysicsWorld* world = nullptr;
+#ifdef KANGENGINE_USE_PHYSX
+    if (_physics)
+        _physics->drawInspection(
+            _colliders, _camera.getProjMatrix() * _camera.getViewMatrix(),
+            _imageMin, _imageSize, _selected);
+    else if (editor)
+        world = editor->physics.world();
+#endif
+    if (root && !_physics)
+        SceneWidgets::drawColliders(_colliders, *root, editor->find(_selected),
+                                    _camera.getProjMatrix() *
+                                        _camera.getViewMatrix(),
+                                    _imageMin, _imageSize, world);
 
     // Keep the tools accessible below floating playback and simulation
     // controls.
@@ -696,7 +713,7 @@ void ViewerPanels::buildViewport() {
         origin, size, _interaction, _gizmo,
         {true, !simulating() && (_local || _mode == ControlState::Owned),
          simulating()});
-    if (root && !_colliders.bodies(*root).empty())
+    if (_physics || (root && !_colliders.bodies(*root).empty()))
         RendererWidgets::viewMenu(origin, size, true, &_colliders);
     _overView =
         RendererWidgets::viewGizmo(_camera, _imageMin, _imageSize, _scale);
@@ -919,7 +936,7 @@ void ViewerPanels::buildInspector() {
             buildTransformEditor(*found);
 #ifdef KANGENGINE_USE_PHYSX
         else if (_physics)
-            _physics->drawInspector(found->path);
+            _physics->drawInspector(found->path, _colliders);
 #endif
         if (!found->details.empty()) {
             ImGui::SeparatorText("Resources and components");
@@ -948,9 +965,17 @@ void ViewerPanels::buildInspector() {
     if (_local && !SceneTree::isResource(_selected))
         buildLocalInspector();
     if (auto* editor = _scene.editor()) {
-        if (auto* prim = editor->find(_selected))
+        if (auto* prim = editor->find(_selected)) {
+            PhysicsWorld* world = nullptr;
+#ifdef KANGENGINE_USE_PHYSX
+            world = editor->physics.world();
+#endif
+            SceneWidgets::inspectSceneBody(_colliders, *prim, world);
+            SceneWidgets::runtimeDetails(*prim);
             SceneWidgets::physicsSummary(
-                *prim, editorViewport() ? &_colliders.showSelected : nullptr);
+                *prim, editorViewport() ? &_colliders.showSelected : nullptr,
+                _colliders.pickedShapeIdx);
+        }
     }
 }
 
@@ -1282,8 +1307,26 @@ void ViewerPanels::pointer(float x, float y, int button, bool down,
     if (_pointer.action == Action::Force)
         forcePointer({}, false);
 #endif
-    if (_input.release(_camera, _pointer, right, modifiers & Shift, captured))
-        pickPosition = screenToNdc(x, y);
+    if (_input.release(_camera, _pointer, right, modifiers & Shift, captured)) {
+        const auto ndc = screenToNdc(x, y);
+        if (_colliders.picking() && editorViewport() &&
+            _interaction == InteractionMode::Inspect &&
+            (_physics || _scene.editor())) {
+            const auto vp = _camera.getProjMatrix() * _camera.getViewMatrix();
+            _renderer.cancelPick();
+#ifdef KANGENGINE_USE_PHYSX
+            if (_physics) {
+                auto path = _physics->pickCollider(_colliders, vp, ndc);
+                selectPath(path, _colliders.pickedShapeIdx);
+                return;
+            }
+#endif
+            auto* hit = _colliders.pickBody(
+                *_scene.editor()->assets.scene.getRootPrim(), vp, ndc);
+            selectPath(hit ? hit->getPath() : "", _colliders.pickedShapeIdx);
+        } else
+            pickPosition = ndc;
+    }
 }
 
 void ViewerPanels::wheel(float x, float y, float dx, float dy) {
@@ -1516,7 +1559,9 @@ void ViewerPanels::endState(const char* selected, const char* target) {
         (_selected != selected || _scene.selectedPath() != selected))
         selectPath(selected);
 }
-void ViewerPanels::selectPath(const std::string& path) {
+void ViewerPanels::selectPath(const std::string& path, int pickedShapeIdx) {
+    _colliders.clearInspection();
+    _colliders.pickedShapeIdx = pickedShapeIdx;
     if (_local)
         _error.clear();
     if (_selected != path && !path.empty())
@@ -1533,6 +1578,8 @@ void ViewerPanels::selectPath(const std::string& path) {
     _scene.select(std::move(selection));
 }
 void ViewerPanels::picked(SceneInput::Selection selection) {
+    _colliders.clearInspection();
+    _colliders.pickedShapeIdx = -1;
     if (selection.batch) {
         for (const auto& node : _nodes) {
             if (node.batch == selection.batch &&

@@ -10,6 +10,7 @@ import numpy as np
 import torch
 import warp as wp
 
+from ..._core import _ke
 from ._dependency import load_raycast_kernel
 
 
@@ -103,7 +104,7 @@ def _pack_contacts(
         relative = _point_velocity(
             shape_body[b], point, poses, velocities, centers
         ) - _point_velocity(shape_body[a], point, poses, velocities, centers)
-    if world >= 0:
+    if offsets and world >= 0:
         point += offsets[world]
     point = wp.transform_point(layer, point)
     normal = wp.transform_vector(layer, normal)
@@ -115,6 +116,47 @@ def _pack_contacts(
         output[idx, col + 6] = force[col]
         output[idx, col + 10] = relative[col]
     output[idx, 9] = distances[idx]
+
+
+def _write_contact_rows(
+    model, state, contacts, count, buffers, velocities, *, visualizer=None, inputs=None
+):
+    """Pack world-space contact rows on the caller's device and stream."""
+    output, points, distances = buffers
+    if inputs is None:
+        newton.eval_rigid_contact_kinematics(
+            model,
+            state,
+            contacts,
+            out_point0_world=points,
+            out_distance=distances,
+        )
+        inputs = (
+            contacts.rigid_contact_shape0,
+            contacts.rigid_contact_shape1,
+            points,
+            distances,
+            contacts.rigid_contact_normal,
+            contacts.force,
+        )
+    wp.launch(
+        _pack_contacts,
+        dim=count,
+        inputs=[
+            *inputs,
+            model.shape_body,
+            model.shape_world,
+            state.body_q,
+            state.body_qd,
+            model.body_com,
+            visualizer.world_offsets if visualizer is not None else None,
+            visualizer._visible_worlds_mask if visualizer is not None else None,
+            visualizer.layer.xform if visualizer is not None else wp.transform_identity(),
+            velocities,
+            output,
+        ],
+        device=model.device,
+    )
 
 
 @dataclass(frozen=True)
@@ -185,20 +227,20 @@ class NewtonInspectionSource:
         return self._references[key]
 
     def _snapshot_shapes(self):
+        self._shape_bodies = self.model.shape_body.numpy()
+        self._shapes = self._read_shapes(range(self.model.shape_count))
+        self._pick_buffers.clear()
+
+    def _read_shapes(self, indices):
         visualizer = self._visualizer()
         model = self.model
-        self._shape_bodies = model.shape_body.numpy()
         types = model.shape_type.numpy()
         scales = model.shape_scale.numpy()
         local_poses = model.shape_transform.numpy()
         flags = model.shape_flags.numpy()
         worlds = model.shape_world.numpy()
         offsets = visualizer.world_offsets.numpy()
-        meshes = {
-            shape_idx: visualizer._meshes[batch.mesh]
-            for batch in visualizer._shape_instances.values()
-            for shape_idx in batch.model_shapes
-        }
+        meshes = None
         identity = np.array([0, 0, 0, 0, 0, 0, 1], np.float32)
         # Newton capsules and planes use Z; the inspector primitives use X.
         x_to_z = wp.transform(wp.vec3(), wp.quat(0, -np.sqrt(0.5), 0, np.sqrt(0.5)))
@@ -207,7 +249,8 @@ class NewtonInspectionSource:
         collision_flags = int(
             newton.ShapeFlags.COLLIDE_SHAPES | newton.ShapeFlags.COLLIDE_PARTICLES
         )
-        for idx, kind in enumerate(types):
+        for idx in indices:
+            kind = types[idx]
             if not flags[idx] & collision_flags:
                 continue
             if not visualizer._should_render_world(int(worlds[idx])):
@@ -248,8 +291,17 @@ class NewtonInspectionSource:
                     mesh_scale=scale,
                     mesh_scale_rotation_xyzw=identity[3:],
                 )
-            elif idx in meshes:
-                # Reuse Newton's generated cylinder/cone/ellipsoid/heightfield mesh.
+            else:
+                # Only generated geometry needs Newton's visual mesh lookup.
+                if meshes is None:
+                    meshes = {
+                        i: visualizer._meshes[batch.mesh]
+                        for batch in visualizer._shape_instances.values()
+                        for i in batch.model_shapes
+                    }
+                if idx not in meshes:
+                    shapes[idx] = shape
+                    continue
                 mesh = meshes[idx]
                 if id(mesh) not in mesh_payloads:
                     mesh_payloads[id(mesh)] = (
@@ -265,8 +317,7 @@ class NewtonInspectionSource:
                     mesh_scale_rotation_xyzw=identity[3:],
                 )
             shapes[idx] = shape
-        self._shapes = shapes
-        self._pick_buffers.clear()
+        return shapes
 
     def static_shapes(self):
         self._snapshot_shapes()
@@ -340,25 +391,32 @@ class NewtonInspectionSource:
     def clear_pose_cache(self):
         self._pose_buffers.clear()
 
+    def body_motion(self, body):
+        if body.body_idx < 0 or not self.model.device.is_cpu:
+            return None
+        state = self._visualizer()._last_state
+        if state is None:
+            return None
+        velocity = state.body_qd.numpy()[body.body_idx]
+        mass = self.model.body_mass.numpy()[body.body_idx]
+        return _ke._BodyMotion(mass, velocity[:3], velocity[3:])
+
     def body_info(self, body):
         if not body.valid:
             return None
-        if self._shapes is None:
-            self._snapshot_shapes()
         static = body.body_idx < 0
-        shapes = (
-            [s for idx, s in self._shapes.items() if idx == body.shape_idx]
-            if static
-            else [
-                s
-                for idx, s in self._shapes.items()
-                if self._shape_bodies[idx] == body.body_idx
-            ]
+        indices = (
+            (body.shape_idx,) if static else self.model.body_shapes[body.body_idx]
         )
+        # CPU views are zero-copy. GPU selection may reuse an explicit overlay
+        # snapshot, but must not download the model to populate the Inspector.
+        shapes = self._shapes
+        if shapes is None and self.model.device.is_cpu:
+            shapes = self._read_shapes(indices)
         return dict(
             kind="static" if static else "dynamic",
-            available=True,
-            shapes=shapes,
+            available=shapes is not None,
+            shapes=[shapes[i] for i in indices if i in shapes] if shapes else [],
             display_body_idx=self._display_body_ids.get(body.body_idx),
         )
 
@@ -381,9 +439,16 @@ class NewtonInspectionSource:
             idx = int(selection.instance_index)
             if 0 <= idx < len(batch.model_shapes):
                 shape_idx = batch.model_shapes[idx]
-                if self._shape_bodies is None:
-                    self._shape_bodies = self.model.shape_body.numpy()
-                return self._reference(self._shape_bodies[shape_idx], shape_idx), {}
+                if self._shape_bodies is not None:
+                    body_idx = self._shape_bodies[shape_idx]
+                elif self.model.device.is_cpu:
+                    body_idx = self.model.shape_body.numpy()[shape_idx]
+                else:
+                    body_idx = next(
+                        (i for i, ids in self.model.body_shapes.items() if shape_idx in ids),
+                        -1,
+                    )
+                return self._reference(body_idx, shape_idx), {}
         return None, {}
 
     def pick(self, origin, direction, distance, statics, dynamics):
@@ -653,40 +718,17 @@ class NewtonInspectionSource:
                     wp.empty(capacity, dtype=wp.vec3),
                     wp.empty(capacity, dtype=float),
                 )
-            output, points, distances = self._contact_buffers
+            output = self._contact_buffers[0]
             if count:
-                if not cpu_mujoco:
-                    newton.eval_rigid_contact_kinematics(
-                        self.model,
-                        self._contact_state,
-                        contacts,
-                        out_point0_world=points,
-                        out_distance=distances,
-                    )
-                    inputs = (
-                        contacts.rigid_contact_shape0,
-                        contacts.rigid_contact_shape1,
-                        points,
-                        distances,
-                        contacts.rigid_contact_normal,
-                        contacts.force,
-                    )
-                wp.launch(
-                    _pack_contacts,
-                    dim=count,
-                    inputs=[
-                        *inputs,
-                        self.model.shape_body,
-                        self.model.shape_world,
-                        self._contact_state.body_q,
-                        self._contact_state.body_qd,
-                        self.model.body_com,
-                        visualizer.world_offsets,
-                        visualizer._visible_worlds_mask,
-                        visualizer.layer.xform,
-                        velocities,
-                        output,
-                    ],
+                _write_contact_rows(
+                    self.model,
+                    self._contact_state,
+                    None if cpu_mujoco else contacts,
+                    count,
+                    self._contact_buffers,
+                    velocities,
+                    visualizer=visualizer,
+                    inputs=inputs if cpu_mujoco else None,
                 )
             if stream is not None:
                 current.wait_stream(wp.stream_to_torch(stream))

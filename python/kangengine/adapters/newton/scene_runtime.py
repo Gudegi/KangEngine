@@ -262,6 +262,7 @@ class NewtonSceneRuntime:
             else None
         )
         self._ik_buffers = None
+        self._contact_buffers = None
 
     def step(self) -> None:
         self.pipeline.collide(self.state, self.contacts)
@@ -277,6 +278,39 @@ class NewtonSceneRuntime:
             raise RuntimeError("Scene physics bindings changed. Recreate the runtime.")
         poses = to_numpy(self.state.body_q, name="body_q")
         self._pose_writer.write(poses)
+
+    def _inspection_motion(self, prim):
+        if self._pose_writer is None or not self._session.valid:
+            return None
+        idx = self._pose_writer.body_index(prim.get_transform_component())
+        if idx is None:
+            return None
+        velocity = to_numpy(self.state.body_qd, name="body_qd")[idx]
+        mass = to_numpy(self.model.body_mass, name="body_mass")[idx]
+        return _ke._BodyMotion(mass, velocity[:3], velocity[3:])
+
+    def _inspection_contacts(self, velocities):
+        """Return CPU contact rows only while the editor overlay is visible."""
+        from .inspection import _write_contact_rows
+
+        _, wp = load_newton()
+        contacts = self.contacts
+        count = min(
+            int(to_numpy(contacts.rigid_contact_count, name="count")[0]),
+            contacts.rigid_contact_max,
+        )
+        if self._contact_buffers is None:
+            capacity = contacts.rigid_contact_max
+            self._contact_buffers = (
+                wp.empty((capacity, 13), dtype=float, device="cpu"),
+                wp.empty(capacity, dtype=wp.vec3, device="cpu"),
+                wp.empty(capacity, dtype=float, device="cpu"),
+            )
+        if count:
+            _write_contact_rows(
+                self.model, self.state, contacts, count, self._contact_buffers, velocities
+            )
+        return self._contact_buffers[0].numpy()[:count], 0.0
 
     def _joint_state(self, root):
         if root.q_slice.start == root.q_slice.stop:
@@ -329,13 +363,14 @@ class NewtonSceneRuntime:
         self.state.assign(self.model.state())
         self.next_state.assign(self.state)
         self.control.clear(self.model)
+        self.contacts.clear()
         self.solver.reset(self.state)
         if self.model.device.is_cpu:
             self.sync_after_simulation()
 
     def release(self) -> None:
         self._session.release()
-        self._pose_writer = self._ik_buffers = None
+        self._pose_writer = self._ik_buffers = self._contact_buffers = None
         self._roots.clear()
         self._static_poses.clear()
         self.control = self.contacts = self.state = self.next_state = None

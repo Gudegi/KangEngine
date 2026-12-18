@@ -7,6 +7,7 @@
 
 namespace KE {
 struct RayPickResult;
+class PhysicsWorld;
 
 namespace Scene {
 class Prim;
@@ -20,6 +21,7 @@ class ScenePhysicsPreview {
     ~ScenePhysicsPreview();
 
     bool active() const { return bool(_session); }
+    PhysicsWorld* world() const;
     bool paused() const;
     bool running() const { return active() && !paused(); }
     bool apply(Action action, Prim& root, UpAxis axis);

@@ -26,10 +26,7 @@ def reject(call, reason):
         raise AssertionError(f"Expected rejection: {reason}")
 
 
-def check_articulations():
-    scene = ke.scene.create_backend(ke.scene.BackendType.NATIVE)
-    world = ke.physics.PhysicsWorld(ke.physics.PhysicsConfig.z_up())
-    system = world.get_scene_physics_system()
+def two_link_robot():
     builder = ke.physics.ArticulationBuilder()
     sphere = builder.SphereShape(0.1)
     builder.add_link("base", inertia_diagonal=(1, 1, 1), shapes=[sphere])
@@ -41,7 +38,58 @@ def check_articulations():
         inertia_diagonal=(1, 1, 1),
         shapes=[sphere],
     )
-    data = builder.build()
+    return builder.build()
+
+
+def check_contact_lifetime(action):
+    scene = ke.scene.create_backend(ke.scene.BackendType.NATIVE)
+    world = ke.physics.PhysicsWorld(ke.physics.PhysicsConfig.z_up())
+    system = world.get_scene_physics_system()
+    if action == "reset":
+        # A shared static floor stays in place when dynamic bodies reset.
+        floor = scene.define_prim("/Floor", ke.scene.PrimType.XFORM)
+        floor.set_local_translation(ke.Vec3(0, 0, -0.1))
+        floor.set_rigid_body(box((3, 3, 0.1)), dynamic=False)
+        system.register_rigid_body(floor)
+    else:
+        world.add_default_ground()
+
+    independent = world.create_dynamic_box((0.1, 0.1, 0.1), (0, 0, 0.1))
+    cube = scene.define_prim("/Cube", ke.scene.PrimType.XFORM)
+    cube.set_local_translation(ke.Vec3(-1, 0, 0.1))
+    cube.set_rigid_body(box((0.1, 0.1, 0.1)), dynamic=True)
+    system.register_rigid_body(cube)
+    robot = scene.define_prim("/Robot", ke.scene.PrimType.XFORM)
+    robot.set_local_translation(ke.Vec3(1, 0, 0.1))
+    robot.create_articulation(two_link_robot())
+    system.register_articulation(robot)
+    system.step()
+
+    # The three actors contact the floor in disjoint X ranges.
+    contacts = world.get_contacts()
+    assert any(c.position.x < -0.5 for c in contacts)
+    assert any(c.position.x > 0.5 for c in contacts)
+    count = len(world.get_contacts(rigid=independent))
+    force = world.get_rigid_contact_force(independent)
+    assert count and force[2] > 0
+    if action == "unregister":
+        assert system.unregister(robot.get_articulation_component())
+        assert all(c.position.x < 0.5 for c in world.get_contacts())
+        assert world.num_contacts() > count
+        assert system.unregister(cube.get_rigid_body_component())
+    elif action == "reset":
+        system.reset()
+    else:
+        system.clear()
+    assert world.num_contacts() == count
+    np.testing.assert_array_equal(world.get_rigid_contact_force(independent), force)
+
+
+def check_articulations():
+    scene = ke.scene.create_backend(ke.scene.BackendType.NATIVE)
+    world = ke.physics.PhysicsWorld(ke.physics.PhysicsConfig.z_up())
+    system = world.get_scene_physics_system()
+    data = two_link_robot()
     group = scene.define_prim("/Group", ke.scene.PrimType.XFORM)
     group.set_local_translation(ke.Vec3(1, 0, 1))
     group.set_local_rotation_axis_angle(ke.Vec3(0, 0, 1), np.pi / 2)
@@ -142,6 +190,8 @@ def check_articulations():
 
 def main():
     check_articulations()
+    for action in ("unregister", "reset", "clear"):
+        check_contact_lifetime(action)
     scene = ke.scene.create_backend(ke.scene.BackendType.NATIVE)
     floor = scene.define_prim("/Floor", ke.scene.PrimType.XFORM)
     floor.set_local_translation(ke.Vec3(0, 0, -0.1))

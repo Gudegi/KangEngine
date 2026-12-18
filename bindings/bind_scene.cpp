@@ -54,6 +54,22 @@ class ScenePoseWriter {
     explicit ScenePoseWriter(std::vector<Target> targets)
         : _targets(std::move(targets)) {}
 
+    // Selection changes rarely. Reuse the pose targets without a second map
+    // or any inspection work in write().
+    std::optional<size_t>
+    bodyIndex(const KE::Scene::TransformComponent& target) {
+        if (_selected < _targets.size() &&
+            _targets[_selected].first.get() == &target)
+            return _targets[_selected].second;
+        for (size_t i = 0; i < _targets.size(); ++i) {
+            if (_targets[i].first.get() == &target) {
+                _selected = i;
+                return _targets[i].second;
+            }
+        }
+        return std::nullopt;
+    }
+
     void write(const FloatArray& poses) const {
         if (poses.ndim() != 2 || poses.shape(1) != 7)
             throw py::value_error("Expected world poses [N, 7] (xyz, xyzw)");
@@ -73,6 +89,7 @@ class ScenePoseWriter {
 
   private:
     std::vector<Target> _targets;
+    size_t _selected = 0;
 };
 } // namespace
 
@@ -81,6 +98,7 @@ void bind_scene(py::module& m) {
 
     py::class_<ScenePoseWriter>(scene, "_ScenePoseWriter")
         .def(py::init<std::vector<ScenePoseWriter::Target>>())
+        .def("body_index", &ScenePoseWriter::bodyIndex)
         .def("write", &ScenePoseWriter::write, py::arg("poses").noconvert());
 
     using KE::Scene::ScenePhysicsSession;
@@ -936,6 +954,16 @@ void bind_scene(py::module& m) {
         .def("get_children", &KE::Scene::Prim::getChildren,
              py::return_value_policy::reference,
              "Return direct child prims.")
+        .def("_set_visual_batch",
+             [](KE::Scene::Prim& prim, uint32_t count) {
+                 auto selection = prim.getSelectionComponent();
+                 if (!selection)
+                     selection = prim.addSelectionComponent();
+                 selection->setBatchInstanceCount(count);
+                 selection->setManipulatable(false);
+                 prim.setManipulationPolicy(KE::Scene::ManipulationPolicy::Disabled);
+             },
+             py::arg("count"))
         .def(
             "set_pickable",
             [](KE::Scene::Prim& prim, bool pickable) {

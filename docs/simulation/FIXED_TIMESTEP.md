@@ -89,13 +89,13 @@ visual pose once per rendered frame because they do not integrate physics.
 
 ## Playback controls
 
-Default simulation controls are opt-in:
+Enable the top bar and keyboard shortcuts in `setup()`:
 
 ```python
 self.set_simulation_hotkeys_enabled(True)
 ```
 
-- **Step** in the top bar advances one fixed update and pauses.
+- **Play/Pause** toggles playback. **Step** advances one fixed update and pauses.
 - Enter or keypad Enter toggles play/pause.
 - Space pauses a running simulation.
 - Space advances one fixed update when already paused.

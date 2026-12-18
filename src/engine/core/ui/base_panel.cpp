@@ -487,6 +487,30 @@ void drawSharedMaterialHint() {
         "Material*.");
 }
 
+void drawMeshInspector(Scene::Prim& prim) {
+    if (const std::shared_ptr<Scene::MeshData> mesh = prim.resolveMeshData()) {
+        ImGui::SeparatorText("Mesh");
+        auto meshComponent = prim.getMeshComponent();
+        if (meshComponent) {
+            ImGui::Text(
+                "Component: attached=%s version=%llu",
+                meshComponent->isAttached() ? "true" : "false",
+                static_cast<unsigned long long>(meshComponent->version()));
+            if (meshComponent->resourceHandle() !=
+                Scene::InvalidResourceHandle) {
+                ImGui::Text("Resource Handle: %u",
+                            meshComponent->resourceHandle());
+            }
+            if (!meshComponent->meshSourcePath().empty())
+                ImGui::TextWrapped("Source: %s",
+                                   meshComponent->meshSourcePath().c_str());
+        }
+        ImGui::Text("Vertices: %zu", mesh->vertices.size());
+        ImGui::Text("Indices: %zu", mesh->indices.size());
+        ImGui::Text("Triangles: %zu", mesh->indices.size() / 3);
+    }
+}
+
 void drawMaterialInspector(Scene::Prim& prim) {
     auto binding = prim.getMaterialBindingComponent();
     Material* material = prim.getMaterial();
@@ -1208,11 +1232,15 @@ InspectorPanel::~InspectorPanel() {}
 
 void InspectorPanel::buildPanel() {
     if (!ImGui::Begin(name().c_str(), openPtr())) {
+        if (_app)
+            _app->_colliders.clearInspection();
         ImGui::End();
         return;
     }
 
     if (!_app || !_app->hasSelection()) {
+        if (_app)
+            _app->_colliders.clearInspection();
         ImGui::TextDisabled("No selection");
         ImGui::End();
         return;
@@ -1221,6 +1249,7 @@ void InspectorPanel::buildPanel() {
     const RayPickResult& selection = _app->getSelection();
     Scene::Prim* prim = selection.prim;
     if (!prim) {
+        _app->_colliders.clearInspection();
         ImGui::SeparatorText("Selection");
         ImGui::TextColored(ImVec4(0.48f, 0.72f, 0.94f, 1.0f),
                            ICON_FA_LOCK "  ExternalBuffer");
@@ -1232,7 +1261,16 @@ void InspectorPanel::buildPanel() {
 
     TransformSource source = selection.transformSource;
     _app->getPrimTransformSource(prim, source);
-    const bool external = source == TransformSource::ExternalBuffer;
+    const auto selectionComponent = prim->getSelectionComponent();
+    // Intermediate model frames may have no render handle of their own.
+    auto batchCount =
+        selectionComponent ? selectionComponent->batchInstanceCount() : 0;
+    for (auto* parent = prim->getParent(); parent && !batchCount;
+         parent = parent->getParent()) {
+        if (const auto metadata = parent->getSelectionComponent())
+            batchCount = metadata->batchInstanceCount();
+    }
+    const bool external = batchCount || source == TransformSource::ExternalBuffer;
     const bool resourceMirror = isResourceNamespacePrim(prim);
 
     SceneWidgets::primSummary(
@@ -1240,6 +1278,44 @@ void InspectorPanel::buildPanel() {
         primTypeLabel(prim->getType()), external,
         prim->getParent() ? prim->getParent()->getPath().c_str() : "None",
         prim->isRenderable() ? "Yes" : "No");
+
+    if (external) {
+        // A batch prim represents the group, not any one body's live state.
+        _app->_colliders.clearInspection();
+        if (batchCount) {
+            ImGui::Text("Instances: %u", batchCount);
+            drawMeshInspector(*prim);
+            if (prim->hasMaterialBindingComponent()) {
+                ImGui::BeginDisabled();
+                drawMaterialInspector(*prim);
+                ImGui::EndDisabled();
+            }
+            ImGui::End();
+            return;
+        }
+        if (selection.instanceIndex >= 0)
+            ImGui::Text("Instance: %d", selection.instanceIndex);
+    } else {
+        if (prim->hasRigidBodyComponent()) {
+            SceneWidgets::inspectSceneBody(_app->_colliders, *prim,
+                                           _app->_physicsPreview.world());
+        } else if (_app->_inspectSelection) {
+            auto [body, motion] = _app->_inspectSelection();
+            if (!_app->hasSelection()) {
+                ImGui::End();
+                return;
+            }
+            if (body)
+                _app->_colliders.inspect(*prim, std::move(body), motion);
+            else
+                _app->_colliders.clearInspection();
+        }
+        SceneWidgets::runtimeDetails(*prim);
+        const bool editor = _app->getUILayoutMode() == UILayoutMode::Editor;
+        SceneWidgets::physicsSummary(
+            *prim, editor ? &_app->_colliders.showSelected : nullptr,
+            _app->_colliders.pickedShapeIdx);
+    }
 
     ImGui::SeparatorText("State");
     const bool locked =
@@ -1269,7 +1345,6 @@ void InspectorPanel::buildPanel() {
     }
 
     ImGui::SeparatorText("Selection");
-    auto selectionComponent = prim->getSelectionComponent();
     if (selectionComponent) {
         ImGui::Text(
             "Component: attached=%s version=%llu",
@@ -1310,10 +1385,6 @@ void InspectorPanel::buildPanel() {
         ImGui::TextDisabled("No SelectionComponent");
     }
 
-    SceneWidgets::physicsSummary(*prim,
-                                 _app->getUILayoutMode() == UILayoutMode::Editor
-                                     ? &_app->_colliders.showSelected
-                                     : nullptr);
     if (auto articulationRoot = prim->getArticulationComponent();
         articulationRoot && !articulationRoot->hasJointTree()) {
         ImGui::SeparatorText("Articulation");
@@ -1478,27 +1549,7 @@ void InspectorPanel::buildPanel() {
         }
     }
 
-    if (const std::shared_ptr<Scene::MeshData> mesh = prim->resolveMeshData()) {
-        ImGui::SeparatorText("Mesh");
-        auto meshComponent = prim->getMeshComponent();
-        if (meshComponent) {
-            ImGui::Text(
-                "Component: attached=%s version=%llu",
-                meshComponent->isAttached() ? "true" : "false",
-                static_cast<unsigned long long>(meshComponent->version()));
-            if (meshComponent->resourceHandle() !=
-                Scene::InvalidResourceHandle) {
-                ImGui::Text("Resource Handle: %u",
-                            meshComponent->resourceHandle());
-            }
-            if (!meshComponent->meshSourcePath().empty())
-                ImGui::TextWrapped("Source: %s",
-                                   meshComponent->meshSourcePath().c_str());
-        }
-        ImGui::Text("Vertices: %zu", mesh->vertices.size());
-        ImGui::Text("Indices: %zu", mesh->indices.size());
-        ImGui::Text("Triangles: %zu", mesh->indices.size() / 3);
-    }
+    drawMeshInspector(*prim);
 
     if (prim->hasRenderComponent()) {
         ImGui::SeparatorText("Display Color");
@@ -1690,7 +1741,8 @@ void MenuBarPanel::buildPanel() {
                     }
                 } else if (_app->physicsPreviewAvailable()) {
                     if (auto action = SceneWidgets::physicsControls(
-                            right, preview.running(), &preview))
+                            right, preview.running(), preview.active(),
+                            preview.error().c_str()))
                         preview.apply(*action, *_app->getScene()->getRootPrim(),
                                       _app->_upAxis);
                 }
@@ -1764,7 +1816,7 @@ void ViewportPanel::buildPanel() {
             SceneWidgets::drawColliders(
                 _app->_colliders, *root, _app->getSelection().prim,
                 _app->getProjectionMatrix() * _app->getViewMatrix(), _imageMin,
-                _imageSize);
+                _imageSize, _app->_physicsPreview.world());
         const bool picking = _app->getRenderer().capabilities().screenPicking;
         const auto mode = RendererWidgets::viewportToolbox(
             _imageMin, _imageSize, _app->getInteractionMode(), _app->_gizmo,
@@ -1911,15 +1963,17 @@ void ScenePanel::buildPanel() {
     }
     auto* root = _app->getScene()->getRootPrim();
     if (root && _tree.begin()) {
-        auto draw = [&](auto& self, Scene::Prim* prim) -> void {
+        auto draw = [&](auto& self, Scene::Prim* prim, bool inBatch) -> void {
             const auto& path = prim->getPath();
-            const auto children = prim->getChildren();
+            const auto selection = prim->getSelectionComponent();
+            const auto count = selection ? selection->batchInstanceCount() : 0;
+            const bool batch = inBatch || count;
             bool open = false;
             if (_tree.matches(path)) {
                 TransformSource source = TransformSource::SceneGraph;
                 const bool external =
-                    _app->getPrimTransformSource(prim, source) &&
-                    source == TransformSource::ExternalBuffer;
+                    batch || (_app->getPrimTransformSource(prim, source) &&
+                              source == TransformSource::ExternalBuffer);
                 const auto resource = prim->getResourceComponent();
                 const bool unused =
                     resource &&
@@ -1929,14 +1983,16 @@ void ScenePanel::buildPanel() {
                 const auto action = SceneWidgets::drawRow(
                     _tree,
                     {path, SceneWidgets::primTypeLabel(prim->getType()),
-                     !children.empty(), _app->isPrimSelected(prim),
-                     prim->isVisible(),
+                     prim->hasChildren(),
+                     _app->isPrimSelected(prim), prim->isVisible(),
                      prim->isActiveInHierarchy() &&
                          prim->isVisibleInHierarchy(),
-                     true, external, unused},
+                     !inBatch, external, unused, count},
                     [&]() -> const char* {
                         if (_app->_physicsPreview.active())
                             return "Stop physics before editing the scene.";
+                        if (batch)
+                            return "Managed by the visual batch.";
                         if (isEngineOwnedPrim(prim) ||
                             subtreeHasEngineOwnedPrim(prim))
                             return "Subtree contains engine-owned default "
@@ -1956,13 +2012,13 @@ void ScenePanel::buildPanel() {
             }
             // Filtering also visits descendants of closed branches.
             if (open || _tree.filtering())
-                for (auto* child : children)
-                    self(self, child);
+                for (auto* child : prim->getChildren())
+                    self(self, child, batch);
             if (open)
                 ImGui::TreePop();
         };
         for (auto* child : root->getChildren())
-            draw(draw, child);
+            draw(draw, child, false);
         ImGui::EndTable();
     }
     const auto path = _tree.confirmDelete();

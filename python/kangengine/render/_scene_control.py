@@ -221,14 +221,17 @@ class SceneControls:
             app.playback_controller.set_playing(False)
         elif command == "resume":
             app.playback_controller.set_playing(True)
-        elif command == "step":
+        elif command in ("step", "pause_step"):
+            if command == "pause_step":
+                app.playback_controller.set_playing(False)
             if not app.is_simulation_paused():
                 raise ValueError("Pause before requesting a single step")
             app.request_simulation_step()
-        elif command == "reset":
+        elif command in ("reset", "restart"):
             if self._reset is None:
                 raise ValueError("This App has no scene reset callback")
-            app.playback_controller.set_playing(False)
+            if command == "reset":
+                app.playback_controller.set_playing(False)
             app.consume_simulation_step()
             self._reset()
         elif command in (

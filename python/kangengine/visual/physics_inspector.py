@@ -16,50 +16,71 @@ def _rotation(quat_xyzw):
     return quat_wxyz_to_matrix_numpy(quat_xyzw_to_wxyz(quat_xyzw))
 
 
-def _shape_lines(shape, plane_size, *, world_space=True):
+def _mesh_edges(shape, plane_size, simple):
     kind = shape["type"]
-    if kind == "box":
-        mesh = _ke.geometry.create_box_data(*(2 * np.asarray(shape["half_extents"])))
-    elif kind == "sphere":
-        mesh = _ke.geometry.create_sphere_data(shape["radius"], 12, 8)
-    elif kind == "capsule":
-        mesh = _ke.geometry.create_capsule_data(
-            shape["radius"],
-            2 * shape["half_height"],
-            _ke.UpAxis.X,
-            12,
-        )
-    elif kind == "plane":
+    if kind == "plane":
         # Inspection planes use a local +X normal and a finite preview square.
         mesh = _ke.geometry.create_plane_data(plane_size, _ke.UpAxis.X)
-    elif kind in ("convex_mesh", "triangle_mesh", "heightfield"):
-        mesh = None
+        vertices = np.asarray(mesh.vertices, dtype=np.float32)
+        triangles = np.asarray(mesh.indices, dtype=np.int32).reshape(-1, 3)
     else:
-        return None
-
-    if mesh is None:
         vertices = np.asarray(shape["vertices"], dtype=np.float32)
         triangles = np.asarray(shape["triangles"], dtype=np.int32).reshape(-1, 3)
         if kind != "heightfield":
             rotation = _rotation(shape["mesh_scale_rotation_xyzw"])
             # Scale in the rotated mesh axes before applying the shape pose.
             vertices = ((vertices @ rotation.T) * shape["mesh_scale"]) @ rotation
-    else:
-        vertices = np.asarray(mesh.vertices, dtype=np.float32)
-        triangles = np.asarray(mesh.indices, dtype=np.int32).reshape(-1, 3)
 
-    # Merge seam vertices and shared triangle edges before uploading lines.
     vertices, vertex_ids = np.unique(vertices, axis=0, return_inverse=True)
-    triangles = vertex_ids[triangles]
-    edges = triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
-    edges = np.unique(np.sort(edges, axis=1), axis=0)
-    edges = edges[edges[:, 0] != edges[:, 1]]
+    triangles = vertex_ids.reshape(-1)[triangles]
+    edges = np.sort(triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+    if simple and len(edges):
+        # Keep borders and creases, dropping diagonals between coplanar faces.
+        order = np.lexsort((edges[:, 1], edges[:, 0]))
+        edges = edges[order]
+        first = np.flatnonzero(np.r_[True, np.any(edges[1:] != edges[:-1], axis=1)])
+        counts = np.diff(np.append(first, len(edges)))
+        faces = vertices[triangles]
+        normals = np.cross(faces[:, 1] - faces[:, 0], faces[:, 2] - faces[:, 0])
+        normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-20)
+        pairs = counts == 2
+        keep = ~pairs
+        a = normals[order[first[pairs]] // 3]
+        b = normals[order[first[pairs] + 1] // 3]
+        keep[pairs] = np.abs(np.sum(a * b, axis=1)) < 0.99999
+        edges = edges[first[keep]]
+    else:
+        edges = np.unique(edges, axis=0)
+    return vertices, edges[edges[:, 0] != edges[:, 1]]
+
+
+def _shape_lines(shape, plane_size, *, world_space=True, mesh=True, simple=False):
+    kind = shape["type"]
+    if kind in ("plane", "convex_mesh", "triangle_mesh", "heightfield"):
+        vertices, edges = _mesh_edges(shape, plane_size, simple and not mesh)
+    elif kind in ("box", "sphere", "capsule"):
+        primitive = getattr(_ke.asset.CollisionGeomDescType, kind.upper())
+        size = (
+            shape["half_extents"]
+            if kind == "box"
+            else (shape["radius"], shape.get("half_height", 0), 0)
+        )
+        edges = None
+        vertices = _ke._collider_lines(primitive, size, not mesh)
+        if mesh and simple and kind != "box":
+            outline = _ke._collider_lines(primitive, size, True)
+            vertices = np.concatenate((vertices, outline))
+    else:
+        return None
+
     poses = [shape["local_pose"]]
     if world_space:
         poses.append(shape["actor_pose"])
     for pose in poses:
         vertices = vertices @ _rotation(pose[3:]).T + pose[:3]
-    return vertices[edges[:, 0]], vertices[edges[:, 1]]
+    if edges is not None:
+        return vertices[edges[:, 0]], vertices[edges[:, 1]]
+    return vertices[:, 0], vertices[:, 1]
 
 
 class PhysicsInspector:
@@ -114,12 +135,12 @@ class PhysicsInspector:
         # A sentinel forces lookup after binding or Refresh, even with no selection.
         self._selection_key = object()
         self._selected_body = None
-        self._selected_info = None
+        self._selected_info = self._inspected_body = None
         self._selected_lines = None
         self._selected_pose = None
         self._plane_size = plane_size
-        self._static_visible = False
-        self._dynamic_visible = False
+        self._static_mesh = self._static_simple = False
+        self._dynamic_mesh = self._dynamic_simple = False
         self._collider_picking = False
         self._collider_body = None
         self._collider_shape_idx = None
@@ -158,9 +179,9 @@ class PhysicsInspector:
             return
         if self._collider_picking:
             self.set_collider_picking_enabled(False)
-        if self._static_visible:
+        if self.static_visible:
             self.set_static_visible(False)
-        if self._dynamic_visible:
+        if self.dynamic_visible:
             self.set_dynamic_visible(False)
         if self._contacts_visible:
             self.set_contacts_visible(False)
@@ -170,15 +191,17 @@ class PhysicsInspector:
             self.set_frames_visible(bodies=False, joints=False)
         self._clear_highlight()
         if self._source is not None:
-            self._app._set_physics_inspector_callback(None)
+            self._app._set_physics_inspector_callback(None, None)
         self._bindings.clear()
         self._selected_body = None
-        self._selected_info = None
+        self._selected_info = self._inspected_body = None
         self._selected_lines = None
         self._selection_key = object()
         self._source = source
         if source is not None:
-            self._app._set_physics_inspector_callback(self._draw_menu)
+            self._app._set_physics_inspector_callback(
+                self._draw_menu, self._inspection_details
+            )
 
     def _require_source(self):
         if self._released:
@@ -188,8 +211,8 @@ class PhysicsInspector:
 
     def _update_sync_callback(self):
         enabled = (
-            self._static_visible
-            or self._dynamic_visible
+            self.static_visible
+            or self.dynamic_visible
             or self._contacts_visible
             or self._body_com_visible
             or self._articulation_com_visible
@@ -200,11 +223,11 @@ class PhysicsInspector:
 
     @property
     def static_visible(self) -> bool:
-        return self._static_visible
+        return self._static_mesh or self._static_simple
 
     @property
     def dynamic_visible(self) -> bool:
-        return self._dynamic_visible
+        return self._dynamic_mesh or self._dynamic_simple
 
     @property
     def collider_picking_enabled(self) -> bool:
@@ -323,7 +346,7 @@ class PhysicsInspector:
 
     def _update_pick_callback(self):
         enabled = self._collider_picking and (
-            self._static_visible or self._dynamic_visible
+            self.static_visible or self.dynamic_visible
         )
         self._app._set_physics_inspector_pick_callback(
             self._pick_collider if enabled else None
@@ -338,8 +361,8 @@ class PhysicsInspector:
             origin,
             direction,
             distance,
-            self._static_visible,
-            self._dynamic_visible,
+            self.static_visible,
+            self.dynamic_visible,
         )
         self._collider_body, self._collider_shape_idx = (
             picked if picked else (None, None)
@@ -366,25 +389,32 @@ class PhysicsInspector:
         self._selection_key = object()
 
     def set_static_visible(self, visible: bool) -> None:
-        """Refresh and show static colliders, or remove their debug lines."""
+        """Refresh and show static collision meshes, or remove their debug lines."""
+        self._set_static(bool(visible), False)
+
+    def _set_static(self, mesh, simple):
         self._require_source()
-        if visible:
-            self._refresh_static()
+        if mesh or simple:
+            self._refresh_static(mesh, simple)
         else:
             self._app.debug_overlay.remove(self._path)
-        self._static_visible = bool(visible)
+        self._static_mesh, self._static_simple = mesh, simple
+        self._selection_key = object()
         self._update_sync_callback()
         self._clear_highlight()
         if self._collider_picking:
             self._update_pick_callback()
 
     def set_dynamic_visible(self, visible: bool) -> None:
-        """Show dynamic bodies or release their display cache."""
+        """Show dynamic collision meshes or release their display cache."""
+        self._set_dynamic(bool(visible), False)
+
+    def _set_dynamic(self, mesh, simple):
         self._require_source()
-        if visible:
+        if mesh or simple:
             if not self._source.supports_dynamic:
                 raise RuntimeError(self._source.dynamic_unavailable_reason)
-            self._refresh_dynamic()
+            self._refresh_dynamic(mesh, simple)
         else:
             self._release_gpu_display()
             clear_cache = getattr(self._source, "clear_pose_cache", None)
@@ -396,7 +426,7 @@ class PhysicsInspector:
             self._dynamic_poses = None
             self._dynamic_valid = None
             self._dynamic_unsupported = ()
-        self._dynamic_visible = bool(visible)
+        self._dynamic_mesh, self._dynamic_simple = mesh, simple
         self._selection_key = object()
         self._update_sync_callback()
         self._clear_highlight()
@@ -407,10 +437,10 @@ class PhysicsInspector:
         """Replace visible geometry with a current snapshot without stepping physics."""
         if self._released:
             raise RuntimeError("PhysicsInspector has been released")
-        if self._static_visible:
-            self._refresh_static()
-        if self._dynamic_visible:
-            self._refresh_dynamic()
+        if self.static_visible:
+            self._refresh_static(self._static_mesh, self._static_simple)
+        if self.dynamic_visible:
+            self._refresh_dynamic(self._dynamic_mesh, self._dynamic_simple)
         self._selection_key = object()
         if self._contacts_visible:
             self._contact_display.refresh(self._source)
@@ -423,9 +453,9 @@ class PhysicsInspector:
         """Synchronize enabled physics displays."""
         if self._released:
             raise RuntimeError("PhysicsInspector has been released")
-        if self._dynamic_visible:
+        if self.dynamic_visible:
             self._sync_dynamic()
-        if self._static_visible or self._dynamic_visible:
+        if self.static_visible or self.dynamic_visible:
             self._sync_selection()
         if self._contacts_visible:
             self._contact_display.sync(self._source)
@@ -462,7 +492,7 @@ class PhysicsInspector:
 
         return self._source.resolve_selection(selection)
 
-    def _sync_selection(self):
+    def _sync_selection(self, *, highlight=True):
         selection = self._app.get_selection()
         component = (
             selection.prim.get_render_component()
@@ -481,7 +511,7 @@ class PhysicsInspector:
         if key != self._selection_key:
             self._clear_highlight()
             self._selected_body = None
-            self._selected_info = None
+            self._selected_info = self._inspected_body = None
             self._selected_lines = None
             self._selection_key = key
             self._bindings = {
@@ -491,7 +521,10 @@ class PhysicsInspector:
             }
             if key is not None:
                 body, identity = self._resolve_body(selection, key)
-                info = self._source.body_info(body) if body is not None else None
+                read_info = self._source.body_info
+                if not self.static_visible and not self.dynamic_visible:
+                    read_info = getattr(self._source, "_body_summary", read_info)
+                info = read_info(body) if body is not None else None
                 if info is not None:
                     path = (
                         selection.prim.get_path()
@@ -508,10 +541,11 @@ class PhysicsInspector:
                 self._app.clear_selection()
                 self._collider_body = None
             self._selected_body = None
-            self._selected_info = None
+            self._selected_info = self._inspected_body = None
             self._selected_lines = None
             self._clear_highlight()
-        self._sync_highlight()
+        if highlight:
+            self._sync_highlight()
 
     def _clear_highlight(self):
         if self._gpu_display is not None:
@@ -529,13 +563,19 @@ class PhysicsInspector:
         if not static and self._gpu_display is not None:
             self._gpu_display.select(info.get("display_body_idx"))
             return
-        if not (self._static_visible if static else self._dynamic_visible):
+        if not (self.static_visible if static else self.dynamic_visible):
             self._clear_highlight()
             return
         if self._selected_lines is None:
             picked = info.get("picked_shape_idx")
             lines = [
-                _shape_lines(shape, self._plane_size, world_space=False)
+                _shape_lines(
+                    shape,
+                    self._plane_size,
+                    world_space=False,
+                    mesh=self._static_mesh if static else self._dynamic_mesh,
+                    simple=self._static_simple if static else self._dynamic_simple,
+                )
                 for shape in info["shapes"]
                 if picked is None or shape["shape_idx"] == picked
             ]
@@ -570,12 +610,12 @@ class PhysicsInspector:
         )
         self._selected_pose = pose.copy()
 
-    def _refresh_static(self):
+    def _refresh_static(self, mesh, simple):
         shapes = self._source.static_shapes()
         lines = []
         unsupported = set()
         for shape in shapes:
-            result = _shape_lines(shape, self._plane_size)
+            result = _shape_lines(shape, self._plane_size, mesh=mesh, simple=simple)
             if result is None:
                 unsupported.add(shape["type"])
             else:
@@ -599,13 +639,15 @@ class PhysicsInspector:
         self._shape_count = len(lines)
         self._unsupported = tuple(sorted(unsupported))
 
-    def _refresh_dynamic(self):
+    def _refresh_dynamic(self, mesh, simple):
         self._release_gpu_display()
         shapes, bodies = self._source.dynamic_shapes()
         lines = {}
         unsupported = set()
         for shape in shapes:
-            result = _shape_lines(shape, self._plane_size, world_space=False)
+            result = _shape_lines(
+                shape, self._plane_size, world_space=False, mesh=mesh, simple=simple
+            )
             if result is None:
                 unsupported.add(shape["type"])
             else:
@@ -673,55 +715,72 @@ class PhysicsInspector:
 
     def _draw_menu(self):
         ui = _ke.imgui
+        options = _ke._PhysicsDisplayOptions()
+        options.has_dynamic = self._source.supports_dynamic
+        options.has_contacts = getattr(self._source, "supports_contacts", False)
+        options.has_force = getattr(self._source, "supports_contact_forces", True)
+        options.has_com = getattr(self._source, "supports_com", False)
+        options.has_frames = getattr(self._source, "supports_frames", False)
+        options.static_visible = self._static_mesh
+        options.dynamic_visible = self._dynamic_mesh
+        options.simple_static = self._static_simple
+        options.simple_dynamic = self._dynamic_simple
+        options.contacts_visible = self._contacts_visible
+        options.body_com_visible = self._body_com_visible
+        options.articulation_com_visible = self._articulation_com_visible
+        options.body_frames_visible = self._body_frames_visible
+        options.joint_frames_visible = self._joint_frames_visible
+        options.collider_picking = self._collider_picking
+        fields = ("normal", "force", "mode", "scale", "force_scale", "thickness")
+        if self._contact_display is not None:
+            options.contact_count = self._contact_display.count
+            options.sleeping_count = self._contact_display.sleeping_count
+            for field in fields:
+                setattr(options, field, getattr(self._contact_display, field))
+        options.draw()
 
-        def color_swatch(color_type):
-            color = _ke.ColorLibrary.get(color_type)
-            x, y = ui.cursor_screen_pos()
-            width, height = ui.calc_text_size("   ")
-            ui.text("   ")
-            ui.draw_rect_filled(
-                x,
-                y + (height - width) / 2,
-                x + width,
-                y + (height + width) / 2,
-                _ke.Vec4(color.r, color.g, color.b, 1.0),
-            )
-            ui.same_line()
-
-        color_swatch(_ke.ColorType.PINK)
-        changed, visible = ui.checkbox("Static Colliders", self._static_visible)
-        if changed:
-            self.set_static_visible(visible)
-        supports_dynamic = self._source.supports_dynamic
-        color_swatch(_ke.ColorType.GREEN)
-        ui.begin_disabled(not supports_dynamic)
-        changed, visible = ui.checkbox("Dynamic Colliders", self._dynamic_visible)
-        ui.end_disabled()
-        if changed:
-            self.set_dynamic_visible(visible)
-        if not supports_dynamic:
+        # The provider owns display resources. Only changed toggles may allocate
+        # or release them, including when the menu is open on a paused frame.
+        static = options.static_visible, options.simple_static
+        dynamic = options.dynamic_visible, options.simple_dynamic
+        if static != (self._static_mesh, self._static_simple):
+            self._set_static(*static)
+        if dynamic != (self._dynamic_mesh, self._dynamic_simple):
+            self._set_dynamic(*dynamic)
+        if options.contacts_visible != self._contacts_visible:
+            self.set_contacts_visible(options.contacts_visible)
+        if self._contacts_visible:
+            for field in fields:
+                setattr(self._contact_display, field, getattr(options, field))
+            if getattr(self._source, "contacts_truncated", False):
+                ui.text_wrapped("Contact buffer full. Some points are missing.")
+        if not options.has_dynamic:
             ui.text_wrapped(self._source.dynamic_unavailable_reason)
-        self._draw_contacts_menu(color_swatch)
-        from ._com_display import COM_COLORS
-
-        ui.begin_disabled(not getattr(self._source, "supports_com", False))
-        color_swatch(COM_COLORS[0])
-        changed, bodies = ui.checkbox("Body / link COM", self._body_com_visible)
-        color_swatch(COM_COLORS[1])
-        changed_robot, articulations = ui.checkbox(
-            "Whole robot COM", self._articulation_com_visible
-        )
-        ui.end_disabled()
-        if changed or changed_robot:
-            self.set_com_visible(bodies=bodies, articulations=articulations)
-        ui.begin_disabled(not getattr(self._source, "supports_frames", False))
-        changed, bodies = ui.checkbox("Body / link axes", self._body_frames_visible)
-        changed_joint, joints = ui.checkbox("Joint axes", self._joint_frames_visible)
-        ui.end_disabled()
-        if changed or changed_joint:
-            self.set_frames_visible(bodies=bodies, joints=joints)
-        if bodies or joints:
-            ui.text_disabled("X red / Y green / Z blue")
+        if not options.has_contacts:
+            ui.text_wrapped(
+                getattr(self._source, "contacts_unavailable_reason", "No contact data.")
+            )
+        if (
+            options.body_com_visible != self._body_com_visible
+            or options.articulation_com_visible != self._articulation_com_visible
+        ):
+            self.set_com_visible(
+                bodies=options.body_com_visible,
+                articulations=options.articulation_com_visible,
+            )
+        if (
+            options.body_frames_visible != self._body_frames_visible
+            or options.joint_frames_visible != self._joint_frames_visible
+        ):
+            self.set_frames_visible(
+                bodies=options.body_frames_visible, joints=options.joint_frames_visible
+            )
+        if options.collider_picking != self._collider_picking:
+            self.set_collider_picking_enabled(options.collider_picking)
+        if self._collider_picking and not getattr(
+            self._source, "supports_dynamic_picking", True
+        ):
+            ui.text_wrapped("GPU collider picking is static-only.")
         if self._display_toggles:
             ui.separator()
             for label, (enabled, _) in self._display_toggles.items():
@@ -729,20 +788,9 @@ class PhysicsInspector:
                 if changed:
                     self.set_display_toggle(label, enabled)
         ui.separator()
-        ui.begin_disabled(not (self._static_visible or self._dynamic_visible))
-        changed, enabled = ui.checkbox("Pick Colliders", self._collider_picking)
-        ui.end_disabled()
-        if changed:
-            self.set_collider_picking_enabled(enabled)
-        if self._collider_picking:
-            ui.text_wrapped("Inspect mode: pick collision surfaces.")
-            if not getattr(self._source, "supports_dynamic_picking", True):
-                ui.text_wrapped(
-                    "GPU bodies: select their visual; collider picking is static-only."
-                )
         if (
-            self._static_visible
-            or self._dynamic_visible
+            self.static_visible
+            or self.dynamic_visible
             or self._contacts_visible
             or self._body_com_visible
             or self._articulation_com_visible
@@ -752,136 +800,25 @@ class PhysicsInspector:
             if ui.button("Refresh"):
                 self.refresh()
             ui.text_wrapped("Refresh after adding actors or editing shapes.")
-        if self._static_visible:
+        if self.static_visible:
             ui.text(f"Static shapes: {self._shape_count}")
             ui.text_disabled("Static poses update on Refresh.")
             ui.text_disabled(f"Infinite plane preview: {self._plane_size:g} units")
-        unsupported = set(self._unsupported if self._static_visible else ())
+        unsupported = set(self._unsupported if self.static_visible else ())
         unsupported.update(self._dynamic_unsupported)
         if unsupported:
             ui.text_wrapped("Not displayed: " + ", ".join(sorted(unsupported)))
-        ui.separator()
-        if not (self._static_visible or self._dynamic_visible):
-            self._sync_selection()
-        self._draw_selection()
 
-    def _draw_contacts_menu(self, color_swatch):
-        ui = _ke.imgui
-        ui.separator()
-        supported = getattr(self._source, "supports_contacts", False)
-        ui.begin_disabled(not supported)
-        changed, visible = ui.checkbox("Contacts", self._contacts_visible)
-        ui.end_disabled()
-        if changed:
-            self.set_contacts_visible(visible)
-        if not supported:
-            ui.text_wrapped(
-                getattr(
-                    self._source,
-                    "contacts_unavailable_reason",
-                    "This provider does not supply contact data.",
-                )
-            )
-        if self._contacts_visible:
-            from ._contact_display import CONTACT_COLORS
-
-            display = self._contact_display
-            has_force = getattr(self._source, "supports_contact_forces", True)
-            for field, label in (("normal", "Normal"), ("force", "Force")):
-                if field == "force":
-                    ui.same_line()
-                    ui.begin_disabled(not has_force)
-                color_swatch(CONTACT_COLORS[field])
-                _, value = ui.checkbox(label, getattr(display, field))
-                setattr(display, field, value)
-                if field == "force":
-                    ui.end_disabled()
-            ui.begin_disabled(not has_force)
-            _, display.mode = ui.checkbox("Contact Mode (estimated)", display.mode)
-            ui.end_disabled()
-            if not has_force:
-                ui.text_disabled(
-                    "Force data not supplied; showing contact normals only."
-                )
-            if display.mode and has_force:
-                for name, label in (
-                    ("open", "Unloaded"),
-                    ("stick", "Sticking"),
-                    ("slip", "Sliding"),
-                ):
-                    if name != "open":
-                        ui.same_line()
-                    color_swatch(CONTACT_COLORS[name])
-                    ui.text(label)
-            _, display.scale = ui.slider_float(
-                "Contact scale", display.scale, 0.01, 100.0, True
-            )
-            if display.force and has_force:
-                _, display.force_scale = ui.slider_float(
-                    "Force scale", display.force_scale, 0.01, 100.0, True
-                )
-            if display.normal or (display.force and has_force):
-                _, display.thickness = ui.slider_float(
-                    "Arrow thickness", display.thickness, 0.25, 5.0
-                )
-            ui.text_disabled(f"Reported contact points: {display.count}")
-            ui.text_disabled(
-                "Force: normal impulse / physics step time."
-                if getattr(self._source, "contact_forces_are_impulses", True)
-                else "Force: normal component reported by the solver."
-            )
-            if getattr(self._source, "contacts_truncated", False):
-                ui.text_wrapped(
-                    "Contact buffer is full; some contact points are not displayed."
-                )
-        ui.separator()
-
-    def _draw_selection(self):
-        ui = _ke.imgui
-        info = self._selected_info
-        if info is None:
-            ui.text_wrapped(
-                "Click a collider to inspect it."
-                if self._collider_picking
-                else "Select a connected physics object."
-            )
-            return
-        ui.text_wrapped(info["path"])
-        ui.text("Body: " + info["kind"])
-        if "env_id" in info:
-            ui.text(
-                f"Env {info['env_id']} / Object {info['obj_id']} / Body {info['body_id']}"
-            )
-        if info["instance_index"] is not None:
-            ui.text(f"Instance: {info['instance_index']}")
-        if not info["available"]:
-            ui.text_wrapped(self._source.dynamic_unavailable_reason)
-            return
-        if not info["shapes"]:
-            ui.text_disabled("No simulation shapes.")
-        for shape in info["shapes"]:
-            ui.separator()
-            ui.text(f"Shape {shape['shape_idx']}: {shape['type']}")
-            if shape["shape_idx"] == info.get("picked_shape_idx"):
-                ui.text_disabled("Selected collider")
-            if "half_extents" in shape:
-                size = ", ".join(f"{2 * value:g}" for value in shape["half_extents"])
-                ui.text("Size: " + size)
-            if "radius" in shape:
-                ui.text(f"Radius: {shape['radius']:g}")
-            if "half_height" in shape:
-                ui.text(f"Cylinder length: {2 * shape['half_height']:g} (X axis)")
-            if "vertices" in shape:
-                ui.text(
-                    f"Vertices: {len(shape['vertices'])}, triangles: {len(shape['triangles'])}"
-                )
-            if "mesh_scale" in shape:
-                ui.text(
-                    "Mesh scale: " + ", ".join(f"{v:g}" for v in shape["mesh_scale"])
-                )
-            pose = shape["local_pose"]
-            ui.text("Local position: " + ", ".join(f"{v:.3g}" for v in pose[:3]))
-            ui.text("Local rotation (XYZW): " + ", ".join(f"{v:.3g}" for v in pose[3:]))
+    def _inspection_details(self):
+        # The Inspector can be opened without enabling any debug drawing.
+        # Only pre-render sync may create or update highlight geometry.
+        self._sync_selection(highlight=False)
+        if self._selected_info is None:
+            return None, None
+        if self._inspected_body is None:
+            self._inspected_body = _ke._InspectedBody(self._selected_info)
+        motion = getattr(self._source, "body_motion", None)
+        return self._inspected_body, motion(self._selected_body) if motion else None
 
     def release(self) -> None:
         """Detach the menu and remove its debug geometry; leave physics unchanged."""

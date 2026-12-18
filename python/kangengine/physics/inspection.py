@@ -24,9 +24,11 @@ class PhysXInspectionSource:
 
         self._visualizer = weakref.ref(visualizer) if visualizer is not None else None
         self._gpu_system = gpu_system
+        self._last_batch = None
         self._pose_cache = None
         self._pose_stream = None
         self._contact_metadata = None
+        self._contact_display = None
         self._contact_cache = None
         self._contact_stream = None
         self.contacts_truncated = False
@@ -341,6 +343,14 @@ class PhysXInspectionSource:
         self._frame_cache = (key, *result)
         return result
 
+    def body_motion(self, body):
+        return self.world._inspection_motion(body)
+
+    def _body_summary(self, body):
+        # The Inspector only needs dimensions and local poses. In particular,
+        # avoid tessellating a heightfield just to select the terrain.
+        return self.world._get_collision_body_geometry(body, include_mesh_data=False)
+
     def body_info(self, body):
         info = self.world._get_collision_body_geometry(body)
         if (
@@ -386,10 +396,13 @@ class PhysXInspectionSource:
     def contact_display_settings(self):
         """Calibrate glyph length and force gain once on enable or Refresh."""
         length, force_scale, bodies, centers = self.world._contact_display_info()
-        self.clear_contact_cache()
-        if not self.world._cpu_collision_poses_available:
+        if self.world._cpu_collision_poses_available:
+            # Refresh recalibrates the display without dropping resting CPU samples.
+            self._contact_cache = None
+        else:
             import torch
 
+            self.clear_contact_cache()
             gpu = self._gpu()
             rows = np.asarray(gpu._collision_body_rows(bodies), dtype=np.int64).reshape(
                 -1, 3
@@ -425,20 +438,27 @@ class PhysXInspectionSource:
 
     def clear_contact_cache(self):
         self._contact_metadata = None
+        self._contact_display = None
         self._contact_cache = None
         self._contact_stream = None
         self.contacts_truncated = False
+
+    @property
+    def sleeping_contact_count(self):
+        return self._contact_display.sleeping_count if self._contact_display else 0
 
     def contact_data(self, *, velocities: bool):
         """Return [position, normal, impulse, separation, relative velocity] (N,13).
 
         Values are world-space; impulse is the normal impulse on endpoint 0.
+        The first sleeping_contact_count rows hold the last observed CPU samples.
         GPU arrays stay on CUDA; only the contact count is read on the CPU.
         Relative velocity is post-step velocity at the contact point (0 minus 1).
         """
         revision = self.contact_revision
         if (
             self._contact_cache is not None
+            and not self.sleeping_contact_count
             and self._contact_cache[0] == revision
             and (self._contact_cache[1] or not velocities)
         ):
@@ -452,7 +472,7 @@ class PhysXInspectionSource:
             return self._contact_cache[2], self.world._contact_dt
 
         if self.world._cpu_collision_poses_available:
-            data = self.world._get_contact_display_data(velocities)
+            data, self._contact_display = self.world._get_contact_display_data(velocities)
         else:
             data = self._gpu_contact_data(velocities)
         self._contact_cache = (self.contact_revision, velocities, data)
@@ -555,7 +575,15 @@ class PhysXInspectionSource:
         visualizer = self._visualizer() if self._visualizer is not None else None
         if visualizer is None or not visualizer.is_valid:
             return None, {}
-        picked = visualizer.pick_body(selection)
+        # Successive instances of the same render batch share its handle.
+        batch = self._last_batch
+        picked = (
+            batch.pick_body(selection) if batch is not None and batch.is_valid else None
+        )
+        if picked is None:
+            picked = visualizer.pick_body(selection)
+            if picked is not None:
+                self._last_batch = visualizer.get_visual_batch(picked.obj_id)
         if picked is None or picked.env_id is None:
             return None, {}
         world = visualizer.world

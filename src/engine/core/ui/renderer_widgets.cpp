@@ -1,5 +1,7 @@
 #include "renderer_widgets.hpp"
 #include "scene_colliders.hpp"
+#include "geometry/bounds.hpp"
+#include "engine/graphics/material/colors.hpp"
 #include "engine/scene/types/camera.hpp"
 #include <array>
 #define IMVIEWGUIZMO_IMPLEMENTATION
@@ -16,6 +18,46 @@
 #include <map>
 
 namespace KE {
+
+Scene::Prim* SceneColliders::pickBody(Scene::Prim& root,
+                                      const glm::mat4& viewProjection,
+                                      glm::vec2 ndc) {
+    const InspectionRay worldRay(viewProjection, ndc);
+    float closest = worldRay.length;
+    Scene::Prim* hit = nullptr;
+    pickedShapeIdx = -1;
+    for (auto* prim : bodies(root)) {
+        if (!(prim->isDynamicRigidBody() ? dynamicVisible()
+                                         : staticVisible()) ||
+            !prim->isActiveInHierarchy())
+            continue;
+        const auto world = prim->computeWorldMatrix();
+        const auto& shapes = prim->getRigidBody()->collisionGeoms;
+        for (size_t idx = 0; idx < shapes.size(); ++idx) {
+            const auto& shape = shapes[idx];
+            // Intersect in shape space so compound offsets and rotations match
+            // the displayed surface, even for links without a visual mesh.
+            const auto local =
+                glm::inverse(inspectionFrame(world, shape.pos, shape.quat));
+            Geometry::Ray ray(
+                glm::vec3(local * glm::vec4(worldRay.origin, 1)),
+                glm::vec3(local * glm::vec4(worldRay.direction, 0)));
+            const glm::vec3 half(shape.size[0], shape.size[1], shape.size[2]);
+            float distance = 0;
+            const bool found =
+                shape.type == Asset::CollisionGeomDesc::Type::Box
+                    ? Geometry::intersects(ray, Geometry::AABB{-half, half},
+                                           distance)
+                    : ray.intersectSphere(glm::vec3(0), half.x, distance);
+            if (found && distance >= 0 && distance < closest) {
+                closest = distance;
+                hit = prim;
+                pickedShapeIdx = int(idx);
+            }
+        }
+    }
+    return hit;
+}
 
 bool CameraViewControls::draw(bool pending) {
     const float scale = ImGui::GetFontSize() / 14.0f;
@@ -192,6 +234,92 @@ bool viewGizmo(Camera& camera, ImVec2 imageMin, ImVec2 imageSize, float scale) {
     return false;
 }
 
+void physicsInspector(PhysicsDisplayOptions& o) {
+    auto swatch = [](ColorType type) {
+        const auto& c = ColorLibrary::get(type);
+        const auto p = ImGui::GetCursorScreenPos();
+        const float width = ImGui::GetFontSize() * .65f;
+        const float y = p.y + (ImGui::GetFrameHeight() - width) * .5f;
+        ImGui::GetWindowDrawList()->AddRectFilled(
+            {p.x, y}, {p.x + width, y + width},
+            ImGui::GetColorU32(ImVec4(c.r, c.g, c.b, 1)));
+        ImGui::Dummy({width, width});
+        ImGui::SameLine();
+    };
+    swatch(ColorType::PINK);
+    ImGui::Checkbox("Static Colliders", &o.showStatic);
+    ImGui::BeginDisabled(!o.hasDynamic);
+    swatch(ColorType::GREEN);
+    ImGui::Checkbox("Dynamic Colliders", &o.showDynamic);
+    ImGui::EndDisabled();
+    swatch(ColorType::PINK);
+    ImGui::Checkbox("Static Colliders (Simple)", &o.simpleStatic);
+    ImGui::BeginDisabled(!o.hasDynamic);
+    swatch(ColorType::GREEN);
+    ImGui::Checkbox("Dynamic Colliders (Simple)", &o.simpleDynamic);
+    ImGui::EndDisabled();
+
+    ImGui::Separator();
+    ImGui::BeginDisabled(!o.hasContacts);
+    ImGui::Checkbox("Contacts", &o.contacts);
+    ImGui::EndDisabled();
+    if (o.contacts && o.hasContacts) {
+        swatch(ColorType::PASTEL_YELLOW);
+        ImGui::Checkbox("Normal", &o.normal);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!o.hasForce);
+        swatch(ColorType::PASTEL_PURPLE);
+        ImGui::Checkbox("Force", &o.force);
+        ImGui::Checkbox("Contact Mode (estimated)", &o.mode);
+        ImGui::EndDisabled();
+        if (!o.hasForce)
+            ImGui::TextDisabled("Contact forces unavailable");
+        if (o.mode && o.hasForce) {
+            swatch(ColorType::LIGHT_GRAY);
+            ImGui::TextUnformatted("Unloaded");
+            ImGui::SameLine();
+            swatch(ColorType::PASTEL_CYAN);
+            ImGui::TextUnformatted("Sticking");
+            ImGui::SameLine();
+            swatch(ColorType::PASTEL_ORANGE);
+            ImGui::TextUnformatted("Sliding");
+        }
+        ImGui::SliderFloat("Contact scale", &o.scale, .01f, 100.f, "%.2f",
+                           ImGuiSliderFlags_Logarithmic);
+        if (o.force && o.hasForce)
+            ImGui::SliderFloat("Force scale", &o.forceScale, .01f, 100.f,
+                               "%.2f", ImGuiSliderFlags_Logarithmic);
+        if (o.normal || (o.force && o.hasForce))
+            ImGui::SliderFloat("Arrow thickness", &o.thickness, .25f, 5.f);
+        ImGui::TextDisabled("Reported contact points: %zu", o.contactCount);
+        if (o.sleepingCount) {
+            swatch(ColorType::ROYAL_BLUE);
+            ImGui::Text("Sleeping (last sample): %zu", o.sleepingCount);
+        }
+    }
+    ImGui::Separator();
+    ImGui::BeginDisabled(!o.hasCOM);
+    swatch(ColorType::PASTEL_YELLOW);
+    ImGui::Checkbox("Body / link COM", &o.bodyCOM);
+    swatch(ColorType::PASTEL_PURPLE);
+    ImGui::Checkbox("Whole robot COM", &o.robotCOM);
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(!o.hasFrames);
+    ImGui::Checkbox("Body / link axes", &o.bodyAxes);
+    ImGui::Checkbox("Joint axes", &o.jointAxes);
+    ImGui::EndDisabled();
+    if (o.bodyAxes || o.jointAxes)
+        ImGui::TextDisabled("X red / Y green / Z blue");
+    ImGui::Separator();
+    if (!o.collidersVisible())
+        o.pick = false;
+    ImGui::BeginDisabled(!o.collidersVisible());
+    ImGui::Checkbox("Pick Colliders", &o.pick);
+    ImGui::EndDisabled();
+    if (o.pick)
+        ImGui::TextDisabled("Inspect mode: pick collision surfaces.");
+}
+
 void viewMenu(ImVec2 origin, ImVec2 size, bool editor,
               SceneColliders* colliders, const std::function<void()>& inspector,
               const std::function<void()>& renderOutput) {
@@ -229,9 +357,11 @@ void viewMenu(ImVec2 origin, ImVec2 size, bool editor,
                     ImGui::PushID("SceneColliders");
                     if (inspector)
                         ImGui::SeparatorText("Scene");
-                    ImGui::Checkbox("Static Colliders", &colliders->showStatic);
-                    ImGui::Checkbox("Dynamic Colliders",
-                                    &colliders->showDynamic);
+                    physicsInspector(*colliders);
+                    if (!colliders->contacts) {
+                        colliders->contactDisplay.reset();
+                        colliders->contactCount = colliders->sleepingCount = 0;
+                    }
                     ImGui::PopID();
                 }
                 if (inspector) {

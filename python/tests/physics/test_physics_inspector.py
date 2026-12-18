@@ -31,6 +31,25 @@ def test_static_snapshot_pose_and_lifetime():
     np.testing.assert_array_equal(_shape_lines(shapes[0], 10)[0], starts)
 
 
+def test_collider_styles_share_local_pose_and_bounds():
+    pose = [1, 2, 3, 0, 0, 0, 1]
+    for shape, dimensions, count in (
+        (dict(type="box", half_extents=[1, 2, 3]), [2, 4, 6], 12),
+        (dict(type="sphere", radius=2), [4, 4, 4], 96),
+        (dict(type="capsule", radius=1, half_height=2), [6, 2, 2], 132),
+        (dict(type="plane"), [0, 8, 8], 4),
+    ):
+        shape["local_pose"] = pose
+        full, _ = _shape_lines(shape, 8, world_space=False)
+        simple = _shape_lines(shape, 8, world_space=False, mesh=False, simple=True)
+        assert len(full) > len(simple[0]) == count
+        points = np.concatenate(simple)
+        np.testing.assert_allclose(np.ptp(points, axis=0), dimensions, atol=1e-5)
+        np.testing.assert_allclose(
+            (points.max(axis=0) + points.min(axis=0)) / 2, pose[:3], atol=1e-5
+        )
+
+
 def test_collider_pick_filters_and_lifetime():
     world = ke.physics.PhysicsWorld()
     static = world.add_static_box(half_extents=[.5, .5, .5], pos=[0, 0, 0])
@@ -61,6 +80,8 @@ def test_cooked_convex_local_pose():
     shape, = world.get_static_collision_geometry()
     assert shape["type"] == "convex_mesh"
     starts, ends = _shape_lines(shape, 10)
+    simple, _ = _shape_lines(shape, 10, mesh=False, simple=True)
+    assert len(starts) == 18 and len(simple) == 12
     points = np.concatenate([starts, ends])
     np.testing.assert_allclose(points.min(axis=0), [1.5, 2.5, -0.5], atol=1e-5)
     np.testing.assert_allclose(points.max(axis=0), [2.5, 3.5, 0.5], atol=1e-5)
@@ -78,6 +99,9 @@ def test_compound_pick_identifies_shape():
     assert index == 1
     info = world.native._get_collision_body_geometry(body)
     assert len(info["shapes"]) == 2
+    summary = world.native._get_collision_body_geometry(body, include_mesh_data=False)
+    assert len(summary["shapes"]) == 2
+    assert all("vertices" not in shape for shape in summary["shapes"])
     np.testing.assert_allclose(info["shapes"][index]["local_pose"][:3], [1, 0, 0])
 
 
@@ -105,7 +129,7 @@ def test_disabled_inspector_does_not_query_physics():
             pytest.fail("Disabled inspector must not query physics")
 
     class App:
-        def _set_physics_inspector_callback(self, callback):
+        def _set_physics_inspector_callback(self, callback, details):
             self.callback = callback
 
     inspector = ke.visual.PhysicsInspector(app=App(), world=World())
@@ -167,7 +191,7 @@ class RecordingApp:
     def get_selection(self):
         return self.selection
 
-    def _set_physics_inspector_callback(self, callback):
+    def _set_physics_inspector_callback(self, callback, details):
         self.callback = callback
 
     def _set_physics_inspector_sync_callback(self, callback):
@@ -216,6 +240,27 @@ def test_custom_inspection_source_and_disconnect():
         inspector.set_dynamic_visible(True)
     inspector.release()
     assert app._physics_inspector is None
+
+
+def test_simple_and_mesh_share_one_dynamic_pose_cache():
+    world = ke.physics.PhysicsWorld()
+    body = world.create_dynamic_sphere(radius=0.3, pos=[1, 0, 0])
+    app = RecordingApp()
+    inspector = ke.visual.PhysicsInspector(app=app, world=world)
+    inspector.set_dynamic_visible(True)
+    path, = app.debug_overlay.lines_by_path
+    full = len(app.debug_overlay.lines_by_path[path])
+    inspector._set_dynamic(False, True)
+    simple = len(app.debug_overlay.lines_by_path[path])
+    assert inspector.dynamic_visible and 0 < simple < full
+    inspector._set_dynamic(True, True)
+    assert len(app.debug_overlay.lines_by_path[path]) == full + simple
+    inspector.refresh()
+    assert len(app.debug_overlay.lines_by_path[path]) == full + simple
+    inspector.set_dynamic_visible(False)
+    assert app.sync_callback is None and not app.debug_overlay.lines_by_path
+    inspector.release()
+    body.release()
 
 
 def test_dynamic_pose_cache_and_deletion(monkeypatch):

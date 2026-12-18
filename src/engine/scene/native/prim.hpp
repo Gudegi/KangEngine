@@ -42,6 +42,7 @@ class ArticulationComponent;
 class ArticulationBindingComponent;
 class CollisionShapeComponent;
 class RigidBodyComponent;
+class PhysicsInspectionComponent;
 
 // Prim 타입
 enum class PrimType {
@@ -91,6 +92,7 @@ class Prim {
     std::shared_ptr<ArticulationBindingComponent> _articulationBindingComponent;
     std::shared_ptr<CollisionShapeComponent> _collisionShapeComponent;
     std::shared_ptr<RigidBodyComponent> _rigidBodyComponent;
+    std::shared_ptr<PhysicsInspectionComponent> _physicsInspectionComponent;
 
     bool _renderable = false; // true for prim types that can submit geometry
     bool _visible = true; // runtime show/hide toggle(just render visibility)
@@ -224,6 +226,16 @@ class Prim {
     const Asset::RigidDesc* getRigidBody() const;
     glm::mat4 computeRigidBodyPose() const;
     bool isDynamicRigidBody() const;
+
+    std::shared_ptr<PhysicsInspectionComponent> addPhysicsInspectionComponent();
+    std::shared_ptr<PhysicsInspectionComponent>
+    getPhysicsInspectionComponent() const {
+        return _physicsInspectionComponent;
+    }
+    bool hasPhysicsInspectionComponent() const {
+        return _physicsInspectionComponent != nullptr;
+    }
+    bool removePhysicsInspectionComponent();
 
     std::shared_ptr<CollisionShapeComponent> addCollisionShapeComponent();
     std::shared_ptr<CollisionShapeComponent> getCollisionShapeComponent() const;

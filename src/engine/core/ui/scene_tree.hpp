@@ -19,6 +19,7 @@ class SceneTree {
         bool editable;
         bool external;
         bool unusedResource;
+        unsigned batchInstanceCount = 0;
     };
 
     struct Action {

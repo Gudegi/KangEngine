@@ -47,6 +47,11 @@ class SceneRuntimeApp(PhysicsSceneViewer):
         # Show authored joint coordinates even before the first tick.
         self.runtime.sync_after_simulation()
         self.set_simulation_hotkeys_enabled(True)
+        self._set_scene_inspection(
+            self.runtime._inspection_contacts,
+            self.backend == "physx" or self.runtime.contacts.force is not None,
+            self.runtime._inspection_motion,
+        )
 
     def _on_scene_replaced(self, up_axis):
         # File -> Open and load_scene() both detach the old physics bindings.
@@ -56,7 +61,6 @@ class SceneRuntimeApp(PhysicsSceneViewer):
             self._start_runtime()
         except ValueError as error:
             self.cleanup()
-            self.set_simulation_hotkeys_enabled(False)
             print(f"{self.backend} simulation unavailable: {error}")
 
     def pre_update(self):
@@ -77,6 +81,8 @@ class SceneRuntimeApp(PhysicsSceneViewer):
 
     def cleanup(self):
         if self.runtime is not None:
+            self._set_scene_inspection(None, True, None)
+            self.set_simulation_hotkeys_enabled(False)
             self.runtime.release()
             self.runtime = None
 
