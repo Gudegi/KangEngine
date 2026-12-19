@@ -46,6 +46,8 @@
 
 - Open and save editable `.kscene` files. Exchange scenes, transform animation
   and skinned meshes with `.usd`, `.usda`, and `.usdc` in USD-enabled builds.
+- Save rigid bodies, joints, and initial velocities in `.kscene` and USD files.
+  Preview the scene with PhysX or Newton in the desktop Scene Editor.
 - Add viewport physics inspection for CPU/GPU colliders, contacts, centers of mass,
   and coordinate axes, with body/shape selection on Native and OVRTX.
 - Add viewport RGB, depth, world-normal, and instance-color inspection views.

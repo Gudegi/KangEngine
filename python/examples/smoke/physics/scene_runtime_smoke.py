@@ -1,4 +1,4 @@
-"""Compare scene initial state and physical invariants on Mac CPU."""
+"""Compare scene initial state and physical invariants on PhysX and Newton CPU."""
 
 from pathlib import Path
 import sys
@@ -28,6 +28,15 @@ def author(app):
     box.get_rigid_body_component().set_initial_velocity(
         ke.Vec3(-0.1, 0, 0.1), ke.Vec3(0, 0, -0.3)
     )
+
+
+def roundtrip(app, folder):
+    author(app)
+    for name in ("source.kscene", "exchange.usda", "roundtrip.kscene"):
+        path = folder / name
+        app.save_scene(path)
+        app.load_scene(path)
+    return path
 
 
 def check_state(runtime, robot, box):
@@ -347,11 +356,7 @@ def main():
             app.initialize(
                 width=256, height=192, headless=True, hide_ui=True, up_axis=ke.UpAxis.Z
             )
-            author(app)
-            for name in ("source.kscene", "exchange.usda", "roundtrip.kscene"):
-                path = Path(tmp) / name
-                app.save_scene(path)
-                app.load_scene(path)
+            path = roundtrip(app, Path(tmp))
             reference = run(app, "physx")
             app.load_scene(path)
             np.testing.assert_allclose(run(app, "newton"), reference, atol=1e-5)

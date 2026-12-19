@@ -1,4 +1,4 @@
-"""Explicit CPU scene simulation with optional pose publication."""
+"""Run authored scenes with PhysX on CPU or Newton on CPU or CUDA."""
 
 from __future__ import annotations
 

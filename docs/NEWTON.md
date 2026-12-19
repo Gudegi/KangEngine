@@ -32,7 +32,7 @@ details. The Inspector skips live velocities on CUDA.
 
 ## Run a saved scene
 
-Use an initialized Native App and a Z-up scene in meters. This example
+Use an initialized Native App and a Z-up scene in meters. This CPU example
 loads [`robot.kscene`](simulation/ARTICULATION_BUILDER.md#save-a-robot-in-a-scene)
 and displays the pose after four steps.
 
@@ -53,12 +53,11 @@ finally:
     runtime.release()
 ```
 
-- Call `sync_after_simulation()` once per displayed frame. Call `release()`
-  before editing, saving, or replacing the scene to restore the original poses.
-- The default Newton solver, Featherstone, ignores joint velocity and effort
-  limits. Pass `solver_factory` to choose another solver.
-- With XPBD on CPU, read joint positions and velocities with `get_state()`.
-  If you use raw Newton buffers, read `runtime.state` again after each step.
+- For CUDA, pass `device="cuda:0"` to `create_scene_runtime()`.
+  Read poses from `runtime.state` after each `step()` because the buffers swap.
+- Call `release()` before editing, saving, or replacing the scene to restore poses.
+- Featherstone (default) ignores joint velocity and effort limits.
+  Use `solver_factory` to switch solvers.
 
 ## Basic example
 
