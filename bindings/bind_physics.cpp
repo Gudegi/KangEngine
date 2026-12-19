@@ -2509,6 +2509,20 @@ void bind_physics(py::module& m) {
         .def("set_effort_limits", &Articulation::setEffortLimits,
              py::arg("effort_limits"), "Set per-DOF effort limits.")
         .def(
+            "set_velocity_limits",
+            [](Articulation& self, float limit) {
+                self.setVelocityLimits(std::vector<float>(self.numDofs(), limit));
+            },
+            py::arg("velocity_limits"), "Set one speed limit for all joint DOFs.")
+        .def(
+            "set_velocity_limits",
+            [](Articulation& self, const FloatArray& limits) {
+                self.setVelocityLimits(floatVectorArray(limits, "velocity_limits"));
+            },
+            py::arg("velocity_limits"), "Set per-DOF speed limits in rad/s or m/s.")
+        .def("set_velocity_limits", &Articulation::setVelocityLimits,
+             py::arg("velocity_limits"), "Set per-DOF speed limits in rad/s or m/s.")
+        .def(
             "set_joint_forces",
             [](Articulation& self, const FloatArray& forces) {
                 self.setJointForces(floatVectorArray(forces, "forces"));

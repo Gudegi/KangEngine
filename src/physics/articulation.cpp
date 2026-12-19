@@ -374,6 +374,28 @@ void Articulation::setEffortLimits(const std::vector<float>& effortLimits) {
     syncDriveParams();
 }
 
+void Articulation::setVelocityLimits(const std::vector<float>& limits) {
+    if (limits.size() != static_cast<size_t>(numDofs()))
+        throw std::invalid_argument("setVelocityLimits: size must match numDofs()");
+    if (!_template) return;
+    const auto& dofs = _template->_dofs;
+    for (size_t i = 0; i < limits.size(); ++i) {
+        if (!std::isfinite(limits[i]) || limits[i] < 0.f)
+            throw std::invalid_argument("velocity limits must be finite and nonnegative");
+#if !KANGENGINE_PHYSX_VERSION_AT_LEAST(5, 6)
+        if (i && dofs[i].linkIndex == dofs[i - 1].linkIndex &&
+            limits[i] != limits[i - 1])
+            throw std::invalid_argument(
+                "Per-axis spherical speed limits require PhysX 5.6 or newer");
+#endif
+    }
+    for (size_t i = 0; i < limits.size(); ++i) {
+        const auto& dof = dofs[i];
+        if (auto* joint = inboundJoint(_links, dof.linkIndex))
+            PhysXCompat::setArticulationVelocityLimit(*joint, dof.axis, limits[i]);
+    }
+}
+
 void Articulation::syncDriveParams() {
     const int n = numDofs();
     if (!_artic || n == 0)
@@ -888,11 +910,17 @@ std::shared_ptr<ArticulationTemplate> ArticulationTemplate::createPhysical(
                                   : PxArticulationAxis::eTWIST;
             result->_dofs.push_back({i, jd.name, axis,
                                      jd.loLimit, jd.hiLimit, jd.kp, jd.kd,
-                                     jd.armature, jd.effortLimit});
+                                     jd.armature, jd.effortLimit, jd.velocityLimit});
             continue;
         }
 
         const MultiAxisFrame frame = makeMultiAxisFrame(jit->second);
+#if !KANGENGINE_PHYSX_VERSION_AT_LEAST(5, 6)
+        for (const auto& jd : jit->second)
+            if (jd.velocityLimit != jit->second.front().velocityLimit)
+                throw std::invalid_argument(
+                    "Per-axis spherical speed limits require PhysX 5.6 or newer");
+#endif
         result->_jointFrames[static_cast<size_t>(i)] = frame.rotation;
         for (size_t jointIndex = 0; jointIndex < jit->second.size();
              ++jointIndex) {
@@ -900,7 +928,7 @@ std::shared_ptr<ArticulationTemplate> ArticulationTemplate::createPhysical(
             const auto axis = frame.axes[jointIndex];
             result->_dofs.push_back({i, jd.name, axis, jd.loLimit, jd.hiLimit,
                                      jd.kp, jd.kd, jd.armature,
-                                     jd.effortLimit});
+                                     jd.effortLimit, jd.velocityLimit});
         }
     }
     for (int i = 0; i < n; ++i) {
@@ -1017,9 +1045,6 @@ Articulation::build(PhysicsWorld& physics,
             joint->setMotion(axis, PxArticulationMotion::eLIMITED);
             PhysXCompat::setArticulationLimit(*joint, axis, jd.loLimit,
                                               jd.hiLimit);
-            if (jd.velocityLimit != FLT_MAX)
-                PhysXCompat::setArticulationVelocityLimit(*joint, axis,
-                                                          jd.velocityLimit);
         } else {
             joint->setJointType(PxArticulationJointType::eSPHERICAL);
             const auto& jointOffset = jit->second[0].jointOffset;
@@ -1042,8 +1067,12 @@ Articulation::build(PhysicsWorld& physics,
             }
         }
         for (const auto& dof : artic._template->_dofs) {
-            if (dof.linkIndex == i)
-                joint->setArmature(dof.axis, dof.armature);
+            if (dof.linkIndex != i)
+                continue;
+            joint->setArmature(dof.axis, dof.armature);
+            if (dof.velocityLimit != FLT_MAX)
+                PhysXCompat::setArticulationVelocityLimit(*joint, dof.axis,
+                                                          dof.velocityLimit);
         }
     }
 

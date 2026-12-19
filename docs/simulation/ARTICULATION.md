@@ -244,6 +244,11 @@ the last incoming-wrench fetch.
 
 ## Control
 
+Call `robot.set_velocity_limits(20.0)` before stepping to set a speed limit
+on all joint DOFs, or pass one value per DOF in `robot.joint_names` order.
+Use rad/s for rotational axes and m/s for linear axes. The override applies
+only to this PhysX articulation and leaves the source asset unchanged.
+
 Run the complete control example with an MJCF file:
 
 ```bash

@@ -33,7 +33,8 @@ setArticulationVelocityLimit(physx::PxArticulationJointReducedCoordinate& joint,
 #if KANGENGINE_PHYSX_VERSION_AT_LEAST(5, 6)
     joint.setMaxJointVelocity(axis, limit);
 #else
-    // Older SDKs only support one limit per joint. Used for single-axis joints.
+    // Older SDKs only support one shared limit per joint.
+    (void)axis;
     joint.setMaxJointVelocity(limit);
 #endif
 }
