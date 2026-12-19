@@ -265,7 +265,8 @@ make run2_web_physx
 1. Replace `?physics=1` with `?editor=1` in the printed URL.
 2. Drop your editable `.kscene` into the viewer and switch to **Editor**.
 3. Click **Play Physics** in the top bar. **Enter** plays or pauses and
-   **Space** pauses or steps (1/240 s). Click **Stop Physics** before saving.
+   **Space** pauses or steps (1/240 s). **R** resets and pauses.
+4. Click **Stop Physics** to restore the original poses before editing or saving.
 
 ### Control the built-in demo
 

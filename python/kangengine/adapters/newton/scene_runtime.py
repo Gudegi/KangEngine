@@ -310,7 +310,7 @@ class NewtonSceneRuntime:
             _write_contact_rows(
                 self.model, self.state, contacts, count, self._contact_buffers, velocities
             )
-        return self._contact_buffers[0].numpy()[:count], 0.0
+        return self._contact_buffers[0].numpy()[:count]
 
     def _joint_state(self, root):
         if root.q_slice.start == root.q_slice.stop:

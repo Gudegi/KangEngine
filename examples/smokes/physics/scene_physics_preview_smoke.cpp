@@ -44,20 +44,33 @@ int main() {
     pick.hit = true;
     pick.handle = 1;
     pick.position = {0, 0, 2};
+    const glm::vec3 origin{0, -5, 2};
 
     ScenePhysicsPreview preview;
     using Action = ScenePhysicsPreview::Action;
-    require(preview.apply(Action::Step, root, UpAxis::Z) && preview.paused() &&
-                preview.advance(0),
+    InputController input;
+    const auto press = [&](char key) {
+        const auto action = preview.actionForShortcut(
+            input.shortcut(key, false, false, !preview.running()));
+        return action && preview.apply(*action, root, UpAxis::Z);
+    };
+    require(!press('R') && !preview.active(), "reset started a preview");
+    require(press(' ') && preview.paused() && preview.advance(0),
             "single step from edit mode failed");
     const auto height = body->getWorldTranslation().z;
     require(height < 2 && height > 1.9998f && !preview.advance(1),
             "single step must advance exactly one 240 Hz tick");
-    preview.apply(Action::Toggle, root, UpAxis::Z);
-    require(!preview.paused() && preview.advance(1.0 / 60), "resume failed");
-    preview.apply(Action::Toggle, root, UpAxis::Z);
-    require(preview.paused() && !preview.advance(1), "pause failed");
+    require(press('\r') && preview.running() && preview.advance(1.0 / 60),
+            "resume failed");
+    require(press(' ') && preview.paused() && !preview.advance(1),
+            "space while running must pause without stepping");
+    press('\r');
     preview.apply(Action::Reset, root, UpAxis::Z);
+    require(preview.running() && preview.advance(1.0 / 60),
+            "toolbar reset interrupted playback");
+    require(press('R') && preview.paused() && !preview.advance(1) &&
+                body->getWorldTranslation().z == 2,
+            "keyboard reset must hold the initial pose");
     preview.apply(Action::Step, root, UpAxis::Z);
     require(preview.advance(1) && body->getWorldTranslation().z == height,
             "paused step depended on elapsed time");
@@ -67,8 +80,8 @@ int main() {
 
     for (int i = 0; i < 5; ++i) {
         preview.play(root, UpAxis::Z);
-        preview.beginDrag(pick);
-        preview.updateDrag({1, 0, 2});
+        require(preview.beginDrag(pick, origin), "drag did not start");
+        require(preview.updateDrag({1, 0, 2}, origin), "drag update failed");
         preview.advance(1.0 / 60);
         preview.endDrag();
         preview.pause();
@@ -90,7 +103,7 @@ int main() {
                 "stop lost edit data or leaked a registration");
     }
     preview.play(root, UpAxis::Z);
-    preview.beginDrag(pick);
+    preview.beginDrag(pick, origin);
     scene.removePrim("/Box");
     require(colliders.bodies(root).empty(), "deleted body still listed");
     preview.advance(1.0 / 60);

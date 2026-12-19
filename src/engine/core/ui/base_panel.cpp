@@ -238,7 +238,7 @@ bool drawLightComponentEditor(Scene::Prim& prim, bool editable) {
     if (prim.getType() != Scene::PrimType::Light)
         return false;
 
-    if (!prim.hasLightComponent())
+    if (editable && !prim.hasLightComponent())
         prim.addLightComponent();
 
     auto component = prim.getLightComponent();
@@ -369,7 +369,7 @@ bool drawCameraComponentEditor(App* app, Scene::Prim& prim, bool editable) {
     if (prim.getType() != Scene::PrimType::Camera)
         return false;
 
-    if (!prim.hasCameraComponent())
+    if (editable && !prim.hasCameraComponent())
         prim.addCameraComponent();
 
     auto component = prim.getCameraComponent();
@@ -1272,6 +1272,8 @@ void InspectorPanel::buildPanel() {
     }
     const bool external = batchCount || source == TransformSource::ExternalBuffer;
     const bool resourceMirror = isResourceNamespacePrim(prim);
+    const bool preview = _app->_physicsPreview.active();
+    const bool locked = external || resourceMirror || preview;
 
     SceneWidgets::primSummary(
         prim->getName().c_str(), prim->getPath().c_str(),
@@ -1314,12 +1316,10 @@ void InspectorPanel::buildPanel() {
         const bool editor = _app->getUILayoutMode() == UILayoutMode::Editor;
         SceneWidgets::physicsSummary(
             *prim, editor ? &_app->_colliders.showSelected : nullptr,
-            _app->_colliders.pickedShapeIdx);
+            _app->_colliders.pickedShapeIdx, preview);
     }
 
     ImGui::SeparatorText("State");
-    const bool locked =
-        external || resourceMirror || _app->_physicsPreview.active();
     if (locked)
         ImGui::BeginDisabled();
     bool active = prim->isActive();
@@ -1554,23 +1554,26 @@ void InspectorPanel::buildPanel() {
     if (prim->hasRenderComponent()) {
         ImGui::SeparatorText("Display Color");
         auto color = prim->getDisplayColorAlpha().value_or(glm::vec4(1.0f));
-        ImGui::BeginDisabled(external);
+        ImGui::BeginDisabled(locked);
         if (ImGui::ColorEdit4("Tint", &color.x))
             prim->setDisplayColorAlpha(color);
         ImGui::EndDisabled();
     }
 
-    if (prim->hasMaterialBindingComponent())
+    if (prim->hasMaterialBindingComponent()) {
+        ImGui::BeginDisabled(preview);
         drawMaterialInspector(*prim);
+        ImGui::EndDisabled();
+    }
 
     if (prim->getType() == Scene::PrimType::Light) {
         ImGui::SeparatorText("Light");
-        drawLightComponentEditor(*prim, !external);
+        drawLightComponentEditor(*prim, !locked);
     }
 
     if (prim->getType() == Scene::PrimType::Camera) {
         ImGui::SeparatorText("Camera");
-        drawCameraComponentEditor(_app, *prim, !external);
+        drawCameraComponentEditor(_app, *prim, !locked);
     }
 
     if (prim->getType() == Scene::PrimType::Resource) {
@@ -1623,7 +1626,7 @@ void InspectorPanel::buildPanel() {
                 ImGui::TextWrapped("%s", token.str().c_str());
             ImGui::TableSetColumnIndex(1);
             const bool editable =
-                !external && !Scene::XformTokens::isXformAttribute(token);
+                !locked && !Scene::XformTokens::isXformAttribute(token);
             if (drawAttributeValue(token.str(), value, editable))
                 prim->setAttribute(token, value);
             ImGui::PopID();
@@ -1668,6 +1671,7 @@ void MenuBarPanel::saveSceneFile(const std::string& path) {
 void MenuBarPanel::buildPanel() {
     auto& dialog = FileDialogService::instance();
     if (ImGui::BeginMainMenuBar()) {
+        const bool editable = _app && !_app->_physicsPreview.active();
         if (ImGui::BeginMenu("File")) {
             const bool native = _app && _app->getWindow() && _app->getScene() &&
                                 _app->getScene()->getBackendType() ==
@@ -1684,9 +1688,10 @@ void MenuBarPanel::buildPanel() {
                 dialog.openFile(_sceneDialog, "Open scene", filters,
                                 file.parent_path().string());
             }
-            const bool save = ImGui::MenuItem("Save", nullptr, false, native);
+            const bool save =
+                ImGui::MenuItem("Save", nullptr, false, native && editable);
             const bool saveAs =
-                ImGui::MenuItem("Save As...", nullptr, false, native);
+                ImGui::MenuItem("Save As...", nullptr, false, native && editable);
             if (saveAs || (save && file.empty())) {
                 _sceneDialog = "SaveScene";
                 dialog.openSave(_sceneDialog, "Save scene", filters,
@@ -1703,7 +1708,7 @@ void MenuBarPanel::buildPanel() {
             }
             ImGui::EndMenu();
         }
-        if (const auto* kind = SceneWidgets::addMenu(_app != nullptr))
+        if (const auto* kind = SceneWidgets::addMenu(editable))
             addScenePrim(*_app, kind);
         if (ImGui::BeginMenu("Settings")) {
             ImGui::EndMenu();
@@ -1962,6 +1967,7 @@ void ScenePanel::buildPanel() {
         return;
     }
     auto* root = _app->getScene()->getRootPrim();
+    const bool preview = _app->_physicsPreview.active();
     if (root && _tree.begin()) {
         auto draw = [&](auto& self, Scene::Prim* prim, bool inBatch) -> void {
             const auto& path = prim->getPath();
@@ -1987,9 +1993,9 @@ void ScenePanel::buildPanel() {
                      _app->isPrimSelected(prim), prim->isVisible(),
                      prim->isActiveInHierarchy() &&
                          prim->isVisibleInHierarchy(),
-                     !inBatch, external, unused, count},
+                     !inBatch && !preview, external, unused, count},
                     [&]() -> const char* {
-                        if (_app->_physicsPreview.active())
+                        if (preview)
                             return "Stop physics before editing the scene.";
                         if (batch)
                             return "Managed by the visual batch.";
@@ -2022,7 +2028,7 @@ void ScenePanel::buildPanel() {
         ImGui::EndTable();
     }
     const auto path = _tree.confirmDelete();
-    if (!path.empty())
+    if (!path.empty() && !preview)
         _app->removePrim(path);
     ImGui::End();
 }

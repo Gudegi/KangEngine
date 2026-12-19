@@ -12,8 +12,8 @@
 |---|---|---|---|
 | First scene | `python ./python/examples/render_prim_scene.py` | CPU renderer | Ground, box, sphere |
 | First simulation | `python ./python/examples/sim_world_minimal.py` | PhysX CPU | Falling ball with reset UI |
-| [Preview scene physics](../simulation/RIGID_BODIES.md#preview-scene-physics) | `python python/examples/rendering/view_physics_scene.py` | PhysX CPU | Press Enter to drop a ball onto three blocks |
-| [Compare PhysX and Newton](../NEWTON.md#compare-physx-and-newton) | `python python/examples/simulation/scene_runtime.py --backend newton` | Newton CPU | Press Enter to run the same drop with XPBD |
+| [Preview scene physics](../simulation/RIGID_BODIES.md#preview-scene-physics) | `python python/examples/simulation/scene_editor_ball_drop.py` | PhysX CPU | Press Enter to drop a ball onto three blocks |
+| [Compare PhysX and Newton](../NEWTON.md#compare-physx-and-newton) | `python python/examples/simulation/scene_editor_ball_drop.py --backend newton` | Newton CPU | Press Enter to run the same drop with XPBD |
 | Batched simulation | `python ./python/examples/sim_world_multi_env.py --num-envs 16` | PhysX CPU, Torch | Multiple ramp environments |
 | Procedural terrain | `python ./python/examples/view_procedural_terrain.py` | PhysX CPU | Tiled terrain with falling collision bodies |
 | [Interactive stair raycasts](../simulation/PROCEDURAL_TERRAIN.md#try-the-interactive-stair-raycast-example) | `python python/examples/asset/rigid_asset.py` | PhysX CPU, Torch, Warp | Procedural stairs with independent poses and raycast visualization |

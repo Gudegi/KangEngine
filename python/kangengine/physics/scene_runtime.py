@@ -41,14 +41,6 @@ class PhysXSceneRuntime:
             raise RuntimeError("Scene physics bindings changed. Recreate the runtime.")
         self.system.sync_after_simulation()
 
-    def _inspection_motion(self, prim):
-        return self.system._inspection_motion(prim)
-
-    def _inspection_contacts(self, velocities):
-        world = self.world.native
-        rows, display = world._get_contact_display_data(velocities)
-        return rows, world._contact_dt, display
-
     def get_state(self, prim: Prim) -> dict:
         return self.system.get_state(prim)
 

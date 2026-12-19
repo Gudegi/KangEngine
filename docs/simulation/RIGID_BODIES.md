@@ -118,11 +118,11 @@ box_prim = app.scene.get_prim_at_path(path="/Box")
 
 ## Preview scene physics
 
-Run the ball drop or open your saved scene. USD files require USD support.
+Run the ball drop or open your saved scene in the [Scene Editor](../tools/SCENE_EDITOR.md).
 
 ```bash
-python python/examples/rendering/view_physics_scene.py
-python python/examples/rendering/view_physics_scene.py box.kscene
+python python/examples/simulation/scene_editor_ball_drop.py
+python python/tools/scene/scene_editor.py box.kscene
 ```
 
 - Select a body to edit its initial values in **Inspector**. Click the eye
@@ -133,8 +133,9 @@ python python/examples/rendering/view_physics_scene.py box.kscene
   Use **Pick Colliders** to select by collision shape in Inspect mode.
   You can also show centers of mass, axes, and contacts during playback.
 - **Enter** plays or pauses. **Space** pauses or steps (1/240 s).
-  **Reset** returns to the initial state. **Stop** restores the original
-  poses and lets you edit or save.
+  To pull a body during playback, select **Apply Force** and Shift + left drag.
+- **Reset** returns to the initial state. **R** also pauses.
+  **Stop** restores the original poses and lets you edit or save.
 
 ## Keep scene prims in sync
 

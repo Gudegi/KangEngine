@@ -191,7 +191,7 @@ inline void inspectSceneBody(SceneColliders& state, Scene::Prim& prim,
 }
 
 inline void physicsSummary(const Scene::Prim& prim, bool* showColliders,
-                           int pickedShapeIdx) {
+                           int pickedShapeIdx, bool previewActive) {
     if (const auto body = prim.getRigidBodyComponent()) {
         ImGui::SeparatorText("Rigid Body");
         ImGui::Text("Type: %s", body->isDynamic() ? "Dynamic" : "Static");
@@ -216,7 +216,8 @@ inline void physicsSummary(const Scene::Prim& prim, bool* showColliders,
             }
             shapeDetails(row, row.idx == pickedShapeIdx);
         }
-        ImGui::BeginDisabled(body->isRegistered());
+        // Inactive bodies can be unregistered even during a preview.
+        ImGui::BeginDisabled(previewActive || body->isRegistered());
         if (const auto& inertia = body->data().inertial) {
             float mass = inertia->mass;
             if (ImGui::DragFloat("Mass (kg)", &mass, 0.01f, 0.001f, FLT_MAX,
@@ -246,7 +247,7 @@ inline void physicsSummary(const Scene::Prim& prim, bool* showColliders,
         colliderToggle(showColliders);
         ImGui::Text("Scene physics: %s",
                     component->isRegistered() ? "Registered" : "Unregistered");
-        ImGui::BeginDisabled(component->isRegistered());
+        ImGui::BeginDisabled(previewActive || component->isRegistered());
         const auto& joints = component->joints();
         for (size_t idx = 0; idx < joints.size(); ++idx) {
             const auto& edge = joints[idx];

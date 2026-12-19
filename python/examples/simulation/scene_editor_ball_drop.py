@@ -1,22 +1,18 @@
-"""Preview a ball drop or open a .kscene or USD file in the physics editor."""
+"""Author and preview a rigid body ball drop in the scene editor."""
 
 from pathlib import Path
+import sys
 
 import kangengine as ke
-from kangengine.utils._example_args import app_options, render_example_parser
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "scene"))
+from scene_editor import SceneEditor
 
 
-class PhysicsSceneViewer(ke.App):
-    def __init__(self, path: Path | None = None):
-        super().__init__()
-        self.path = path
+class BallDrop(SceneEditor):
+    """Drop a ball onto three blocks. Enter plays, Space steps and R resets."""
 
-    def setup(self):
-        self.set_ui_layout_mode(mode=ke.UILayoutMode.EDITOR)
-        if self.path is not None:
-            self.load_scene(path=self.path)
-            return
-
+    def create_scene(self) -> None:
         # Author the starting poses. Play creates the temporary physics world.
         self.set_camera_view(position=[3, -6, 3], target=[0, 0, 1.1])
         floor_size = (8, 8, 0.2)
@@ -75,19 +71,5 @@ def box_body(x: float, y: float, z: float) -> ke.asset.RigidDesc:
     return ke.asset.RigidDesc(collision_geoms=[box])
 
 
-def main():
-    parser = render_example_parser(description=__doc__)
-    parser.add_argument(
-        "path", type=Path, nargs="?", help="Scene to open instead of the demo."
-    )
-    args = parser.parse_args()
-    if args.renderer != "native" or args.viewer == "scene":
-        parser.error("Physics preview requires the Native renderer and local or web UI")
-
-    app = PhysicsSceneViewer(args.path)
-    app.initialize(width=1280, height=800, up_axis=ke.UpAxis.Z, **app_options(args))
-    app.start()
-
-
 if __name__ == "__main__":
-    main()
+    BallDrop.main()

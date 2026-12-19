@@ -21,7 +21,8 @@ class InputController {
         Record,
         Play,
         Pause,
-        Step
+        Step,
+        ResetPreview
     };
 
     // Degrees per logical pixel and distance multiplier per wheel step.
@@ -179,6 +180,8 @@ class InputController {
             return shift ? Shortcut::Record : Shortcut::Screenshot;
         case '\r':
             return playback ? Shortcut::None : Shortcut::Pause;
+        case 'R':
+            return playback ? Shortcut::None : Shortcut::ResetPreview;
         case ' ':
             return playback ? Shortcut::Play
                    : paused ? Shortcut::Step

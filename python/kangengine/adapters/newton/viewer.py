@@ -135,7 +135,7 @@ class NewtonViewer(NewtonVisualizer):
 
     def set_model(self, model, max_worlds=None):
         result = super().set_model(model, max_worlds=max_worlds)
-        self.app.set_external_force_drag_enabled(self._picking is not None)
+        self.app.set_external_force_drag_enabled(self._drag is not None)
         return result
 
     def is_running(self) -> bool:

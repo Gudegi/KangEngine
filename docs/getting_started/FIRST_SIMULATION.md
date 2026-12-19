@@ -75,11 +75,11 @@ or advances one fixed update, and **R** resets the ball.
 ## Export the initial scene
 
 With USD support enabled, export the ball and floor, then open the file
-in the [physics preview](../simulation/RIGID_BODIES.md#preview-scene-physics).
+in the [Scene Editor](../tools/SCENE_EDITOR.md).
 
 ```bash
 python python/examples/sim_world_minimal.py --export-usd build/sim_world_minimal.usda
-python python/examples/rendering/view_physics_scene.py build/sim_world_minimal.usda
+python python/tools/scene/scene_editor.py build/sim_world_minimal.usda
 ```
 
 The file stores the initial physics scene without animation. Press **Enter**

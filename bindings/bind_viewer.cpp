@@ -134,6 +134,81 @@ class PyApp : public App {
     }
 };
 
+// The Python runtime exists only between Play/Step and Stop. Bind the
+// inspector to the same session so it cannot outlive a replaced scene.
+class PyPhysicsPreview final : public Scene::ScenePhysicsPreview::Session {
+  public:
+    PyPhysicsPreview(App& app, py::object runtime)
+        : _app(app), _runtime(std::move(runtime)) {}
+
+    void start() {
+        _runtime.attr("sync_after_simulation")();
+        auto& display = _app._colliders;
+        display.clearInspection();
+        display.hasForce = _runtime.attr("has_contact_forces").cast<bool>();
+        display.readMotion = [this](const Scene::Prim& prim) {
+            py::gil_scoped_acquire gil;
+            return _runtime.attr("_inspection_motion")(
+                py::cast(&prim, py::return_value_policy::reference))
+                .cast<std::optional<Scene::BodyMotion>>();
+        };
+        display.readContacts = [this](SceneColliders& state, bool velocities) {
+            py::gil_scoped_acquire gil;
+            auto rows = _runtime.attr("_inspection_contacts")(velocities)
+                            .cast<FloatArray>();
+            if (rows.ndim() != 2 || rows.shape(1) != 13)
+                throw py::value_error("Expected contact data [N, 13]");
+            // World position, normal, force, separation and relative velocity.
+            state.points.resize(rows.shape(0));
+            for (size_t i = 0; i < state.points.size(); ++i) {
+                const auto* p = rows.data() + 13 * i;
+                state.points[i] = {{p[0], p[1], p[2]}, {p[3], p[4], p[5]},
+                                   {p[6], p[7], p[8]}, {p[10], p[11], p[12]}, p[9]};
+            }
+        };
+    }
+
+    ~PyPhysicsPreview() override {
+        auto& display = _app._colliders;
+        display.readMotion = {};
+        display.readContacts = {};
+        display.hasForce = true;
+        display.clearInspection();
+        py::gil_scoped_acquire gil;
+        try {
+            _runtime.attr("release")();
+        } catch (py::error_already_set& e) {
+            e.discard_as_unraisable("Releasing scene physics preview");
+        }
+        _runtime = {};
+    }
+
+    bool advance(int steps) override {
+        py::gil_scoped_acquire gil;
+        return _runtime.attr("advance")(steps).cast<bool>();
+    }
+    void reset() override {
+        py::gil_scoped_acquire gil;
+        _runtime.attr("reset")();
+    }
+    void beginDrag(const RayPickResult& pick, glm::vec3 origin) override {
+        py::gil_scoped_acquire gil;
+        _runtime.attr("begin_drag")(origin, pick.position);
+    }
+    void updateDrag(glm::vec3 target, glm::vec3 origin) override {
+        py::gil_scoped_acquire gil;
+        _runtime.attr("update_drag")(origin, target);
+    }
+    void endDrag() override {
+        py::gil_scoped_acquire gil;
+        _runtime.attr("end_drag")();
+    }
+
+  private:
+    App& _app;
+    py::object _runtime;
+};
+
 class SingleMotionSequence : public UI::SequenceInterface {
   public:
     SingleMotionSequence(int frameMin, int frameMax, const std::string& label)
@@ -1147,55 +1222,23 @@ void bind_viewer(py::module& m) {
         .def("get_simulation_hotkeys_enabled",
              &App::getSimulationHotkeysEnabled)
         .def("_set_playback_toggle_callback", &App::setPlaybackToggleCallback)
-        .def("_set_scene_inspection", [](App& app, py::object source, bool forces,
-                 py::object motion) {
-            auto& display = app._colliders;
-            display.readContacts = {};
-            display.contactDisplay.reset();
-            display.clearInspection();
-            display.readMotion = {};
-            if (!motion.is_none()) {
-                display.readMotion = [motion = std::move(motion)](const Scene::Prim& prim) {
-                    py::gil_scoped_acquire gil;
-                    return motion(py::cast(&prim, py::return_value_policy::reference))
-                        .cast<std::optional<Scene::BodyMotion>>();
-                };
-            }
-            display.hasForce = forces;
-            if (source.is_none())
+        .def("_set_physics_preview_factory", [](App& app, py::object factory) {
+            if (factory.is_none()) {
+                app.setPhysicsPreviewFactory({});
                 return;
-            // Same CPU [position, normal, impulse/force, separation, velocity]
-            // rows as PhysicsInspectionSource. Never request a GPU readback.
-            display.readContacts = [source = std::move(source)](
-                SceneColliders& state, bool velocities) {
-                auto& points = state.points;
-                py::gil_scoped_acquire gil;
-                auto result = source(velocities).cast<py::tuple>();
-                if (result.size() != 2 && result.size() != 3)
-                    throw py::value_error("Expected contact rows, timestep and optional display data");
-                auto rows = result[0].cast<FloatArray>();
-                const float dt = result[1].cast<float>();
-                if (rows.ndim() != 2 || rows.shape(1) != 13)
-                    throw py::value_error("Expected contact data [N, 13]");
-                const float gain = dt > 0 ? 1.f / dt : 1.f;
-#ifdef KANGENGINE_USE_PHYSX
-                if (result.size() == 3) {
-                    state.contactDisplay =
-                        result[2].cast<std::shared_ptr<ContactDisplayData>>();
-                    if (!state.contactDisplay ||
-                        state.contactDisplay->sleepingCount > static_cast<size_t>(rows.shape(0)))
-                        throw py::value_error("Invalid sleeping contact data");
-                    state.sleepingCount = state.contactDisplay->sleepingCount;
-                }
-#endif
-                points.resize(rows.shape(0));
-                for (size_t i = 0; i < points.size(); ++i) {
-                    const auto* p = rows.data() + 13 * i;
-                    points[i] = {{p[0], p[1], p[2]}, {p[3], p[4], p[5]},
-                                 glm::vec3(p[6], p[7], p[8]) * gain,
-                                 {p[10], p[11], p[12]}, p[9]};
-                }
-            };
+            }
+            app.setPhysicsPreviewFactory(
+                [&app, factory = std::move(factory)](
+                    Scene::Prim& root, UpAxis axis, double dt) {
+                    py::gil_scoped_acquire gil;
+                    auto runtime = factory(
+                        py::cast(&root, py::return_value_policy::reference),
+                        axis, dt);
+                    auto session = std::make_unique<PyPhysicsPreview>(
+                        app, std::move(runtime));
+                    session->start();
+                    return session;
+                });
         })
         .def("_set_physics_inspector_callback", &App::setPhysicsInspectorCallback)
         .def("_set_physics_inspector_sync_callback",

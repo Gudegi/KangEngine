@@ -112,6 +112,7 @@ def check_preview(page, output):
     key("Space")
     paused = right_mesh("paused")
     assert np.count_nonzero(paused != original) > 500
+    page.gesture(737, 168)  # /right visibility is locked until Stop.
     page.settle()
     np.testing.assert_array_equal(right_mesh("held"), paused)
     key("Space")
@@ -126,10 +127,22 @@ def check_preview(page, output):
     np.testing.assert_array_equal(right_mesh("reset"), original)
     page.gesture(544, 52)  # Stop
     np.testing.assert_array_equal(right_mesh("stopped"), original)
+    page.gesture(737, 168)
+    assert np.any(right_mesh("hidden-after-stop") != original)
+    page.gesture(737, 168)
+    np.testing.assert_array_equal(right_mesh("visible-after-stop"), original)
     page.gesture(156, 52)  # Close the timeline to give physics the shortcuts.
     key("Enter")
     key("Space")
     assert np.any(right_mesh("started") != original)
+    key("Enter")
+    key("KeyR")
+    np.testing.assert_array_equal(right_mesh("reset-key"), original)
+    page.settle()
+    np.testing.assert_array_equal(right_mesh("held-reset"), original)
+    key("Enter")
+    page.settle()
+    assert np.any(right_mesh("restarted") != original)
     page.gesture(544, 52)
     np.testing.assert_array_equal(right_mesh("restored"), original)
 

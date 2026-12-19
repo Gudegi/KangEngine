@@ -396,7 +396,8 @@ void ViewerPanels::buildPanel() {
                 EM_ASM({ sceneInput.chooseFiles(true); });
             if (!_physics)
                 newScene = ImGui::MenuItem("New scene...");
-            if (editor && ImGui::MenuItem("Save scene...")) {
+            if (editor && ImGui::MenuItem("Save scene...", nullptr, false,
+                                          !editor->simulating())) {
                 try {
                     const auto bytes = editor->save(
                         {_camera.getCameraPos(), _camera.getTargetPos(),
@@ -417,7 +418,8 @@ void ViewerPanels::buildPanel() {
             ImGui::EndMenu();
         }
         if (editor) {
-            if (const char* kind = SceneWidgets::addMenu(_canAdd, true)) {
+            if (const char* kind =
+                    SceneWidgets::addMenu(_canAdd && !editor->simulating(), true)) {
                 auto* added = editor->create(kind, _camera.getTargetPos(),
                                              _camera.getInvViewMatrix());
                 if (added->hasCameraComponent())
@@ -974,7 +976,7 @@ void ViewerPanels::buildInspector() {
             SceneWidgets::runtimeDetails(*prim);
             SceneWidgets::physicsSummary(
                 *prim, editorViewport() ? &_colliders.showSelected : nullptr,
-                _colliders.pickedShapeIdx);
+                _colliders.pickedShapeIdx, editor->simulating());
         }
     }
 }
@@ -1010,7 +1012,7 @@ void ViewerPanels::drawSceneRow(size_t& row) {
         _tree,
         {node.path, node.type.c_str(), hasChild(), _selected == node.path,
          visible, bool(node.flags & NodeFlag::Effective),
-         _local || (!_pending && _mode == ControlState::Owned),
+         _local ? !previewActive() : !_pending && _mode == ControlState::Owned,
          bool(node.flags & NodeFlag::External),
          bool(node.flags & NodeFlag::UnusedResource)},
         [&] { return deleteReason(node); });
@@ -1040,9 +1042,11 @@ void ViewerPanels::buildLocalInspector() {
     if (node &&
         ImGui::CollapsingHeader("Material", ImGuiTreeNodeFlags_DefaultOpen)) {
         auto material = node->material;
+        ImGui::BeginDisabled(previewActive());
         const bool changed =
             SceneWidgets::pbr(&material.baseColor.x, material.metallic,
                               material.roughness, &material.emissiveColor.x);
+        ImGui::EndDisabled();
         if (changed) {
             material.emissiveStrength = 1;
             _scene.editMaterial(_selected, material);
@@ -1071,6 +1075,7 @@ void ViewerPanels::buildLocalInspector() {
 void ViewerPanels::buildLighting() {
     if (ImGui::CollapsingHeader("Lighting")) {
         const auto lights = _scene.localLights();
+        ImGui::BeginDisabled(previewActive());
         for (size_t i = 0; i < lights.lights.size(); ++i) {
             ImGui::PushID(int(i));
             ImGui::Text("Light %zu", i + 1);
@@ -1084,6 +1089,7 @@ void ViewerPanels::buildLighting() {
                 lights.lights[i].light);
             ImGui::PopID();
         }
+        ImGui::EndDisabled();
     }
 }
 
@@ -1216,7 +1222,7 @@ void ViewerPanels::pickPhysics(const RenderPickHit& hit) {
     const auto clip = vp * glm::vec4(hit.position, 1);
     _dragDepth = clip.z / clip.w;
     _dragInverse = glm::inverse(vp);
-    editor->physics.beginDrag(pick);
+    editor->physics.beginDrag(pick, _camera.getCameraPos());
 }
 
 void ViewerPanels::forcePointer(glm::vec2 ndc, bool down) {
@@ -1228,7 +1234,8 @@ void ViewerPanels::forcePointer(glm::vec2 ndc, bool down) {
         else {
             const auto point = _dragInverse * glm::vec4(ndc, _dragDepth, 1);
             if (std::abs(point.w) > 1e-6f)
-                editor->physics.updateDrag(glm::vec3(point) / point.w);
+                editor->physics.updateDrag(glm::vec3(point) / point.w,
+                                           _camera.getCameraPos());
         }
     }
 }
@@ -1393,6 +1400,14 @@ bool ViewerPanels::shortcut(char code, bool shift) {
         paused = !_scene.editor()->physics.running();
 #endif
     const auto action = _input.shortcut(code, shift, playback, paused);
+#ifdef KANGENGINE_USE_PHYSX
+    if (preview) {
+        if (auto command = _scene.editor()->physics.actionForShortcut(action)) {
+            applyPreviewAction(*command);
+            return true;
+        }
+    }
+#endif
     switch (action) {
     case Shortcut::ToggleUI:
         setOpen(!isOpen());
@@ -1418,12 +1433,6 @@ bool ViewerPanels::shortcut(char code, bool shift) {
     case Shortcut::Pause:
     case Shortcut::Step:
 #ifdef KANGENGINE_USE_PHYSX
-        if (preview) {
-            using Action = Scene::ScenePhysicsPreview::Action;
-            applyPreviewAction(action == Shortcut::Step ? Action::Step
-                                                        : Action::Toggle);
-            break;
-        }
         if (_physics) {
             if (action == Shortcut::Step)
                 _physics->step();

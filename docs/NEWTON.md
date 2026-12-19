@@ -15,16 +15,15 @@ From a source checkout, use `uv pip install -e "./python[newton]"` instead.
 
 ## Compare PhysX and Newton
 
-Run the same ball drop on CPU with PhysX or Newton's XPBD solver.
+Run the same ball drop with PhysX or Newton's XPBD solver on CPU.
 
 ```bash
-python python/examples/simulation/scene_runtime.py --backend physx
-python python/examples/simulation/scene_runtime.py --backend newton
+python python/examples/simulation/scene_editor_ball_drop.py
+python python/examples/simulation/scene_editor_ball_drop.py --backend newton
 ```
 
-The scene starts paused. **Enter** plays or pauses, **Space** pauses or steps
-(1/240 s), and **R** resets and pauses. **File → Open** loads another Z-up
-physics scene with the same backend.
+Press **Enter** to drop the ball. To preview your own Z-up scene, open it
+in the [Scene Editor](tools/SCENE_EDITOR.md) with `--backend newton`.
 
 Open the viewport eye menu → **Physics Inspector** → **Contacts** to see
 contact normals. Force and contact mode require a solver that reports forces.

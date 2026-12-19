@@ -69,7 +69,7 @@ def test_standalone_viewer_owns_and_closes_app():
         builder.add_shape_sphere(body, radius=0.3)
         model = builder.finalize(device="cpu")
         viewer.set_model(model)
-        assert viewer._picking is not None
+        assert viewer.app.get_external_force_drag_enabled()
         viewer.begin_frame(0.0)
         viewer.log_state(model.state())
         viewer.end_frame()

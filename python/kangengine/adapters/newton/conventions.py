@@ -5,6 +5,24 @@ from __future__ import annotations
 import numpy as np
 
 
+def camera_ray(origin, target):
+    """Construct a normalized world-space picking ray from the editor camera."""
+    from ._dependency import load_warp
+
+    def vec3(value):
+        if hasattr(value, "x"):
+            return np.array([value.x, value.y, value.z], dtype=np.float32)
+        return np.asarray(value, dtype=np.float32)
+
+    start = vec3(origin)
+    direction = vec3(target) - start
+    length = np.linalg.norm(direction)
+    if length <= 1e-8:
+        return None
+    wp = load_warp()
+    return wp.vec3(*map(float, start)), wp.vec3(*map(float, direction / length))
+
+
 def xyzw_to_rotation_matrix(quaternions) -> np.ndarray:
     """Return conventional row-major 3x3 matrices for xyzw quaternions."""
 

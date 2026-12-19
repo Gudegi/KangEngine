@@ -11,8 +11,8 @@ from articulation_scene_smoke import author as author_robot
 from rigid_scene_smoke import author as author_boxes
 from scene_physics_system_smoke import box as box_body, reject
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "simulation"))
-from scene_runtime import SceneRuntimeApp, make_newton_solver
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools" / "scene"))
+from scene_editor_newton import make_newton_solver
 
 
 def author(app):
@@ -198,31 +198,37 @@ def check_large_scene():
 
 
 def check_reopen(backend, path):
-    app = SceneRuntimeApp(backend)
+    app = ke.App()
     try:
         app.initialize(
             width=256, height=192, headless=True, hide_ui=True, up_axis=ke.UpAxis.Z
         )
         empty = path.with_name("empty.kscene")
         app.save_scene(empty)
-        app.setup()
-        app.set_simulation_paused(False)
-        app.fixed_update(1 / 240)
-        app.load_scene(path)
-        assert app.is_simulation_paused()
-        app.update_and_draw()
-        box = app.scene.get_prim_at_path("/Group/Box")
-        assert box.get_world_translation().z == 2
-        for _ in range(48):
-            app.fixed_update(1 / 240)
-        app.pre_render()
-        assert 1.7 < box.get_world_translation().z < 1.9
-        app.load_scene(empty)
-        assert app.runtime is None
-        app.load_scene(path)
-        app.request_simulation_step()
-        app.update_and_draw()
-        assert app.scene.get_prim_at_path("/Group/Box").get_world_translation().z > 2
+        for steps in (48, 1):
+            app.load_scene(path)
+            box = app.scene.get_prim_at_path("/Group/Box")
+            body = box.get_rigid_body_component()
+            assert not body.registered
+            runtime = ke.physics.create_scene_runtime(
+                app.scene.get_root_prim(),
+                backend=backend,
+                solver_factory=make_newton_solver if backend == "newton" else None,
+            )
+            try:
+                for _ in range(steps):
+                    runtime.step()
+                assert box.get_world_translation().z == 2
+                runtime.sync_after_simulation()
+                height = box.get_world_translation().z
+                if steps == 1:
+                    assert height > 2
+                else:
+                    assert 1.7 < height < 1.9
+                app.load_scene(empty)
+                assert not body.registered
+            finally:
+                runtime.release()
     finally:
         app.close()
 

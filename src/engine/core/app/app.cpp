@@ -303,6 +303,7 @@ void App::close() {
     // Scene registrations and GL owners must be released while the context
     // lives.
     _physicsPreview.stop();
+    _physicsPreview.setFactory({});
     _sceneRenderSystem.clear();
     _sceneRenderSystem.bind(nullptr);
     if (_sceneDocument)
@@ -1156,8 +1157,11 @@ void App::executeFrame(bool update, bool displayPaced) {
         _pickLookDir = useSceneCameraForMainView
                            ? _sceneCamera.getCameraLookDir()
                            : _camera.getCameraLookDir();
-        _renderer.requestPick(_mousePickRequested ? _io->pickNDC
-                                                  : getMouseNDC());
+        const auto ndc = _mousePickRequested ? _io->pickNDC : getMouseNDC();
+        // A pick can return after the camera or pointer has moved.
+        if (_pickForceDrag && _physicsPreview.active())
+            _pickRayOrigin = InspectionRay(_projectionMatrix * _viewMatrix, ndc).origin;
+        _renderer.requestPick(ndc);
         _mousePickRequested = false;
         _io->forcePickRequested = false;
     }
@@ -1184,11 +1188,14 @@ void App::executeFrame(bool update, bool displayPaced) {
                               : pick;
                 if (_interaction.handlePick(interactionPick, _pickLookDir,
                                             forceDrag)) {
-                    if (_physicsPreview.active())
-                        _physicsPreview.beginDrag(_interaction.forceDragPick());
-                    else
+                    if (_physicsPreview.active()) {
+                        if (!_physicsPreview.beginDrag(_interaction.forceDragPick(),
+                                                       _pickRayOrigin))
+                            _interaction.endForceDrag();
+                    } else {
                         onForceDragBegin(_interaction.forceDragPick(),
                                          _interaction.forceDragPlanePoint());
+                    }
                 }
                 onRayPicked(_interaction.lastPick());
             }
@@ -1200,11 +1207,14 @@ void App::executeFrame(bool update, bool displayPaced) {
     }
     if (_interaction.isForceDragActive()) {
         glm::vec3 target;
-        if (_interaction.forceDragTarget(getMouseRay(), target)) {
-            if (_physicsPreview.active())
-                _physicsPreview.updateDrag(target);
-            else
+        const auto ray = getMouseRay();
+        if (_interaction.forceDragTarget(ray, target)) {
+            if (_physicsPreview.active()) {
+                if (!_physicsPreview.updateDrag(target, ray.origin))
+                    _interaction.endForceDrag();
+            } else {
                 onForceDragUpdate(_interaction.forceDragPick(), target);
+            }
         }
     }
     Camera& frameCamera = useSceneCameraForMainView ? _sceneCamera : _camera;
@@ -1373,6 +1383,7 @@ void App::setSimulationHotkeysEnabled(bool enabled) {
     _simulationHotkeysEnabled = enabled;
     _simulationPauseKeyWasDown = false;
     _simulationStepKeyWasDown = false;
+    _previewResetKeyWasDown = false;
 }
 
 bool App::physicsPreviewAvailable() {
@@ -1401,7 +1412,10 @@ void App::processPlaybackHotkeys() {
     const bool stepKeyDown = isKeyPressed(GLFW_KEY_SPACE);
     const bool spacePressed = stepKeyDown && !_simulationStepKeyWasDown;
     _simulationStepKeyWasDown = stepKeyDown;
-    if (!pausePressed && !spacePressed)
+    const bool resetDown = preview && isKeyPressed(GLFW_KEY_R);
+    const bool resetPressed = resetDown && !_previewResetKeyWasDown;
+    _previewResetKeyWasDown = resetDown;
+    if (!pausePressed && !spacePressed && !resetPressed)
         return;
     if (_showExitConfirmation)
         return;
@@ -1426,12 +1440,9 @@ void App::processPlaybackHotkeys() {
             preview ? !_physicsPreview.running() : isSimulationPaused();
         const auto action = _input->shortcut(
             key, false, !preview && bool(_playbackToggle), paused);
-        if (preview &&
-            (action == Shortcut::Pause || action == Shortcut::Step)) {
-            using Action = Scene::ScenePhysicsPreview::Action;
-            _physicsPreview.apply(action == Shortcut::Step ? Action::Step
-                                                           : Action::Toggle,
-                                  *_scene->getRootPrim(), _upAxis);
+        if (preview) {
+            if (auto command = _physicsPreview.actionForShortcut(action))
+                _physicsPreview.apply(*command, *_scene->getRootPrim(), _upAxis);
             return;
         }
         switch (action) {
@@ -1449,6 +1460,10 @@ void App::processPlaybackHotkeys() {
             break;
         }
     };
+    if (resetPressed && _physicsPreview.active()) {
+        handle('R');
+        return;
+    }
     if (pausePressed)
         handle('\r');
     if (spacePressed)
@@ -2745,7 +2760,10 @@ void App::setPhysicsInspectorPickCallback(
     _physicsInspectorPick = std::move(callback);
 }
 
-Scene::Prim* App::manipulationTarget(const RayPickResult& result) {
+Scene::Prim* App::manipulationTarget(const RayPickResult& result) const {
+    // Edit may already be selected when playback takes ownership of poses.
+    if (_physicsPreview.active())
+        return nullptr;
     // ExternalBuffer instances are pickable, but only their producer can move
     // them.
     if (!result.hit || result.transformSource != TransformSource::SceneGraph ||

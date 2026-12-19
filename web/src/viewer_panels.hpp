@@ -106,9 +106,10 @@ class ViewerPanels : public Panel {
     bool shortcut(char code, bool shift);
     bool physicsPreviewAvailable();
     PhysicsRuntime* _physics = nullptr;
-    bool simulating() const {
-        return _physics || (_scene.editor() && _scene.editor()->simulating());
+    bool previewActive() const {
+        return _scene.editor() && _scene.editor()->simulating();
     }
+    bool simulating() const { return _physics || previewActive(); }
 #ifdef KANGENGINE_USE_PHYSX
     void applyPreviewAction(Scene::ScenePhysicsPreview::Action action);
     glm::mat4 _dragInverse{1.f};

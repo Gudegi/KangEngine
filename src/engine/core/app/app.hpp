@@ -132,6 +132,7 @@ class App {
     bool _pickIsClick = false;
     bool _pickForceDrag = false;
     glm::vec3 _pickLookDir{0.0f};
+    glm::vec3 _pickRayOrigin{0.0f};
     std::atomic<bool> _automationRequested{false};
     void requireOwnerThread() const;
     void rebuildUIOutput();
@@ -197,7 +198,7 @@ class App {
     bool physicsPreviewAvailable();
     void renderShortcutHelp();
     void renderExitConfirmation();
-    static Scene::Prim* manipulationTarget(const RayPickResult& result);
+    Scene::Prim* manipulationTarget(const RayPickResult& result) const;
     void renderSelectionGizmo();
     void renderSelectionGizmo(Camera& camera, const ImVec2& rectMin,
                               const ImVec2& rectSize, ImDrawList* drawList);
@@ -426,6 +427,10 @@ class App {
     int getMaxCatchUpSteps() const;
     void setMaxFrameDelta(double seconds);
     double getMaxFrameDelta() const;
+    void setPhysicsPreviewFactory(Scene::ScenePhysicsPreview::Factory factory) {
+        requireOwnerThread();
+        _physicsPreview.setFactory(std::move(factory));
+    }
     void setSimulationPaused(bool paused);
     bool isSimulationPaused() const;
     void requestSimulationStep();
@@ -472,6 +477,7 @@ class App {
     std::function<void()> _playbackToggle;
     bool _simulationPauseKeyWasDown = false;
     bool _simulationStepKeyWasDown = false;
+    bool _previewResetKeyWasDown = false;
     float _measuredRenderFPS = 0.0f;
     float _frameCPUTimeMs = 0.0f;
     float _updateCPUTimeMs = 0.0f;

@@ -1157,7 +1157,6 @@ void bind_physics(py::module& m) {
              py::overload_cast<Scene::ArticulationComponent&>(
                  &ScenePhysicsSystem::unregister),
              py::arg("component"))
-        .def("_inspection_motion", &ScenePhysicsSystem::inspectMotion)
         .def("clear", &ScenePhysicsSystem::clear)
         .def("reset", &ScenePhysicsSystem::reset)
         .def(

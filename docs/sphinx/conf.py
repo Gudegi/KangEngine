@@ -276,8 +276,8 @@ def resolve_example_guide_links(app, relative_path, parent_docname, content):
         return
 
     # The Sphinx examples page sits outside guide/, unlike the included source.
-    for section in ("simulation", "animation"):
-        content[0] = content[0].replace(f"](../{section}/", f"](../guide/{section}/")
+    for target in ("simulation/", "animation/", "NEWTON.md"):
+        content[0] = content[0].replace(f"](../{target}", f"](../guide/{target}")
 
 
 def setup(app):
