@@ -259,7 +259,7 @@ Each entry retains its source path, evaluated world transform, effective
 visibility and authored light values. Other USD light types and unsupported
 light textures/shaping produce diagnostics.
 
-The [USD scene viewer](LOAD_ASSETS.md#usd-scenes) uses imported lights when
+The [USD scene viewer](LOAD_ASSETS.md#static-usd-scenes) uses imported lights when
 available and applies the first authored perspective camera's exposure with
 ACES tone mapping.
 Use **Exposure compensation (stops)** to adjust the view without changing the
@@ -272,7 +272,7 @@ Warnings appear on standard error and are also available in
 <details>
 <summary>Apply USD lights and exposure in a custom viewer</summary>
 
-For a custom viewer, [parse the USD](LOAD_ASSETS.md#usd-scenes) before calling
+For a custom viewer, [parse the USD](LOAD_ASSETS.md#static-usd-scenes) before calling
 `App.initialize()`, and initialize with `up_axis=result.up_axis`. After applying
 the imported mesh materials and selecting the first imported camera, use this
 in `setup()` to add the lights and exposure. Here `result` is that

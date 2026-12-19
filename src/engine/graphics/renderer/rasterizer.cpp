@@ -553,6 +553,15 @@ RayPickResult Rasterizer::pickScreen(glm::vec2 ndc, const glm::mat4& view,
     return result;
 }
 
+void Rasterizer::requestScreenPick(glm::vec2 ndc, const glm::mat4& view,
+                                   const glm::mat4& projection, int width,
+                                   int height) {
+    for (auto& [instancer, input] : _sceneBridges)
+        input->refreshSelection();
+    _pickingPass.requestPick(_handleTable, _shaderLibrary, view, projection,
+                             ndc, width, height);
+}
+
 Backend::Texture* Rasterizer::renderInspection(const glm::mat4& view,
                                               const glm::mat4& projection,
                                               int width, int height,

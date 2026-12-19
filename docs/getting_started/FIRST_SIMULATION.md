@@ -23,10 +23,8 @@ self.visual: ke.visual.sim.SimWorldVisualizer = ke.visual.sim.SimWorldVisualizer
     world=self.world,
 )
 
-ball_xml = package_asset_path("objects", "ball.xml")
-ball_data: ke.asset.ArticulationDesc = self.world.load_mjcf(
-    mjcf_path=ball_xml,
-)
+ball_xml = self.package_asset_path("objects", "ball.xml")
+ball_data: ke.asset.ArticulationDesc = self.world.load_mjcf(mjcf_path=ball_xml)
 self.ball: ke.sim.SimRigid = self.world.add_rigid(
     data=ball_data,
     env_id=0,
@@ -69,10 +67,23 @@ python ./python/examples/sim_world_minimal.py --width 1280 --height 720
 
 </details>
 
-Expected result: the ball falls onto the ground. Enter toggles play/pause,
-Space pauses or advances one step, and `R` resets it.
+The ball falls onto the ground. **Enter** plays or pauses, **Space** pauses
+or advances one fixed update, and **R** resets the ball.
 
 ![A rigid-body ball](../images/getting_started/first_simulation.png)
+
+## Export the initial scene
+
+With USD support enabled, export the ball and floor, then open the file
+in the [Scene Editor](../tools/SCENE_EDITOR.md).
+
+```bash
+python python/examples/sim_world_minimal.py --export-usd build/sim_world_minimal.usda
+python python/tools/scene/scene_editor.py build/sim_world_minimal.usda
+```
+
+The file stores the initial physics scene without animation. Press **Enter**
+to simulate the drop.
 
 Next: [Fixed Timestep and Rendering](../simulation/FIXED_TIMESTEP.md) or
 [Simulation](../simulation/INDEX.md).

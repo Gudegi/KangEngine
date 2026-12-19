@@ -20,10 +20,16 @@ Graphics resources, renderer controls, and custom pipeline APIs.
    SceneHookPipelineDesc
    SamplerDesc
    ExternalBufferDesc
+   export_scene
+   export_scene_clip
 ```
 
 ```{eval-rst}
 .. currentmodule:: kangengine.render
+
+.. autofunction:: export_scene
+
+.. autofunction:: export_scene_clip
 
 .. autoclass:: GraphicsDevice
 

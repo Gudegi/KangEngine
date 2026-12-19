@@ -26,6 +26,19 @@ setArticulationLimit(physx::PxArticulationJointReducedCoordinate& joint,
 #endif
 }
 
+inline void
+setArticulationVelocityLimit(physx::PxArticulationJointReducedCoordinate& joint,
+                             physx::PxArticulationAxis::Enum axis,
+                             float limit) {
+#if KANGENGINE_PHYSX_VERSION_AT_LEAST(5, 6)
+    joint.setMaxJointVelocity(axis, limit);
+#else
+    // Older SDKs only support one shared limit per joint.
+    (void)axis;
+    joint.setMaxJointVelocity(limit);
+#endif
+}
+
 inline void setArticulationDrive(
     physx::PxArticulationJointReducedCoordinate& joint,
     physx::PxArticulationAxis::Enum axis, float stiffness, float damping,

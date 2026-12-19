@@ -1,9 +1,11 @@
 """Check windowless panel capture, pointer controls, and resize ownership."""
 
+import sys
 import time
 
 import numpy as np
 import kangengine as ke
+from kangengine.sim.run_mode import SimulationRunConfig, SimulationRunMode
 
 
 class ProbeApp(ke.App):
@@ -47,10 +49,24 @@ def pointer(app, x, y, buttons):
 
 def main():
     app = ProbeApp()
-    retained = None
     try:
         app.initialize(width=640, height=480, viewer="web")
         assert app.run_config.mode.value == "paced"
+    finally:
+        app.close()
+
+    # Drive the same windowless UI directly. The web session waits for a
+    # client in process_events() and owns the capture queue once connected.
+    app = ProbeApp()
+    retained = None
+    try:
+        app.initialize(
+            width=640,
+            height=480,
+            headless=True,
+            graphics_backend_type=ke.render.BackendType.WEBGPU,
+        )
+        app.configure_run(SimulationRunConfig(mode=SimulationRunMode.PACED))
         app.setup()
         for _ in range(3):
             app.draw_frame()
@@ -78,11 +94,27 @@ def main():
 
         # The same pointer route still drives the scene outside panels.
         pointer(app, 420, 320, 0)
+        actions = []
+
+        def consume_orbit(action, x, y):
+            actions.append((action, x, y))
+            return action == "orbit"
+
+        app.set_camera_input_callback(consume_orbit)
+        pointer(app, 420, 320, 1)
+        pointer(app, 450, 340, 1)
+        pointer(app, 450, 340, 0)
+        np.testing.assert_array_equal(
+            camera, np.array(app.get_camera().get_camera_pos())
+        )
+        assert actions == [("orbit", 30, 20)], actions
         app.send_pointer_event(x=420, y=320, buttons=0, wheel_y=1)
         # ImGui may defer queued motion/wheel until the preceding release is consumed.
         for _ in range(3):
             app.draw_frame()
         assert not np.array_equal(camera, np.array(app.get_camera().get_camera_pos()))
+        assert actions[-1] == ("zoom", 0, 1)
+        app.set_camera_input_callback(None)
         pointer(app, 420, 320, 1)
         pointer(app, 460, 340, 1)
         app.reset_remote_input()
@@ -104,11 +136,15 @@ def main():
             app.draw_frame()
         assert app.text == "htw42", app.text
         np.testing.assert_array_equal(camera, np.array(app.get_camera().get_camera_pos()))
-        app.send_key_event(key=ke.keys.LEFT_CONTROL, down=True)
+        # Native ImGui uses Command for text shortcuts on macOS.
+        shortcut = (
+            ke.keys.LEFT_SUPER if sys.platform == "darwin" else ke.keys.LEFT_CONTROL
+        )
+        app.send_key_event(key=shortcut, down=True)
         app.send_key_event(key=ke.keys.A, down=True)
         app.draw_frame()
         app.send_key_event(key=ke.keys.A, down=False)
-        app.send_key_event(key=ke.keys.LEFT_CONTROL, down=False)
+        app.send_key_event(key=shortcut, down=False)
         app.draw_frame()
         app.send_text_input(text="7")
         app.draw_frame()

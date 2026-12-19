@@ -24,6 +24,11 @@ class PickingPass : public RenderPassBase {
                        ShaderLibrary& shaders, const glm::mat4& view,
                        const glm::mat4& projection, glm::vec2 ndc, int width,
                        int height);
+    void requestPick(const std::vector<MeshInstancer*>& instancers,
+                     ShaderLibrary& shaders, const glm::mat4& view,
+                     const glm::mat4& projection, glm::vec2 ndc, int width,
+                     int height);
+    std::optional<RayPickResult> pollPick();
     Backend::Texture* inspect(const std::vector<MeshInstancer*>& instancers,
                               ShaderLibrary& shaders, const glm::mat4& view,
                               const glm::mat4& projection, int width,
@@ -35,7 +40,8 @@ class PickingPass : public RenderPassBase {
     RayPickResult draw(const std::vector<MeshInstancer*>& instancers,
                        ShaderLibrary& shaders, const glm::mat4& view,
                        const glm::mat4& projection, glm::vec2 ndc, int width,
-                       int height, const RenderViewSettings& settings);
+                       int height, const RenderViewSettings& settings,
+                       bool asynchronous = false);
     Backend::GraphicsPipeline* pipeline(ShaderLibrary& shaders, bool skinned,
                                         bool textured, bool doubleSided,
                                         bool inspection);
@@ -53,6 +59,17 @@ class PickingPass : public RenderPassBase {
     std::unique_ptr<Backend::TextureView> _depthView;
     std::unique_ptr<Backend::RenderTarget> _target;
     int _width = 0, _height = 0;
+    struct PendingPick {
+        std::unique_ptr<Backend::PixelReadback> color, depth;
+        std::optional<Backend::TextureReadback> colorResult, depthResult;
+        // Freeze identities, never keep instancer/Prim pointers across GPU
+        // completion.
+        std::vector<RenderPickHit> hits;
+        glm::mat4 inverse;
+        glm::vec2 ndc;
+    };
+    std::unique_ptr<PendingPick> _pending;
+    std::optional<RayPickResult> _ready;
 };
 
 } // namespace KE

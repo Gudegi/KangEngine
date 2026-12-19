@@ -394,6 +394,11 @@ class SimArticulation(CollisionShapeMixin):
         )
         return self
 
+    def set_velocity_limits(self, velocity_limits: float | list[float] | tuple[float, ...] | np.ndarray) -> Self:
+        """Set one speed limit or one per joint DOF in rad/s or m/s."""
+        self.articulation.set_velocity_limits(velocity_limits)
+        return self
+
     def set_collision_material(self, material) -> int:
         """Replace all collision shape materials on this articulation at runtime."""
         world = self._require_world()

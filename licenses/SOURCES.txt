@@ -12,6 +12,7 @@ fmt             12.1.0
 eigen3          5.0.1
 tinyobjloader   2.0.0rc13
 tinyxml2        11.0.0
+yaml-cpp        0.8.0
 mikktspace     2020-10-06
 stb             2024-07-29
 pybind11        3.0.1

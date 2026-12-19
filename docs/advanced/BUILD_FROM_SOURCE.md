@@ -433,8 +433,16 @@ Common make targets:
 | `make wheel` | platform default | bundled vcpkg | build, package, and validate in order |
 | `make validate_physx_gpu` | Python CUDA | disabled | GPU regression tests |
 | `make validate_physx_gpu_cpp` | C++ CUDA | disabled | native GPU smoke test |
-| `make smoke` | current release configuration | current cache | run all automatic smoke checks without rebuilding |
+| `make smoke` | current release configuration | current cache | run native and Python smoke checks without rebuilding |
 | `make run2` | current release configuration | current cache | build and run executable |
+| `make build_web` | WebGPU browser | disabled | standalone and live viewer in `build/web/viewer` |
+| `make build_web_physx` | WebGPU browser with CPU PhysX | disabled | physics viewer in `build/web/physx` |
+| `make run_web` / `make run_web_physx` | WebGPU browser | disabled | serve the existing build at the printed local URL |
+| `make run2_web` / `make run2_web_physx` | WebGPU browser | disabled | build and serve the selected viewer |
+| `make pack_web` | WebGPU browser | disabled | package the existing viewer in an empty `build/web/dist` |
+| `make build_web_demos` | both viewers and Python | current cache | prepare both viewers and the guide's example recording |
+| `make validate_web` | both viewers and Python | current cache | build and check both viewers in Chrome |
+| `make clean_web` | web builds | disabled | remove both viewer builds, the standalone package and the guide recording |
 
 Development extensions are written to `python/kangengine/_kangengine.so`.
 Debug variants are available as `build_debug`, `build_usd_debug`,
@@ -467,11 +475,14 @@ Suites are execution presets and can overlap. Selecting multiple suites runs
 each case once. The default suite is `all`; use `make smoke SUITE=core` or
 `python python/scripts/run_smokes.py --suite core` for the smaller core suite.
 
-Both `make smoke` and `python python/scripts/run_smokes.py` run every registered
-automatic case, including CUDA, ovrtx, MCP, and stress checks. Explicit
-`SUITE=all` and `--suite all` are equivalent. This requires all their dependencies
-and excludes manual entries.
+Both `make smoke` and `python python/scripts/run_smokes.py` run the native
+and Python suites, including CUDA, ovrtx, MCP, and stress checks. Browser
+suites require separate builds and run only when selected.
 Use `python python/scripts/run_smokes.py --suite all --list` to preview the selection.
+
+Run `make validate_web` to build and check both browser viewers. Use
+`make smoke SUITE=web` to repeat the checks on the existing builds.
+After `make pack_docs`, run `make validate_docs` to test the packaged site.
 
 | Suite | Checks | Additional requirements |
 | --- | --- | --- |
@@ -484,6 +495,9 @@ Use `python python/scripts/run_smokes.py --suite all --list` to preview the sele
 | `mcp` | Application automation | OpenGL and MCP dependencies |
 | `ovrtx` | Optional renderer adapter | ovrtx environment and supported GPU; some cases also require OpenGL or PhysX |
 | `stress` | Fixed-update catch-up under stalls | CUDA physics and OpenGL |
+| `web` | Viewer, scene editing, live input, export and CPU physics | WebGPU Chrome, both web builds, `physx_step` and `remote-viewer` |
+| `web-site` | Playback and physics demos in the packaged guide | `build/docs/`, WebGPU Chrome and `remote-viewer` |
+| `web-load` | Ten-minute live scene load test | WebGPU Chrome, standard viewer and `remote-viewer` |
 
 The `gpu` suite covers CUDA-specific checks. OpenGL rendering and ovrtx have
 their own suites even though they also use the GPU.
@@ -692,3 +706,32 @@ To include APIs that exist only in a USD-enabled build:
 make build_usd_python
 make docs
 ```
+
+Open `docs/sphinx/_build/html/index.html` to preview the guide. `make docs`
+builds the HTML and checks the API reference. It needs neither the web
+toolchain nor Chrome. The demo buttons appear only in the packaged site.
+
+### Package the guide with interactive demos
+
+With the HTML and Python extension ready, prepare both viewers and the
+example recording once, then package them with the guide.
+
+```bash
+make build_web_demos
+make pack_docs
+```
+
+`make pack_docs` combines the HTML, both viewers and `build/web/docs-demo.kclip`
+in `build/docs/`. It checks both demo manifests before replacing the previous
+site. Your local viewer recordings stay separate.
+
+| What changed | Commands |
+| --- | --- |
+| Documentation only | `make docs`, then `make pack_docs` |
+| Viewer or example | `make validate_web`, then `make pack_docs` |
+| Both | `make docs`, `make validate_web`, then `make pack_docs` |
+
+If you removed or renamed pages, run `make docs_clean` before `make docs`.
+This removes both the Sphinx output and `build/docs/` while keeping the viewer
+builds. Run `make validate_docs` with WebGPU Chrome to test both embedded demos.
+Serve the contents of `build/docs/` over HTTPS or localhost.

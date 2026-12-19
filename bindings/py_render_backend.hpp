@@ -7,5 +7,7 @@
 #include <memory>
 
 // gpuOutput keeps rendered images on the GPU for window presentation.
+// sceneOutput publishes scene updates without producing a server-side image.
 std::unique_ptr<KE::RenderBackend>
-makePythonRenderBackend(pybind11::object factory, bool gpuOutput = false);
+makePythonRenderBackend(pybind11::object factory, bool gpuOutput = false,
+                        bool sceneOutput = false);

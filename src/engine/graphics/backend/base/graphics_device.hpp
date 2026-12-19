@@ -213,6 +213,13 @@ class ImageReadback {
     virtual std::optional<ImageReadbackResult> poll() = 0;
 };
 
+// One owned pixel copy. Poll on the creating thread; destruction cancels it.
+class PixelReadback {
+  public:
+    virtual ~PixelReadback() = default;
+    virtual std::optional<TextureReadback> poll() = 0;
+};
+
 class GraphicsDevice {
   public:
     const std::shared_ptr<ProfileContext>& profileContext() const {
@@ -333,6 +340,10 @@ class GraphicsDevice {
     virtual std::unique_ptr<BindGroup>
     createBindGroup(const BindGroupDesc& desc) = 0;
     virtual TextureReadback readTexture(TextureView* view) = 0;
+    // Single-sample 1x1 RGBA8 or Depth32Float, used by asynchronous picking.
+    virtual std::unique_ptr<PixelReadback> requestPixelReadback(TextureView*) {
+        throw std::runtime_error("Asynchronous pixel readback is unsupported");
+    }
     virtual bool supportsImageReadback() const { return false; }
     virtual std::unique_ptr<ImageReadback> createImageReadback() {
         throw std::runtime_error("Asynchronous image readback is unsupported");

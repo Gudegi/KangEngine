@@ -30,6 +30,8 @@ struct RigidDesc;
 } // namespace Asset
 namespace Scene {
 struct MeshData;
+class Prim;
+class ScenePhysicsSystem;
 } // namespace Scene
 namespace Physics {
 struct CollisionMaterialOverride;
@@ -107,6 +109,18 @@ struct ContactPoint {
     float separation = 0.0f;
     PxActor* actor0 = nullptr;
     PxActor* actor1 = nullptr;
+
+    // Post-step velocity at the contact, actor 0 minus actor 1. Both actors
+    // must still be alive when requesting inspection data.
+    glm::vec3 relativeVelocity() const;
+};
+
+// Held by the viewport only while contact inspection is enabled. The first
+// sleepingCount rows are retained samples, never returned by getContacts().
+struct ContactDisplayData {
+    std::vector<ContactPoint> points;
+    size_t sleepingCount = 0;
+    float dt = 0;
 };
 
 class PhysicsWorld {
@@ -174,12 +188,14 @@ class PhysicsWorld {
     PxVec3 _gravity;
     PxVec3 _friction;
     std::vector<ContactPoint> _contacts;
+    std::weak_ptr<ContactDisplayData> _contactDisplay;
     std::unordered_set<const PxActor*> _groundActors;
     std::unordered_map<MaterialKey, PxMaterial*, MaterialKeyHash>
         _materialCache;
     std::unique_ptr<ContactReportCallback> _contactCallback;
     std::unordered_map<const D6Joint*, std::weak_ptr<D6Joint>> _d6Joints;
     std::shared_ptr<bool> _jointLifetime = std::make_shared<bool>(true);
+    std::unique_ptr<Scene::ScenePhysicsSystem> _scenePhysics;
     friend class D6Joint;
     friend class JointBody;
     friend class Articulation;
@@ -197,6 +213,8 @@ class PhysicsWorld {
   public:
     PhysicsWorld(PhysicsConfig config);
     ~PhysicsWorld();
+    Scene::ScenePhysicsSystem& getScenePhysicsSystem();
+    PxRigidActor* createRigidFromPrim(const Scene::Prim& prim);
     // Diagnostic count of registered D6 handles, not enabled constraints.
     // Includes handles with deleted endpoints until release/destruction.
     size_t numTrackedD6Joints() const { return _d6Joints.size(); }
@@ -304,10 +322,14 @@ class PhysicsWorld {
 
     const std::vector<ContactPoint>& getContacts() const { return _contacts; }
     PxU32 numContacts() const { return static_cast<PxU32>(_contacts.size()); }
-    void clearContacts() {
-        _contacts.clear();
-        ++_contactRevision;
+    void clearContacts();
+    bool hasContactSamples() const {
+        return !_contacts.empty() || !_contactDisplay.expired();
     }
+    std::vector<PxRigidActor*> inspectionActors() const;
+    std::shared_ptr<ContactDisplayData> inspectContacts();
+    // Invalidate only pairs involving actors that moved or will be released.
+    void discardContacts(const std::unordered_set<const PxActor*>& actors);
     uint64_t contactRevision() const { return _contactRevision; }
     float contactDt() const { return _contactDt; }
     bool contactReportsEnabled() const { return bool(_contactCallback); }
@@ -367,6 +389,12 @@ inline glm::vec3 pxToVec3(const physx::PxVec3& v) {
 
 inline physx::PxVec3 toPxVec3(const glm::vec3& v) {
     return physx::PxVec3(v.x, v.y, v.z);
+}
+
+inline PxTransform toPxTransform(const glm::mat4& pose) {
+    const auto q = glm::normalize(glm::quat_cast(pose));
+    return PxTransform(toPxVec3(glm::vec3(pose[3])),
+                       PxQuat(q.x, q.y, q.z, q.w));
 }
 
 } // namespace KE

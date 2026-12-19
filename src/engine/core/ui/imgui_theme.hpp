@@ -5,14 +5,29 @@
 
 namespace KE {
 
+inline constexpr float panelFontSize = 14.0f;
+
+// GLFW uses logical coordinates on Retina. The web canvas already supplies
+// framebuffer pixels, so only GLFW needs a separate rasterization density.
+inline ImFont* addPanelFont(ImFontAtlas& atlas, const char* path, float size,
+                            bool korean, float density = 1.0f) {
+    ImFontConfig config;
+    config.OversampleH = 2;
+    config.OversampleV = 1;
+    config.RasterizerDensity = density;
+    return atlas.AddFontFromFileTTF(
+        path, size, &config, korean ? atlas.GetGlyphRangesKorean() : nullptr);
+}
+
 // Merge into the text font at its current pixel size. ImGui retains the
 // glyph range until the host builds the atlas.
 inline bool mergeFontAwesome(ImFontAtlas& atlas, const char* path,
-                             float textSize) {
+                             float textSize, float density = 1.0f) {
     const float iconSize = textSize * 2.0f / 3.0f;
     ImFontConfig config;
     config.MergeMode = true;
     config.PixelSnapH = true;
+    config.RasterizerDensity = density;
     config.GlyphMinAdvanceX = iconSize;
     static const ImWchar ranges[] = {ICON_MIN_FA, ICON_MAX_16_FA, 0};
     return atlas.AddFontFromFileTTF(path, iconSize, &config, ranges) != nullptr;

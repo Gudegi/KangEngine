@@ -19,6 +19,10 @@
 #include "asset/heightmap_loader.hpp"
 #include "asset/articulation_desc.hpp"
 #include "asset/rigid_desc.hpp"
+#include "engine/scene/native/prim.hpp"
+#include "engine/scene/component/articulation_component.hpp"
+#include "engine/scene/component/rigid_body_component.hpp"
+#include "engine/scene/component/scene_physics_system.hpp"
 #include "physics/articulation.hpp"
 #include "physics/articulation_collision_query.hpp"
 #include "physics/d6_joint.hpp"
@@ -34,30 +38,6 @@ namespace py = pybind11;
 
 #ifdef KANGENGINE_USE_PHYSX
 namespace {
-
-std::vector<physx::PxRigidActor*> inspectionActors(KE::PhysicsWorld& world) {
-    using namespace physx;
-
-    auto* scene = world.getScene();
-    const auto flags =
-        PxActorTypeFlag::eRIGID_STATIC | PxActorTypeFlag::eRIGID_DYNAMIC;
-    std::vector<PxActor*> actors(scene->getNbActors(flags));
-    scene->getActors(flags, actors.data(), static_cast<PxU32>(actors.size()));
-    std::vector<PxRigidActor*> result;
-    for (auto* actor : actors)
-        result.push_back(static_cast<PxRigidActor*>(actor));
-
-    std::vector<PxArticulationReducedCoordinate*> articulations(
-        scene->getNbArticulations());
-    scene->getArticulations(articulations.data(),
-                            static_cast<PxU32>(articulations.size()));
-    for (auto* articulation : articulations) {
-        std::vector<PxArticulationLink*> links(articulation->getNbLinks());
-        articulation->getLinks(links.data(), static_cast<PxU32>(links.size()));
-        result.insert(result.end(), links.begin(), links.end());
-    }
-    return result;
-}
 
 py::list queryShapeInfo(const std::vector<KE::Physics::QueryShape>& shapes,
                        bool includeMeshData, bool includeActorPose = true) {
@@ -1159,6 +1139,57 @@ void bind_physics(py::module& m) {
         .def("set_frames", &D6Joint::setFrames, py::arg("frame0"), py::arg("frame1"))
         .def("release", &D6Joint::release);
 
+    using Scene::ScenePhysicsSystem;
+    py::class_<ScenePhysicsSystem>(
+        physics, "ScenePhysicsSystem",
+        "Optional CPU rigid-body and articulation synchronization.")
+        .def("register_rigid_body", &ScenePhysicsSystem::registerRigidBody,
+             py::arg("prim"))
+        .def("register_articulation", &ScenePhysicsSystem::registerArticulation,
+             py::arg("root"))
+        .def("register_subtree", &ScenePhysicsSystem::registerSubtree,
+             py::arg("root"))
+        .def("unregister",
+             py::overload_cast<Scene::RigidBodyComponent&>(
+                 &ScenePhysicsSystem::unregister),
+             py::arg("component"))
+        .def("unregister",
+             py::overload_cast<Scene::ArticulationComponent&>(
+                 &ScenePhysicsSystem::unregister),
+             py::arg("component"))
+        .def("clear", &ScenePhysicsSystem::clear)
+        .def("reset", &ScenePhysicsSystem::reset)
+        .def(
+            "get_state",
+            [](const ScenePhysicsSystem& system, const Scene::Prim& prim) {
+                const auto state = system.getState(prim);
+                const auto vec = [](glm::vec3 v) {
+                    return py::make_tuple(v.x, v.y, v.z);
+                };
+                const auto q = state.rotation;
+                py::dict result;
+                result["position"] = vec(state.position);
+                result["quat_xyzw"] = py::make_tuple(q.x, q.y, q.z, q.w);
+                result["linear_velocity"] = vec(state.linearVelocity);
+                result["angular_velocity"] = vec(state.angularVelocity);
+                result["dof_positions"] = state.dofPositions;
+                result["dof_velocities"] = state.dofVelocities;
+                return result;
+            },
+            py::arg("prim"))
+        .def_property_readonly("registration_count",
+                               &ScenePhysicsSystem::registrationCount)
+        .def("sync_before_simulation",
+             &ScenePhysicsSystem::syncBeforeSimulation)
+        .def("sync_after_simulation", &ScenePhysicsSystem::syncAfterSimulation)
+        .def("step", &ScenePhysicsSystem::step,
+             "Sync active and static state, step the world once and publish "
+             "dynamic poses.");
+
+    py::class_<ContactDisplayData, std::shared_ptr<ContactDisplayData>>(
+        physics, "_ContactDisplayData")
+        .def_readonly("sleeping_count", &ContactDisplayData::sleepingCount);
+
     py::class_<PhysicsWorld>(
         physics, "PhysicsWorld",
         "PhysX simulation world for rigid bodies and articulations.")
@@ -1205,7 +1236,7 @@ void bind_physics(py::module& m) {
                 std::vector<std::shared_ptr<JointBody>> bodies;
                 std::vector<int> jointBodyIds;
                 std::vector<std::array<float, 7>> jointFrames;
-                for (auto* actor : inspectionActors(world)) {
+                for (auto* actor : world.inspectionActors()) {
                     if (!actor->is<PxRigidBody>())
                         continue;
 
@@ -1231,7 +1262,7 @@ void bind_physics(py::module& m) {
                  std::vector<int> groups;
                  std::unordered_map<const PxArticulationReducedCoordinate*, int>
                      robots;
-                 for (auto* actor : inspectionActors(world)) {
+                 for (auto* actor : world.inspectionActors()) {
                      auto* body = actor->is<PxRigidBody>();
                      if (!body)
                          continue;
@@ -1258,7 +1289,7 @@ void bind_physics(py::module& m) {
                  std::vector<std::array<float, 3>> centers;
                  std::vector<float> radii;
                  float mass = 0.0f;
-                 for (auto* actor : inspectionActors(world)) {
+                 for (auto* actor : world.inspectionActors()) {
                      if (auto* body = actor->is<PxRigidBody>()) {
                          bodies.push_back(
                              std::make_shared<JointBody>(world, actor));
@@ -1303,38 +1334,18 @@ void bind_physics(py::module& m) {
              })
         .def("_get_contact_display_data",
              [](PhysicsWorld& world, bool velocities) {
-                 if (world.isGpuEnabled())
-                     throw std::runtime_error(
-                         "GPU contact inspection requires PhysicsGpuSystem");
-                 if (world.getContacts().empty())
-                     return py::array_t<float>(std::vector<py::ssize_t>{0, 13});
-
-                 const auto actors = inspectionActors(world);
-                 const std::unordered_set<const PxActor*> alive(actors.begin(),
-                                                                actors.end());
-                 std::vector<const ContactPoint*> contacts;
-                 for (const auto& contact : world.getContacts())
-                     if (alive.count(contact.actor0) &&
-                         alive.count(contact.actor1))
-                         contacts.push_back(&contact);
-
+                 auto display = world.inspectContacts();
+                 const auto& contacts = display->points;
                  py::array_t<float> result(
                      {static_cast<py::ssize_t>(contacts.size()),
                       py::ssize_t(13)});
                  auto out = result.mutable_unchecked<2>();
                  for (size_t i = 0; i < contacts.size(); ++i) {
-                     const auto& c = *contacts[i];
-                     PxVec3 relative(0.0f);
-                     if (velocities) {
-                         const PxVec3 point(c.position.x, c.position.y,
-                                            c.position.z);
-                         if (auto* body = c.actor0->is<PxRigidBody>())
-                             relative +=
-                                 PxRigidBodyExt::getVelocityAtPos(*body, point);
-                         if (auto* body = c.actor1->is<PxRigidBody>())
-                             relative -=
-                                 PxRigidBodyExt::getVelocityAtPos(*body, point);
-                     }
+                     const auto& c = contacts[i];
+                     const auto relative =
+                         velocities && i >= display->sleepingCount
+                             ? c.relativeVelocity()
+                             : glm::vec3(0.f);
                      for (int axis = 0; axis < 3; ++axis) {
                          out(i, axis) = c.position[axis];
                          out(i, 3 + axis) = c.normal[axis];
@@ -1343,7 +1354,7 @@ void bind_physics(py::module& m) {
                      }
                      out(i, 9) = c.separation;
                  }
-                 return result;
+                 return py::make_tuple(result, display);
              })
         .def("_pick_collision_body",
              [](PhysicsWorld& world, const glm::vec3& origin,
@@ -1403,9 +1414,21 @@ void bind_physics(py::module& m) {
                      std::make_shared<JointBody>(world, actor),
                      int(found - shapes.begin()));
              })
+        .def("_inspection_motion", [](PhysicsWorld& world,
+                  const std::shared_ptr<JointBody>& body)
+                  -> std::optional<Scene::BodyMotion> {
+            if (world.isGpuEnabled() || !body || !body->valid())
+                return std::nullopt;
+            auto* actor = body->actor()->is<PxRigidBody>();
+            if (!actor || actor->getScene() != world.getScene())
+                return std::nullopt;
+            return Scene::BodyMotion{actor->getMass(),
+                                     pxToGlm(actor->getLinearVelocity()),
+                                     pxToGlm(actor->getAngularVelocity())};
+        })
         .def("_get_collision_body_geometry",
-             [](PhysicsWorld& world,
-                const std::shared_ptr<JointBody>& body) -> py::object {
+             [](PhysicsWorld& world, const std::shared_ptr<JointBody>& body,
+                bool includeMeshData) -> py::object {
                  if (!body || !body->valid())
                      return py::none();
                  const auto* actor = body->actor();
@@ -1430,9 +1453,10 @@ void bind_physics(py::module& m) {
                  result["available"] = true;
                  std::vector<Physics::QueryShape> snapshot;
                  appendCollisionGeometry(*actor, 0, -1, snapshot, readPose);
-                 result["shapes"] = queryShapeInfo(snapshot, true, readPose);
+                 result["shapes"] = queryShapeInfo(snapshot, includeMeshData, readPose);
                  return result;
-             })
+             },
+             py::arg("body"), py::arg("include_mesh_data") = true)
         .def("_get_dynamic_collision_geometry",
              [](PhysicsWorld& world) {
                  auto* scene = world.getScene();
@@ -1883,6 +1907,20 @@ void bind_physics(py::module& m) {
                 const std::vector<CollisionMaterialOverride>& overrides) {
                  return self.setRigidCollisionMaterialOverrides(rigid, data, overrides);
              }, py::arg("rigid"), py::arg("data"), py::arg("material_overrides"))
+        .def("get_scene_physics_system", &PhysicsWorld::getScenePhysicsSystem,
+             py::return_value_policy::reference_internal)
+        .def(
+            "create_rigid_from_prim",
+            [](PhysicsWorld& self, const Scene::Prim& prim) {
+                auto* actor = self.createRigidFromPrim(prim);
+                if (auto* dynamic = actor->is<PxRigidDynamic>())
+                    return py::cast(dynamic,
+                                    py::return_value_policy::reference);
+                return py::cast(actor->is<PxRigidStatic>(),
+                                py::return_value_policy::reference);
+            },
+            py::arg("prim"),
+            "Create an independent actor at the active prim's world pose.")
         .def(
             "create_dynamic_rigid",
             [](PhysicsWorld& self, const Asset::RigidDesc& data,
@@ -2470,6 +2508,20 @@ void bind_physics(py::module& m) {
             py::arg("effort_limits"), "Set per-DOF effort limits.")
         .def("set_effort_limits", &Articulation::setEffortLimits,
              py::arg("effort_limits"), "Set per-DOF effort limits.")
+        .def(
+            "set_velocity_limits",
+            [](Articulation& self, float limit) {
+                self.setVelocityLimits(std::vector<float>(self.numDofs(), limit));
+            },
+            py::arg("velocity_limits"), "Set one speed limit for all joint DOFs.")
+        .def(
+            "set_velocity_limits",
+            [](Articulation& self, const FloatArray& limits) {
+                self.setVelocityLimits(floatVectorArray(limits, "velocity_limits"));
+            },
+            py::arg("velocity_limits"), "Set per-DOF speed limits in rad/s or m/s.")
+        .def("set_velocity_limits", &Articulation::setVelocityLimits,
+             py::arg("velocity_limits"), "Set per-DOF speed limits in rad/s or m/s.")
         .def(
             "set_joint_forces",
             [](Articulation& self, const FloatArray& forces) {

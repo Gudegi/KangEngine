@@ -19,9 +19,48 @@ void checkTranslation(Prim& prim, glm::vec3 expected) {
     require(glm::all(glm::epsilonEqual(prim.getLocalTranslation(), expected, 1e-5f)),
             "xform operation order changed translation");
 }
+
+void checkReparent() {
+    Prim root("", PrimType::Root);
+    Prim other("", PrimType::Root);
+    auto* group = root.addChild("group", PrimType::Xform);
+    auto* child = group->addChild("child", PrimType::Xform);
+    auto* target = root.addChild("target", PrimType::Xform);
+    group->setLocalTranslation({1, 2, 3});
+    child->setLocalTranslation({4, 5, 6});
+    const auto world = child->computeWorldMatrix();
+
+    require(!group->reparent(*group) && !group->reparent(*child),
+            "accepted a cycle");
+    require(!group->reparent(other), "accepted a different scene");
+    target->addChild("group", PrimType::Xform);
+    require(!group->reparent(*target), "overwrote an existing sibling");
+    target->removeChild("group");
+    target->setLocalScale({0, 2, 4});
+    require(!group->reparent(*target), "accepted a singular parent");
+    require(root.getPrimAtPath("/group/child") == child,
+            "rejected move changed the hierarchy");
+
+    target->setLocalScale({2, 2, 4});
+    target->setLocalTranslation({1, 4, 7});
+    const auto version = root.structureVersion();
+    require(group->reparent(*target), "failed to move a group");
+    require(root.structureVersion() != version && !root.getChild("group") &&
+                root.getPrimAtPath("/target/group/child") == child &&
+                child->getPath() == "/target/group/child",
+            "subtree lookup or structure version is stale");
+    require(child->computeWorldMatrix() == world,
+            "move changed child world pose");
+    target->setLocalTranslation({2, 4, 7});
+    require(child->computeWorldMatrix()[3] == world[3] + glm::vec4(1, 0, 0, 0),
+            "child did not follow the new parent");
+    require(group->reparent(root) && child->getPath() == "/group/child",
+            "could not return the subtree to the root");
+}
 } // namespace
 
 int main() {
+    checkReparent();
     Prim prim("ordered", PrimType::Xform);
     auto component = prim.getTransformComponent();
     prim.setAttribute(XformTokens::translate, glm::vec3(1, 2, 3));
@@ -82,5 +121,6 @@ int main() {
         rejected = true;
     }
     require(rejected, "xform data was stored outside a TransformComponent");
-    std::cout << "PASS: TransformComponent source, xform order, and Attribute access\n";
+    std::cout << "PASS: TransformComponent source, xform order, Attribute "
+                 "access and reparenting\n";
 }

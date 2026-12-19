@@ -20,7 +20,7 @@ data = world.load_usd("robot.usd", order="DFS")
 USD requires a native build with `USE_USD` enabled. It selects the default
 prim; pass `prim_path="/Robot"` to select a different robot subtree.
 For material support and limitations, see
-[USD scenes](../scene_rendering/LOAD_ASSETS.md#usd-scenes).
+[Static USD scenes](../scene_rendering/LOAD_ASSETS.md#static-usd-scenes).
 
 | Format | Supported joints | 3-axis rotation |
 | --- | --- | --- |
@@ -243,6 +243,11 @@ storage, so use `.clone()` when retaining a sample. Advanced callers can use
 the last incoming-wrench fetch.
 
 ## Control
+
+Call `robot.set_velocity_limits(20.0)` before stepping to set a speed limit
+on all joint DOFs, or pass one value per DOF in `robot.joint_names` order.
+Use rad/s for rotational axes and m/s for linear axes. The override applies
+only to this PhysX articulation and leaves the source asset unchanged.
 
 Run the complete control example with an MJCF file:
 

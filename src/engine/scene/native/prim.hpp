@@ -24,6 +24,9 @@
 namespace KE {
 
 class Material;
+namespace Asset {
+struct RigidDesc;
+}
 
 namespace Scene {
 
@@ -38,6 +41,8 @@ class SelectionComponent;
 class ArticulationComponent;
 class ArticulationBindingComponent;
 class CollisionShapeComponent;
+class RigidBodyComponent;
+class PhysicsInspectionComponent;
 
 // Prim 타입
 enum class PrimType {
@@ -62,6 +67,9 @@ enum class ManipulationPolicy {
 // Scene Graph Node (USD Prim처럼)
 class Prim {
   private:
+    friend class TransformComponent;
+    friend class ScenePhysicsSystem;
+
     std::string _name; // "Cube"
     std::string _path; // "/World/Cube"
     PrimType _type;
@@ -83,6 +91,8 @@ class Prim {
     std::shared_ptr<ArticulationComponent> _articulationComponent;
     std::shared_ptr<ArticulationBindingComponent> _articulationBindingComponent;
     std::shared_ptr<CollisionShapeComponent> _collisionShapeComponent;
+    std::shared_ptr<RigidBodyComponent> _rigidBodyComponent;
+    std::shared_ptr<PhysicsInspectionComponent> _physicsInspectionComponent;
 
     bool _renderable = false; // true for prim types that can submit geometry
     bool _visible = true; // runtime show/hide toggle(just render visibility)
@@ -92,6 +102,7 @@ class Prim {
     void setAttributeValue(const Token& name, AttributeValue value);
     const AttributeValue* findAttribute(const Token& name) const;
     void markStructureChanged();
+    glm::mat4 computeRigidPose() const;
     void markWorldTransformDirtyRecursive();
     TransformComponent& getTransformComponentOrThrow();
     const TransformComponent& getTransformComponentOrThrow() const;
@@ -109,9 +120,18 @@ class Prim {
     // 계층 구조
     Prim* addChild(const std::string& name, PrimType type);
     bool removeChild(const std::string& name);
+    // Move within one scene and preserve world pose. Path-based consumers
+    // must refresh their bindings after moving a subtree.
+    bool reparent(Prim& parent);
     Prim* getChild(const std::string& name) const;
     Prim* getPrimAtPath(const std::string& path); // "/World/Cube" 경로로 탐색
+    bool hasChildren() const { return !_children.empty(); }
     std::vector<Prim*> getChildren() const;
+    // Includes inactive children. The visitor must not change the hierarchy.
+    template <typename Visitor> void forEachChild(Visitor&& visit) const {
+        for (const auto& child : _children)
+            visit(*child);
+    }
 
     // Getters
     const std::string& getName() const { return _name; }
@@ -190,6 +210,32 @@ class Prim {
         return _articulationBindingComponent != nullptr;
     }
     bool removeArticulationBindingComponent();
+
+    std::shared_ptr<RigidBodyComponent>
+    addRigidBodyComponent(const Asset::RigidDesc& data, bool dynamic);
+    std::shared_ptr<RigidBodyComponent> getRigidBodyComponent() const {
+        return _rigidBodyComponent;
+    }
+    bool hasRigidBodyComponent() const {
+        return _rigidBodyComponent != nullptr;
+    }
+    bool removeRigidBodyComponent();
+
+    // Descriptor access for file exchange and explicit actor creation.
+    void setRigidBody(const Asset::RigidDesc& data, bool dynamic);
+    const Asset::RigidDesc* getRigidBody() const;
+    glm::mat4 computeRigidBodyPose() const;
+    bool isDynamicRigidBody() const;
+
+    std::shared_ptr<PhysicsInspectionComponent> addPhysicsInspectionComponent();
+    std::shared_ptr<PhysicsInspectionComponent>
+    getPhysicsInspectionComponent() const {
+        return _physicsInspectionComponent;
+    }
+    bool hasPhysicsInspectionComponent() const {
+        return _physicsInspectionComponent != nullptr;
+    }
+    bool removePhysicsInspectionComponent();
 
     std::shared_ptr<CollisionShapeComponent> addCollisionShapeComponent();
     std::shared_ptr<CollisionShapeComponent> getCollisionShapeComponent() const;
@@ -294,6 +340,7 @@ class Prim {
 
     // Inspection snapshot; xform values remain owned by TransformComponent.
     std::unordered_map<Token, AttributeValue, Token::Hash> getAttributes() const;
+    bool hasCustomAttributes() const { return !_Attributes.empty(); }
 
     bool isRenderable() const { return _renderable; }
     bool isVisible() const { return _visible; }

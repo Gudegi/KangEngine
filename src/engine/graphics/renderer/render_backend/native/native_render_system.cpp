@@ -75,10 +75,6 @@ void NativeRenderSystem::initialize(int width, int height) {
     _rasterizer = std::make_unique<Rasterizer>(&_device);
     _postProcessor = std::make_unique<PostProcessor>();
     _postProcessor->init(&_device, _width, _height);
-    _previewPostProcessor = std::make_unique<PostProcessor>();
-    _previewPostProcessor->init(&_device, _width, _height);
-    _previewPostWidth = _width;
-    _previewPostHeight = _height;
     _selectionOutlineProcessor = std::make_unique<SelectionOutlineProcessor>();
     if (capabilities().selectionOutline)
         _selectionOutlineProcessor->init(&_device, _width, _height);
@@ -95,9 +91,6 @@ void NativeRenderSystem::resize(int width, int height) {
     rebuildSceneRenderTarget();
     _selectionMaskFramebuffer->resize(width, height);
     _postProcessor->resize(width, height);
-    _previewPostProcessor->resize(width, height);
-    _previewPostWidth = width;
-    _previewPostHeight = height;
     if (capabilities().selectionOutline)
         _selectionOutlineProcessor->resize(width, height);
     _renderer.setViewportSize(width, height);
@@ -119,8 +112,18 @@ void NativeRenderSystem::setViewSettings(const RenderViewSettings& settings) {
 
 void NativeRenderSystem::syncFrame(const glm::mat4& view,
                                    const glm::mat4& projection) {
+    // Streaming updates may replace textures shared by several materials.
+    // Retire them only after every material has rebound its texture pointers.
+    for (auto& [definition, texture] : _materialTextures)
+        texture.used = false;
     for (auto& [source, material] : _sourceMaterials)
         updateMaterialSource(*source, *material);
+    for (auto it = _materialTextures.begin(); it != _materialTextures.end();) {
+        if (!it->second.used)
+            it = _materialTextures.erase(it);
+        else
+            ++it;
+    }
     _rasterizer->updateFrameData(view, projection);
 }
 
@@ -192,7 +195,8 @@ void NativeRenderSystem::removeSceneBatch(RenderableHandle handle) {
         [source](const auto& entry) { return entry.second == source; });
     if (!used) {
         _legacyMaterials.erase(source);
-        _sourceMaterials.erase(source);
+        if (_sourceMaterials.erase(source) && _sourceMaterials.empty())
+            _materialTextures.clear();
     }
 }
 
@@ -219,10 +223,12 @@ void NativeRenderSystem::updateMaterialSource(
             if (!image)
                 throw std::runtime_error("Failed to create material texture: " +
                                          definition->path);
-            found =
-                _materialTextures.emplace(definition, std::move(image)).first;
+            found = _materialTextures
+                        .emplace(definition, MaterialTexture{std::move(image)})
+                        .first;
         }
-        return found->second.get();
+        found->second.used = true;
+        return found->second.image.get();
     };
     if (auto* color = dynamic_cast<ColorMaterial*>(&material)) {
         for (const auto& [slot, resource] : source.textures)
@@ -350,32 +356,41 @@ void NativeRenderSystem::syncScene(const Scene::RenderSceneFrame& scene) {
     _sceneLighting = std::move(snapshot.lighting);
 }
 
-void NativeRenderSystem::syncSceneSnapshot(
-    const Scene::RenderSceneFrame& scene) {
-    // Reject unsupported inputs before changing the last accepted scene.
+void NativeRenderSystem::validateLights(
+    const Scene::RenderLightData& lighting) {
     size_t rectangleCount = 0;
-    for (const auto& source : scene.lighting.lights)
+    for (const auto& source : lighting.lights)
         rectangleCount +=
             std::holds_alternative<Scene::RectLight>(source.light);
     if (rectangleCount > MaxRectLights)
         throw std::invalid_argument(
             "Native supports at most 16 visible RectLights");
+}
+
+void NativeRenderSystem::validateStaticObject(
+    const Scene::RenderObjectSource& object) {
+    if (object.mesh.resource == Scene::InvalidResourceHandle ||
+        object.materialResource == Scene::InvalidResourceHandle ||
+        !object.mesh.mesh || object.mesh.mesh->vertices.empty() ||
+        object.mesh.mesh->indices.empty())
+        throw std::invalid_argument(
+            "Static scene requires registered triangle meshes");
+    const auto& material = object.material;
+    if (object.alphaMode != AlphaMode::Opaque ||
+        material.shadingModel != MaterialShadingModel::PBR || material.unlit ||
+        material.hasNativeTextures || material.baseColor.a != 1.0f ||
+        object.color.a != 1.0f || !object.mesh.mesh->colors.empty())
+        throw std::invalid_argument(
+            "Static scene requires opaque lit PBR and source textures");
+}
+
+void NativeRenderSystem::syncSceneSnapshot(
+    const Scene::RenderSceneFrame& scene) {
+    // Reject unsupported inputs before changing the last accepted scene.
+    validateLights(scene.lighting);
     std::set<Scene::ResourceHandle> textureIds;
     for (const auto& object : scene.objects) {
-        if (object.mesh.resource == Scene::InvalidResourceHandle ||
-            object.materialResource == Scene::InvalidResourceHandle ||
-            !object.mesh.mesh || object.mesh.mesh->vertices.empty() ||
-            object.mesh.mesh->indices.empty())
-            throw std::invalid_argument(
-                "Static scene requires registered triangle meshes");
-        const auto& material = object.material;
-        if (object.alphaMode != AlphaMode::Opaque ||
-            material.shadingModel != MaterialShadingModel::PBR ||
-            material.unlit || material.hasNativeTextures ||
-            material.baseColor.a != 1.0f || object.color.a != 1.0f ||
-            !object.mesh.mesh->colors.empty())
-            throw std::invalid_argument(
-                "Static scene requires opaque lit PBR and source textures");
+        validateStaticObject(object);
         const SceneBatchKey key{object.mesh.resource, object.materialResource,
                                 object.doubleSided, object.castsShadow,
                                 object.geometry ? object.id : 0};
@@ -538,16 +553,48 @@ void NativeRenderSystem::renderScene(const glm::mat4& view,
 
 void NativeRenderSystem::requestPick(const RenderPickRequest& request) {
     _pickResult.reset();
+#ifdef __EMSCRIPTEN__
+    _rasterizer->requestScreenPick(request.ndc, request.view,
+                                   request.projection, request.width,
+                                   request.height);
+    _pickResult = RenderPickResult{request.id, request.frame, {}};
+#else
     const auto hit =
         _rasterizer->pickScreen(request.ndc, request.view, request.projection,
                                 request.width, request.height);
     _pickResult = RenderPickResult{request.id, request.frame, hit};
+#endif
 }
 
 std::optional<RenderPickResult> NativeRenderSystem::pollPick() {
+#ifdef __EMSCRIPTEN__
+    if (!_pickResult)
+        return std::nullopt;
+    const auto hit = _rasterizer->pollScreenPick();
+    if (!hit)
+        return std::nullopt;
+    _pickResult->hit = *hit;
+#endif
     auto result = _pickResult;
     _pickResult.reset();
     return result;
+}
+
+RenderPickHit
+NativeRenderSystem::sceneObjectSelection(Scene::RenderInstanceId id) const {
+    for (const auto& [key, batch] : _sceneBatches) {
+        const auto& ids = batch->instances.ids;
+        auto found = std::find(ids.begin(), ids.end(), id);
+        if (found == ids.end())
+            continue;
+        RenderPickHit hit;
+        hit.hit = true;
+        hit.handle = batch->handle;
+        hit.sceneInstanceId = id;
+        hit.instanceIndex = int(found - ids.begin());
+        return hit;
+    }
+    return {};
 }
 
 void NativeRenderSystem::endFrame(const RenderPickHit& selection,
@@ -623,7 +670,13 @@ Backend::Texture* NativeRenderSystem::renderCameraPreview(
 
     _renderer.renderSceneToFramebuffer(
         view, projection, _previewFramebuffer.get(), width, height, true);
-    if (_previewPostWidth != width || _previewPostHeight != height) {
+    // Camera View owns its extent independently of the main surface.
+    if (!_previewPostProcessor) {
+        _previewPostProcessor = std::make_unique<PostProcessor>();
+        _previewPostProcessor->init(&_device, width, height);
+        _previewPostWidth = width;
+        _previewPostHeight = height;
+    } else if (_previewPostWidth != width || _previewPostHeight != height) {
         _previewPostProcessor->resize(width, height);
         _previewPostWidth = width;
         _previewPostHeight = height;
@@ -636,7 +689,8 @@ Backend::Texture* NativeRenderSystem::renderCameraPreview(
 }
 
 Backend::Framebuffer* NativeRenderSystem::previewFramebuffer() const {
-    return _previewPostProcessor->getOutputFramebuffer();
+    return _previewPostProcessor ? _previewPostProcessor->getOutputFramebuffer()
+                                 : nullptr;
 }
 
 RenderImage NativeRenderSystem::readImage(bool flipY) {

@@ -204,7 +204,18 @@ void PanelLayout::viewMenu() {
     ImGui::EndMenu();
 }
 
-void PanelLayout::layoutButtons() {
+bool PanelLayout::menuBarButton(const char* icon, const char* tooltip,
+                                bool selected) {
+    const auto color = selected ? ImGuiCol_HeaderHovered : ImGuiCol_MenuBarBg;
+    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(color));
+    const bool pressed = ImGui::Button(icon, {ImGui::GetFrameHeight(), 0.0f});
+    ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+        ImGui::SetTooltip("%s", tooltip);
+    return pressed;
+}
+
+void PanelLayout::layoutButtons(const std::function<void(float)>& center) {
     char fpsText[32];
     std::snprintf(fpsText, sizeof(fpsText), "FPS: %d",
                   int(ImGui::GetIO().Framerate));
@@ -218,6 +229,14 @@ void PanelLayout::layoutButtons() {
         buttonWidth * 3.0f + buttonSpacing * 2.0f + fpsSpacing + textWidth;
     const float cursorX =
         ImGui::GetWindowWidth() - controlsWidth - rightPadding;
+
+    // ImGui clips the top border of the main menu but includes the bottom one.
+    auto* draw = ImGui::GetWindowDrawList();
+    auto clipMax = draw->GetClipRectMax();
+    clipMax.y -= style.WindowBorderSize;
+    draw->PushClipRect(draw->GetClipRectMin(), clipMax);
+    if (center)
+        center(cursorX - buttonSpacing);
     if (cursorX > ImGui::GetCursorPosX()) {
         ImGui::SetCursorPosX(cursorX);
     }
@@ -225,16 +244,8 @@ void PanelLayout::layoutButtons() {
     {
         auto layoutButton = [&](const char* label, const char* tooltip,
                                 UILayoutMode mode) {
-            const bool selected = getLayoutMode() == mode;
-            const ImGuiCol buttonColor =
-                selected ? ImGuiCol_HeaderHovered : ImGuiCol_MenuBarBg;
-            ImGui::PushStyleColor(ImGuiCol_Button,
-                                  ImGui::GetStyleColorVec4(buttonColor));
-            if (ImGui::Button(label, ImVec2(buttonWidth, 0.0f)))
+            if (menuBarButton(label, tooltip, getLayoutMode() == mode))
                 setLayoutMode(mode);
-            ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-                ImGui::SetTooltip("%s", tooltip);
         };
 
         layoutButton(ICON_FA_EYE "##ViewerLayout", "Viewer Mode",
@@ -247,6 +258,7 @@ void PanelLayout::layoutButtons() {
                      UILayoutMode::Overlay);
         ImGui::SameLine(0.0f, fpsSpacing);
     }
+    draw->PopClipRect();
     ImGui::TextDisabled("%s", fpsText);
     ImGui::Spacing();
 }

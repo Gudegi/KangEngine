@@ -22,7 +22,7 @@ class Case:
 
 PY = "python/examples/smoke/"
 CPP = "examples/smokes/"
-CASES = (
+NATIVE_CASES = (
     Case(PY + "api/public_api_surface_smoke.py", ("core",)),
     Case(PY + "api/public_stub_surface_smoke.py", ("core",)),
     Case(PY + "api/quaternion_binding_smoke.py", ("core",)),
@@ -46,6 +46,9 @@ CASES = (
     Case(PY + "physics/articulation_builder_smoke.py", ("physics",), ("physx",)),
     Case(PY + "physics/d6_joint_batch_smoke.py", ("physics",), ("physx",)),
     Case(PY + "physics/physics_cpu_system_smoke.py", ("physics",), ("physx",)),
+    Case(PY + "physics/scene_physics_system_smoke.py", ("physics",), ("physx",)),
+    Case(PY + "physics/rigid_scene_smoke.py", ("physics",), ("physx", "usd", "opengl")),
+    Case(PY + "physics/articulation_scene_smoke.py", ("physics",), ("physx", "usd", "opengl")),
     Case(PY + "physics/physics_gpu_system_smoke.py", ("gpu",), ("physx", "cuda"), timeout=600),
     Case(PY + "rendering/app_backend_smoke.py", ("render",), ("opengl", "physx")),
     Case(PY + "rendering/app_texture_source_smoke.py", ("render",), ("opengl",)),
@@ -110,6 +113,8 @@ CASES = (
     Case(PY + "rendering/memory_texture_source_smoke.py", ("render",), ("opengl",)),
     Case(PY + "rendering/render_scene_data_collector_smoke.py", ("render", "core")),
     Case(PY + "rendering/renderer_profiler_smoke.py", ("render",), ("opengl",)),
+    Case(PY + "rendering/scene_archive_smoke.py", ("render",), ("opengl",)),
+    Case(PY + "rendering/usd_scene_archive_smoke.py", ("render",), ("opengl", "usd")),
     Case(PY + "rendering/scene_binding_updates_smoke.py", ("render",), ("opengl",)),
     Case(PY + "rendering/scene_hook_custom_pipeline_smoke.py", ("render",), ("opengl",)),
     Case(PY + "rendering/scene_light_sync_smoke.py", ("render",), ("opengl",)),
@@ -269,14 +274,40 @@ for name in (
         requirements += ("physx",)
     if name == "scene_renderer":
         args += ("--output", "{output}")
-    CASES += (Case(PY + f"rendering/{name}_smoke.py", ("ovrtx",),
-                   requirements, args, variant="ovrtx", timeout=600),)
+    NATIVE_CASES += (Case(PY + f"rendering/{name}_smoke.py", ("ovrtx",),
+                          requirements, args, variant="ovrtx", timeout=600),)
+
+# Browser suites require separate WASM builds and a WebGPU browser.
+WEB = "web/tests/"
+WEB_BROWSER = ("chrome", "webgpu", "remote-viewer")
+WEB_PHYSX = ("--build", "build/web/physx")
+WEB_CASES = (
+    Case(WEB + "smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "scene_export_control_smoke.py", ("web",), ("remote-viewer",)),
+    Case(WEB + "scene_input_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "dynamic_scene_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "panel_layout_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "imgui_panels_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "viewport_input_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "viewport_picking_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "scene_editor_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "scene_authoring_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "scene_file_smoke.py", ("web",), WEB_BROWSER + ("opengl",)),
+    Case(WEB + "asset_input_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "scene_inspector_smoke.py", ("web",), WEB_BROWSER),
+    Case(WEB + "physx_step_smoke.py", ("web",), ("chrome", "remote-viewer", "physx-wasm"), WEB_PHYSX),
+    Case(WEB + "physics_runtime_smoke.py", ("web",), WEB_BROWSER + ("physx-wasm",), WEB_PHYSX),
+    Case(WEB + "scene_playback_smoke.py", ("web-site",), WEB_BROWSER + ("pack_docs",)),
+    Case(WEB + "physics_site_smoke.py", ("web-site",), WEB_BROWSER + ("pack_docs",)),
+    Case(WEB + "scene_load_smoke.py", ("web-load",), WEB_BROWSER, timeout=900),
+)
+CASES = NATIVE_CASES + WEB_CASES
 
 SUITES = {
     suite: tuple(case.id for case in CASES if suite in case.suites)
     for suite in sorted({suite for case in CASES for suite in case.suites})
 }
-SUITES["all"] = tuple(case.id for case in CASES)
+SUITES["all"] = tuple(case.id for case in NATIVE_CASES)
 
 # Preserve the existing Makefile validation scope, including argument variants.
 SUITES.update({

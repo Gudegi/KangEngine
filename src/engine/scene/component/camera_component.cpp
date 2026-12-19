@@ -3,6 +3,7 @@
 #include "engine/scene/native/prim.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/trigonometric.hpp>
@@ -58,6 +59,21 @@ void CameraComponent::setOrthographic(float verticalSize, float nearPlane,
     _nearPlane = sanitizeNear(nearPlane);
     _farPlane = sanitizeFar(_nearPlane, farPlane);
     markChanged();
+}
+
+void CameraComponent::setFilmAperture(glm::vec2 aperture) {
+    requireAttached();
+    if (!std::isfinite(aperture.x) || !std::isfinite(aperture.y) ||
+        aperture.x <= 0 || aperture.y <= 0)
+        throw std::invalid_argument(_owner->getPath() +
+                                    ": invalid camera film aperture");
+    _filmAperture = aperture;
+    markChanged();
+}
+
+glm::vec2 CameraComponent::filmAperture() const {
+    requireAttached();
+    return _filmAperture;
 }
 
 float CameraComponent::verticalFovDegrees() const {

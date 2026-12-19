@@ -20,7 +20,8 @@ class SmokeRunnerTests(unittest.TestCase):
         sources = {
             str(path.relative_to(root))
             for directory, pattern in (("python/examples/smoke", "*.py"),
-                                       ("examples/smokes", "*.cpp"))
+                                       ("examples/smokes", "*.cpp"),
+                                       ("web/tests", "*.py"))
             for path in (root / directory).rglob(pattern)
         }
         registered = {case.source for case in CASES}
@@ -31,6 +32,12 @@ class SmokeRunnerTests(unittest.TestCase):
         for suite, members in SUITES.items():
             self.assertTrue(members, suite)
             self.assertFalse(set(members) - ids, suite)
+
+    def test_browser_suites_are_opt_in(self):
+        browser = run_smokes.select_cases(["web", "web-site", "web-load"], [])
+        self.assertEqual(set(browser), {case for case in CASES if case.source.startswith("web/")})
+        self.assertTrue(set(SUITES["all"]).isdisjoint(case.id for case in browser))
+        self.assertEqual(SUITES["web-load"], ("py:scene_load_smoke",))
 
     def test_selection_retains_variants_without_duplicate_execution(self):
         selected = run_smokes.select_cases(["render-component", "render"], [])
@@ -77,6 +84,7 @@ class SmokeRunnerTests(unittest.TestCase):
         )
         self.assertIn("MANUAL", result.stdout)
         self.assertIn("requires=", result.stdout)
+        self.assertIn("py:scene_load_smoke", result.stdout)
         all_result = subprocess.run(
             [sys.executable, "-S", str(root / "python/scripts/run_smokes.py"),
              "--suite", "all", "--suite", "core", "--list"],
@@ -84,7 +92,7 @@ class SmokeRunnerTests(unittest.TestCase):
         )
         ids = [line.split()[0] for line in all_result.stdout.splitlines()
                if line.startswith(("py:", "cpp:"))]
-        self.assertEqual(ids, [case.id for case in CASES])
+        self.assertEqual(ids, list(SUITES["all"]))
         self.assertNotIn("MANUAL", all_result.stdout)
         self.assertEqual(before, set((root / "build/smoke-logs").glob("*")))
 

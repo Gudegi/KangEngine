@@ -8,6 +8,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
+#include <functional>
 #include <unordered_map>
 
 namespace KE {
@@ -41,6 +42,13 @@ class TransformComponent : public ComponentBase {
 
   private:
     friend class Prim;
+    friend class ScenePhysicsSystem;
+    friend class ScenePhysicsSession;
+
+    std::function<void()> captureLocalTransform() const;
+
+    void setWorldMatrixWithParentInverse(const glm::mat4& matrix,
+                                         const glm::mat4& inverseParent);
 
     explicit TransformComponent(Prim* owner);
     void detach();

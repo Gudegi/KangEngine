@@ -8,6 +8,9 @@
 #include "../src/engine/graphics/material/colors.hpp"
 #include "engine/graphics/material/phongMaterials.hpp"
 #include "engine/core/ui/file_dialog.hpp"
+#include "engine/core/ui/base_panel.hpp"
+#include "engine/core/ui/collider_lines.hpp"
+#include "engine/core/ui/renderer_widgets.hpp"
 #include "engine/core/ui/imgui_rhi_renderer.hpp"
 #include "py_array_view.hpp"
 #include "py_render_image.hpp"
@@ -15,6 +18,7 @@
 #include "py_texture_source.hpp"
 #include "engine/graphics/renderer/render_backend/native/native_render_extension.hpp"
 #include "engine/scene/component/render_component.hpp"
+#include "engine/scene/io/scene_document.hpp"
 #include "utils/coordinate_system.hpp"
 
 #include <pybind11/pybind11.h>
@@ -40,8 +44,51 @@ using namespace KE;
 
 // Trampoline class for App - allows Python to override virtual methods
 class PyApp : public App {
+    // Look up borrowed views without creating new Python wrappers.
+    static py::handle borrowedView(const void* ptr,
+                                   const std::type_info& type) {
+        const auto* info = py::detail::get_type_info(type);
+        return py::detail::get_object_handle(ptr, info);
+    }
+
+    static void retainView(const void* ptr, const std::type_info& type,
+                           py::handle owner) {
+        if (auto wrapper = borrowedView(ptr, type))
+            py::detail::keep_alive_impl(wrapper, owner);
+    }
+
+    static void retainPrims(Scene::Prim* prim, py::handle owner) {
+        retainView(prim, typeid(Scene::Prim), owner);
+        for (auto* child : prim->getChildren())
+            retainPrims(child, owner);
+    }
+
+    bool isTextureBorrowed(const Backend::Texture* texture) const override {
+        py::gil_scoped_acquire gil;
+        return bool(borrowedView(texture, typeid(Backend::Texture)));
+    }
+
   public:
     using App::App;
+
+    void onSceneReplaced(const std::shared_ptr<Scene::SceneBackend>& previous,
+                         const Scene::SceneDocument* document) override {
+        py::gil_scoped_acquire gil;
+
+        // A borrowed Python wrapper can outlive the scene currently in the App.
+        using Owner = std::shared_ptr<Scene::SceneBackend>;
+        py::capsule owner(new Owner(previous), [](void* value) {
+            delete static_cast<Owner*>(value);
+        });
+        retainView(previous.get(), typeid(Scene::SceneBackend), owner);
+        retainPrims(previous->getRootPrim(), owner);
+        if (document)
+            for (const auto& material : document->materials)
+                retainView(material.get(), typeid(*material), owner);
+
+        if (auto reset = py::get_override(this, "_on_scene_replaced"))
+            reset(_upAxis);
+    }
 
     void setup() override { PYBIND11_OVERRIDE_PURE(void, App, setup); }
     void preUpdate() override {
@@ -87,6 +134,81 @@ class PyApp : public App {
     }
 };
 
+// The Python runtime exists only between Play/Step and Stop. Bind the
+// inspector to the same session so it cannot outlive a replaced scene.
+class PyPhysicsPreview final : public Scene::ScenePhysicsPreview::Session {
+  public:
+    PyPhysicsPreview(App& app, py::object runtime)
+        : _app(app), _runtime(std::move(runtime)) {}
+
+    void start() {
+        _runtime.attr("sync_after_simulation")();
+        auto& display = _app._colliders;
+        display.clearInspection();
+        display.hasForce = _runtime.attr("has_contact_forces").cast<bool>();
+        display.readMotion = [this](const Scene::Prim& prim) {
+            py::gil_scoped_acquire gil;
+            return _runtime.attr("_inspection_motion")(
+                py::cast(&prim, py::return_value_policy::reference))
+                .cast<std::optional<Scene::BodyMotion>>();
+        };
+        display.readContacts = [this](SceneColliders& state, bool velocities) {
+            py::gil_scoped_acquire gil;
+            auto rows = _runtime.attr("_inspection_contacts")(velocities)
+                            .cast<FloatArray>();
+            if (rows.ndim() != 2 || rows.shape(1) != 13)
+                throw py::value_error("Expected contact data [N, 13]");
+            // World position, normal, force, separation and relative velocity.
+            state.points.resize(rows.shape(0));
+            for (size_t i = 0; i < state.points.size(); ++i) {
+                const auto* p = rows.data() + 13 * i;
+                state.points[i] = {{p[0], p[1], p[2]}, {p[3], p[4], p[5]},
+                                   {p[6], p[7], p[8]}, {p[10], p[11], p[12]}, p[9]};
+            }
+        };
+    }
+
+    ~PyPhysicsPreview() override {
+        auto& display = _app._colliders;
+        display.readMotion = {};
+        display.readContacts = {};
+        display.hasForce = true;
+        display.clearInspection();
+        py::gil_scoped_acquire gil;
+        try {
+            _runtime.attr("release")();
+        } catch (py::error_already_set& e) {
+            e.discard_as_unraisable("Releasing scene physics preview");
+        }
+        _runtime = {};
+    }
+
+    bool advance(int steps) override {
+        py::gil_scoped_acquire gil;
+        return _runtime.attr("advance")(steps).cast<bool>();
+    }
+    void reset() override {
+        py::gil_scoped_acquire gil;
+        _runtime.attr("reset")();
+    }
+    void beginDrag(const RayPickResult& pick, glm::vec3 origin) override {
+        py::gil_scoped_acquire gil;
+        _runtime.attr("begin_drag")(origin, pick.position);
+    }
+    void updateDrag(glm::vec3 target, glm::vec3 origin) override {
+        py::gil_scoped_acquire gil;
+        _runtime.attr("update_drag")(origin, target);
+    }
+    void endDrag() override {
+        py::gil_scoped_acquire gil;
+        _runtime.attr("end_drag")();
+    }
+
+  private:
+    App& _app;
+    py::object _runtime;
+};
+
 class SingleMotionSequence : public UI::SequenceInterface {
   public:
     SingleMotionSequence(int frameMin, int frameMax, const std::string& label)
@@ -119,6 +241,12 @@ class SingleMotionSequence : public UI::SequenceInterface {
     int _end = 0;
 };
 
+// App callbacks still run with hidden UI. A window can have an idle context,
+// while a headless renderer may have no ImGui context at all.
+static bool hasImGuiFrame() {
+    return GImGui && GImGui->WithinFrameScope;
+}
+
 void bind_imgui(py::module& m) {
     py::module imgui =
         m.def_submodule("imgui", "Small Dear ImGui wrapper for Python apps");
@@ -142,17 +270,26 @@ void bind_imgui(py::module& m) {
     imgui.def(
         "begin",
         [](const std::string& name, int flags) {
-            return ImGui::Begin(name.c_str(), nullptr,
+            return hasImGuiFrame() &&
+                   ImGui::Begin(name.c_str(), nullptr,
                                 static_cast<ImGuiWindowFlags>(flags));
         },
         py::arg("name"), py::arg("flags") = 0);
-    imgui.def("end", []() { ImGui::End(); });
+    imgui.def("end", []() {
+        if (hasImGuiFrame())
+            ImGui::End();
+    });
     imgui.def("collapsing_header", [](const std::string& label) {
-        return ImGui::CollapsingHeader(label.c_str());
+        return hasImGuiFrame() && ImGui::CollapsingHeader(label.c_str());
     }, py::arg("label"));
-    imgui.def("begin_disabled", [](bool disabled) { ImGui::BeginDisabled(disabled); },
-              py::arg("disabled") = true);
-    imgui.def("end_disabled", []() { ImGui::EndDisabled(); });
+    imgui.def("begin_disabled", [](bool disabled) {
+        if (hasImGuiFrame())
+            ImGui::BeginDisabled(disabled);
+    }, py::arg("disabled") = true);
+    imgui.def("end_disabled", []() {
+        if (hasImGuiFrame())
+            ImGui::EndDisabled();
+    });
     imgui.def("dock_window", [](const std::string& name, const std::string& target,
                                  const std::string& position, float ratio) {
         ImGuiDir direction = ImGuiDir_None;
@@ -167,6 +304,8 @@ void bind_imgui(py::module& m) {
                 "position must be above, below, left, right, or tab");
         if (ratio <= 0.0f || ratio >= 1.0f)
             throw py::value_error("Dock ratio must be between zero and one");
+        if (!hasImGuiFrame())
+            return false;
         ImGuiWindow* window = ImGui::FindWindowByName(target.c_str());
         if (!window || window->DockId == 0) return false;
         const ImGuiID root = window->DockId;
@@ -189,7 +328,8 @@ void bind_imgui(py::module& m) {
        py::arg("ratio") = 0.25f,
        "Dock once relative to an existing window; retry while false.");
     imgui.def("content_region_avail", []() {
-        const ImVec2 size = ImGui::GetContentRegionAvail();
+        const ImVec2 size =
+            hasImGuiFrame() ? ImGui::GetContentRegionAvail() : ImVec2();
         return py::make_tuple(size.x, size.y);
     });
     imgui.def(
@@ -197,6 +337,8 @@ void bind_imgui(py::module& m) {
         [](const std::string& name, const std::string& target, float ratio) {
             if (ratio <= 0.0f || ratio >= 1.0f)
                 throw py::value_error("Dock ratio must be between zero and one");
+            if (!hasImGuiFrame())
+                return false;
             ImGuiWindow* window = ImGui::FindWindowByName(target.c_str());
             if (!window || window->DockId == 0)
                 return false;
@@ -215,26 +357,36 @@ void bind_imgui(py::module& m) {
         "begin_child",
         [](const std::string& id, float width, float height, bool border,
            int flags) {
-            return ImGui::BeginChild(id.c_str(), ImVec2(width, height), border,
+            return hasImGuiFrame() &&
+                   ImGui::BeginChild(id.c_str(), ImVec2(width, height), border,
                                      static_cast<ImGuiWindowFlags>(flags));
         },
         py::arg("id"), py::arg("width") = 0.0f, py::arg("height") = 0.0f,
         py::arg("border") = false, py::arg("flags") = 0);
-    imgui.def("end_child", []() { ImGui::EndChild(); });
+    imgui.def("end_child", []() {
+        if (hasImGuiFrame())
+            ImGui::EndChild();
+    });
     imgui.def("text", [](const std::string& text) {
-        ImGui::TextUnformatted(text.c_str());
+        if (hasImGuiFrame())
+            ImGui::TextUnformatted(text.c_str());
     });
     imgui.def("text_wrapped", [](const std::string& text) {
+        if (!hasImGuiFrame())
+            return;
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextUnformatted(text.c_str());
         ImGui::PopTextWrapPos();
     }, py::arg("text"));
     imgui.def("text_disabled", [](const std::string& text) {
-        ImGui::TextDisabled("%s", text.c_str());
+        if (hasImGuiFrame())
+            ImGui::TextDisabled("%s", text.c_str());
     });
     imgui.def("text_heading", [](const std::string& text, float scale) {
         if (!(scale > 0.0f) || !std::isfinite(scale))
             throw py::value_error("Heading scale must be positive and finite");
+        if (!hasImGuiFrame())
+            return;
         const float previous = ImGui::GetCurrentWindow()->FontWindowScale;
         ImGui::SetWindowFontScale(previous * scale);
         ImGui::PushTextWrapPos(0.0f);
@@ -243,20 +395,31 @@ void bind_imgui(py::module& m) {
         ImGui::SetWindowFontScale(previous);
     }, py::arg("text"), py::arg("scale") = 1.2f,
        "Draw a wrapped heading at a relative font size; restore the window font scale afterward.");
-    imgui.def("separator", []() { ImGui::Separator(); });
-    imgui.def("same_line", []() { ImGui::SameLine(); });
+    imgui.def("separator", []() {
+        if (hasImGuiFrame())
+            ImGui::Separator();
+    });
+    imgui.def("same_line", []() {
+        if (hasImGuiFrame())
+            ImGui::SameLine();
+    });
     imgui.def("cursor_screen_pos", []() {
-        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        const ImVec2 pos =
+            hasImGuiFrame() ? ImGui::GetCursorScreenPos() : ImVec2();
         return py::make_tuple(pos.x, pos.y);
     });
     imgui.def(
         "set_cursor_screen_pos",
-        [](float x, float y) { ImGui::SetCursorScreenPos(ImVec2(x, y)); },
+        [](float x, float y) {
+            if (hasImGuiFrame())
+                ImGui::SetCursorScreenPos(ImVec2(x, y));
+        },
         py::arg("x"), py::arg("y"));
     imgui.def(
         "calc_text_size",
         [](const std::string& text) {
-            const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+            const ImVec2 size =
+                hasImGuiFrame() ? ImGui::CalcTextSize(text.c_str()) : ImVec2();
             return py::make_tuple(size.x, size.y);
         },
         py::arg("text"));
@@ -265,7 +428,7 @@ void bind_imgui(py::module& m) {
         [](Backend::Texture* texture, float width, float height, float opacity,
            const std::array<float, 2>& uv0, const std::array<float, 2>& uv1,
            float rounding) {
-            if (!texture)
+            if (!texture || !hasImGuiFrame())
                 return;
             const ImTextureID textureId =
                 ImGuiRhiRenderer::current().textureId(texture);
@@ -294,6 +457,8 @@ void bind_imgui(py::module& m) {
     imgui.def(
         "draw_circle_filled",
         [](float x, float y, float radius, const glm::vec4& color) {
+            if (!hasImGuiFrame())
+                return;
             ImGui::GetWindowDrawList()->AddCircleFilled(
                 ImVec2(x, y), radius,
                 ImGui::ColorConvertFloat4ToU32(
@@ -304,6 +469,8 @@ void bind_imgui(py::module& m) {
         "draw_rect_filled",
         [](float x1, float y1, float x2, float y2, const glm::vec4& color,
            float rounding) {
+            if (!hasImGuiFrame())
+                return;
             ImGui::GetWindowDrawList()->AddRectFilled(
                 ImVec2(x1, y1), ImVec2(x2, y2),
                 ImGui::ColorConvertFloat4ToU32(
@@ -315,6 +482,8 @@ void bind_imgui(py::module& m) {
     imgui.def(
         "draw_convex_polygon_filled",
         [](const py::sequence& points, const glm::vec4& color) {
+            if (!hasImGuiFrame())
+                return;
             std::vector<ImVec2> vertices;
             vertices.reserve(points.size());
             for (const py::handle item : points) {
@@ -337,6 +506,8 @@ void bind_imgui(py::module& m) {
         "draw_line",
         [](float x1, float y1, float x2, float y2, const glm::vec4& color,
            float thickness) {
+            if (!hasImGuiFrame())
+                return;
             ImGui::GetWindowDrawList()->AddLine(
                 ImVec2(x1, y1), ImVec2(x2, y2),
                 ImGui::ColorConvertFloat4ToU32(
@@ -346,6 +517,8 @@ void bind_imgui(py::module& m) {
         py::arg("x1"), py::arg("y1"), py::arg("x2"), py::arg("y2"),
         py::arg("color"), py::arg("thickness") = 1.0f);
     imgui.def("main_viewport_work_rect", []() {
+        if (!hasImGuiFrame())
+            return py::make_tuple(0.0f, 0.0f, 0.0f, 0.0f);
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
         return py::make_tuple(viewport->WorkPos.x, viewport->WorkPos.y,
                               viewport->WorkSize.x, viewport->WorkSize.y);
@@ -359,6 +532,8 @@ void bind_imgui(py::module& m) {
                 throw py::value_error("Invalid track frame range or height");
             if (intervals.size() != colors.size())
                 throw py::value_error("Each interval requires one color");
+            if (!hasImGuiFrame())
+                return py::make_tuple(false, currentFrame, false);
             const float trackWidth = width > 0.0f
                 ? width : std::max(1.0f, ImGui::GetContentRegionAvail().x);
             const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -407,21 +582,26 @@ void bind_imgui(py::module& m) {
     imgui.def(
         "set_next_window_pos",
         [](float x, float y) {
-            ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
+            if (hasImGuiFrame())
+                ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
         },
         py::arg("x"), py::arg("y"));
     imgui.def(
         "set_next_window_size",
         [](float width, float height) {
-            ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+            if (hasImGuiFrame())
+                ImGui::SetNextWindowSize(ImVec2(width, height),
+                                         ImGuiCond_Always);
         },
         py::arg("width"), py::arg("height"));
     imgui.def("button", [](const std::string& label) {
-        return ImGui::Button(label.c_str());
+        return hasImGuiFrame() && ImGui::Button(label.c_str());
     });
     imgui.def(
         "colored_button",
         [](const std::string& label, const glm::vec4& color) {
+            if (!hasImGuiFrame())
+                return false;
             const ImVec4 normal(color.r, color.g, color.b, color.a);
             const ImVec4 hovered(std::min(color.r + 0.10f, 1.0f),
                                  std::min(color.g + 0.10f, 1.0f),
@@ -464,6 +644,8 @@ void bind_imgui(py::module& m) {
     imgui.def(
         "display_file_dialog",
         [](const std::string& key) {
+            if (!hasImGuiFrame())
+                return py::make_tuple(false, py::none());
             const FileDialogResult result =
                 FileDialogService::instance().display(key);
             return py::make_tuple(result.finished, result.path
@@ -477,18 +659,23 @@ void bind_imgui(py::module& m) {
               []() { FileDialogService::instance().close(); });
     imgui.def(
         "set_next_item_width",
-        [](float width) { ImGui::SetNextItemWidth(width); }, py::arg("width"),
+        [](float width) {
+            if (hasImGuiFrame())
+                ImGui::SetNextItemWidth(width);
+        }, py::arg("width"),
         "Set the width of the next ImGui input widget.");
     imgui.def(
         "selectable",
         [](const std::string& label, bool selected) {
-            return ImGui::Selectable(label.c_str(), selected);
+            return hasImGuiFrame() && ImGui::Selectable(label.c_str(), selected);
         },
         py::arg("label"), py::arg("selected") = false);
     imgui.def(
         "input_text",
         [](const std::string& label, const std::string& value,
            size_t capacity) {
+            if (!hasImGuiFrame())
+                return py::make_tuple(false, value);
             capacity = std::max(capacity, value.size() + 1);
             std::vector<char> buffer(capacity, '\0');
             std::memcpy(buffer.data(), value.data(), value.size());
@@ -501,9 +688,9 @@ void bind_imgui(py::module& m) {
     imgui.def(
         "checkbox",
         [](const std::string& label, bool value) {
-            bool v = value;
-            bool changed = ImGui::Checkbox(label.c_str(), &v);
-            return py::make_tuple(changed, v);
+            const bool changed =
+                hasImGuiFrame() && ImGui::Checkbox(label.c_str(), &value);
+            return py::make_tuple(changed, value);
         },
         py::arg("label"), py::arg("value"));
     imgui.def(
@@ -511,6 +698,8 @@ void bind_imgui(py::module& m) {
         [](const std::string& label, int value, int min, int max) {
             if (min > max)
                 throw py::value_error("Slider minimum must not exceed maximum");
+            if (!hasImGuiFrame())
+                return py::make_tuple(false, value);
             int v = value;
             bool changed = ImGui::SliderInt(label.c_str(), &v, min, max, "%d",
                                            ImGuiSliderFlags_AlwaysClamp);
@@ -541,6 +730,8 @@ void bind_imgui(py::module& m) {
         "slider_float",
         [](const std::string& label, float value, float min, float max,
            bool logarithmic) {
+            if (!hasImGuiFrame())
+                return py::make_tuple(false, value);
             float v = value;
             bool changed = ImGui::SliderFloat(
                 label.c_str(), &v, min, max, logarithmic ? "%.4g" : "%.3f",
@@ -576,6 +767,8 @@ void bind_imgui(py::module& m) {
         "progress_bar",
         [](float fraction, float width, float height,
            const std::string& overlay) {
+            if (!hasImGuiFrame())
+                return;
             ImGui::ProgressBar(fraction, ImVec2(width, height),
                                overlay.empty() ? nullptr : overlay.c_str());
         },
@@ -586,6 +779,9 @@ void bind_imgui(py::module& m) {
         [](const std::string& label, int currentFrame, int frameMin,
            int frameMax, int firstFrame, bool expanded, int selectedEntry,
            const std::string& itemLabel, bool fitToContent) {
+            if (!hasImGuiFrame())
+                return py::make_tuple(false, currentFrame, firstFrame, expanded,
+                                      selectedEntry);
             if (frameMax < frameMin)
                 frameMax = frameMin;
             currentFrame = std::clamp(currentFrame, frameMin, frameMax);
@@ -619,6 +815,9 @@ void bind_imgui(py::module& m) {
         [](const std::string& label, int currentFrame, int frameMin,
            int frameMax, int firstFrame, bool expanded, int selectedEntry,
            const std::string& itemLabel, bool fitToContent, float legendWidth) {
+            if (!hasImGuiFrame())
+                return py::make_tuple(false, currentFrame, firstFrame, expanded,
+                                      selectedEntry, legendWidth);
             if (frameMax < frameMin)
                 frameMax = frameMin;
             currentFrame = std::clamp(currentFrame, frameMin, frameMax);
@@ -743,6 +942,102 @@ void bind_keys(py::module& m) {
 }
 
 void bind_viewer(py::module& m) {
+    // The runtime caches these actor-local segments until a shape refresh.
+    m.def("_collider_lines", [](ColliderLines::Type type,
+                                const std::array<float, 3>& size, bool simple) {
+        const auto& edges = ColliderLines::unitLines(type, simple);
+        py::array_t<float> lines({int(edges.size()), 2, 3});
+        auto out = lines.mutable_unchecked<3>();
+        for (size_t i = 0; i < edges.size(); ++i) {
+            for (int j = 0; j < 2; ++j) {
+                const auto p = ColliderLines::scale(
+                    edges[i][j], type, {size[0], size[1], size[2]});
+                for (int k = 0; k < 3; ++k)
+                    out(i, j, k) = p[k];
+            }
+        }
+        return lines;
+    });
+
+    py::class_<Scene::BodyMotion>(m, "_BodyMotion")
+        .def(py::init([](float mass, std::array<float, 3> linear,
+                         std::array<float, 3> angular) {
+            return Scene::BodyMotion{mass, {linear[0], linear[1], linear[2]},
+                                     {angular[0], angular[1], angular[2]}};
+        }));
+    py::class_<Scene::InspectedBody, std::shared_ptr<Scene::InspectedBody>>(
+        m, "_InspectedBody")
+        .def(py::init([](const py::dict& info) {
+            auto body = std::make_shared<Scene::InspectedBody>();
+            auto id = [&](const char* key) {
+                return info.contains(key) && !info[key].is_none()
+                           ? info[key].cast<int>() : -1;
+            };
+            body->kind = info["kind"].cast<std::string>();
+            body->available = info["available"].cast<bool>();
+            body->envId = id("env_id");
+            body->objId = id("obj_id");
+            body->bodyId = id("body_id");
+            body->instanceIdx = id("instance_index");
+            body->pickedShapeIdx = id("picked_shape_idx");
+            if (!body->available)
+                return body;
+            for (auto value : info["shapes"]) {
+                const auto shape = value.cast<py::dict>();
+                auto& row = body->shapes.emplace_back();
+                row.idx = shape["shape_idx"].cast<int>();
+                row.type = shape["type"].cast<std::string>();
+                const auto pose = shape["local_pose"].cast<std::array<float, 7>>();
+                row.localPosition = {pose[0], pose[1], pose[2]};
+                row.localRotation = {pose[6], pose[3], pose[4], pose[5]};
+                if (shape.contains("half_extents")) {
+                    const auto h = shape["half_extents"].cast<std::array<float, 3>>();
+                    row.size = 2.f * glm::vec3(h[0], h[1], h[2]);
+                }
+                if (shape.contains("radius"))
+                    row.size.x = shape["radius"].cast<float>();
+                if (shape.contains("half_height"))
+                    row.size.y = 2.f * shape["half_height"].cast<float>();
+                if (shape.contains("vertices")) {
+                    row.vertices = py::len(shape["vertices"]);
+                    row.triangles = py::len(shape["triangles"]);
+                }
+                if (shape.contains("mesh_scale")) {
+                    const auto s = shape["mesh_scale"].cast<std::array<float, 3>>();
+                    row.meshScale = {s[0], s[1], s[2]};
+                }
+            }
+            return body;
+        }));
+
+    using Options = PhysicsDisplayOptions;
+    py::class_<Options>(m, "_PhysicsDisplayOptions")
+        .def(py::init<>())
+        .def_readwrite("static_visible", &Options::showStatic)
+        .def_readwrite("dynamic_visible", &Options::showDynamic)
+        .def_readwrite("simple_static", &Options::simpleStatic)
+        .def_readwrite("simple_dynamic", &Options::simpleDynamic)
+        .def_readwrite("contacts_visible", &Options::contacts)
+        .def_readwrite("body_com_visible", &Options::bodyCOM)
+        .def_readwrite("articulation_com_visible", &Options::robotCOM)
+        .def_readwrite("body_frames_visible", &Options::bodyAxes)
+        .def_readwrite("joint_frames_visible", &Options::jointAxes)
+        .def_readwrite("collider_picking", &Options::pick)
+        .def_readwrite("normal", &Options::normal)
+        .def_readwrite("force", &Options::force)
+        .def_readwrite("mode", &Options::mode)
+        .def_readwrite("scale", &Options::scale)
+        .def_readwrite("force_scale", &Options::forceScale)
+        .def_readwrite("thickness", &Options::thickness)
+        .def_readwrite("has_dynamic", &Options::hasDynamic)
+        .def_readwrite("has_contacts", &Options::hasContacts)
+        .def_readwrite("has_force", &Options::hasForce)
+        .def_readwrite("has_com", &Options::hasCOM)
+        .def_readwrite("has_frames", &Options::hasFrames)
+        .def_readwrite("contact_count", &Options::contactCount)
+        .def_readwrite("sleeping_count", &Options::sleepingCount)
+        .def("draw", &RendererWidgets::physicsInspector);
+
     py::enum_<InteractionMode>(m, "InteractionMode")
         .value("INSPECT", InteractionMode::Inspect)
         .value("EDIT", InteractionMode::Edit)
@@ -828,6 +1123,18 @@ void bind_viewer(py::module& m) {
         m, "App",
         "Native application shell with a window, scene, renderer, and input.")
         .def(py::init<>(), "Create an uninitialized application.")
+        .def("load_scene", &App::loadScene, py::arg("path"),
+             "Open an editable scene between frames.")
+        .def("save_scene", &App::saveScene, py::arg("path"),
+             "Save the authored scene.")
+        .def("_bake_motion", &App::bakeMotion, py::arg("path"),
+             py::arg("motion"), py::arg("parts"), py::arg("config"),
+             py::arg("duration"), py::arg("loop"))
+        .def_property_readonly("scene_frame", &App::sceneFrame)
+        .def_property_readonly("scene_end_frame", &App::sceneEndFrame)
+        .def("set_scene_frame", &App::setSceneFrame, py::arg("frame"),
+             "Sample local transforms and skinning at 60 fps.")
+        .def("_add_scene_prim", &MenuBarPanel::addScenePrim, py::arg("kind"))
         .def(
             "initialize",
             [](App& self, int width, int height, bool hideUI, UpAxis upAxis,
@@ -846,33 +1153,32 @@ void bind_viewer(py::module& m) {
             "_initialize_scene_renderer",
             [](App& self, int width, int height, UpAxis upAxis,
                Scene::BackendType sceneBackend, py::object factory,
-               bool hideUI, bool headless, bool gpuOutput) {
+               bool hideUI, bool headless, bool gpuOutput, bool sceneOutput) {
+                if (sceneOutput && (!headless || !hideUI))
+                    throw std::invalid_argument("Scene streaming requires headless App without panels");
                 self.initialize(width, height, hideUI, upAxis,
                                 Backend::BackendType::OpenGL, sceneBackend,
                                 headless,
                                 makePythonRenderBackend(std::move(factory),
-                                                        gpuOutput));
+                                                        gpuOutput, sceneOutput));
             },
             py::arg("width"), py::arg("height"), py::arg("up_axis"),
             py::arg("scene_backend_type"), py::arg("factory"),
             py::arg("hide_ui") = true, py::arg("headless") = true,
-            py::arg("gpu_output") = false)
+            py::arg("gpu_output") = false, py::arg("scene_output") = false)
         .def("set_render_hz", &App::setRenderHz, py::arg("render_hz"),
              "Set the target render/update frequency in Hz.")
         .def(
+            "_create_texture_file",
+            [](App& self, const std::string& path, bool srgb, bool flip) {
+                return self.createSceneTexture({path, srgb, flip, {}});
+            },
+            py::arg("path"), py::arg("srgb"), py::arg("flip"))
+        .def(
             "_create_texture_image",
             [](App& self, const py::array& pixels, bool srgb, bool flip) {
-                if (!self.isInitialized())
-                    throw std::runtime_error(
-                        "Initialize App before creating textures");
-                auto source = textureSourceFromArray(pixels, srgb, flip);
-                std::unique_ptr<Backend::Texture> texture;
-                if (self.getRenderer().rasterizer())
-                    texture = self.getRenderer().native().createTexture(source);
-                const auto handle =
-                    self.getSceneResourceManager().registerTexture(
-                        "Image", texture.get(), {}, std::move(source));
-                return py::make_tuple(std::move(texture), handle);
+                return self.createSceneTexture(
+                    textureSourceFromArray(pixels, srgb, flip));
             },
             py::arg("pixels").noconvert(), py::arg("srgb"), py::arg("flip"))
         .def("set_vsync", &App::setVSync, py::arg("enabled"),
@@ -916,6 +1222,24 @@ void bind_viewer(py::module& m) {
         .def("get_simulation_hotkeys_enabled",
              &App::getSimulationHotkeysEnabled)
         .def("_set_playback_toggle_callback", &App::setPlaybackToggleCallback)
+        .def("_set_physics_preview_factory", [](App& app, py::object factory) {
+            if (factory.is_none()) {
+                app.setPhysicsPreviewFactory({});
+                return;
+            }
+            app.setPhysicsPreviewFactory(
+                [&app, factory = std::move(factory)](
+                    Scene::Prim& root, UpAxis axis, double dt) {
+                    py::gil_scoped_acquire gil;
+                    auto runtime = factory(
+                        py::cast(&root, py::return_value_policy::reference),
+                        axis, dt);
+                    auto session = std::make_unique<PyPhysicsPreview>(
+                        app, std::move(runtime));
+                    session->start();
+                    return session;
+                });
+        })
         .def("_set_physics_inspector_callback", &App::setPhysicsInspectorCallback)
         .def("_set_physics_inspector_sync_callback",
              &App::setPhysicsInspectorSyncCallback)
@@ -929,6 +1253,13 @@ void bind_viewer(py::module& m) {
              py::arg("speed"), "Set interactive camera movement speed.")
         .def("get_camera_move_speed", &App::getCameraMoveSpeed,
              "Return interactive camera movement speed.")
+        .def(
+            "_set_camera_input_callback",
+            [](App& app,
+               std::function<bool(const char*, float, float)> callback) {
+                app.inputController().cameraInput = std::move(callback);
+            },
+            py::arg("callback"))
         .def_property(
             "camera_keyboard_enabled", &App::getCameraKeyboardEnabled,
             &App::setCameraKeyboardEnabled,

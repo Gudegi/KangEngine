@@ -9,10 +9,12 @@
 #include <GLFW/glfw3.h>
 #include <glm/fwd.hpp>
 #include <atomic>
+#include <exception>
 #include <iostream>
 #include <memory>
 #include <map>
 #include <tuple>
+#include <utility>
 #include <string>
 #include <stdexcept>
 #include <thread>
@@ -30,7 +32,10 @@
 #include "utils/asset_path.hpp"
 #include "geometry/ray.hpp"
 #include "engine/core/app/interaction_controller.hpp"
+#include "engine/core/app/input_controller.hpp"
 #include "engine/core/app/fixed_step_clock.hpp"
+#include "engine/core/app/scene_physics_preview.hpp"
+#include "engine/core/ui/scene_colliders.hpp"
 #include "engine/core/window/window.hpp"
 #include "engine/graphics/backend/base/graphics_device.hpp"
 #include "engine/graphics/backend/graphics_factory.hpp"
@@ -50,13 +55,22 @@ namespace KE {
 namespace Animation {
 class SkeletonMotion;
 }
+namespace Bridge {
+struct SkeletalVisualConfig;
+}
 
 class ViewportPanel;
+namespace Scene {
+struct SceneDocument;
+}
 namespace Backend {
 class OpenGLImagePresenter;
 }
 
 class App {
+    friend class InspectorPanel;
+    friend class ScenePanel;
+    friend class MenuBarPanel;
     friend class ViewportPanel;
 
   private:
@@ -92,8 +106,8 @@ class App {
     bool _frameCaptureActive = false;
     bool _mousePickRequested = false;
     bool _showShortcutHelp = false;
+    SceneColliders _colliders;
     uint64_t _frameIndex = 0;
-    float _cameraMoveSpeed = 15.0f;
     glm::mat4 _viewMatrix,
         _projectionMatrix; // variable to containing main camera's view and
                            // project matrix.
@@ -108,6 +122,9 @@ class App {
 
   private:
     const std::thread::id _ownerThread = std::this_thread::get_id();
+    std::unique_ptr<InputController> _input =
+        std::make_unique<InputController>();
+    std::exception_ptr _inputError;
     bool _closed = false;
     bool _closeRequested = false;
     bool _setupStarted = false;
@@ -115,6 +132,7 @@ class App {
     bool _pickIsClick = false;
     bool _pickForceDrag = false;
     glm::vec3 _pickLookDir{0.0f};
+    glm::vec3 _pickRayOrigin{0.0f};
     std::atomic<bool> _automationRequested{false};
     void requireOwnerThread() const;
     void rebuildUIOutput();
@@ -136,7 +154,12 @@ class App {
     std::unique_ptr<Backend::OpenGLImagePresenter> _imagePresenter;
     // Scene output pixels; external Editor output follows the viewport.
     int _renderWidth = 0, _renderHeight = 0;
-    std::unique_ptr<Scene::SceneBackend> _scene = nullptr;
+    std::shared_ptr<Scene::SceneBackend> _scene;
+    std::shared_ptr<Scene::SceneDocument> _sceneDocument;
+    std::vector<std::unique_ptr<Backend::Texture>> _sceneDocumentTextures;
+    std::string _scenePath, _pendingScenePath, _sceneFileError;
+    Scene::ScenePhysicsPreview _physicsPreview;
+
     Renderer _renderer;
     Scene::SceneRenderSystem _sceneRenderSystem;
     Scene::SceneResourceManager _sceneResourceManager;
@@ -151,8 +174,18 @@ class App {
     // Optional viewport inspector; physics state stays with its provider.
     std::function<void()> _physicsInspector;
     std::function<void()> _physicsInspectorSync;
+    using InspectionCallback = std::function<std::pair<
+        std::shared_ptr<Scene::InspectedBody>, std::optional<Scene::BodyMotion>>()>;
+    InspectionCallback _inspectSelection;
     std::function<bool(glm::vec3, glm::vec3, float)> _physicsInspectorPick;
     std::string _activeSceneCameraPath;
+
+    void releaseSceneDocumentTextures();
+    virtual bool isTextureBorrowed(const Backend::Texture*) const {
+        return false;
+    }
+    virtual void onSceneReplaced(const std::shared_ptr<Scene::SceneBackend>&,
+                                 const Scene::SceneDocument*) {}
 
     Scene::Prim* defaultDirectionalLightPrim();
     Scene::Prim* activeSceneCameraPrim() const;
@@ -162,8 +195,10 @@ class App {
     bool writeScreenshotFrame();
     void renderRecordingIndicator();
     void renderViewMenu();
+    bool physicsPreviewAvailable();
     void renderShortcutHelp();
     void renderExitConfirmation();
+    Scene::Prim* manipulationTarget(const RayPickResult& result) const;
     void renderSelectionGizmo();
     void renderSelectionGizmo(Camera& camera, const ImVec2& rectMin,
                               const ImVec2& rectSize, ImDrawList* drawList);
@@ -221,6 +256,9 @@ class App {
     struct RenderVariable;
     std::unique_ptr<App::IO> _io;
     std::unique_ptr<App::RenderVariable> _renderVariable;
+
+    InputController& inputController() { return *_input; }
+    void setInputController(std::unique_ptr<InputController> input);
     Camera& getCamera() { return _camera; }
     Renderer& getRenderer() { return _renderer; }
     const Renderer& getRenderer() const { return _renderer; }
@@ -236,6 +274,9 @@ class App {
     const Scene::SceneResourceManager& getSceneResourceManager() const {
         return _sceneResourceManager;
     }
+    // The caller retains the Native texture. External renderers use the handle.
+    std::pair<std::unique_ptr<Backend::Texture>, Scene::ResourceHandle>
+    createSceneTexture(Scene::TextureSourceResource source);
     // Retain imported resources until close(), after renderer registrations end.
     Backend::Texture* loadTexture(const std::string& path, bool flip = true,
                                   bool srgb = false);
@@ -312,6 +353,8 @@ class App {
         return _interaction.selection();
     }
     void clearSelection() {
+        _colliders.clearInspection();
+        _colliders.pickedShapeIdx = -1;
         _renderer.cancelPick();
         _interaction.clearSelection();
     }
@@ -384,6 +427,10 @@ class App {
     int getMaxCatchUpSteps() const;
     void setMaxFrameDelta(double seconds);
     double getMaxFrameDelta() const;
+    void setPhysicsPreviewFactory(Scene::ScenePhysicsPreview::Factory factory) {
+        requireOwnerThread();
+        _physicsPreview.setFactory(std::move(factory));
+    }
     void setSimulationPaused(bool paused);
     bool isSimulationPaused() const;
     void requestSimulationStep();
@@ -394,10 +441,13 @@ class App {
     void setPlaybackToggleCallback(std::function<void()> callback) {
         _playbackToggle = std::move(callback);
     }
-    void setPhysicsInspectorCallback(std::function<void()> callback) {
+    void setPhysicsInspectorCallback(std::function<void()> callback,
+                                     InspectionCallback selection) {
         if (callback && _physicsInspector)
             throw std::logic_error("An App can have only one physics inspector");
         _physicsInspector = std::move(callback);
+        _inspectSelection = std::move(selection);
+        _colliders.clearInspection();
     }
     void setPhysicsInspectorPickCallback(
         std::function<bool(glm::vec3, glm::vec3, float)> callback);
@@ -409,9 +459,11 @@ class App {
     }
     double getDroppedWallTime() const;
     void setCameraMoveSpeed(float speed);
-    float getCameraMoveSpeed() const { return _cameraMoveSpeed; }
-    void setCameraKeyboardEnabled(bool enabled) { _cameraKeyboardEnabled = enabled; }
-    bool getCameraKeyboardEnabled() const { return _cameraKeyboardEnabled; }
+    float getCameraMoveSpeed() const { return _input->moveSpeed; }
+    void setCameraKeyboardEnabled(bool enabled) {
+        _input->keyboardEnabled = enabled;
+    }
+    bool getCameraKeyboardEnabled() const { return _input->keyboardEnabled; }
     bool isKeyboardInputCaptured() const;
 
   private:
@@ -419,13 +471,13 @@ class App {
     double _lastUpdateTime = -1.0;
     double _lastEventTime = -1.0;
     float _eventDeltaTime = 0.0f;
-    bool _cameraKeyboardEnabled = true;
     float _renderHz = 0.0f;
     FixedStepClock _fixedStepClock;
     bool _simulationHotkeysEnabled = false;
     std::function<void()> _playbackToggle;
     bool _simulationPauseKeyWasDown = false;
     bool _simulationStepKeyWasDown = false;
+    bool _previewResetKeyWasDown = false;
     float _measuredRenderFPS = 0.0f;
     float _frameCPUTimeMs = 0.0f;
     float _updateCPUTimeMs = 0.0f;
@@ -445,6 +497,15 @@ class App {
                                      int mods);
 
     Scene::SceneBackend* getScene() { return _scene.get(); }
+    void loadScene(const std::string& path);
+    void saveScene(const std::string& path);
+    void bakeMotion(
+        const std::string& path, const Animation::SkeletonMotion& motion,
+        const std::vector<std::shared_ptr<Scene::RenderComponent>>& parts,
+        const Bridge::SkeletalVisualConfig* config, double duration, bool loop);
+    int sceneFrame() const;
+    int sceneEndFrame() const;
+    void setSceneFrame(int frame);
     Backend::Framebuffer* getShadowFbo() { return getRenderer().shadowFbo(); }
 
     RenderableHandle addRenderable(

@@ -7,12 +7,15 @@
 #include "engine/scene/component/camera_component.hpp"
 #include "engine/scene/component/light_component.hpp"
 #include "engine/scene/component/render_component.hpp"
+#include "engine/scene/component/scene_physics_system.hpp"
 #include "engine/scene/component/selection_component.hpp"
+#include "engine/scene/io/scene_document.hpp"
 #include "engine/scene/native/prim.hpp"
 #include "engine/scene/prim_path.hpp"
 #include "engine/scene/scene_backend.hpp"
 #include "engine/scene/debug_draw.hpp"
 #include "engine/core/ui/base_panel.hpp"
+#include "engine/core/ui/renderer_widgets.hpp"
 #if defined(__APPLE__) && defined(KANGENGINE_USE_WEBGPU)
 #include "engine/core/window/mac_display_link.hpp"
 #endif
@@ -168,6 +171,22 @@ RayPickResult pickAllowedForMode(const RayPickResult& pick,
     return pick;
 }
 
+Scene::ResourceHandle registerAppTexture(Scene::SceneResourceManager& resources,
+                                         Backend::Texture* texture,
+                                         Scene::TextureSourceResource source) {
+    if (source.path.empty())
+        return resources.registerTexture("Image", texture, {},
+                                         std::move(source));
+
+    const auto name = std::filesystem::path(source.path).filename().string();
+    if (!texture)
+        return resources.registerTextureSource(name, std::move(source));
+
+    const auto uri = source.path + "#flip=" + std::to_string(source.flip) +
+                     "&srgb=" + std::to_string(source.srgb);
+    return resources.registerTexture(name, texture, uri, std::move(source));
+}
+
 } // namespace
 
 void App::GLFWCallbackWrapper::framebufferSizeCallbackWrapper(
@@ -178,7 +197,12 @@ void App::GLFWCallbackWrapper::framebufferSizeCallbackWrapper(
 void App::GLFWCallbackWrapper::scrollCallbackWrapper(GLFWwindow* window,
                                                      double xoffset,
                                                      double yoffset) {
-    _app->scrollCallback(window, xoffset, yoffset);
+    // Report script exceptions on the App thread after GLFW returns.
+    try {
+        _app->scrollCallback(window, xoffset, yoffset);
+    } catch (...) {
+        _app->_inputError = std::current_exception();
+    }
 }
 
 void App::GLFWCallbackWrapper::cursorPositionCallbackWrapper(GLFWwindow* window,
@@ -191,7 +215,11 @@ void App::GLFWCallbackWrapper::mouseButtonCallbackWrapper(GLFWwindow* window,
                                                           int button,
                                                           int action,
                                                           int mods) {
-    _app->mouseButtonCallback(window, button, action, mods);
+    try {
+        _app->mouseButtonCallback(window, button, action, mods);
+    } catch (...) {
+        _app->_inputError = std::current_exception();
+    }
 }
 
 void App::GLFWCallbackWrapper::setApp(App* app) {
@@ -213,26 +241,13 @@ void App::registerCallbacks() {
                                GLFWCallbackWrapper::mouseButtonCallbackWrapper);
 }
 struct App::IO {
-    enum class LeftMouseAction { None, Select, Camera, Gizmo, Force };
-    LeftMouseAction leftMouseAction = LeftMouseAction::None;
-    double pressMouseX = 0.0;
-    double pressMouseY = 0.0;
+    InputController::Pointer pointer;
     glm::vec2 pickNDC{0.0f};
     bool forcePickRequested = false;
-    bool isMouseMiddleClicked = false;
-    bool isMouseLeftClicked = false;
-    bool isMouseRightClicked = false;
-    double mouseX = 0.0;
-    double mouseY = 0.0;
-    double prevMouseX = 0.0;
-    double prevMouseY = 0.0;
-    double deltaMouseX = 0.0;
-    double deltaMouseY = 0.0;
     bool isHKeyPressed = false;
     bool isHelpKeyPressed = false;       // Shift + /
     bool isScreenshotKeyPressed = false; // t
     bool isEscKeyPressed = false;
-    bool isSHIFTKeyPressed = false;
     bool isPickMode = false; // Force-drag hover callbacks.
 };
 
@@ -274,6 +289,12 @@ void App::close() {
     _automationRequested.store(false, std::memory_order_relaxed);
     _frameCaptureActive = false;
     _playbackToggle = {};
+    _input->cameraInput = {};
+    _colliders.readContacts = {};
+    _colliders.contactDisplay.reset();
+    _colliders.readMotion = {};
+    _colliders.clearInspection();
+    _inspectSelection = {};
     _physicsInspector = {};
     _physicsInspectorSync = {};
     _physicsInspectorPick = {};
@@ -281,10 +302,17 @@ void App::close() {
 
     // Scene registrations and GL owners must be released while the context
     // lives.
+    _physicsPreview.stop();
+    _physicsPreview.setFactory({});
     _sceneRenderSystem.clear();
     _sceneRenderSystem.bind(nullptr);
+    if (_sceneDocument)
+        Scene::ScenePhysicsSystem::detachSubtree(
+            *_sceneDocument->scene.getRootPrim());
     _sceneResourceManager.clear();
     _sceneResourceManager.bindScene(nullptr);
+    releaseSceneDocumentTextures();
+    _sceneDocument.reset();
     _scene.reset();
     _interaction = InteractionController{};
     _panelManager.shutdown();
@@ -304,32 +332,48 @@ void App::close() {
     _window.close();
 }
 
-Backend::Texture* App::loadTexture(const std::string& path, bool flip, bool srgb) {
+std::pair<std::unique_ptr<Backend::Texture>, Scene::ResourceHandle>
+App::createSceneTexture(Scene::TextureSourceResource source) {
+    requireOwnerThread();
+    if (!_initialized)
+        throw std::runtime_error("Initialize App before creating textures");
+
+    // Publish the source only after a successful Native upload.
+    std::unique_ptr<Backend::Texture> texture;
+    if (_renderer.rasterizer()) {
+        texture = _renderer.native().createTexture(source);
+        if (!texture)
+            throw std::runtime_error("Failed to create texture: " +
+                                     source.path);
+    }
+    const auto handle = registerAppTexture(_sceneResourceManager, texture.get(),
+                                           std::move(source));
+    return {std::move(texture), handle};
+}
+
+Backend::Texture* App::loadTexture(const std::string& path, bool flip,
+                                   bool srgb) {
     requireOwnerThread();
     if (!_initialized)
         throw std::runtime_error("Initialize App before loading textures");
     _renderer.native();
+
     const auto resolved = std::filesystem::absolute(path).lexically_normal();
     const auto key = std::make_tuple(resolved.string(), flip, srgb);
+    const auto& file = std::get<0>(key);
     const auto found = _textures.find(key);
-    if (found != _textures.end())
-        return found->second.get();
+    if (found != _textures.end()) {
+        // A cached image can outlive the scene that registered it.
+        auto* texture = found->second.get();
+        if (_sceneResourceManager.textureHandle(texture) ==
+            Scene::InvalidResourceHandle)
+            registerAppTexture(_sceneResourceManager, texture,
+                               {file, srgb, flip, {}});
+        return texture;
+    }
 
-    auto texture = _renderer.device()->createTexture(
-        resolved.string(), flip, Backend::SamplerDesc{}, srgb);
-    if (!texture)
-        throw std::runtime_error("Failed to load texture: " + resolved.string());
-    Scene::TextureSourceResource source;
-    source.path = resolved.string();
-    source.flip = flip;
-    source.srgb = srgb;
-    const std::string uri = source.path + "#flip=" + std::to_string(flip) +
-                            "&srgb=" + std::to_string(srgb);
-    auto* result = texture.get();
-    _textures.emplace(key, std::move(texture));
-    _sceneResourceManager.registerTexture(resolved.filename().string(), result,
-                                          uri, std::move(source));
-    return result;
+    auto texture = createSceneTexture({file, srgb, flip, {}}).first;
+    return _textures.emplace(key, std::move(texture)).first->second.get();
 }
 
 Material* App::rememberMaterial(std::unique_ptr<Material> material) {
@@ -376,7 +420,14 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
     _hideUI = hideUI;
     _upAxis = upAxis;
 
-    _scene = Scene::SceneFactory::createBackend(sceneBackendType);
+    if (sceneBackendType == Scene::BackendType::Native) {
+        _sceneDocument = std::make_shared<Scene::SceneDocument>();
+        _sceneDocument->upAxis = upAxis;
+        _scene = std::shared_ptr<Scene::SceneBackend>(_sceneDocument,
+                                                      &_sceneDocument->scene);
+    } else {
+        _scene = Scene::SceneFactory::createBackend(sceneBackendType);
+    }
     if (!_scene) {
         std::cerr << "Failed to create scene" << std::endl;
         return;
@@ -852,6 +903,8 @@ void App::processEvents() {
     if (_window.getGlfwWindow()) {
         auto scope = _profileContext->cpuScope("event_poll");
         glfwPollEvents();
+        if (_inputError)
+            std::rethrow_exception(std::exchange(_inputError, nullptr));
     }
     if (shouldClose())
         return;
@@ -876,6 +929,14 @@ void App::executeFrame(bool update, bool displayPaced) {
             "App must be initialized and open before rendering");
     if (_inFrame)
         throw std::runtime_error("App cannot render a nested frame");
+    // The menu defers replacement until the previous UI draw has finished.
+    if (!_pendingScenePath.empty()) {
+        try {
+            loadScene(std::exchange(_pendingScenePath, {}));
+        } catch (const std::exception& error) {
+            _sceneFileError = error.what();
+        }
+    }
     struct FrameGuard {
         bool& active;
         Backend::GraphicsDevice* device = nullptr;
@@ -994,6 +1055,8 @@ void App::executeFrame(bool update, bool displayPaced) {
             auto scope = profile.cpuScope("simulation/pre_update");
             this->preUpdate();
         }
+        if (_physicsPreview.active())
+            _physicsPreview.advance(updateDelta);
         fixedUpdateCount = _fixedStepClock.advance(updateDelta);
         const double fixedDt = _fixedStepClock.getStepInterval();
         for (int i = 0; i < fixedUpdateCount; ++i) {
@@ -1064,17 +1127,23 @@ void App::executeFrame(bool update, bool displayPaced) {
         if (_renderer.buildPrimSelection(*selection.prim, current))
             _interaction.select(current);
     }
+    if (_mousePickRequested && _colliders.picking() && !_physicsInspectorPick &&
+        getUILayoutMode() == UILayoutMode::Editor &&
+        _interaction.mode() == InteractionMode::Inspect) {
+        auto* hit = _colliders.pickBody(*_scene->getRootPrim(),
+                                       _projectionMatrix * _viewMatrix,
+                                       _io->pickNDC);
+        const int shapeIdx = _colliders.pickedShapeIdx;
+        selectPrim(hit);
+        _colliders.pickedShapeIdx = shapeIdx;
+        _mousePickRequested = false;
+        _io->forcePickRequested = false;
+    }
     if (_mousePickRequested && _physicsInspectorPick &&
         _interaction.mode() == InteractionMode::Inspect) {
-        const glm::mat4 inverse = glm::inverse(_projectionMatrix * _viewMatrix);
-        glm::vec4 near = inverse * glm::vec4(_io->pickNDC, -1, 1);
-        glm::vec4 far = inverse * glm::vec4(_io->pickNDC, 1, 1);
-        near /= near.w;
-        far /= far.w;
-        const glm::vec3 delta = glm::vec3(far - near);
-        const float length = glm::length(delta);
+        const InspectionRay ray(_projectionMatrix * _viewMatrix, _io->pickNDC);
         const bool hit =
-            _physicsInspectorPick(glm::vec3(near), delta / length, length);
+            _physicsInspectorPick(ray.origin, ray.direction, ray.length);
         selectPrim(hit ? _scene->getPrimAtPath("/.Resources/PhysicsInspection")
                        : nullptr);
         _mousePickRequested = false;
@@ -1088,8 +1157,11 @@ void App::executeFrame(bool update, bool displayPaced) {
         _pickLookDir = useSceneCameraForMainView
                            ? _sceneCamera.getCameraLookDir()
                            : _camera.getCameraLookDir();
-        _renderer.requestPick(_mousePickRequested ? _io->pickNDC
-                                                  : getMouseNDC());
+        const auto ndc = _mousePickRequested ? _io->pickNDC : getMouseNDC();
+        // A pick can return after the camera or pointer has moved.
+        if (_pickForceDrag && _physicsPreview.active())
+            _pickRayOrigin = InspectionRay(_projectionMatrix * _viewMatrix, ndc).origin;
+        _renderer.requestPick(ndc);
         _mousePickRequested = false;
         _io->forcePickRequested = false;
     }
@@ -1104,16 +1176,26 @@ void App::executeFrame(bool update, bool displayPaced) {
         if (!response->hit.hit ||
             (mousePick.hit && isPickablePrim(mousePick.prim))) {
             if (_pickIsClick) {
+                _colliders.pickedShapeIdx = -1;
+                _colliders.clearInspection();
                 const RayPickResult pick = selectablePick(mousePick);
-                const bool forceDrag = _pickForceDrag && _io->isMouseLeftClicked;
+                const bool forceDrag =
+                    _pickForceDrag &&
+                    _io->pointer.action == InputController::Action::Force;
                 const RayPickResult interactionPick =
                     forceDrag ? pickAllowedForMode(pick, _interaction.mode(),
                                                    _externalForceDragEnabled)
                               : pick;
                 if (_interaction.handlePick(interactionPick, _pickLookDir,
                                             forceDrag)) {
-                    onForceDragBegin(_interaction.forceDragPick(),
-                                     _interaction.forceDragPlanePoint());
+                    if (_physicsPreview.active()) {
+                        if (!_physicsPreview.beginDrag(_interaction.forceDragPick(),
+                                                       _pickRayOrigin))
+                            _interaction.endForceDrag();
+                    } else {
+                        onForceDragBegin(_interaction.forceDragPick(),
+                                         _interaction.forceDragPlanePoint());
+                    }
                 }
                 onRayPicked(_interaction.lastPick());
             }
@@ -1125,8 +1207,15 @@ void App::executeFrame(bool update, bool displayPaced) {
     }
     if (_interaction.isForceDragActive()) {
         glm::vec3 target;
-        if (_interaction.forceDragTarget(getMouseRay(), target))
-            onForceDragUpdate(_interaction.forceDragPick(), target);
+        const auto ray = getMouseRay();
+        if (_interaction.forceDragTarget(ray, target)) {
+            if (_physicsPreview.active()) {
+                if (!_physicsPreview.updateDrag(target, ray.origin))
+                    _interaction.endForceDrag();
+            } else {
+                onForceDragUpdate(_interaction.forceDragPick(), target);
+            }
+        }
     }
     Camera& frameCamera = useSceneCameraForMainView ? _sceneCamera : _camera;
     _renderer.prepareFrame(frameCamera, _upAxis);
@@ -1294,10 +1383,22 @@ void App::setSimulationHotkeysEnabled(bool enabled) {
     _simulationHotkeysEnabled = enabled;
     _simulationPauseKeyWasDown = false;
     _simulationStepKeyWasDown = false;
+    _previewResetKeyWasDown = false;
+}
+
+bool App::physicsPreviewAvailable() {
+    return _physicsPreview.active() ||
+           (_sceneDocument && getUILayoutMode() == UILayoutMode::Editor &&
+            !_colliders.bodies(*_scene->getRootPrim()).empty());
 }
 
 void App::processPlaybackHotkeys() {
-    if (!_simulationHotkeysEnabled && !_playbackToggle)
+    // Explicit application shortcuts own the keys until a preview starts.
+    const bool application = _simulationHotkeysEnabled || _playbackToggle;
+    const bool preview =
+        _physicsPreview.active() ||
+        (!application && !_hideUI && physicsPreviewAvailable());
+    if (!application && !preview)
         return;
 
     if (!getWindow() && !_uiReadback)
@@ -1311,7 +1412,10 @@ void App::processPlaybackHotkeys() {
     const bool stepKeyDown = isKeyPressed(GLFW_KEY_SPACE);
     const bool spacePressed = stepKeyDown && !_simulationStepKeyWasDown;
     _simulationStepKeyWasDown = stepKeyDown;
-    if (!pausePressed && !spacePressed)
+    const bool resetDown = preview && isKeyPressed(GLFW_KEY_R);
+    const bool resetPressed = resetDown && !_previewResetKeyWasDown;
+    _previewResetKeyWasDown = resetDown;
+    if (!pausePressed && !spacePressed && !resetPressed)
         return;
     if (_showExitConfirmation)
         return;
@@ -1330,19 +1434,40 @@ void App::processPlaybackHotkeys() {
                                             ImGuiPopupFlags_AnyPopupLevel))
             return;
     }
-    if (_playbackToggle) {
-        if (spacePressed)
-            _playbackToggle();
+    const auto handle = [this, preview](char key) {
+        using Shortcut = InputController::Shortcut;
+        const bool paused =
+            preview ? !_physicsPreview.running() : isSimulationPaused();
+        const auto action = _input->shortcut(
+            key, false, !preview && bool(_playbackToggle), paused);
+        if (preview) {
+            if (auto command = _physicsPreview.actionForShortcut(action))
+                _physicsPreview.apply(*command, *_scene->getRootPrim(), _upAxis);
+            return;
+        }
+        switch (action) {
+        case Shortcut::Play:
+            if (_playbackToggle)
+                _playbackToggle();
+            break;
+        case Shortcut::Pause:
+            setSimulationPaused(!isSimulationPaused());
+            break;
+        case Shortcut::Step:
+            requestSimulationStep();
+            break;
+        default:
+            break;
+        }
+    };
+    if (resetPressed && _physicsPreview.active()) {
+        handle('R');
         return;
     }
     if (pausePressed)
-        setSimulationPaused(!isSimulationPaused());
-    if (spacePressed) {
-        if (isSimulationPaused())
-            requestSimulationStep();
-        else
-            setSimulationPaused(true);
-    }
+        handle('\r');
+    if (spacePressed)
+        handle(' ');
 }
 
 double App::getDroppedWallTime() const {
@@ -1496,13 +1621,12 @@ void App::resetRemoteInput() {
     io.ClearInputKeys();
     _remoteKeys.clear();
     // Cancel the gesture without interpreting a disconnect as a click.
-    _io->leftMouseAction = IO::LeftMouseAction::None;
+    _io->pointer.begin(InputController::Action::None);
     _mousePickRequested = false;
     _renderer.cancelPick();
     for (int button = 0; button < 3; ++button)
         mouseButtonCallback(nullptr, button, GLFW_RELEASE, 0);
     _remoteMouseButtons = 0;
-    _io->isSHIFTKeyPressed = false;
     _io->isHKeyPressed = false;
     _io->isEscKeyPressed = false;
     _io->isHelpKeyPressed = false;
@@ -1567,83 +1691,49 @@ bool App::writeScreenshotFrame() {
 
 void App::renderViewMenu() {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const ImGuiStyle& style = ImGui::GetStyle();
     ImVec2 origin = viewport->WorkPos;
     ImVec2 size = viewport->WorkSize;
-    const float margin = style.ItemSpacing.x;
-    const float buttonSize = ImGui::GetFrameHeight();
-    const ImVec2 padding = style.FramePadding;
-    float offsetY = 0.0f;
-    if (_panelManager.getLayoutMode() == UILayoutMode::Editor) {
-        if (!_editorViewportPanel || !_editorViewportPanel->isOpen() ||
-            _editorViewportPanel->contentSize().x <= 0.0f ||
-            _editorViewportPanel->contentSize().y <= 0.0f)
+    SceneColliders* colliders = nullptr;
+    const bool editor = getUILayoutMode() == UILayoutMode::Editor;
+    if (editor) {
+        if (!_editorViewportPanel || !_editorViewportPanel->isOpen())
             return;
         origin = _editorViewportPanel->imageMin();
         size = _editorViewportPanel->imageSize();
-        const float toolButtonSize = buttonSize + style.FramePadding.x * 2.0f;
-        offsetY = 3 * toolButtonSize + 2 * style.ItemSpacing.y +
-                  2 * style.WindowPadding.y + margin;
+        if (auto* root = _scene->getRootPrim();
+            root && !_colliders.bodies(*root).empty())
+            colliders = &_colliders;
     }
-    if (size.x < buttonSize + 2 * (padding.x + margin) ||
-        size.y < offsetY + buttonSize + 2 * (padding.y + margin))
-        return;
-
-    ImGui::SetNextWindowPos(ImVec2(origin.x + margin,
-                                  origin.y + margin + offsetY));
-    constexpr ImGuiWindowFlags flags =
-        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoFocusOnAppearing;
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
-    const bool visible = ImGui::Begin("##ViewportViewMenu", nullptr, flags);
-    ImGui::PopStyleVar();
-    if (visible) {
-        if (ImGui::Button(ICON_FA_EYE "##View", ImVec2(buttonSize, buttonSize)))
-            ImGui::OpenPopup("ViewOptions");
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-            ImGui::SetTooltip("View");
-        if (ImGui::BeginPopup("ViewOptions")) {
-            if (ImGui::BeginMenu("Physics Inspector", bool(_physicsInspector))) {
-                _physicsInspector();
-                ImGui::EndMenu();
-            }
-            if (!_physicsInspector &&
+    const auto renderOutput = [this] {
+        const auto settings = _renderer.viewSettings();
+        constexpr const char* labels[] = {"RGB", "Depth", "Normals",
+                                          "Object IDs"};
+        for (int i = 0; i < 4; ++i) {
+            const auto mode = static_cast<RenderViewMode>(i);
+            const bool supported = _renderer.supportsViewMode(mode);
+            ImGui::BeginDisabled(!supported);
+            if (ImGui::Selectable(labels[i], settings.mode == mode))
+                _renderer.setViewMode(mode, settings.depthMax);
+            ImGui::EndDisabled();
+            if (!supported &&
                 ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("No physics inspection source connected");
-            if (ImGui::BeginMenu("Render Output")) {
-                const auto settings = _renderer.viewSettings();
-                constexpr const char* labels[] = {"RGB", "Depth", "Normals",
-                                                  "Object IDs"};
-                for (int i = 0; i < 4; ++i) {
-                    const auto mode = static_cast<RenderViewMode>(i);
-                    const bool supported = _renderer.supportsViewMode(mode);
-                    ImGui::BeginDisabled(!supported);
-                    if (ImGui::Selectable(labels[i], settings.mode == mode))
-                        _renderer.setViewMode(mode, settings.depthMax);
-                    ImGui::EndDisabled();
-                    if (!supported &&
-                        ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                        ImGui::SetTooltip("Not supported by this render backend");
-                }
-                if (settings.mode == RenderViewMode::Depth) {
-                    float limit = settings.depthMax;
-                    if (ImGui::InputFloat("Depth limit", &limit) &&
-                        std::isfinite(limit) && limit > 0)
-                        _renderer.setViewMode(settings.mode, limit);
-                    ImGui::TextDisabled("Camera-forward depth in scene units.");
-                    ImGui::TextDisabled("Black: background. White: limit or farther.");
-                } else if (settings.mode == RenderViewMode::Normals) {
-                    ImGui::TextDisabled("World-space normals: XYZ -> RGB.");
-                } else if (settings.mode == RenderViewMode::ObjectIds) {
-                    ImGui::TextDisabled("Instance colors, not semantic labels.");
-                }
-                ImGui::EndMenu();
-            }
-            ImGui::EndPopup();
+                ImGui::SetTooltip("Not supported by this render backend");
         }
-    }
-    ImGui::End();
+        if (settings.mode == RenderViewMode::Depth) {
+            float limit = settings.depthMax;
+            if (ImGui::InputFloat("Depth limit", &limit) &&
+                std::isfinite(limit) && limit > 0)
+                _renderer.setViewMode(settings.mode, limit);
+            ImGui::TextDisabled("Camera-forward depth in scene units.");
+            ImGui::TextDisabled("Black: background. White: limit or farther.");
+        } else if (settings.mode == RenderViewMode::Normals) {
+            ImGui::TextDisabled("World-space normals: XYZ -> RGB.");
+        } else if (settings.mode == RenderViewMode::ObjectIds) {
+            ImGui::TextDisabled("Instance colors, not semantic labels.");
+        }
+    };
+    RendererWidgets::viewMenu(origin, size, editor, colliders,
+                              _physicsInspector, renderOutput);
 }
 
 void App::renderRecordingIndicator() {
@@ -1665,71 +1755,11 @@ void App::renderRecordingIndicator() {
 }
 
 void App::renderShortcutHelp() {
-    if (!_showShortcutHelp)
-        return;
-
-    ImGui::SetNextWindowSizeConstraints(ImVec2(360.0f, 0.0f),
-                                        ImVec2(FLT_MAX, FLT_MAX));
-    if (!ImGui::Begin("Keyboard & Mouse Help", &_showShortcutHelp,
-                      ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::End();
-        return;
-    }
-
-    const auto shortcut = [](const char* input, const char* action) {
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::TextUnformatted(input);
-        ImGui::TableSetColumnIndex(1);
-        ImGui::TextWrapped("%s", action);
-    };
-    const auto section = [](const char* label) {
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::TextDisabled("%s", label);
-    };
-
-    if (ImGui::BeginTable("ShortcutHelpTable", 2,
-                          ImGuiTableFlags_BordersInnerH |
-                              ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Input", ImGuiTableColumnFlags_WidthFixed,
-                                140.0f);
-        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
-
-        section("Camera");
-        shortcut("Left drag", "Orbit Camera");
-        shortcut("Right drag", "Look Around");
-        if (_cameraKeyboardEnabled) {
-            shortcut("W / S", "Move Up / Down");
-            shortcut("A / D", "Move Left / Right");
-        }
-        shortcut("Mouse wheel", "Dolly Camera");
-
-        section("Interaction");
-        shortcut("Left click", "Select / Clear Selection");
-        shortcut("Shift + Left drag", "Apply Force (Force Mode)");
-        shortcut("Edit mode gizmo", "Transform Object");
-        shortcut("Escape", "Cancel / Close");
-
-        section(_playbackToggle ? "Playback" : "Simulation");
-        if (_playbackToggle) {
-            shortcut("Space", "Play / Pause");
-        } else if (_simulationHotkeysEnabled) {
-            shortcut("Enter", "Pause / Resume");
-            shortcut("Space", "Pause / Step");
-        } else {
-            shortcut("Enter / Space", "Disabled");
-        }
-
-        section("Interface");
-        shortcut("?", "Toggle Help");
-        shortcut("H", "Toggle UI");
-        shortcut("T", "Screenshot");
-        shortcut("Shift + T", "Record Video");
-        ImGui::EndTable();
-    }
-    ImGui::End();
+    RendererWidgets::shortcutHelp(_showShortcutHelp, getCameraKeyboardEnabled(),
+                                  _playbackToggle && !_physicsPreview.active(),
+                                  _simulationHotkeysEnabled ||
+                                      physicsPreviewAvailable(),
+                                  true, true);
 }
 
 float App::getDeltaTime() const { return _renderVariable->deltaTime; }
@@ -1764,7 +1794,13 @@ void App::updateExternalRenderSize() {
 }
 
 void App::setCameraMoveSpeed(float speed) {
-    _cameraMoveSpeed = std::max(0.0f, speed);
+    _input->moveSpeed = std::max(0.0f, speed);
+}
+
+void App::setInputController(std::unique_ptr<InputController> input) {
+    if (!input)
+        throw std::invalid_argument("Expected an input controller");
+    _input = std::move(input);
 }
 
 void App::coreRender() {
@@ -1863,7 +1899,7 @@ void App::removePrim(RenderableHandle handle, Scene::Prim* prim) {
 }
 
 bool App::removePrim(Scene::Prim* prim) {
-    if (!prim)
+    if (!prim || !_scene || _scene->getPrimAtPath(prim->getPath()) != prim)
         return false;
     return removePrim(prim->getPath());
 }
@@ -1876,6 +1912,14 @@ bool App::removePrim(const std::string& path) {
     if (!prim)
         return false;
 
+    if (_sceneDocument && !_sceneDocument->editor.skins.empty()) {
+        const auto within = [&](const std::string& name) {
+            return name == path || name.rfind(path + "/", 0) == 0;
+        };
+        for (const auto& [mesh, skin] : _sceneDocument->editor.skins)
+            if (within(skin.skeleton) && !within(mesh))
+                throw std::invalid_argument("Skeleton still bound to " + mesh);
+    }
     std::vector<Scene::Prim*> subtree;
     prim->traverse([&](Scene::Prim* child) {
         if (child)
@@ -1905,6 +1949,18 @@ bool App::removePrim(const std::string& path) {
         }
     }
 
+    if (_sceneDocument && (_sceneDocument->editor.timeline ||
+                           !_sceneDocument->editor.skeletonRoots.empty())) {
+        auto& editor = _sceneDocument->editor;
+        for (const auto* child : subtree) {
+            const auto& name = child->getPath();
+            editor.skeletonRoots.erase(name);
+            editor.skeletons.erase(name);
+            editor.skins.erase(name);
+            if (editor.timeline)
+                editor.timeline->tracks.erase(name);
+        }
+    }
     const bool removed = _scene->removePrim(path);
     if (removed)
         _sceneResourceManager.invalidateUsageCache();
@@ -2366,104 +2422,64 @@ void App::scrollCallback(GLFWwindow* window, double xoffset, double yoffset) {
     if (shouldBlockMouseInput())
         return;
 
-    /*
-    float fov = _camera.getFoV();
-    fov -= (float)yoffset;
-    _camera.setFoV(fov);
-    _camera.updateProjMatrix(_width, _height);
-    */
-    // Dolly zoom: preserve the current target and scale the camera-target
-    // distance, so large scenes can still zoom out without a fixed cap.
-    const glm::vec3 targetPos = _camera.getTargetPos();
-    const glm::vec3 cameraFront = _camera.getCameraLookDir();
-    const float distance = _camera.getCamToLookDistance();
-    const float zoomFactor = std::pow(0.90f, static_cast<float>(yoffset));
-    const float minDistance = std::max(_camera.getNearPlane() * 2.0f, 0.01f);
-    const float maxDistance =
-        std::max(_camera.getFarPlane() * 0.95f, minDistance + 0.01f);
-    const float nextDistance =
-        glm::clamp(distance * zoomFactor, minDistance, maxDistance);
-    _camera.setCameraPos(targetPos - cameraFront * nextDistance);
+    _input->scroll(_camera, float(yoffset));
 }
 
-void App::cursorPositionCallback(GLFWwindow* window, double xpos, double ypos) {
-    _io->mouseX = xpos;
-    _io->mouseY = ypos;
-    if (_io->leftMouseAction == IO::LeftMouseAction::Select) {
-        const double dx = xpos - _io->pressMouseX;
-        const double dy = ypos - _io->pressMouseY;
-        // Logical pixels keep click tolerance independent of framebuffer DPI.
-        if (dx * dx + dy * dy > 16.0)
-            _io->leftMouseAction = IO::LeftMouseAction::Camera;
-    }
-    if (_io->isMouseLeftClicked == true || _io->isMouseMiddleClicked == true ||
-        _io->isMouseRightClicked == true) {
-        _io->deltaMouseX += _io->mouseX - _io->prevMouseX;
-        _io->deltaMouseY += _io->mouseY - _io->prevMouseY;
-    }
-    _io->prevMouseX = xpos;
-    _io->prevMouseY = ypos;
+void App::cursorPositionCallback(GLFWwindow*, double xpos, double ypos) {
+    _io->pointer.move({xpos, ypos});
 }
 
-void App::mouseButtonCallback(GLFWwindow* window, int button, int action,
-                              int mods) {
-    _io->deltaMouseX = 0;
-    _io->deltaMouseY = 0;
-    if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS) {
-        _io->isMouseLeftClicked = true;
-        _io->pressMouseX = _io->mouseX;
-        _io->pressMouseY = _io->mouseY;
-        _io->leftMouseAction = IO::LeftMouseAction::None;
-        const bool shiftPressed =
-            (mods & GLFW_MOD_SHIFT) != 0 ||
-            isKeyPressed(GLFW_KEY_LEFT_SHIFT) ||
-            isKeyPressed(GLFW_KEY_RIGHT_SHIFT);
-        if (!shouldBlockMouseInput()) {
-            if (!_hideUI && _interaction.hasEditableSelection() &&
-                (_gizmo.isOver() || _gizmo.isUsing())) {
-                _io->leftMouseAction = IO::LeftMouseAction::Gizmo;
-            } else if (shiftPressed &&
-                       _interaction.mode() == InteractionMode::Force) {
-                _io->leftMouseAction = IO::LeftMouseAction::Force;
-                _io->forcePickRequested = true;
-                _io->pickNDC = getMouseNDC();
-                _mousePickRequested = true;
-                _io->isPickMode = true;
-            } else if (!shiftPressed &&
-                       !(mods &
-                         (GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER))) {
-                _io->leftMouseAction = IO::LeftMouseAction::Select;
-            }
+void App::mouseButtonCallback(GLFWwindow*, int button, int action, int mods) {
+    using Action = InputController::Action;
+    if (button != GLFW_MOUSE_BUTTON_LEFT && button != GLFW_MOUSE_BUTTON_RIGHT)
+        return;
+    auto& pointer = _io->pointer;
+    const bool right = button == GLFW_MOUSE_BUTTON_RIGHT;
+    const bool gizmo = !_hideUI && _interaction.hasEditableSelection() &&
+                       (_gizmo.isOver() || _gizmo.isUsing());
+    if (action == GLFW_PRESS) {
+        if (pointer.action != Action::None)
+            return;
+        if (shouldBlockMouseInput()) {
+            pointer.begin(Action::Panel, right);
+            return;
         }
-    }
-    if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE) {
-        const bool gizmoCaptured = !_hideUI &&
-                                   _interaction.hasEditableSelection() &&
-                                   (_gizmo.isOver() || _gizmo.isUsing());
-        if (_io->leftMouseAction == IO::LeftMouseAction::Select &&
-            !shouldBlockMouseInput() && !gizmoCaptured) {
+        const bool shift = (mods & GLFW_MOD_SHIFT) ||
+                           isKeyPressed(GLFW_KEY_LEFT_SHIFT) ||
+                           isKeyPressed(GLFW_KEY_RIGHT_SHIFT);
+        const bool modified =
+            mods & (GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER);
+        const bool force = _interaction.mode() == InteractionMode::Force;
+        pointer.begin(gizmo && !right
+                          ? Action::Gizmo
+                          : _input->press(right, shift, modified, force),
+                      right);
+        if (pointer.action == Action::Force) {
+            _io->forcePickRequested = true;
             _io->pickNDC = getMouseNDC();
             _mousePickRequested = true;
+            _io->isPickMode = true;
         }
-        // A press and release between frames must not leave a force drag
-        // active.
-        _io->forcePickRequested = false;
-        _io->leftMouseAction = IO::LeftMouseAction::None;
-        _io->isMouseLeftClicked = false;
-        _io->isPickMode = false;
-        if (_interaction.isForceDragActive()) {
-            _interaction.endForceDrag();
-            onForceDragEnd();
-        }
+        return;
     }
-    if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS)
-        _io->isMouseMiddleClicked = true;
-    if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_RELEASE)
-        _io->isMouseMiddleClicked = false;
-    if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS)
-        _io->isMouseRightClicked = true;
-    if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_RELEASE)
-        _io->isMouseRightClicked = false;
+
+    if (action != GLFW_RELEASE || right != pointer.rightButton)
+        return;
+    if (_input->release(_camera, pointer, right, mods & GLFW_MOD_SHIFT,
+                        shouldBlockMouseInput() || gizmo)) {
+        _io->pickNDC = getMouseNDC();
+        _mousePickRequested = true;
+    }
+    // A press and release between frames must not leave a force drag active.
+    _io->forcePickRequested = false;
+    _io->isPickMode = false;
+    if (_interaction.isForceDragActive()) {
+        _interaction.endForceDrag();
+        if (_physicsPreview.active())
+            _physicsPreview.endDrag();
+        else
+            onForceDragEnd();
+    }
 }
 
 void App::renderExitConfirmation() {
@@ -2506,49 +2522,49 @@ void App::renderExitConfirmation() {
 }
 
 void App::processInput() {
-    // Capture accumulated deltas, reset for next frame.
-    double deltaMouseX = _io->deltaMouseX;
-    double deltaMouseY = _io->deltaMouseY;
-    _io->deltaMouseX = 0;
-    _io->deltaMouseY = 0;
+    using Shortcut = InputController::Shortcut;
 
     const auto keyDown = [this](int key) {
         return isKeyPressed(key);
     };
-    const bool keyboardCaptured = _uiReadback && isKeyboardInputCaptured();
-    const bool escPressed = keyDown(GLFW_KEY_ESCAPE);
-    const bool escapePressed = escPressed && !_io->isEscKeyPressed;
-    _io->isEscKeyPressed = escPressed;
+    const bool keyboardCaptured = isKeyboardInputCaptured();
+    const bool shiftPressed =
+        keyDown(GLFW_KEY_LEFT_SHIFT) || keyDown(GLFW_KEY_RIGHT_SHIFT);
+    const auto pressed = [&](int key, bool& held, char code) {
+        const bool down = keyDown(key);
+        const bool edge = down && !held;
+        held = down;
+        return edge ? _input->shortcut(code, shiftPressed, false, false)
+                    : Shortcut::None;
+    };
+    const auto escape = pressed(GLFW_KEY_ESCAPE, _io->isEscKeyPressed, 27);
     if (_showExitConfirmation)
         return;
-
-    // Hide UI
-    bool hPressed = keyDown(GLFW_KEY_H);
-    if (hPressed && !_io->isHKeyPressed && !keyboardCaptured)
-        _hideUI = !_hideUI;
-    _io->isHKeyPressed = hPressed;
-
-    bool shiftPressed = keyDown(GLFW_KEY_LEFT_SHIFT) ||
-                        keyDown(GLFW_KEY_RIGHT_SHIFT);
-    _io->isSHIFTKeyPressed = shiftPressed;
-
-    const bool helpPressed =
-        shiftPressed && keyDown(GLFW_KEY_SLASH);
-    if (helpPressed && !_io->isHelpKeyPressed && !keyboardCaptured) {
-        _showShortcutHelp = !_showShortcutHelp;
-        if (_showShortcutHelp)
-            _hideUI = false;
-    }
-    _io->isHelpKeyPressed = helpPressed;
-
-    bool screenshotPressed = keyDown(GLFW_KEY_T);
-    if (screenshotPressed && !_io->isScreenshotKeyPressed && !keyboardCaptured) {
-        if (shiftPressed)
+    for (const auto action :
+         {pressed(GLFW_KEY_H, _io->isHKeyPressed, 'H'),
+          pressed(GLFW_KEY_SLASH, _io->isHelpKeyPressed, '/'),
+          pressed(GLFW_KEY_T, _io->isScreenshotKeyPressed, 'T')}) {
+        if (keyboardCaptured)
+            continue;
+        switch (action) {
+        case Shortcut::ToggleUI:
+            _hideUI = !_hideUI;
+            break;
+        case Shortcut::Help:
+            _showShortcutHelp = !_showShortcutHelp;
+            if (_showShortcutHelp)
+                _hideUI = false;
+            break;
+        case Shortcut::Record:
             _videoRecordingToggleRequested = true;
-        else
+            break;
+        case Shortcut::Screenshot:
             _screenshotRequested = true;
+            break;
+        default:
+            break;
+        }
     }
-    _io->isScreenshotKeyPressed = screenshotPressed;
 
     if (!shiftPressed) {
         _io->isPickMode = false;
@@ -2559,15 +2575,19 @@ void App::processInput() {
         (ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() ||
          ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId |
                                          ImGuiPopupFlags_AnyPopupLevel));
-    if (escapePressed && !uiOwnsEscape) {
+    if (escape == Shortcut::Cancel && !uiOwnsEscape) {
         _renderer.cancelPick();
         _mousePickRequested = false;
-        _io->leftMouseAction = IO::LeftMouseAction::None;
+        _io->pointer.begin(InputController::Action::None);
         _io->isPickMode = false;
         bool endedForceDrag = false;
         if (_interaction.cancelActiveInteraction(endedForceDrag)) {
-            if (endedForceDrag)
-                onForceDragEnd();
+            if (endedForceDrag) {
+                if (_physicsPreview.active())
+                    _physicsPreview.endDrag();
+                else
+                    onForceDragEnd();
+            }
         } else {
             if (_hideUI) {
                 // Hidden UI has no ImGui frames to consume queued key events.
@@ -2581,155 +2601,11 @@ void App::processInput() {
         return;
     }
 
-    // Let ImGui own mouse input except over the editor viewport image.
-    if (shouldBlockMouseInput()) {
-        return;
-    }
-    float cameraSpeed = static_cast<float>(_cameraMoveSpeed * _eventDeltaTime);
-    float scaleDistance = _camera.getCamToLookDistance();
-    glm::vec3 cameraPos = _camera.getCameraPos();
-    glm::vec3 cameraFront = _camera.getCameraLookDir();
-    glm::vec3 cameraUp = _camera.getCameraUpDir();
-    glm::vec3 cameraRight = _camera.getCameraRightDir();
-    glm::vec3 globalUp = _camera.getUpVector();
-
-    if (_gizmo.isUsing() || _io->leftMouseAction == IO::LeftMouseAction::Gizmo)
-        return;
-
-    const bool remoteModifier = _uiReadback &&
+    const bool modified = !_hideUI &&
         (ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyAlt || ImGui::GetIO().KeySuper);
-    const bool cameraKeyboard = _cameraKeyboardEnabled && !keyboardCaptured &&
-                                !remoteModifier;
-
-    // look at specifc target or // look at forward direction
-    if (cameraKeyboard && keyDown(GLFW_KEY_W)) {
-        if (_io->isMouseLeftClicked == true) {
-            glm::vec3 nextCameraPos = cameraPos + cameraSpeed * cameraUp;
-            glm::vec3 nextCameraFront =
-                _camera.getTargetPos() -
-                nextCameraPos; // No normalize because it is just for sign
-                               // checking.
-            if (((nextCameraFront.x * cameraFront.x) < 0) &&
-                (nextCameraFront.z * cameraFront.z) < 0)
-                return; // To prevent flipping, compare nextCameraFront with
-                        // cameraFront.
-            cameraPos = nextCameraPos;
-        } else {
-            glm::vec3 scaledFront = scaleVec3(cameraFront, scaleDistance);
-            _camera.setTargetPos(cameraPos + scaledFront);
-            // cameraPos += cameraSpeed * cameraFront;
-            cameraPos += cameraSpeed * cameraUp;
-            _camera.setTargetPos(cameraPos + scaledFront); // prevent disconnect
-        }
-        _camera.setCameraPos(cameraPos);
-    }
-    if (cameraKeyboard && keyDown(GLFW_KEY_S)) {
-        if (_io->isMouseLeftClicked == true) {
-            glm::vec3 nextCameraPos = cameraPos - cameraSpeed * cameraUp;
-            glm::vec3 nextCameraFront = _camera.getTargetPos() - nextCameraPos;
-            if (((nextCameraFront.x * cameraFront.x) < 0) &&
-                (nextCameraFront.z * cameraFront.z) < 0)
-                return;
-            cameraPos = nextCameraPos;
-        } else {
-            glm::vec3 scaledFront = scaleVec3(cameraFront, scaleDistance);
-            _camera.setTargetPos(cameraPos + scaledFront);
-            // cameraPos -= cameraSpeed * cameraFront;
-            cameraPos -= cameraSpeed * cameraUp;
-            _camera.setTargetPos(cameraPos + scaledFront);
-        }
-        _camera.setCameraPos(cameraPos);
-    }
-    if (cameraKeyboard && keyDown(GLFW_KEY_A)) {
-        if (_io->isMouseLeftClicked == true) {
-            cameraPos -= cameraSpeed * cameraRight;
-        } else {
-            glm::vec3 scaledFront = scaleVec3(cameraFront, scaleDistance);
-            _camera.setTargetPos(cameraPos + scaledFront);
-            cameraPos -=
-                cameraSpeed * glm::normalize(glm::cross(cameraFront, globalUp));
-            _camera.setTargetPos(cameraPos + scaledFront);
-        }
-        _camera.setCameraPos(cameraPos);
-    }
-    if (cameraKeyboard && keyDown(GLFW_KEY_D)) {
-        if (_io->isMouseLeftClicked == true) {
-            cameraPos += cameraSpeed * cameraRight;
-        } else {
-            glm::vec3 scaledFront = scaleVec3(cameraFront, scaleDistance);
-            _camera.setTargetPos(cameraPos + scaledFront);
-            cameraPos +=
-                cameraSpeed * glm::normalize(glm::cross(cameraFront, globalUp));
-            _camera.setTargetPos(cameraPos + scaledFront);
-        }
-        _camera.setCameraPos(cameraPos);
-    }
-
-    if (_io->leftMouseAction == IO::LeftMouseAction::Camera &&
-        !_io->isSHIFTKeyPressed) {
-        // Orbit cam
-        float dx = deltaMouseX * 0.1f;
-        float dy = deltaMouseY * 0.1f;
-
-        _camera.azimuth += (_camera.getUpAxis() == UpAxis::Z) ? -dx : dx;
-        _camera.pole -= dy; // (mouse down -> cam up)
-
-        const float EPSILON = 0.01f;
-        _camera.pole = glm::clamp(_camera.pole, EPSILON, 180.0f - EPSILON);
-
-        float phi = glm::radians(_camera.azimuth);
-        float theta = glm::radians(_camera.pole);
-        float r = scaleDistance;
-
-        glm::vec3 targetPos = _camera.getTargetPos();
-        glm::vec3 newCameraPos;
-
-        if (_camera.getUpAxis() == UpAxis::Z) {
-            // Z-up: pole from +Z, azimuth in XY plane
-            newCameraPos.x = targetPos.x + r * glm::sin(theta) * glm::cos(phi);
-            newCameraPos.y = targetPos.y + r * glm::sin(theta) * glm::sin(phi);
-            newCameraPos.z = targetPos.z + r * glm::cos(theta);
-        } else {
-            // Y-up: pole from +Y, azimuth in XZ plane
-            newCameraPos.x = targetPos.x + r * glm::sin(theta) * glm::cos(phi);
-            newCameraPos.y = targetPos.y + r * glm::cos(theta);
-            newCameraPos.z = targetPos.z + r * glm::sin(theta) * glm::sin(phi);
-        }
-        _camera.setCameraPos(newCameraPos);
-    }
-
-    if (_io->isMouseRightClicked) {
-        // Look Around: Camera fixed, Target moves
-        const double DRAG_MAG_THRESHOLD = 1.0;
-        if (sqrt(deltaMouseX * deltaMouseX + deltaMouseY * deltaMouseY) >=
-            DRAG_MAG_THRESHOLD) {
-
-            float dx = deltaMouseX * 0.2f;
-            float dy = deltaMouseY * 0.2f;
-
-            _camera.azimuth += (_camera.getUpAxis() == UpAxis::Z) ? -dx : dx;
-            _camera.pole -= dy;
-
-            const float EPSILON = 0.01f;
-            _camera.pole = glm::clamp(_camera.pole, EPSILON, 180.0f - EPSILON);
-
-            float phi = glm::radians(_camera.azimuth);
-            float theta = glm::radians(_camera.pole);
-            float r = scaleDistance;
-
-            glm::vec3 offset;
-            if (_camera.getUpAxis() == UpAxis::Z) {
-                offset.x = r * glm::sin(theta) * glm::cos(phi);
-                offset.y = r * glm::sin(theta) * glm::sin(phi);
-                offset.z = r * glm::cos(theta);
-            } else {
-                offset.x = r * glm::sin(theta) * glm::cos(phi);
-                offset.y = r * glm::cos(theta);
-                offset.z = r * glm::sin(theta) * glm::sin(phi);
-            }
-            _camera.setTargetPos(cameraPos - offset);
-        }
-    }
+    const auto axes = keyboardCaptured || modified ? glm::vec2(0) : _input->movement(keyDown);
+    _input->navigate(_camera, _io->pointer, axes, float(_eventDeltaTime),
+                     shiftPressed, shouldBlockMouseInput() || _gizmo.isUsing());
 }
 
 bool App::isEditorViewportInputActive() const {
@@ -2746,12 +2622,15 @@ bool App::isEditorViewportInputActive() const {
         nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
     return !popupOpen && _editorViewportPanel->isHovered() &&
            imageSize.x > 0.0f && imageSize.y > 0.0f &&
-           _io->mouseX >= imageMin.x && _io->mouseX < imageMaxX &&
-           _io->mouseY >= imageMin.y && _io->mouseY < imageMaxY;
+           _io->pointer.position.x >= imageMin.x &&
+           _io->pointer.position.x < imageMaxX &&
+           _io->pointer.position.y >= imageMin.y &&
+           _io->pointer.position.y < imageMaxY;
 }
 
 bool App::shouldBlockMouseInput() const {
-    if (_showExitConfirmation)
+    if (_showExitConfirmation ||
+        _io->pointer.action == InputController::Action::Panel)
         return true;
     if (_hideUI)
         return false;
@@ -2779,15 +2658,19 @@ glm::vec2 App::getMouseNDC() const {
         const ImVec2 imageMin = _editorViewportPanel->imageMin();
         const ImVec2 imageSize = _editorViewportPanel->imageSize();
         if (imageSize.x > 0.0f && imageSize.y > 0.0f) {
-            const float x = static_cast<float>(_io->mouseX) - imageMin.x;
-            const float y = static_cast<float>(_io->mouseY) - imageMin.y;
+            const float x =
+                static_cast<float>(_io->pointer.position.x) - imageMin.x;
+            const float y =
+                static_cast<float>(_io->pointer.position.y) - imageMin.y;
             return glm::vec2((x / imageSize.x) * 2.0f - 1.0f,
                              1.0f - (y / imageSize.y) * 2.0f);
         }
     }
     return glm::vec2(
-        (static_cast<float>(_io->mouseX) / _logicalWidth) * 2.0f - 1.0f,
-        1.0f - (static_cast<float>(_io->mouseY) / _logicalHeight) * 2.0f);
+        (static_cast<float>(_io->pointer.position.x) / _logicalWidth) * 2.0f -
+            1.0f,
+        1.0f - (static_cast<float>(_io->pointer.position.y) / _logicalHeight) *
+                   2.0f);
 }
 
 glm::vec2 App::getScreenToNDC(float scrX, float scrY) {
@@ -2841,6 +2724,8 @@ bool App::setActiveSceneCamera(Scene::Prim* prim) {
 void App::clearActiveSceneCamera() { _activeSceneCameraPath.clear(); }
 
 void App::selectPrim(Scene::Prim* prim) {
+    _colliders.pickedShapeIdx = -1;
+    _colliders.clearInspection();
     _renderer.cancelPick();
     if (!prim || !isSelectablePrim(prim)) {
         _interaction.clearSelection();
@@ -2875,39 +2760,37 @@ void App::setPhysicsInspectorPickCallback(
     _physicsInspectorPick = std::move(callback);
 }
 
+Scene::Prim* App::manipulationTarget(const RayPickResult& result) const {
+    // Edit may already be selected when playback takes ownership of poses.
+    if (_physicsPreview.active())
+        return nullptr;
+    // ExternalBuffer instances are pickable, but only their producer can move
+    // them.
+    if (!result.hit || result.transformSource != TransformSource::SceneGraph ||
+        !isManipulatablePrim(result.prim))
+        return nullptr;
+    auto* target = result.prim->resolveManipulationTarget();
+    return isManipulatablePrim(target) && target->isActiveInHierarchy()
+               ? target
+               : nullptr;
+}
+
 bool App::getPickTransform(const RayPickResult& result,
                            glm::mat4& outTransform) const {
-    if (!result.hit)
+    auto* target = manipulationTarget(result);
+    if (!target)
         return false;
-    if (result.transformSource == TransformSource::SceneGraph && result.prim) {
-        Scene::Prim* target = result.prim->resolveManipulationTarget();
-        if (!target || !target->isActiveInHierarchy() ||
-            !isManipulatablePrim(result.prim) || !isManipulatablePrim(target))
-            return false;
-        outTransform = target->computeModelMatrix();
-        return true;
-    }
-    // ExternalBuffer transforms are owned by simulation/data streams. They are
-    // pickable, but interactive manipulation should use a domain action such as
-    // drag force instead of writing render instance matrices.
-    return false;
+    outTransform = target->computeModelMatrix();
+    return true;
 }
 
 bool App::setPickTransform(const RayPickResult& result,
                            const glm::mat4& transform) {
-    if (!result.hit)
+    auto* target = manipulationTarget(result);
+    if (!target)
         return false;
-    if (result.transformSource == TransformSource::SceneGraph && result.prim) {
-        Scene::Prim* target = result.prim->resolveManipulationTarget();
-        if (!target || !target->isActiveInHierarchy() ||
-            !isManipulatablePrim(result.prim) || !isManipulatablePrim(target))
-            return false;
-        target->setWorldMatrix(transform);
-        return true;
-    }
-    // ExternalBuffer transforms are simulation-owned; do not overwrite them
-    // from the render gizmo.
-    return false;
+    target->setWorldMatrix(transform);
+    return true;
 }
 
 void App::renderSelectedLightOverlay() {
@@ -3073,8 +2956,9 @@ void App::renderSelectionGizmo(Camera& camera, const ImVec2& rectMin,
                                    rectSize.x, rectSize.y, drawList)) {
         setPickTransform(_interaction.selection(), transform);
     }
-    if (_io->isMouseLeftClicked && _gizmo.isUsing())
-        _io->leftMouseAction = IO::LeftMouseAction::Gizmo;
+    if (_gizmo.isUsing() &&
+        _io->pointer.action != InputController::Action::None)
+        _io->pointer.begin(InputController::Action::Gizmo);
 }
 
 } // namespace KE

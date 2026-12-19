@@ -786,6 +786,7 @@ class SimWorldVisualizer:
         inspector = self.app._physics_inspector
         if inspector is not None and inspector.source is self._inspection_source:
             inspector.set_source(None)
+        self._inspection_source = None
         for config in self._frame_axes.values():
             for path in config["paths"]:
                 self.app.debug.overlay.clear(path)
@@ -872,12 +873,14 @@ class SimWorldVisualizer:
             )
         if "collision_path" in kwargs:
             kwargs["collision_base_path"] = kwargs.pop("collision_path")
-        return add_batch(
+        batch = add_batch(
             sim_handle,
             mjcf_path,
             prim_base_path=base_path,
             **kwargs,
         )
+        self.scene.get_prim_at_path(base_path)._set_visual_batch(batch.num_envs)
+        return batch
 
     def add_scene_graph(
         self,

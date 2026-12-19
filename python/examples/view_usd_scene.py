@@ -1,4 +1,4 @@
-"""View static USD meshes imported through ke.asset.USDLoader."""
+"""View static USD meshes or play a scene with --timeline."""
 
 from __future__ import annotations
 
@@ -24,6 +24,29 @@ SPONZA_USD = (
     / "main_sponza"
     / "NewSponza_Main_USD_Yup_003.usda"
 )
+
+
+class AnimatedSceneViewer(ke.App):
+    def __init__(self, path: Path):
+        super().__init__()
+        self.path = path
+
+    def setup(self):
+        self.load_scene(self.path)
+        self.panel = ke.MotionSequencerPanel()
+        self.panel.set_motion(self.path.name, self.scene_end_frame + 1, 60.0)
+        self.panel.set_current_time(self.scene_frame / 60.0)
+        self.playback_controller.add_target(self.panel)
+
+    def pre_render(self):
+        if self.panel.is_playing():
+            dt = self.get_delta_time() * self.panel.time_scale()
+            self.panel.set_current_time(self.panel.current_time() + dt)
+        self.set_scene_frame(self.panel.current_frame())
+
+    def render(self):
+        if not self.hide_ui:
+            self.panel.build_panel()
 
 
 class USDSceneViewer(ke.App):
@@ -362,6 +385,9 @@ def main():
     parser = render_example_parser()
     parser.add_argument("usd_file", type=Path, nargs="?", default=SPONZA_USD)
     parser.add_argument(
+        "--timeline", action="store_true", help="Play a Native scene with animation."
+    )
+    parser.add_argument(
         "--scale", type=float,
         help="Mesh scale (default: 0.01 for bundled Sponza, 1 otherwise).",
     )
@@ -374,6 +400,16 @@ def main():
     usd_file = args.usd_file.expanduser().resolve()
     if not usd_file.exists():
         raise FileNotFoundError(usd_file)
+
+    if args.timeline:
+        if args.renderer != "native" or args.viewer == "scene":
+            parser.error("--timeline requires the Native renderer and local or web UI")
+        if args.scale is not None or args.ground or args.double_sided:
+            parser.error("--timeline uses the scene's own scale, ground and materials")
+        app = AnimatedSceneViewer(usd_file)
+        app.initialize(width=args.width, height=args.height, **app_options(args))
+        app.start()
+        return
 
     scale = args.scale
     if scale is None:

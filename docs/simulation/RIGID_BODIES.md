@@ -91,6 +91,78 @@ the visual has a transformed parent. Parts retain their authored local poses,
 scales, and materials. Multiple visuals can share `box_asset` and use different
 poses. Remove them with `box_visual.remove()` when finished.
 
+## Save a rigid body in a scene
+
+Use `mesh` and `box_asset` from the preparation example in a Z-up Native App.
+Set `dynamic=False` for a fixed body such as a floor.
+
+```python
+box_prim: ke.scene.Prim = app.scene.add_mesh(
+    path="/Box", mesh_data=mesh, material=app.create_pbr_material()
+).prim
+box_prim.set_local_translation(ke.Vec3(0, 0, 1.8))
+box_prim.set_rigid_body(data=box_asset, dynamic=True)
+box_prim.get_rigid_body_component().set_initial_velocity(
+    linear=ke.Vec3(0.5, 0, 0), angular=ke.Vec3(0, 0, -1)
+)
+app.save_scene(path="box.kscene")
+
+app.load_scene(path="box.kscene")
+box_prim = app.scene.get_prim_at_path(path="/Box")
+```
+
+- Use box or sphere colliders on an Xform or Mesh. Keep the body and its
+  parents free of scale and shear. Scale visual children separately.
+- Set center-of-mass velocity (m/s) and angular velocity (rad/s) in world
+  coordinates. Both default to zero.
+
+## Preview scene physics
+
+Run the ball drop or open your saved scene in the [Scene Editor](../tools/SCENE_EDITOR.md).
+
+```bash
+python python/examples/simulation/scene_editor_ball_drop.py
+python python/tools/scene/scene_editor.py box.kscene
+```
+
+- Select a body to edit its initial values in **Inspector**. Click the eye
+  beside **Colliders** to see its shapes in orange. During playback, **Physics
+  Inspection** shows current velocities separately from the initial values.
+- For the whole scene, open **Physics Inspector** in the viewport eye menu.
+  Choose static or dynamic colliders, with **(Simple)** for outlines.
+  Use **Pick Colliders** to select by collision shape in Inspect mode.
+  You can also show centers of mass, axes, and contacts during playback.
+- **Enter** plays or pauses. **Space** pauses or steps (1/240 s).
+  To pull a body during playback, select **Apply Force** and Shift + left drag.
+- **Reset** returns to the initial state. **R** also pauses.
+  **Stop** restores the original poses and lets you edit or save.
+
+## Keep scene prims in sync
+
+Register the loaded box in a fresh CPU world. Each `system.step()` advances
+physics and updates the prim's pose.
+
+```python
+physics: ke.physics.PhysicsWorld = ke.physics.PhysicsWorld(
+    config=ke.physics.PhysicsConfig.z_up()
+)
+system: ke.physics.ScenePhysicsSystem = physics.get_scene_physics_system()
+system.register_rigid_body(prim=box_prim)
+try:
+    system.step()
+    print(box_prim.get_world_translation().z)  # below 1.8 m after one step
+finally:
+    system.clear()
+    del system, physics
+```
+
+- To simulate several bodies and [robots](ARTICULATION_BUILDER.md#simulate-the-loaded-robot)
+  together, use `system.register_subtree(root=group)` on their common parent.
+- For multiple steps per draw, call `system.sync_before_simulation()` once,
+  run `physics.step()` for each substep, then call `system.sync_after_simulation()`.
+- To simulate a separate copy without updating the prim, use
+  `physics.create_rigid_from_prim(prim=box_prim)` instead of registering it.
+
 ## Register a body
 
 For physics, use the same `box_asset` prepared above:

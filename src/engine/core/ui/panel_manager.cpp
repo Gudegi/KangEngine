@@ -8,7 +8,7 @@
 
 namespace KE {
 
-PanelManager::PanelManager() {}
+PanelManager::PanelManager() : _fontSize(panelFontSize) {}
 
 PanelManager::~PanelManager() { shutdown(); }
 
@@ -47,15 +47,6 @@ void PanelManager::init(GLFWwindow* window, Backend::GraphicsDevice* device) {
     _renderer = std::make_unique<ImGuiRhiRenderer>(*device);
     if (window)
         scaleDPI(window);
-
-    // Load default font
-#ifdef __APPLE__
-    // TODO: improve me.
-    _fontSize = 13.0f;
-#else
-    _fontSize = 13.0f; //  * dpiScale;
-#endif
-    // loadFont("./assets/fonts/godoFont/GodoM.ttf", fontSize, true);
 }
 
 float PanelManager::getDPIScale(GLFWwindow* window) {
@@ -69,9 +60,14 @@ float PanelManager::getDPIScale(GLFWwindow* window) {
 }
 
 void PanelManager::scaleDPI(GLFWwindow* window) {
-    float dpiScale = getDPIScale(window);
-
-#ifdef __linux__
+#ifdef __APPLE__
+    int width, pixels;
+    glfwGetWindowSize(window, &width, nullptr);
+    glfwGetFramebufferSize(window, &pixels, nullptr);
+    if (width > 0 && pixels > 0)
+        _fontDensity = float(pixels) / width;
+#elif defined(__linux__)
+    const float dpiScale = getDPIScale(window);
     ImGuiIO& io = ImGui::GetIO();
     ImGuiStyle& style = ImGui::GetStyle();
     style.ScaleAllSizes(dpiScale);
@@ -89,34 +85,23 @@ bool PanelManager::loadFont(const std::string& fontPath, float fontSize,
     _renderer->invalidateFontAtlas();
     io.Fonts->Clear();
 
-    ImFontConfig config;
-    config.OversampleH = 2;
-    config.OversampleV = 2;
-
-    ImFont* font = nullptr;
-    if (loadKorean) {
-        font = io.Fonts->AddFontFromFileTTF(fontPath.c_str(), fontSize, &config,
-                                            io.Fonts->GetGlyphRangesKorean());
-    } else {
-        font =
-            io.Fonts->AddFontFromFileTTF(fontPath.c_str(), fontSize, &config);
-    }
-
+    // Build once after merging icons. Text-only atlases build on first upload.
+    ImFont* font = addPanelFont(*io.Fonts, fontPath.c_str(), fontSize,
+                                loadKorean, _fontDensity);
     if (!font) {
         std::cerr << "Failed to load font: " << fontPath
                   << ", using default font" << std::endl;
         io.Fonts->AddFontDefault();
-        io.Fonts->Build();
         return false;
     }
 
-    io.Fonts->Build();
     return true;
 }
 
 bool PanelManager::mergeIconFont(const std::string& fontPath) {
     ImGuiIO& io = ImGui::GetIO();
-    if (!mergeFontAwesome(*io.Fonts, fontPath.c_str(), _fontSize)) {
+    if (!mergeFontAwesome(*io.Fonts, fontPath.c_str(), _fontSize,
+                          _fontDensity)) {
         std::cerr << "Failed to load icon font: " << fontPath << std::endl;
         return false;
     }

@@ -10,6 +10,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include "engine/scene/scene_backend.hpp"
+#include "asset/rigid_desc.hpp"
 #include "engine/graphics/backend/base/graphics_device.hpp"
 #include "engine/scene/types/camera.hpp"
 #include "engine/scene/types/light.hpp"
@@ -22,6 +23,8 @@
 #include "engine/scene/component/resource_component.hpp"
 #include "engine/scene/component/selection_component.hpp"
 #include "engine/scene/component/articulation_component.hpp"
+#include "engine/scene/component/rigid_body_component.hpp"
+#include "engine/scene/component/scene_physics_session.hpp"
 #include "engine/scene/component/articulation_binding_component.hpp"
 #include "engine/scene/component/collision_shape_component.hpp"
 #include "engine/scene/scene_resource_manager.hpp"
@@ -40,8 +43,72 @@
 
 namespace py = pybind11;
 
+namespace {
+// Resolve the transform order once. Several scene prims can follow one body
+// (an articulation placement and its base link, for example).
+class ScenePoseWriter {
+  public:
+    using Target =
+        std::pair<std::shared_ptr<KE::Scene::TransformComponent>, size_t>;
+
+    explicit ScenePoseWriter(std::vector<Target> targets)
+        : _targets(std::move(targets)) {}
+
+    // Selection changes rarely. Reuse the pose targets without a second map
+    // or any inspection work in write().
+    std::optional<size_t>
+    bodyIndex(const KE::Scene::TransformComponent& target) {
+        if (_selected < _targets.size() &&
+            _targets[_selected].first.get() == &target)
+            return _targets[_selected].second;
+        for (size_t i = 0; i < _targets.size(); ++i) {
+            if (_targets[i].first.get() == &target) {
+                _selected = i;
+                return _targets[i].second;
+            }
+        }
+        return std::nullopt;
+    }
+
+    void write(const FloatArray& poses) const {
+        if (poses.ndim() != 2 || poses.shape(1) != 7)
+            throw py::value_error("Expected world poses [N, 7] (xyz, xyzw)");
+        const size_t count = poses.shape(0);
+        for (const auto& [transform, bodyIdx] : _targets) {
+            if (!transform || bodyIdx >= count)
+                throw py::value_error("Invalid scene pose target");
+            const float* p = poses.data() + 7 * bodyIdx;
+            const glm::quat q(p[6], p[3], p[4], p[5]);
+            if (!(glm::dot(q, q) > 1e-12f))
+                throw py::value_error("Invalid world pose quaternion");
+            auto world = glm::mat4_cast(glm::normalize(q));
+            world[3] = glm::vec4(p[0], p[1], p[2], 1.f);
+            transform->setWorldMatrix(world);
+        }
+    }
+
+  private:
+    std::vector<Target> _targets;
+    size_t _selected = 0;
+};
+} // namespace
+
 void bind_scene(py::module& m) {
     py::module scene = m.attr("scene");
+
+    py::class_<ScenePoseWriter>(scene, "_ScenePoseWriter")
+        .def(py::init<std::vector<ScenePoseWriter::Target>>())
+        .def("body_index", &ScenePoseWriter::bodyIndex)
+        .def("write", &ScenePoseWriter::write, py::arg("poses").noconvert());
+
+    using KE::Scene::ScenePhysicsSession;
+    py::class_<ScenePhysicsSession>(scene, "_ScenePhysicsSession")
+        .def(py::init<>())
+        .def("capture_registered", &ScenePhysicsSession::captureRegistered)
+        .def("bind_external", &ScenePhysicsSession::bindExternal,
+             py::return_value_policy::reference)
+        .def_property_readonly("valid", &ScenePhysicsSession::valid)
+        .def("release", &ScenePhysicsSession::release);
 
     py::class_<KE::Scene::DirectionalLight>(
         scene, "DirectionalLight",
@@ -428,10 +495,44 @@ void bind_scene(py::module& m) {
                    "' version=" + std::to_string(c.version()) + ">";
         });
 
+    using KE::Scene::RigidBodyComponent;
+    py::class_<RigidBodyComponent, std::shared_ptr<RigidBodyComponent>>(
+        scene, "RigidBodyComponent",
+        "Authored physics properties and body-local colliders.")
+        .def_property_readonly("attached", &RigidBodyComponent::isAttached)
+        .def_property_readonly("owner", &RigidBodyComponent::owner,
+                               py::return_value_policy::reference)
+        .def_property_readonly("version", &RigidBodyComponent::version)
+        .def_property_readonly("dynamic", &RigidBodyComponent::isDynamic)
+        .def_property_readonly("linear_velocity",
+                               &RigidBodyComponent::linearVelocity)
+        .def_property_readonly("angular_velocity",
+                               &RigidBodyComponent::angularVelocity)
+        .def("set_initial_velocity", &RigidBodyComponent::setInitialVelocity,
+             py::arg("linear"), py::arg("angular"),
+             "Set world-space center-of-mass and angular velocities in m/s and "
+             "rad/s.")
+        .def_property_readonly("registered", &RigidBodyComponent::isRegistered)
+        .def_property_readonly("data", &RigidBodyComponent::data,
+                               py::return_value_policy::copy)
+        .def("set_data", &RigidBodyComponent::setData, py::arg("data"),
+             py::kw_only(), py::arg("dynamic"));
+
     py::class_<KE::Scene::ArticulationComponent,
                std::shared_ptr<KE::Scene::ArticulationComponent>>(
         scene, "ArticulationComponent",
-        "Root-level metadata for an articulated object subtree.")
+        "Authored joint tree or imported articulation visual metadata.")
+        .def_property_readonly(
+            "initial_dof_state",
+            &KE::Scene::ArticulationComponent::initialDofState)
+        .def("set_initial_dof_state",
+             &KE::Scene::ArticulationComponent::setInitialDofState,
+             py::arg("positions"), py::arg("velocities"),
+             "Set DFS-ordered joint coordinates (rad or m) and velocities.")
+        .def_property_readonly("has_joint_tree",
+                               &KE::Scene::ArticulationComponent::hasJointTree)
+        .def_property_readonly("registered",
+                               &KE::Scene::ArticulationComponent::isRegistered)
         .def_property_readonly("attached",
                                &KE::Scene::ArticulationComponent::isAttached,
                                "Return whether this component is attached.")
@@ -658,6 +759,11 @@ void bind_scene(py::module& m) {
         .def("register_mesh", &KE::Scene::SceneResourceManager::registerMesh,
              py::arg("name"), py::arg("mesh"), py::arg("uri") = "",
              "Register mesh data; the same mesh object keeps its handle and metadata.")
+        .def("_material_handle",
+             &KE::Scene::SceneResourceManager::materialHandle,
+             py::arg("material"))
+        .def("_texture_handle", &KE::Scene::SceneResourceManager::textureHandle,
+             py::arg("texture"))
         .def("register_material",
              &KE::Scene::SceneResourceManager::registerMaterial,
              py::arg("name"), py::arg("material"), py::arg("uri") = "",
@@ -672,19 +778,6 @@ void bind_scene(py::module& m) {
             },
             py::arg("name"), py::arg("texture"), py::arg("uri") = "",
             "Register a non-owned texture and return a resource handle.")
-        .def(
-            "_register_texture_file",
-            [](KE::Scene::SceneResourceManager& resources,
-               const std::string& name, KE::Backend::Texture* texture,
-               const std::string& uri, const std::string& imagePath, bool srgb,
-               bool flip) {
-                return resources.registerTexture(
-                    name, texture, uri,
-                    KE::Scene::TextureSourceResource{
-                        imagePath, srgb, flip, {}});
-            },
-            py::arg("name"), py::arg("texture"), py::arg("uri"),
-            py::arg("image_path"), py::arg("srgb"), py::arg("flip"))
         .def("register_shader_source",
              &KE::Scene::SceneResourceManager::registerShaderSource,
              py::arg("name"), py::arg("shader_source"), py::arg("uri") = "",
@@ -861,6 +954,16 @@ void bind_scene(py::module& m) {
         .def("get_children", &KE::Scene::Prim::getChildren,
              py::return_value_policy::reference,
              "Return direct child prims.")
+        .def("_set_visual_batch",
+             [](KE::Scene::Prim& prim, uint32_t count) {
+                 auto selection = prim.getSelectionComponent();
+                 if (!selection)
+                     selection = prim.addSelectionComponent();
+                 selection->setBatchInstanceCount(count);
+                 selection->setManipulatable(false);
+                 prim.setManipulationPolicy(KE::Scene::ManipulationPolicy::Disabled);
+             },
+             py::arg("count"))
         .def(
             "set_pickable",
             [](KE::Scene::Prim& prim, bool pickable) {
@@ -953,6 +1056,54 @@ void bind_scene(py::module& m) {
         .def("remove_articulation_binding_component",
              &KE::Scene::Prim::removeArticulationBindingComponent,
              "Detach this prim's articulation binding component.")
+        .def("add_rigid_body_component",
+             &KE::Scene::Prim::addRigidBodyComponent, py::arg("data"),
+             py::kw_only(), py::arg("dynamic"))
+        .def("get_rigid_body_component",
+             &KE::Scene::Prim::getRigidBodyComponent)
+        .def("has_rigid_body_component",
+             &KE::Scene::Prim::hasRigidBodyComponent)
+        .def("remove_rigid_body_component",
+             &KE::Scene::Prim::removeRigidBodyComponent)
+        .def("set_rigid_body", &KE::Scene::Prim::setRigidBody, py::arg("data"),
+             py::kw_only(), py::arg("dynamic"),
+             "Copy colliders and inertia from a RigidDesc. Visuals remain on "
+             "scene prims.")
+        .def("get_rigid_body", &KE::Scene::Prim::getRigidBody,
+             py::return_value_policy::copy,
+             "Return a copy of the authored RigidDesc, or None.")
+        .def("is_dynamic_rigid_body", &KE::Scene::Prim::isDynamicRigidBody)
+        .def(
+            "compute_rigid_body_pose",
+            [](const KE::Scene::Prim& prim) {
+                const auto m = prim.computeRigidBodyPose();
+                return py::make_tuple(glm::vec3(m[3]),
+                                      glm::normalize(glm::quat_cast(m)));
+            },
+            "Return the validated world position and orientation of a rigid "
+            "body.")
+        .def("create_articulation", &KE::Scene::ArticulationComponent::create,
+             py::arg("data"),
+             "Create physical links on an empty Xform. Author visuals "
+             "separately.")
+        .def(
+            "get_articulation",
+            [](const KE::Scene::Prim& prim) -> py::object {
+                const auto component = prim.getArticulationComponent();
+                return component && component->hasJointTree()
+                           ? py::cast(component->buildArticulationDesc())
+                           : py::none();
+            },
+            "Build the DFS physics description from the current links and "
+            "joint frames.")
+        .def(
+            "remove_articulation",
+            [](KE::Scene::Prim& prim) {
+                const auto component = prim.getArticulationComponent();
+                return component && component->hasJointTree() &&
+                       prim.removeArticulationComponent();
+            },
+            "Remove the joints and keep the rigid body prims.")
         .def("add_collision_shape_component",
              &KE::Scene::Prim::addCollisionShapeComponent,
              "Attach and return this prim's collision shape metadata "
@@ -1127,6 +1278,11 @@ void bind_scene(py::module& m) {
              "Return active state after parent hierarchy is considered.")
         .def("get_manipulation_policy", &KE::Scene::Prim::getManipulationPolicy,
              "Return this prim's manipulation policy.")
+        .def("_is_manipulatable",
+             [](const KE::Scene::Prim& prim) {
+                 auto selection = prim.getSelectionComponent();
+                 return !selection || selection->isManipulatable();
+             })
         .def("set_manipulation_policy", &KE::Scene::Prim::setManipulationPolicy,
              py::arg("policy"), "Set this prim's manipulation policy.")
         .def("resolve_manipulation_target",

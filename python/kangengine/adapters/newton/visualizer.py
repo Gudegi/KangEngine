@@ -14,7 +14,6 @@ from ... import render as render_api
 from ._dependency import (
     NewtonUnavailableError,
     load_newton,
-    load_picking,
     load_viewer_base,
 )
 from .buffers import (
@@ -24,6 +23,7 @@ from .buffers import (
     transform_array_to_warp_matrices,
 )
 from .conventions import transform_array_to_glm_matrices
+from .force_drag import ForceDrag
 from .geometry import compute_vertex_normals, mesh_data_from_arrays
 
 try:
@@ -83,7 +83,7 @@ class NewtonVisualizer(_ViewerBase):
         self._inspection_stream = None
         self._legacy_contacts_visible = False
         self._legacy_joints_visible = False
-        self._picking = None
+        self._drag = None
         self._selection_info = None
         self._particle_constraint_ids = np.empty((0, 2), dtype=np.int32)
         self._particle_world_ids = np.empty(0, dtype=np.int32)
@@ -146,13 +146,13 @@ class NewtonVisualizer(_ViewerBase):
             and model is not None
             and (not device_is_cuda or self.allow_cuda_readback)
         )
-        self._picking = (
-            load_picking()(model, world_offsets=self.world_offsets)
+        self._drag = (
+            ForceDrag(model, world_offsets=self.world_offsets)
             if picking_enabled
             else None
         )
-        if self._picking is not None:
-            self._picking.visible_worlds_mask = self._visible_worlds_mask
+        if self._drag is not None:
+            self._drag.picking.visible_worlds_mask = self._visible_worlds_mask
         self._cache_particle_constraints(model)
         if model is not None:
             from .inspection import NewtonInspectionSource
@@ -164,9 +164,9 @@ class NewtonVisualizer(_ViewerBase):
 
     def set_world_offsets(self, offset):
         result = super().set_world_offsets(offset)
-        if self._picking is not None:
-            self._picking.world_offsets = self.world_offsets
-            self._picking.visible_worlds_mask = self._visible_worlds_mask
+        if self._drag is not None:
+            self._drag.picking.world_offsets = self.world_offsets
+            self._drag.picking.visible_worlds_mask = self._visible_worlds_mask
         if self._inspection_source is not None:
             self._inspection_source.clear_pose_cache()
             self._inspection_source.clear_com_cache()
@@ -670,59 +670,34 @@ class NewtonVisualizer(_ViewerBase):
         self._sync_contact_visibility()
 
     def apply_forces(self, state):
-        if self._picking is not None:
-            self._picking._apply_picking_force(state)
-
-    @staticmethod
-    def _vec3_array(value) -> np.ndarray:
-        if all(hasattr(value, axis) for axis in ("x", "y", "z")):
-            return np.asarray(
-                [float(value.x), float(value.y), float(value.z)],
-                dtype=np.float32,
-            )
-        return np.asarray([float(value[i]) for i in range(3)], dtype=np.float32)
-
-    def _camera_ray_to(self, point):
-        camera_pos = self._vec3_array(self.app.get_camera().get_camera_pos())
-        target = self._vec3_array(point)
-        direction = target - camera_pos
-        length = float(np.linalg.norm(direction))
-        if length <= 1.0e-8:
-            return None
-        direction /= length
-        return (
-            _warp.vec3(*map(float, camera_pos)),
-            _warp.vec3(*map(float, direction)),
-        )
+        if self._drag is not None:
+            self._drag.apply(state)
 
     def _begin_force_drag(self, result, target):
         del target
-        if self._picking is None or self._last_state is None or not result.hit:
+        if self._drag is None or self._last_state is None or not result.hit:
             return
-        ray = self._camera_ray_to(result.position)
-        if ray is not None:
-            self._picking.pick(self._last_state, *ray)
+        origin = self.app.get_camera().get_camera_pos()
+        self._drag.begin(self._last_state, origin, result.position)
 
     def _select_from_ray_pick(self, result):
         """Resolve a KangEngine render pick to Newton body and shape metadata."""
 
-        if self._picking is None or self._last_state is None or not result.hit:
+        if self._drag is None or self._last_state is None or not result.hit:
             self._clear_selection()
             return
 
-        already_picking = self._picking.is_picking()
+        already_picking = self._drag.active
         if not already_picking:
-            ray = self._camera_ray_to(result.position)
-            if ray is None:
+            origin = self.app.get_camera().get_camera_pos()
+            if not self._drag.begin(self._last_state, origin, result.position):
                 self._clear_selection()
                 return
-            self._picking.pick(self._last_state, *ray)
 
-        body_idx = int(self._picking.pick_body.numpy()[0])
+        picking = self._drag.picking
+        body_idx = int(picking.pick_body.numpy()[0])
         shape_idx = (
-            -1
-            if self._picking.min_index is None
-            else int(self._picking.min_index.numpy()[0])
+            -1 if picking.min_index is None else int(picking.min_index.numpy()[0])
         )
         if body_idx < 0:
             self._clear_selection()
@@ -757,35 +732,33 @@ class NewtonVisualizer(_ViewerBase):
             }
 
         if not already_picking:
-            self._picking.release()
+            self._drag.end()
 
     def _clear_selection(self):
         self._selection_info = None
 
     def _update_force_drag(self, result, target):
         del result
-        if self._picking is None or not self._picking.is_picking():
-            return
-        ray = self._camera_ray_to(target)
-        if ray is not None:
-            self._picking.update(*ray)
+        if self._drag is not None:
+            self._drag.update(self.app.get_camera().get_camera_pos(), target)
 
     def _end_force_drag(self):
-        if self._picking is not None:
-            self._picking.release()
+        if self._drag is not None:
+            self._drag.end()
 
     def _log_picking_line(self):
         name = "/model/picking_line"
-        if self._picking is None or not self._picking.is_picking():
+        if self._drag is None or not self._drag.active:
             self.log_lines(name, None, None, None)
             return
 
-        body_idx = int(self._picking.pick_body.numpy()[0])
+        picking = self._drag.picking
+        body_idx = int(picking.pick_body.numpy()[0])
         if body_idx < 0:
             self.log_lines(name, None, None, None)
             return
 
-        pick_state = self._picking.pick_state.numpy()[0]
+        pick_state = picking.pick_state.numpy()[0]
         start = np.asarray(pick_state["picked_point_world"], dtype=np.float32)
         end = np.asarray(pick_state["picking_target_world"], dtype=np.float32)
 

@@ -6,6 +6,33 @@ For simulated MJCF, URDF, and USD robots, see
 Asset loaders parse files into data. Scene helpers or visual classes decide how
 that data is displayed.
 
+## Editable scenes
+
+Use **File → Open** or **Save As** in the Native App for `.kscene` files.
+USD-enabled builds also open and save USD scenes. Choose `.usda` for text
+or `.usd` and `.usdc` for binary output.
+
+In Python, call these methods between frames after initializing the App.
+Look up prims again after loading.
+
+```python
+app.load_scene(path="lab.usda")
+app.save_scene(path="lab.kscene")
+app.save_scene(path="lab.usdc")
+```
+
+- Keep referenced OBJ files and images with `.kscene` files. See
+  [browser editing](BROWSER_SCENE.md) for supported features.
+- Keep the generated `textures/` folder beside exported USD files.
+- Native preserves HDRI and rectangle light textures but renders without them.
+- Both formats support transform animation and linear skinning at 60 fps,
+  with up to 128 joints per skeleton and four influences per vertex.
+- Save [rigid bodies](../simulation/RIGID_BODIES.md#save-a-rigid-body-in-a-scene)
+  and [articulations](../simulation/ARTICULATION_BUILDER.md#save-a-robot-in-a-scene).
+  Loading restores the setup. Start the simulation separately.
+- Keep the original USD for other physics schemas, blend shapes, layers,
+  references and variants.
+
 ## OBJ with materials
 
 The OBJ and FBX snippets run inside `App.setup()`, with
@@ -176,7 +203,7 @@ for i, mesh in enumerate(meshes):
     )
 ```
 
-## USD scenes
+## Static USD scenes
 
 Build with USD support (`make build_usd_python`), then open the scene's root
 layer. Referenced layers and textures must remain in their original relative

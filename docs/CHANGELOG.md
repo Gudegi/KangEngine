@@ -7,8 +7,15 @@
 
 - Add an optional Native graphics backend using Dawn: Vulkan on Linux and Metal on macOS.
 - Support scene rendering, editor panels, picking, debug drawing, and offscreen capture.
-- Add a web viewer with ImGui panels, optional keyboard input, and resolution controls.
 - Add compute pipelines and a CPU/GPU mesh deformation example.
+
+**Web Viewer**
+
+- Use `--viewer web` to stream server-rendered frames and ImGui panels.
+  Adjust the resolution or enable keyboard input in the browser.
+- Use `--viewer scene` to render live Python scenes in the browser with
+  WebAssembly and WebGPU. Each viewer controls its own camera.
+- Open, edit, and save supported Native App `.kscene` files in the browser.
 
 **OVRTX**
 
@@ -37,6 +44,12 @@
 
 **Added**
 
+- Open and save editable `.kscene` files. Exchange scenes, transform animation
+  and skinned meshes with `.usd`, `.usda`, and `.usdc` in USD-enabled builds.
+- Save rigid bodies, joints, and initial velocities in `.kscene` and USD files.
+  Preview the scene with PhysX or Newton in the desktop Scene Editor.
+- Add `set_velocity_limits()` to set joint speed limits for an entire
+  articulation or individual DOFs, including spherical joint axes.
 - Add viewport physics inspection for CPU/GPU colliders, contacts, centers of mass,
   and coordinate axes, with body/shape selection on Native and OVRTX.
 - Add viewport RGB, depth, world-normal, and instance-color inspection views.

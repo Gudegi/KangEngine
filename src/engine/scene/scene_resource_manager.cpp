@@ -93,14 +93,17 @@ SceneResourceManager::textureHandle(const Backend::Texture* texture) const {
 
 ResourceHandle SceneResourceManager::registerTextureSource(
     const std::string& name, TextureSourceResource source) {
-    source.validate();
-    Entry entry;
-    entry.type = ResourceType::Texture;
-    entry.name = name;
-    entry.uri = source.path;
-    entry.textureSource =
-        std::make_shared<const TextureSourceResource>(std::move(source));
-    return registerEntry(std::move(entry));
+    const auto uri = source.path;
+    return registerTexture(name, nullptr, uri, std::move(source));
+}
+
+void SceneResourceManager::bindTexture(ResourceHandle handle,
+                                       Backend::Texture* texture) {
+    auto* resource = entry(handle);
+    if (!texture || !resource || !resource->textureSource || resource->texture)
+        throw std::invalid_argument("Expected an unbound texture source");
+    resource->texture = texture;
+    _textureHandles.emplace(texture, handle);
 }
 
 std::shared_ptr<const TextureSourceResource>

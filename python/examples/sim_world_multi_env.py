@@ -283,6 +283,8 @@ class MultiEnvSimWorldApp(ke.App):
         return float(values.index_select(0, index).mean().item())
 
     def cleanup(self):
+        if hasattr(self, "visual"):
+            self.visual.release()
         if hasattr(self, "world"):
             self.world.release()
 

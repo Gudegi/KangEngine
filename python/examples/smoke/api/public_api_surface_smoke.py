@@ -23,8 +23,10 @@ def main() -> None:
     assert ke.App.__module__ == "kangengine"
     assert hasattr(ke.App, "set_video_recording_resolution")
     for name in ("update_and_draw", "process_events", "draw_frame",
-                 "consume_simulation_step"):
+                 "consume_simulation_step", "load_scene", "save_scene",
+                 "bake_motion", "set_scene_frame"):
         assert callable(getattr(ke.App, name))
+    assert hasattr(ke.App, "scene_frame") and hasattr(ke.App, "scene_end_frame")
     assert not hasattr(ke.App, "render_frame_once")
     assert not hasattr(ke, "NativeApp")
     assert "NativeApp" not in ke.app.__all__

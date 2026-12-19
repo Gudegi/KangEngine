@@ -44,6 +44,17 @@ void TransformComponent::detach() {
     detachBase();
 }
 
+std::function<void()> TransformComponent::captureLocalTransform() const {
+    // A matrix alone would lose the authored operation order and rotation type.
+    return [transform = owner()->getTransformComponent(),
+            ops = _xformAttributes]() mutable {
+        if (!transform->isAttached())
+            return;
+        transform->_xformAttributes = std::move(ops);
+        transform->markLocalTransformDirty();
+    };
+}
+
 void TransformComponent::markLocalTransformDirty() {
     requireAttached();
     _localDirty = true;
@@ -55,14 +66,19 @@ void TransformComponent::markLocalTransformDirty() {
 void TransformComponent::markWorldTransformDirtyRecursive(
     bool countSelfVersion) {
     requireAttached();
-    const bool becameDirty = !_worldDirty;
+    // Reading a descendant's world matrix also evaluates its parents.
+    // While this cache is dirty, the entire branch is already invalid.
+    if (_worldDirty)
+        return;
     _worldDirty = true;
-    if (countSelfVersion && becameDirty)
+    if (countSelfVersion)
         markChanged();
-    for (Prim* child : _owner->getChildren()) {
-        if (auto transform = child->getTransformComponent())
-            transform->markWorldTransformDirtyRecursive();
-    }
+    // A pose update does not change topology. Walk owned children directly
+    // without allocating a snapshot for every moving body.
+    _owner->forEachChild([](Prim& child) {
+        if (child._transformComponent)
+            child._transformComponent->markWorldTransformDirtyRecursive();
+    });
 }
 
 void TransformComponent::prepareTRS() {
@@ -171,15 +187,20 @@ void TransformComponent::setLocalRotationAxisAngle(glm::vec3 axis,
 
 void TransformComponent::setLocalMatrix(const glm::mat4& matrix) {
     requireAttached();
-    _suppressLocalDirtyVersion = true;
-    try {
-        setXformAttribute(XformTokens::transform, matrix);
-        setXformOpOrder({"xformOp:transform"});
-    } catch (...) {
-        _suppressLocalDirtyVersion = false;
-        throw;
-    }
-    _suppressLocalDirtyVersion = false;
+    // Repeated simulation poses replace only the matrix. Keep the authored
+    // op order and evaluated local cache in sync without rebuilding either.
+    const auto it = _xformAttributes.find(XformTokens::opOrder);
+    const auto* order =
+        it == _xformAttributes.end()
+            ? nullptr
+            : std::get_if<std::vector<std::string>>(&it->second);
+    if (!order || order->size() != 1 || order->front() != "xformOp:transform")
+        _xformAttributes[XformTokens::opOrder] =
+            std::vector<std::string>{"xformOp:transform"};
+    _xformAttributes[XformTokens::transform] = matrix;
+    _cachedLocalMat = matrix;
+    _localDirty = false;
+    markWorldTransformDirtyRecursive(false);
     markChanged();
 }
 
@@ -220,8 +241,12 @@ void TransformComponent::setWorldMatrix(const glm::mat4& matrix) {
     const glm::mat4 parentWorld =
         parent ? const_cast<Prim*>(parent)->computeWorldMatrix()
                : glm::mat4(1.0f);
-    const glm::mat4 localMatrix = glm::inverse(parentWorld) * matrix;
-    setLocalMatrix(localMatrix);
+    setWorldMatrixWithParentInverse(matrix, glm::inverse(parentWorld));
+}
+
+void TransformComponent::setWorldMatrixWithParentInverse(
+    const glm::mat4& matrix, const glm::mat4& inverseParent) {
+    setLocalMatrix(inverseParent * matrix);
 }
 
 glm::vec3 TransformComponent::getLocalTranslation() {

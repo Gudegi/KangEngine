@@ -188,8 +188,10 @@ class PythonRenderBackend final : public KE::RenderBackend,
                                   public KE::RenderDebugDraw,
                                   public KE::RenderTextDraw {
   public:
-    explicit PythonRenderBackend(py::object factory, bool gpuOutput)
-        : _factory(std::move(factory)), _gpuOutput(gpuOutput) {}
+    explicit PythonRenderBackend(py::object factory, bool gpuOutput,
+                                 bool sceneOutput)
+        : _factory(std::move(factory)), _gpuOutput(gpuOutput),
+          _sceneOutput(sceneOutput) {}
     ~PythonRenderBackend() override {
         py::gil_scoped_acquire gil;
         if (_adapter) {
@@ -205,6 +207,12 @@ class PythonRenderBackend final : public KE::RenderBackend,
     KE::RenderBackendCapabilities capabilities() const override {
         KE::RenderBackendCapabilities result;
         result.staticScene = true;
+        if (_sceneOutput) {
+            result.texturePixelsInput = true;
+            result.cpuInstanceTransformsInput = true;
+            result.skinning = true;
+            return result;
+        }
         result.cudaImageOutput = _gpuOutput;
         result.cpuInstanceTransformsInput = true;
         result.skinning = true;
@@ -308,6 +316,10 @@ class PythonRenderBackend final : public KE::RenderBackend,
                                 const KE::ExternalBufferDesc& desc) override {
         auto& batch = _batches.at(handle);
         const auto& view = desc.view;
+        if (_sceneOutput && view.isCuda())
+            throw std::invalid_argument(
+                "Browser streaming requires an explicit synchronized CPU "
+                "snapshot of CUDA transforms");
         if (batch.skin || desc.format != KE::ExternalBufferFormat::Mat4 ||
             (!view.isCuda() && !view.isCpu()) ||
             view.dtype != KE::Sim::SimDType::Float32)
@@ -381,7 +393,7 @@ class PythonRenderBackend final : public KE::RenderBackend,
                              const std::vector<glm::vec3>& positions,
                              const std::vector<glm::vec3>& normals) override {
         auto& batch = _batches.at(handle);
-        if (!batch.skin)
+        if (!batch.skin && !_sceneOutput)
             throw std::runtime_error(
                 "ExternalBuffer geometry updates are not yet supported");
         if (positions.size() != batch.mesh.mesh->vertices.size() ||
@@ -621,6 +633,14 @@ class PythonRenderBackend final : public KE::RenderBackend,
         py::gil_scoped_acquire gil;
         const auto update = _updates.prepare(_scene);
         auto frame = sceneFrameToDict(update);
+        if (_sceneOutput) {
+            // Python freezes resources and values on this thread before any
+            // network worker can consume them. No image or GPU is created.
+            frame["batches"] = batchesToList();
+            _adapter.attr("publish")(frame);
+            _updates.accept(update);
+            return;
+        }
         frame["batches"] = batchesToList();
         py::dict selection;
         selection["hit"] = _selection.hit;
@@ -836,7 +856,9 @@ class PythonRenderBackend final : public KE::RenderBackend,
                 batch.snapshotRevision = ++batch.revision;
             }
             py::dict item;
-            item["id"] = handle;
+            // Native handles start at zero; wire batch IDs reserve zero as
+            // absent.
+            item["id"] = _sceneOutput ? uint64_t(handle) + 1 : uint64_t(handle);
             item["path"] = "/Batches/b" + std::to_string(handle);
             item["mesh_id"] = batch.mesh.resource;
             item["mesh"] = std::const_pointer_cast<MeshData>(batch.mesh.mesh);
@@ -864,6 +886,8 @@ class PythonRenderBackend final : public KE::RenderBackend,
             item["colors"] = colorArray(batch.colors);
             item["color_revision"] = batch.colorRevision;
             item["skin"] = batch.skin;
+            if (_sceneOutput)
+                item["geometry"] = batch.geometry;
             if (batch.skin) {
                 item["joints"] = matrixArray(batch.joints);
                 item["skin_revision"] = batch.skinRevision;
@@ -873,6 +897,16 @@ class PythonRenderBackend final : public KE::RenderBackend,
                     visible ? batch.owners->transforms.front() : glm::mat4(1));
                 item["color"] = vec4Values(
                     visible ? batch.owners->colors.front() : glm::vec4(1));
+                if (_sceneOutput) {
+                    // Preserve all SceneGraph owners; ExternalBuffer poses stay
+                    // separate.
+                    item["transforms"] = matrixArray(
+                        std::make_shared<const std::vector<glm::mat4>>(
+                            batch.owners->transforms));
+                    item["colors"] = colorArray(
+                        std::make_shared<const std::vector<glm::vec4>>(
+                            batch.owners->colors));
+                }
             }
             result.append(item);
         }
@@ -895,6 +929,7 @@ class PythonRenderBackend final : public KE::RenderBackend,
     }
     py::object _factory, _adapter;
     bool _gpuOutput = false;
+    bool _sceneOutput = false;
     bool _picking = false;
     std::optional<KE::RenderPickRequest> _pickRequest;
     std::optional<KE::RenderPickResult> _pickResult;
@@ -913,8 +948,13 @@ class PythonRenderBackend final : public KE::RenderBackend,
 } // namespace
 
 std::unique_ptr<KE::RenderBackend> makePythonRenderBackend(py::object factory,
-                                                        bool gpuOutput) {
-    return std::make_unique<PythonRenderBackend>(std::move(factory), gpuOutput);
+                                                        bool gpuOutput,
+                                                        bool sceneOutput) {
+    if (gpuOutput && sceneOutput)
+        throw std::invalid_argument(
+            "Scene streaming cannot request CUDA image output");
+    return std::make_unique<PythonRenderBackend>(std::move(factory), gpuOutput,
+                                                 sceneOutput);
 }
 
 void bind_scene_input(py::module& m) {

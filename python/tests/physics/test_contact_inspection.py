@@ -78,6 +78,58 @@ def test_cpu_contacts_use_last_step_dt_and_cache_until_clear():
     assert body.get_root_position()[1] > 0
 
 
+def test_sleeping_samples_are_display_only_and_survive_other_live_pairs():
+    world = ke.physics.PhysicsWorld(ke.physics.PhysicsConfig.y_up())
+    world.add_default_ground()
+    left = world.create_dynamic_sphere(radius=.5, pos=[-2, .5, 0])
+    right = world.create_dynamic_sphere(radius=.5, pos=[2, .5, 0])
+    source = ke.physics.PhysXInspectionSource(world)
+    for _ in range(180):
+        world.step()
+        rows, dt = source.contact_data(velocities=True)
+        if source.sleeping_contact_count == 2:
+            break
+    assert left.is_sleeping() and right.is_sleeping()
+    assert source.sleeping_contact_count == len(rows) == 2
+    assert not world.get_contacts()
+    last_force = rows[rows[:, 0] < 0, 6:9] / dt
+    assert np.linalg.norm(last_force) > 0
+
+    # A zero-step reset wakes just one body, even with a shared static floor.
+    right.set_root_state([2, .5, 0], [0, 0, 0, 1])
+    rows, _ = source.contact_data(velocities=True)
+    assert source.sleeping_contact_count == len(rows) == 1
+    world.set_dt(dt * 2)
+    world.step()
+    rows, dt = source.contact_data(velocities=True)
+    assert source.sleeping_contact_count == 1
+    assert len(rows) == 2 and rows[0, 0] < 0 < rows[1, 0]
+    np.testing.assert_allclose(rows[:1, 6:9] / dt, last_force)
+    assert len(world.get_contacts()) == 1
+    left.release()
+    rows, _ = source.contact_data(velocities=True)
+    assert source.sleeping_contact_count == 0
+    assert len(rows) == 1 and rows[0, 0] > 0
+
+
+def test_sleeping_samples_clear_with_display_or_world():
+    world = ke.physics.PhysicsWorld(ke.physics.PhysicsConfig.y_up())
+    world.add_default_ground()
+    body = world.create_dynamic_sphere(radius=.5, pos=[0, .5, 0])
+    source = ke.physics.PhysXInspectionSource(world)
+    for clear in (source.clear_contact_cache, world.clear_contacts):
+        body.set_root_state([0, .5, 0], [0, 0, 0, 1])
+        for _ in range(180):
+            world.step()
+            source.contact_data(velocities=False)
+            if source.sleeping_contact_count:
+                break
+        assert source.sleeping_contact_count == 1
+        clear()
+        assert len(source.contact_data(velocities=False)[0]) == 0
+        assert source.sleeping_contact_count == 0
+
+
 def test_contact_reports_disabled_is_explicit():
     config = ke.physics.PhysicsConfig.y_up()
     config.enable_contact_reports = False

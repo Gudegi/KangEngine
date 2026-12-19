@@ -38,9 +38,10 @@ def pre_render(self):
     self.visual.sync()
 ```
 
-`add()` returns a `VisualBatch`, not an `ArticulationVisual`. It is the normal
-rendering handle for both rigid bodies and articulations and uses an
-ExternalBuffer-backed path.
+`add()` returns an ExternalBuffer-backed `VisualBatch` for rigid bodies and
+articulations. The Scene panel shows the instance count beside the batch name,
+such as `box × 8`. Expand the batch to inspect its shared prims, meshes, and
+materials.
 
 Rigid and articulation batches choose their CPU or CUDA rendering path from the
 simulation device. CUDA batches update render transforms directly from GPU
@@ -73,6 +74,7 @@ the editor. In `setup()`, replace the `self.visual.add(...)` call above with:
 robot_visual: ke.visual.sim.VisualArticulationSceneGraph = self.visual.add_scene_graph(
     sim_handle=record,
     env_id=0,
+    path="/env_0/robot_0",
 )
 robot_visual.set_color(color=(0.8, 0.8, 0.9, 1.0))
 robot_visual.set_collision_visible(visible=True)
@@ -116,9 +118,14 @@ python python/examples/rendering/physics_inspector.py --renderer ovrtx
 
 ### Colliders and selection
 
-Enable **Static Colliders** (pink) or **Dynamic Colliders** (green) to see the
-actual collision shapes. Select an object to highlight its colliders in yellow
-and inspect its body type, shape dimensions, and local pose.
+**Static Colliders** (pink) and **Dynamic Colliders** (green) show the collision
+mesh edges. Their **(Simple)** options draw outlines with fewer lines. You can
+mix the two styles, for example a simple floor and detailed robot colliders.
+
+Select a SceneGraph body to see its type, collider dimensions, and local pose
+in the **Inspector**. CPU simulations also show mass and current velocities.
+ExternalBuffer picks show instance identity only. With colliders visible,
+the selection appears in yellow.
 
 `SimWorldVisualizer` connects selection automatically. For a visual created with
 `scene.add_mesh()`, connect its physics body yourself:
@@ -131,7 +138,7 @@ For an ExternalBuffer visual, also pass `instance_index` to identify the instanc
 
 Enable **Pick Colliders** in Inspect mode to select visible collider categories
 directly, even without visual meshes. In GPU worlds, this works only for static
-colliders; select the visual mesh to inspect a dynamic body.
+colliders. Select the visual mesh to highlight a dynamic body.
 
 Boxes, spheres, capsules, convex meshes, triangle meshes, and heightfields are
 supported. Infinite planes use a finite preview (`plane_size=10.0` scene units).
@@ -157,9 +164,12 @@ The scale and thickness controls change the display, not the simulation.
 - **Contact Mode:** estimated unloaded (gray), sticking (cyan), or sliding (orange)
   state based on force and relative motion, not the solver's friction state.
 
-Contact markers can be hidden behind meshes. Separated points with negligible
-force are hidden, but remain in the reported count. Sleeping CPU bodies may stop
-reporting contacts.
+On CPU PhysX, blue markers and arrows show the last sample observed before
+sleep. **Sleeping (last sample)** counts these separately from live reports.
+Turn on **Contacts** before the bodies settle to capture the sample.
+
+Meshes can hide contact markers. Separated points with negligible force are
+hidden but remain in the reported count.
 
 CPU display requires `enable_contact_reports=True` (the default); GPU display
 requires contact buffers in `PhysicsGpuSystem`. GPU inspection can add synchronization

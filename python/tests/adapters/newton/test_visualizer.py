@@ -69,7 +69,7 @@ def test_standalone_viewer_owns_and_closes_app():
         builder.add_shape_sphere(body, radius=0.3)
         model = builder.finalize(device="cpu")
         viewer.set_model(model)
-        assert viewer._picking is not None
+        assert viewer.app.get_external_force_drag_enabled()
         viewer.begin_frame(0.0)
         viewer.log_state(model.state())
         viewer.end_frame()
@@ -146,6 +146,18 @@ def test_inspector_colliders_com_and_state_swap(device):
             app.draw_frame()
         assert source._com is None
         assert source._pose_buffers == {}
+
+        # Inspecting a single instance must not initialize the debug display.
+        body = source._reference(root)
+        if model.device.is_cpu:
+            shape, = source.body_info(body)["shapes"]
+            assert shape["type"] == "box"
+            assert source.body_motion(body) is not None
+        else:
+            with patch.object(wp.array, "numpy", side_effect=AssertionError("Readback")):
+                assert not source.body_info(body)["available"]
+                assert source.body_motion(body) is None
+        assert source._shapes is None
 
         inspector.set_static_visible(True)
         inspector.set_dynamic_visible(True)

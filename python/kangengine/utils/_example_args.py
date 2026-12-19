@@ -11,8 +11,15 @@ def render_example_parser(description=None, *, web_viewer=True):
     )
     if web_viewer:
         parser.add_argument(
-            "--viewer", choices=("local", "web"), default="local",
-            help="Display in a local window or browser (Native WebGPU).",
+            "--viewer",
+            choices=("local", "web", "scene"),
+            default="local",
+            help="Local window, streamed panels (web), or browser-rendered PBR scene (scene).",
+        )
+        parser.add_argument(
+            "--web-root",
+            default=None,
+            help="Built WASM viewer directory for --viewer scene.",
         )
         parser.add_argument(
             "--host", dest="web_host", default="0.0.0.0",
@@ -30,4 +37,5 @@ def app_options(args):
     options = {"renderer": args.renderer}
     if hasattr(args, "web_host"):
         options.update(viewer=args.viewer, web_host=args.web_host, web_port=args.web_port)
+        options["web_root"] = args.web_root
     return options

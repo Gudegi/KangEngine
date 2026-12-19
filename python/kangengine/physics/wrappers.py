@@ -12,10 +12,13 @@ per-body/per-step Python loops around native bulk calls.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .._core import _ke
 from .._public import set_public_module
+
+if TYPE_CHECKING:
+    from . import GpuArrayView
 
 _native = getattr(_ke, "physics", None)
 
@@ -115,6 +118,7 @@ ConvexMeshPart = _export_native_type("ConvexMeshPart")
 ConvexCookingOptions = _export_native_type("ConvexCookingOptions")
 RigidDynamic = _export_native_type("RigidDynamic")
 RigidStatic = _export_native_type("RigidStatic")
+ScenePhysicsSystem = _export_native_type("ScenePhysicsSystem")
 ArticulationConfig = _export_native_type("ArticulationConfig")
 ArticulationTemplate = _export_native_type("ArticulationTemplate")
 D6JointConfig = _export_native_type("D6JointConfig")
@@ -694,6 +698,7 @@ __all__ = [
         "ConvexCookingOptions",
         "RigidDynamic",
         "RigidStatic",
+        "ScenePhysicsSystem",
         "PhysicsWorld",
         "ArticulationConfig",
         "ArticulationTemplate",

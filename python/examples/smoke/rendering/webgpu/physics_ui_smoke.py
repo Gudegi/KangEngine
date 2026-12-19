@@ -1,0 +1,250 @@
+"""Exercise physics controls across successive windowless WebGPU sessions."""
+
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import time
+from unittest.mock import patch
+
+import kangengine as ke
+import numpy as np
+from remote_ui_smoke import capture, pointer
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from sim_world_minimal import MinimalSimWorldApp
+from sim_world_multi_env import MultiEnvSimWorldApp
+from simulation.scene_editor_ball_drop import BallDrop
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools" / "scene"))
+from scene_editor import SceneEditor
+
+
+def click(app, x, y):
+    for buttons in (0, 1, 0, 0):
+        pointer(app, x, y, buttons)
+
+
+def grab(app, x, y):
+    # Resolve the asynchronous pick before the ball starts to fall.
+    app.send_key_event(key=ke.keys.LEFT_SHIFT, down=True)
+    pointer(app, x, y, 0)
+    for _ in range(6):
+        pointer(app, x, y, 1)
+
+
+def release(app, x, y):
+    pointer(app, x, y, 0)
+    app.send_key_event(key=ke.keys.LEFT_SHIFT, down=False)
+
+
+def pull_ball(app, ball, x, y):
+    grab(app, x, y)
+    assert app.get_selection().prim.get_path() == "/Ball"
+    pointer(app, x + 140, y, 1)
+    deadline = time.monotonic() + 2
+    while ball.get_world_translation().x < 0.42 and time.monotonic() < deadline:
+        app.update_and_draw()
+    release(app, x + 140, y)
+    assert ball.get_world_translation().x >= 0.42
+
+
+def check_preview(app, path):
+    def key(code):
+        # Keep keyboard focus in the viewport after a toolbar click.
+        pointer(app, 545, 289, 0)
+        for down in (True, False):
+            app.send_key_event(key=code, down=down)
+            app.update_and_draw()
+
+    play, step, reset, stop = 457, 485, 514, 541
+    ball = app.scene.get_prim_at_path("/Ball")
+    body = ball.get_rigid_body_component()
+    assert not body.registered
+    click(app, step, 10)
+    app.update_and_draw()
+    assert body.registered
+    click(app, 737, 246)  # Scene visibility is locked even while paused.
+    assert ball.is_visible()
+    height = ball.get_world_translation().z
+    assert 2.5997 < height < 2.59999, (app.backend, height)
+    app.update_and_draw()
+    assert ball.get_world_translation().z == height
+    click(app, reset, 10)
+    assert abs(ball.get_world_translation().z - 2.6) < 1e-5
+
+    click(app, play, 10)
+    app.set_interaction_mode(ke.InteractionMode.FORCE)
+    pull_ball(app, ball, 405, 289)
+
+    click(app, play, 10)
+    assert ball.get_world_translation().z < height
+    key(ke.keys.R)
+    assert abs(ball.get_world_translation().z - 2.6) < 1e-5
+    click(app, step, 10)
+    app.update_and_draw()
+    click(app, stop, 10)
+    assert not body.registered
+    assert abs(ball.get_world_translation().z - 2.6) < 1e-5
+    click(app, 737, 246)
+    assert not ball.is_visible()
+    click(app, 737, 246)
+    assert ball.is_visible()
+
+    app.save_scene(path)
+    click(app, step, 10)
+    with np.testing.assert_raises_regex(RuntimeError, "before saving"):
+        app.save_scene(path)
+    with np.testing.assert_raises_regex(RuntimeError, "Stop scene physics"):
+        app.set_physics_preview_backend("physx")
+    app.load_scene(path)
+    assert not body.registered
+    body = app.scene.get_prim_at_path("/Ball").get_rigid_body_component()
+    assert not body.registered
+    key(ke.keys.SPACE)
+    assert body.registered
+
+
+def check_newton_drag(app):
+    # Only the navigation camera sees this block between it and the ball.
+    ball = app.scene.get_prim_at_path("/Ball")
+    body = ball.get_rigid_body_component()
+    block = app.scene.get_prim_at_path("/Block_2")
+    block.set_local_translation(ke.Vec3(1.7, -3, 3.05))
+    camera = app.scene.define_prim("/Cam", ke.scene.PrimType.CAMERA)
+    camera.set_local_translation(ke.Vec3(0.4, 0, 7))
+    camera.add_camera_component().set_perspective(45, 0.1, 100)
+
+    # Each failed pointer callback must release the preview and allow retry.
+    app.set_interaction_mode(ke.InteractionMode.FORCE)
+    for method in ("load_picking", "ForceDrag.update", "ForceDrag.end"):
+        click(app, 457, 10)
+        assert body.registered
+        with patch(
+            f"kangengine.adapters.newton.force_drag.{method}",
+            side_effect=RuntimeError(method),
+        ) as callback:
+            grab(app, 405, 289)
+            release(app, 405, 289)
+            callback.assert_called_once()
+        assert not body.registered
+        assert abs(ball.get_world_translation().z - 2.6) < 1e-5
+
+    click(app, 457, 10)
+    assert body.registered
+    app.set_active_scene_camera(camera)
+    app.set_ui_layout_mode(ke.UILayoutMode.OVERLAY)
+    for _ in range(4):
+        app.draw_frame()
+    pull_ball(app, ball, 500, 425)
+    assert abs(block.get_world_translation().x - 1.7) < 1e-5
+
+
+def check(app, path=None):
+    try:
+        # Fixed dimensions keep the toolbar and unscaled popup hit targets stable.
+        app.initialize(
+            width=1000,
+            height=850,
+            up_axis=ke.UpAxis.Z,
+            headless=True,
+            graphics_backend_type=ke.render.BackendType.WEBGPU,
+        )
+        app.setup()
+        for _ in range(6):
+            app.draw_frame()
+        if isinstance(app, MinimalSimWorldApp):
+            inspector = app.physics_inspector
+            app.set_camera_view(position=[0, -4, 1.8], target=[0, 0, 1.8])
+            click(app, 359, 445)
+            for _ in range(4):
+                app.draw_frame()
+            assert app.get_selection().hit
+            assert inspector._inspected_body is None
+            assert app.scene.get_prim_at_path(inspector._selection_path) is None
+            assert not inspector.static_visible and not inspector.dynamic_visible
+            app.clear_selection()
+            click(app, 30, 284)
+            click(app, 88, 296)
+            for y in (302, 326, 350, 374):
+                click(app, 230, y)
+            assert inspector.static_visible and inspector.dynamic_visible
+            click(app, 230, 302)
+            click(app, 230, 326)
+            assert inspector.static_visible and inspector.dynamic_visible
+            click(app, 230, 350)
+            click(app, 230, 374)
+            assert not inspector.static_visible and not inspector.dynamic_visible
+            click(app, 230, 402)  # Contacts
+            click(app, 675, 730)
+            assert inspector.contacts_visible
+            for _ in range(90):
+                app.fixed_update(1 / 60)
+                app.draw_frame()
+            display = inspector._contact_display
+            assert display.count == 0 and display.sleeping_count == 1
+            assert display.batches["sleeping"]["active"]
+            assert not display.batches["stick"]["active"]
+            version = display.version
+            app.fixed_update(1 / 60)
+            app.draw_frame()
+            assert display.version == version
+            inspector.refresh()
+            app.draw_frame()
+            assert display.sleeping_count == 1
+            app._reset()
+            app.draw_frame()
+            assert display.sleeping_count == 0
+            assert not display.batches["sleeping"]["active"]
+        if isinstance(app, SceneEditor):
+            if isinstance(app, BallDrop) and app.backend == "newton":
+                check_newton_drag(app)
+                return
+            if path is None:
+                assert app.scene.get_prim_at_path("/Ball") is None
+                assert app.scene.get_prim_at_path("/Floor") is None
+                return
+            click(app, 30, 284)  # View
+            click(app, 88, 296)  # Physics Inspector
+            # Compare the ball away from the popup and the selection highlight.
+            def ball_pixels():
+                return capture(app)[248:328, 378:433, :3]
+
+            plain = ball_pixels()
+            click(app, 230, 325)  # Dynamic Colliders
+            mesh = ball_pixels()
+            click(app, 230, 325)
+            click(app, 230, 374)  # Dynamic Colliders (Simple)
+            simple = ball_pixels()
+            assert np.count_nonzero(mesh != plain) > np.count_nonzero(simple != plain) > 0
+            click(app, 230, 530)  # Pick Colliders
+            click(app, 230, 430)  # Body COM
+            click(app, 230, 402)  # Contacts expands the menu
+            click(app, 675, 730)
+            click(app, 350, 430)
+            assert app.get_selection().prim.get_path() == "/Block_2"
+            check_preview(app, path)
+            return
+
+        play, step = 485, 514
+        app.set_simulation_paused(True)
+        click(app, play, 10)
+        assert not app.is_simulation_paused()
+        click(app, play, 10)
+        assert app.is_simulation_paused()
+        click(app, step, 10)
+        assert app.consume_simulation_step()
+        assert not app.consume_simulation_step()
+    finally:
+        app.close()
+
+
+if __name__ == "__main__":
+    check(MinimalSimWorldApp())
+    check(MultiEnvSimWorldApp(8, 1.0))
+    check(SceneEditor())
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "preview.kscene"
+        check(BallDrop(), path)
+        check(SceneEditor(path, backend="newton"), path)
+    check(BallDrop(backend="newton"))
+    print("physics_ui_smoke: PASS")

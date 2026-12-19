@@ -1,10 +1,14 @@
 #include "webgpu_device.hpp"
 
 #ifdef KANGENGINE_USE_WEBGPU
-#include "webgpu_glfw_surface.hpp"
 #include <webgpu/webgpu_cpp.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten/html5.h>
+#else
+#include "webgpu_glfw_surface.hpp"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -68,9 +72,14 @@ struct WebGPUContext {
     }
 
     void wait(wgpu::Future future) {
+#ifdef __EMSCRIPTEN__
+        throw std::runtime_error(
+            "Synchronous WebGPU readback is unavailable in the browser");
+#else
         if (instance.WaitAny(future, UINT64_MAX) != wgpu::WaitStatus::Success)
             throw std::runtime_error("WebGPU callback wait failed");
         check();
+#endif
     }
 };
 
@@ -684,6 +693,11 @@ wgpu::ShaderModule shaderModule(WebGPUContext& ctx, const ShaderStage& stage) {
 
 std::vector<uint8_t> mappedBytes(WebGPUContext& ctx, const wgpu::Buffer& buffer,
                                  size_t size) {
+#ifdef __EMSCRIPTEN__
+    // Reject before registering callbacks that borrow this stack frame.
+    throw std::runtime_error(
+        "Synchronous WebGPU readback is unavailable in the browser");
+#else
     bool mapped = false;
     std::string message;
     ctx.wait(buffer.MapAsync(
@@ -701,7 +715,98 @@ std::vector<uint8_t> mappedBytes(WebGPUContext& ctx, const wgpu::Buffer& buffer,
     std::memcpy(bytes.data(), data, size);
     buffer.Unmap();
     return bytes;
+#endif
 }
+
+class WebGPUPixelReadback final : public PixelReadback {
+  public:
+    WebGPUPixelReadback(std::shared_ptr<WebGPUContext> context,
+                        TextureView* view)
+        : _context(std::move(context)),
+          _completion(std::make_shared<Completion>()) {
+        const auto& source =
+            requireWebGPUObject<WebGPUTextureView>(view, _context);
+        const auto& texture = *source.texture;
+        _result.format = source.desc.format;
+        _result.aspect = source.desc.aspect;
+        const bool depth = _result.format == TextureFormat::Depth32Float;
+        if ((!depth && _result.format != TextureFormat::RGBA8Unorm) ||
+            !hasFlag(texture.getUsage(), TextureUsage::CopySrc) ||
+            texture.getSampleCount() != 1 || source.desc.arrayLayerCount != 1 ||
+            source.desc.mipLevelCount != 1 ||
+            std::max(1, texture.getWidth() >> source.desc.baseMipLevel) != 1 ||
+            std::max(1, texture.getHeight() >> source.desc.baseMipLevel) != 1)
+            throw std::invalid_argument("Pixel readback requires a 1x1 RGBA8 "
+                                        "or Depth32Float CopySrc view");
+        _result.width = _result.height = 1;
+        _result.componentCount = depth ? 1 : 4;
+        wgpu::BufferDescriptor desc;
+        desc.size = 256;
+        desc.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead;
+        _buffer = _context->device.CreateBuffer(&desc);
+        wgpu::TexelCopyTextureInfo origin;
+        origin.texture = texture.handle;
+        origin.mipLevel = source.desc.baseMipLevel;
+        origin.origin.z = source.desc.baseArrayLayer;
+        origin.aspect = toWGPUTextureAspect(source.desc.aspect);
+        wgpu::TexelCopyBufferInfo destination;
+        destination.buffer = _buffer;
+        destination.layout.bytesPerRow = 256;
+        destination.layout.rowsPerImage = 1;
+        wgpu::Extent3D extent{1, 1, 1};
+        auto encoder = _context->device.CreateCommandEncoder();
+        encoder.CopyTextureToBuffer(&origin, &destination, &extent);
+        auto commands = encoder.Finish();
+        _context->queue.Submit(1, &commands);
+        // The browser event loop completes mapping; no WaitAny or CPU wait.
+        _buffer.MapAsync(
+            wgpu::MapMode::Read, 0, 256, wgpu::CallbackMode::AllowSpontaneous,
+            [completion = _completion](wgpu::MapAsyncStatus status,
+                                       wgpu::StringView reason) {
+                completion->status = status;
+                completion->message = stringOf(reason);
+                completion->done.store(true, std::memory_order_release);
+            });
+    }
+    ~WebGPUPixelReadback() override { _buffer.Destroy(); }
+    std::optional<TextureReadback> poll() override {
+        if (std::this_thread::get_id() != _ownerThread)
+            throw std::runtime_error(
+                "Pixel readback must use its creating thread");
+        _context->check();
+        if (_consumed || !_completion->done.load(std::memory_order_acquire))
+            return std::nullopt;
+        if (_completion->status != wgpu::MapAsyncStatus::Success)
+            throw std::runtime_error("Pixel readback failed: " +
+                                     _completion->message);
+        const auto* bytes =
+            static_cast<const uint8_t*>(_buffer.GetConstMappedRange(0, 256));
+        if (!bytes)
+            throw std::runtime_error("Mapped pixel is empty");
+        _result.values.resize(_result.componentCount);
+        if (_result.componentCount == 1)
+            std::memcpy(_result.values.data(), bytes, sizeof(float));
+        else
+            for (int i = 0; i < 4; ++i)
+                _result.values[i] = bytes[i] / 255.0f;
+        _buffer.Unmap();
+        _consumed = true;
+        return std::move(_result);
+    }
+
+  private:
+    struct Completion {
+        std::atomic<bool> done{false};
+        wgpu::MapAsyncStatus status = wgpu::MapAsyncStatus::Error;
+        std::string message;
+    };
+    std::shared_ptr<WebGPUContext> _context;
+    std::shared_ptr<Completion> _completion;
+    wgpu::Buffer _buffer;
+    TextureReadback _result;
+    const std::thread::id _ownerThread = std::this_thread::get_id();
+    bool _consumed = false;
+};
 
 class WebGPUImageReadback final : public ImageReadback {
   public:
@@ -767,12 +872,22 @@ class WebGPUImageReadback final : public ImageReadback {
         encoder.CopyTextureToBuffer(&origin, &destination, &extent);
         auto commands = encoder.Finish();
         _context->queue.Submit(1, &commands);
+#ifdef __EMSCRIPTEN__
+        // The browser resolves maps between animation frames without WaitAny.
+        slot.completion->done.store(false, std::memory_order_relaxed);
+        constexpr auto mode = wgpu::CallbackMode::AllowSpontaneous;
+#else
+        constexpr auto mode = wgpu::CallbackMode::WaitAnyOnly;
+#endif
         slot.future = slot.buffer.MapAsync(
-            wgpu::MapMode::Read, 0, size, wgpu::CallbackMode::WaitAnyOnly,
+            wgpu::MapMode::Read, 0, size, mode,
             [completion = slot.completion](wgpu::MapAsyncStatus status,
                                             wgpu::StringView reason) {
                 completion->status = status;
                 completion->message = stringOf(reason);
+#ifdef __EMSCRIPTEN__
+                completion->done.store(true, std::memory_order_release);
+#endif
             });
         _write = (_write + 1) % _slots.size();
         ++_pending;
@@ -785,6 +900,10 @@ class WebGPUImageReadback final : public ImageReadback {
         if (!_pending)
             return std::nullopt;
         auto& slot = _slots[_read];
+#ifdef __EMSCRIPTEN__
+        if (!slot.completion->done.load(std::memory_order_acquire))
+            return std::nullopt;
+#else
         // A zero-timeout future poll drives map completion without waiting for
         // GPU work or processing unrelated instance callbacks each frame.
         const auto status = _context->instance.WaitAny(slot.future, 0);
@@ -792,6 +911,7 @@ class WebGPUImageReadback final : public ImageReadback {
             return std::nullopt;
         if (status != wgpu::WaitStatus::Success)
             throw std::runtime_error("WebGPU image readback poll failed");
+#endif
         if (slot.completion->status != wgpu::MapAsyncStatus::Success) {
             const auto message = slot.completion->message;
             consume(slot);
@@ -826,6 +946,9 @@ class WebGPUImageReadback final : public ImageReadback {
 
   private:
     struct Completion {
+#ifdef __EMSCRIPTEN__
+        std::atomic<bool> done{false};
+#endif
         wgpu::MapAsyncStatus status = wgpu::MapAsyncStatus::Error;
         std::string message;
     };
@@ -859,6 +982,9 @@ class WebGPUImageReadback final : public ImageReadback {
 struct WebGPUDevice::Impl {
     std::shared_ptr<WebGPUContext> context;
     GLFWwindow* window = nullptr;
+#ifdef __EMSCRIPTEN__
+    std::string canvasSelector;
+#endif
     wgpu::Surface surface;
     wgpu::SurfaceConfiguration config;
     wgpu::PresentMode unsynchronizedMode = wgpu::PresentMode::Fifo;
@@ -878,6 +1004,10 @@ WebGPUDevice::~WebGPUDevice() { shutdown(); }
 void WebGPUDevice::initialize() { initialize(nullptr); }
 
 void WebGPUDevice::initialize(GLFWwindow* window) {
+#ifdef __EMSCRIPTEN__
+    throw std::logic_error(
+        "Browser WebGPU requires asynchronous canvas initialization");
+#else
     if (_impl) {
         if (_impl->window != window)
             throw std::logic_error("WebGPU device is already initialized");
@@ -1004,7 +1134,51 @@ void WebGPUDevice::initialize(GLFWwindow* window) {
     }
     _impl = std::move(impl);
     std::cout << "WebGPU Device initialized" << std::endl;
+#endif
 }
+
+#ifdef __EMSCRIPTEN__
+void WebGPUDevice::initializeCanvas(wgpu::Instance instance,
+                                    wgpu::Adapter adapter, wgpu::Device device,
+                                    wgpu::Surface surface,
+                                    const std::string& selector) {
+    if (_impl)
+        throw std::logic_error("WebGPU device is already initialized");
+    if (!instance || !adapter || !device || !surface || selector.empty())
+        throw std::invalid_argument(
+            "Canvas initialization requires ready WebGPU handles");
+    auto impl = std::make_unique<Impl>();
+    auto ctx = std::make_shared<WebGPUContext>();
+    ctx->instance = std::move(instance);
+    ctx->adapter = std::move(adapter);
+    ctx->device = std::move(device);
+    ctx->queue = ctx->device.GetQueue();
+    ctx->profile = profileContext();
+    ctx->validationEnabled = _validationEnabled;
+    impl->context = ctx;
+    impl->surface = std::move(surface);
+    impl->canvasSelector = selector;
+
+    wgpu::AdapterInfo info;
+    ctx->adapter.GetInfo(&info);
+    impl->adapter = stringOf(info.vendor) + " / " + stringOf(info.architecture);
+    wgpu::SurfaceCapabilities caps;
+    if (impl->surface.GetCapabilities(ctx->adapter, &caps) !=
+            wgpu::Status::Success ||
+        caps.formatCount == 0)
+        throw std::runtime_error("Canvas surface capabilities unavailable");
+    // Emdawnwebgpu lists the browser's preferred canvas format first.
+    impl->config.format = caps.formats[0];
+    if (impl->config.format != wgpu::TextureFormat::BGRA8Unorm &&
+        impl->config.format != wgpu::TextureFormat::RGBA8Unorm)
+        throw std::runtime_error("Canvas requires a linear RGBA/BGRA format");
+    impl->config.device = ctx->device;
+    impl->config.usage = wgpu::TextureUsage::RenderAttachment;
+    impl->config.presentMode = wgpu::PresentMode::Fifo;
+    impl->config.alphaMode = wgpu::CompositeAlphaMode::Opaque;
+    _impl = std::move(impl);
+}
+#endif
 
 void WebGPUDevice::shutdown() {
     if (!_impl)
@@ -1066,6 +1240,13 @@ TextureView* WebGPUDevice::acquireSurfaceView() {
     if (!_impl->surface)
         return nullptr;
 
+    int width, height;
+#ifdef __EMSCRIPTEN__
+    if (emscripten_get_canvas_element_size(_impl->canvasSelector.c_str(),
+                                           &width, &height) !=
+        EMSCRIPTEN_RESULT_SUCCESS)
+        throw std::runtime_error("Canvas size is unavailable");
+#else
     // Previously visible Metal drawables can stall while their window is
     // occluded. Preserve initial hidden-window rendering for offscreen callers.
     // See https://github.com/gfx-rs/wgpu/issues/8309.
@@ -1074,8 +1255,8 @@ TextureView* WebGPUDevice::acquireSurfaceView() {
     else if (_impl->surfaceWasVisible)
         return nullptr;
 
-    int width, height;
     glfwGetFramebufferSize(_impl->window, &width, &height);
+#endif
     if (width <= 0 || height <= 0)
         return nullptr;
 
@@ -1122,18 +1303,22 @@ TextureView* WebGPUDevice::acquireSurfaceView() {
 void WebGPUDevice::endFrame() {
     checkError();
     if (_impl->currentSurfaceView) {
+#ifndef __EMSCRIPTEN__
         _impl->surface.Present();
+#endif
         _impl->currentSurfaceView.reset();
         _impl->currentSurfaceTexture.reset();
     }
     _impl->frameActive = false;
 
+#ifndef __EMSCRIPTEN__
     // ProcessEvents can flush Metal uploads; poll after presentation instead
     // of splitting uploads after every RHI operation.
     {
         auto scope = profileContext()->cpuScope("webgpu/process_events");
         _impl->context->instance.ProcessEvents();
     }
+#endif
     checkError();
 }
 
@@ -1648,6 +1833,12 @@ std::unique_ptr<Sampler> WebGPUDevice::createSampler(const SamplerDesc& desc) {
     auto handle = _impl->context->device.CreateSampler(&native);
     checkError();
     return std::make_unique<WebGPUSampler>(_impl->context, std::move(handle));
+}
+
+std::unique_ptr<PixelReadback>
+WebGPUDevice::requestPixelReadback(TextureView* view) {
+    checkError();
+    return std::make_unique<WebGPUPixelReadback>(_impl->context, view);
 }
 
 TextureReadback WebGPUDevice::readTexture(TextureView* view) {

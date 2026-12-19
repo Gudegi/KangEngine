@@ -2,6 +2,7 @@
 
 #include "panel.hpp"
 #include <imgui.h>
+#include <functional>
 #include <list>
 #include <memory>
 
@@ -34,7 +35,9 @@ class PanelLayout {
     void beginDockSpace(float scale = 1.0f);
     void render();
     void viewMenu();
-    void layoutButtons();
+    static bool menuBarButton(const char* icon, const char* tooltip,
+                              bool selected = false);
+    void layoutButtons(const std::function<void(float)>& center = {});
 
   protected:
     std::list<std::unique_ptr<Panel>> _panels;

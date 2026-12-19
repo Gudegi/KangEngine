@@ -101,6 +101,7 @@ class SceneResourceManager {
                     std::optional<TextureSourceResource> source = std::nullopt);
     ResourceHandle registerTextureSource(const std::string& name,
                                          TextureSourceResource source);
+    void bindTexture(ResourceHandle handle, Backend::Texture* texture);
     std::shared_ptr<const TextureSourceResource>
     textureSource(ResourceHandle handle) const;
     ResourceHandle registerShaderSource(

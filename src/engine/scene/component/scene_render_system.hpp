@@ -26,6 +26,7 @@ namespace Scene {
 class Prim;
 class RenderComponent;
 class DebugDraw;
+struct SceneEditorState;
 
 // Registers, updates, and unregisters RenderComponents with the render backend.
 // Tracks registered Prims and execution batches; the backend owns GPU resources.
@@ -107,26 +108,28 @@ class SceneRenderSystem {
         std::shared_ptr<const RenderGeometryData> geometry;
         Material* material = nullptr;
         SceneBatchState state;
-        std::optional<SkinnedMeshData> skinnedMesh;
+        std::shared_ptr<SkinnedMeshData> skinnedMesh;
         std::vector<std::pair<Backend::Texture*, int>> textureBindings;
     };
 
     void validateRegistration(
         const std::shared_ptr<RenderComponent>& component) const;
+    void validateSceneRegistrations(const SceneEditorState& editor) const;
+    std::vector<std::shared_ptr<RenderComponent>> registeredComponents() const;
     void registerResources(RenderComponent& component, Material* material);
     bool registerRenderable(const std::shared_ptr<RenderComponent>& component,
                             Material* material);
     bool
     registerSkinnedRenderable(const std::shared_ptr<RenderComponent>& component,
                               Material* material,
-                              const SkinnedMeshData& skinnedMesh);
+                              std::shared_ptr<SkinnedMeshData> skinnedMesh);
     const Registration&
     requireRegistration(const RenderComponent& component) const;
     const Registration& requireBatch(const RenderComponent& component) const;
     void syncState(RenderComponent& component);
     void finishRegistration(const std::shared_ptr<RenderComponent>& component,
                             RenderableHandle handle, Material* material,
-                            const SkinnedMeshData* skinnedMesh = nullptr);
+                            std::shared_ptr<SkinnedMeshData> skinnedMesh = {});
     void clear();
 
     Renderer* _renderer = nullptr;

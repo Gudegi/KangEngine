@@ -34,6 +34,25 @@ helpers; only `geometry` creates SceneGraph objects.
 .. autoclass:: RayPickResult
 ```
 
+## Customize viewport input
+
+Set `app.camera_keyboard_enabled = False` to reserve WASD for your application.
+To change one action, register a callback that returns `True` for the actions
+it handles. For example, keep the camera target fixed during right drags
+while allowing the other navigation controls.
+
+```python
+def lock_look(action: str, x: float, y: float) -> bool:
+    return action == "look"
+
+
+app.set_camera_input_callback(callback=lock_look)
+```
+
+Pass `callback=None` to restore default behavior. This callback runs on the
+App thread for native windows and `viewer="web"`. The standalone WebAssembly
+viewer and `viewer="scene"` handle camera input in the browser.
+
 ## ke.imgui
 
 Small Dear ImGui binding for application panels and controls. Access these

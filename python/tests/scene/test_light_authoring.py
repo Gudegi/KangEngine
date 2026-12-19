@@ -64,12 +64,14 @@ def test_local_light_round_trip(kind, matrix_authored):
     if kind != "point":
         np.testing.assert_allclose(xyz(getter().direction), [0, -1, 0])
 
-    # Prim's attribute-backed path must obey the same local contract.
+    # Removing the light clears its direction but preserves the prim transform.
     assert prim.remove_light_component()
+    assert not prim.has_light_component()
+    np.testing.assert_allclose(prim.compute_local_matrix(), local_before)
     if kind != "directional":
         np.testing.assert_allclose(xyz(getter().position), position_before)
     if kind != "point":
-        np.testing.assert_allclose(xyz(getter().direction), [0, -1, 0])
+        np.testing.assert_allclose(xyz(getter().direction), xyz(value_type().direction))
 
 
 @pytest.mark.parametrize("kind", ["point", "spot"])

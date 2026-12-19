@@ -21,20 +21,79 @@ builder.add_link(
     mass=1., inertia_diagonal=(.1, .1, .01),
     shapes=[Builder.BoxShape(half_extents=(.05, .05, .5))])
 
-config = ke.physics.ArticulationConfig.fixed_base()
+config: ke.physics.ArticulationConfig = ke.physics.ArticulationConfig.fixed_base()
 template: ke.physics.ArticulationTemplate = builder.build_template(config=config)
 world: ke.physics.PhysicsWorld = ke.physics.PhysicsWorld()
 robot: ke.physics.Articulation = ke.physics.Articulation.build_from_template(
-    world, template, config=config)
+    physics=world, template=template, config=config
+)
+try:
+    world.step()
+    print(robot.num_dofs())  # 1
+finally:
+    robot.release()
+    del robot, world
 ```
 
-This creates the physics objects; it does not open a viewer. The inertia values
-are supplied explicitly. For an interactive example, see below.
+This runs one step without a viewer. Release the robot and its world before
+creating another PhysX world in the same process.
 
 Add the root first, then its children. Each parent must already exist, and link
 names must be unique. Use `fixed_base()` to fix the root or `free_base()` to let
 it move. Reuse the template to create multiple independent robots. You can also
 pass `builder.build()` or its template to `KangSimWorld.add_articulation(...)`.
+
+## Save a robot in a scene
+
+Use the builder above in a Native App initialized with `up_axis=ke.UpAxis.Z`.
+Use meters and place the robot by moving its root. Add visual meshes to
+the links separately.
+
+```python
+root: ke.scene.Prim = app.scene.define_prim(
+    path="/Robot", prim_type=ke.scene.PrimType.XFORM
+)
+root.set_local_translation(ke.Vec3(0, 0, 2))
+root.create_articulation(data=builder.build())
+root.get_articulation_component().set_initial_dof_state(
+    positions=[0.25], velocities=[-0.5]
+)
+app.save_scene(path="robot.kscene")
+
+app.load_scene(path="robot.kscene")
+root = app.scene.get_prim_at_path(path="/Robot")
+data: ke.asset.ArticulationDesc = root.get_articulation()
+print(data.skeleton_tree.node_names())  # ['base', 'arm']
+```
+
+- Start with an empty Xform and an untransformed base link. Add links in
+  depth-first order with mass, inertia and box or sphere colliders.
+- Scene files support fixed, revolute and prismatic joints. With USD support,
+  use `.usda` or `.usdc`. Angular values use radians in Python and degrees in USD.
+- Initial positions and velocities default to zero. List movable joints in
+  depth-first order. Use rad and rad/s for hinges, m and m/s for sliders.
+  Set [base velocity](RIGID_BODIES.md#save-a-rigid-body-in-a-scene) on the base link.
+
+## Simulate the loaded robot
+
+Register the robot's root in a fresh Z-up CPU world. The base moves freely.
+
+```python
+physics: ke.physics.PhysicsWorld = ke.physics.PhysicsWorld(
+    config=ke.physics.PhysicsConfig.z_up()
+)
+system: ke.physics.ScenePhysicsSystem = physics.get_scene_physics_system()
+system.register_articulation(root=root)
+try:
+    system.step()
+    system.reset()  # Restore the initial base pose and joint state.
+finally:
+    system.clear()
+    del system, physics
+```
+
+Keep independent bodies outside the robot's subtree. To simulate a robot
+and a floor together, [register their common parent](RIGID_BODIES.md#keep-scene-prims-in-sync).
 
 ## Choose a joint
 

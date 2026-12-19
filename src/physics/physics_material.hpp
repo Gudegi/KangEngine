@@ -1,7 +1,11 @@
 #ifndef _PHYSICS_MATERIAL_HPP_
 #define _PHYSICS_MATERIAL_HPP_
 
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace KE {
@@ -16,6 +20,31 @@ struct PhysicsMaterialDesc {
     MaterialCombineMode frictionCombineMode = MaterialCombineMode::Min;
     MaterialCombineMode restitutionCombineMode = MaterialCombineMode::Average;
 };
+
+// Scene files and the runtime material cache must accept the same range.
+inline void validateMaterial(const PhysicsMaterialDesc& material,
+                             std::string_view path = {}) {
+    const auto reject = [path](const char* reason) {
+        throw std::invalid_argument(path.empty()
+                                        ? std::string(reason)
+                                        : std::string(path) + ": " + reason);
+    };
+    // The material cache quantizes friction to signed integers at 1e-4.
+    constexpr double maxFriction =
+        (std::numeric_limits<int>::max() - 1.) / 10000.;
+    for (float friction : {material.staticFriction, material.dynamicFriction})
+        if (!std::isfinite(friction) || friction < 0.f ||
+            friction > maxFriction)
+            reject("friction must be finite, non-negative, and below 214748");
+    if (!std::isfinite(material.restitution) || material.restitution < 0.f ||
+        material.restitution > 1.f)
+        reject("restitution must be finite and in [0, 1]");
+    for (auto mode :
+         {material.frictionCombineMode, material.restitutionCombineMode})
+        if (mode < MaterialCombineMode::Average ||
+            mode > MaterialCombineMode::Max)
+            reject("unknown material combine mode");
+}
 
 struct CollisionMaterialOverride {
     // Match by index when non-negative. Names are intended for Python/user

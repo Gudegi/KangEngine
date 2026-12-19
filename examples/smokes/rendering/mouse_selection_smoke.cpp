@@ -12,6 +12,12 @@ void require(bool condition, const char* message) {
         throw std::runtime_error(message);
 }
 
+class CustomInput : public InputController {
+  public:
+    float distance = 0;
+    void orbit(Camera&, float dx, float) override { distance += dx; }
+};
+
 class SelectionApp : public App {
   public:
     int picks = 0;
@@ -59,6 +65,37 @@ int main() {
         app.mouseButtonCallback(app.getWindow(), GLFW_MOUSE_BUTTON_LEFT,
                                 GLFW_RELEASE, 0);
     };
+    // Only orbit is replaced. The other actions still use the shared defaults.
+    auto custom = std::make_unique<CustomInput>();
+    auto* input = custom.get();
+    app.setInputController(std::move(custom));
+    move(300, 240);
+    press();
+    move(400, 240);
+    app.processInput();
+    release();
+    require(std::abs(input->distance - 100 * cursorScaleX) < 1e-4 &&
+                app.getCamera().getCameraPos() == glm::vec3(0, 0, 6),
+            "custom orbit was ignored");
+    app.scrollCallback(app.getWindow(), 0, 1);
+    require(std::abs(app.getCamera().getCamToLookDistance() - 5.4f) < 1e-5f,
+            "custom orbit replaced default zoom");
+    app.setInputController(std::make_unique<InputController>());
+    resetCamera();
+    move(300, 240);
+    app.mouseButtonCallback(app.getWindow(), GLFW_MOUSE_BUTTON_RIGHT,
+                            GLFW_PRESS, 0);
+    move(400, 240);
+    app.processInput();
+    app.mouseButtonCallback(app.getWindow(), GLFW_MOUSE_BUTTON_RIGHT,
+                            GLFW_RELEASE, 0);
+    const double degreesPerPixel = glm::degrees(0.008);
+    require(app.getCamera().getCameraPos() == glm::vec3(0, 0, 6) &&
+                std::abs(app.getCamera().azimuth -
+                         (90 + degreesPerPixel * 100 * cursorScaleX)) < 1e-3,
+            "right drag must change only the target");
+    resetCamera();
+
     auto click = [&](double x, double y) {
         move(x, y);
         press();
@@ -96,6 +133,9 @@ int main() {
     app.processInput();
     require(app.getCamera().getCameraPos() != cameraPosition,
             "left drag no longer orbits the camera");
+    const double orbitDegrees = degreesPerPixel * 60 * cursorScaleX;
+    require(std::abs(app.getCamera().azimuth - (90 + orbitDegrees)) < 1e-3,
+            "orbit sensitivity must use logical pixels");
     move(320, 240);
     release();
     app.drawFrame();
@@ -112,7 +152,11 @@ int main() {
     press();
     ImGui::GetIO().WantCaptureMouse = false;
     move(10, 10);
+    app.scrollCallback(app.getWindow(), 0, 1);
+    app.processInput();
     release();
+    require(app.getCamera().getCameraPos() == cameraPosition,
+            "dragging out of a panel moved the camera");
     app._hideUI = true;
     app.drawFrame();
     require(app.picks == beforeDrag && app.hasSelection(),

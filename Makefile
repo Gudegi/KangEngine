@@ -1,12 +1,14 @@
 .PHONY: smoke build build_all build_cuda build_smokes build_smokes_cuda build_current build_debug build_release build_relWithDebInfo \
         build_usd build_usd_debug build_python build_python_debug \
         build_python_cuda build_usd_python build_usd_python_debug build_wheel \
+        web_toolchain build_web build_web_physx build_web_demos run_web run_web_physx run2_web run2_web_physx \
+        validate_web pack_web clean_web \
         wheel pack_wheel \
         validate_physx_gpu validate_physx_gpu_cpp validate_fixed_update_gpu \
         validate_sim_visual_batch \
         check_python_api_style validate_python_api validate_render_component \
         validate_wheel \
-        docs docs_clean \
+        docs docs_clean pack_docs verify_docs validate_docs deploy_docs \
         run run2 run_debug run_release run_relWithDebInfo \
         clean_all clean_debug clean_release clean_relWithDebInfo
 
@@ -18,6 +20,10 @@ WHEEL_DIR := $(BUILD_DIR)/wheel
 WHEEL_OUTPUT_DIR ?= python/dist/release
 EXECUTABLE := KangEngine
 PYTHON ?= python/.venv/bin/python
+WEB_PYTHON := $(if $(wildcard $(PYTHON)),$(PYTHON),python3)
+WEB_PORT ?= 8000
+WEB_PHYSX_PORT ?= 8001
+WEB_OUTPUT_DIR ?= build/web/dist
 SUITE ?= all
 UV ?= uv
 UNAME_S := $(shell uname -s)
@@ -109,6 +115,36 @@ build_python_debug:
 build_python_cuda:
 	$(call do_cuda_build,vcpkg,$(RELEASE_DIR),-DUSE_USD=OFF -DIS_PYTHON_LIB=ON)
 
+# Share one SDK installation even when building both viewers with make -j.
+web_toolchain:
+	bash web/scripts/build.sh setup
+
+build_web build_web_physx: web_toolchain
+	@PHYSX_SDK_DIR="$(PHYSX_SDK_DIR)" bash web/scripts/build.sh $@
+
+# Keep the published example separate from recordings in the local viewer.
+build_web_demos: build_web build_web_physx
+	@grep -q '^IS_PYTHON_LIB:BOOL=ON$$' $(RELEASE_DIR)/CMakeCache.txt 2>/dev/null || \
+		{ echo "Configure Python with make build_python or make build_usd_python first." >&2; exit 1; }
+	cmake --build $(RELEASE_DIR) --target _kangengine -j 4
+	PYTHONPATH=python $(UV) run --project python --inexact --extra remote-viewer python python/examples/web/export_browser_motion.py --output build/web/docs-demo.kclip
+
+validate_web: build_web_demos
+	@bash web/scripts/build.sh physx_step
+	$(UV) run --project python --inexact --extra remote-viewer python python/scripts/run_smokes.py --suite web
+
+run2_web: build_web
+run2_web_physx: build_web_physx
+
+run_web run2_web:
+	@"$(WEB_PYTHON)" web/scripts/serve.py --port $(WEB_PORT)
+
+run_web_physx run2_web_physx:
+	@"$(WEB_PYTHON)" web/scripts/serve.py --physics --port $(WEB_PHYSX_PORT)
+
+pack_web:
+	@"$(WEB_PYTHON)" web/scripts/package_demo.py --output "$(WEB_OUTPUT_DIR)" $(if $(WEB_CLIP),--clip "$(WEB_CLIP)")
+
 # Run the current build without changing its configuration.
 smoke:
 	$(PYTHON) python/scripts/run_smokes.py $(foreach suite,$(SUITE),--suite $(suite))
@@ -191,11 +227,25 @@ endif
 
 # Documentation
 docs:
-	uv run --project python --extra docs sphinx-build -W -b html docs/sphinx docs/sphinx/_build/html
-	uv run --project python python docs/tests/check_api_output.py docs/sphinx/_build/html/api
+	$(UV) run --project python --inexact --extra docs sphinx-build -W -b html docs/sphinx docs/sphinx/_build/html
+	$(UV) run --project python --inexact --extra docs python docs/tests/check_api_output.py docs/sphinx/_build/html/api
+
+# Package, test and publish the same inputs without rebuilding them.
+pack_docs:
+	@"$(WEB_PYTHON)" web/scripts/pack_docs.py
+
+verify_docs:
+	@test -f build/docs/index.html || { echo "Run make pack_docs first." >&2; exit 1; }
+	@"$(WEB_PYTHON)" web/scripts/verify_site.py build/docs
+
+validate_docs: verify_docs
+	$(UV) run --project python --inexact --extra remote-viewer python python/scripts/run_smokes.py --suite web-site
+
+deploy_docs: verify_docs
+	ghp-import --no-jekyll --push --force build/docs/
 
 docs_clean:
-	rm -rf docs/sphinx/_build
+	rm -rf docs/sphinx/_build build/docs
 
 # Run commands
 run: run_release
@@ -222,6 +272,9 @@ clean_debug:
 
 clean_release:
 	rm -rf ./$(RELEASE_DIR)
+
+clean_web:
+	rm -rf build/web/viewer build/web/physx build/web/dist build/web/docs-demo.kclip
 
 clean_relWithDebInfo:
 	rm -rf ./$(REL_DIR)

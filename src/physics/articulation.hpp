@@ -77,6 +77,7 @@ class ArticulationTemplate {
         float kd = 0.f;
         float armature = 0.f;
         float effortLimit = PX_MAX_F32;
+        float velocityLimit = PX_MAX_F32;
     };
 
   private:
@@ -117,6 +118,9 @@ class ArticulationTemplate {
     int numLinks() const { return static_cast<int>(_bodyNames.size()); }
     int numDofs() const { return static_cast<int>(_dofs.size()); }
     const std::vector<std::string>& bodyNames() const { return _bodyNames; }
+    const PxTransform& restTransform(int bodyIdx) const {
+        return _restTransforms.at(bodyIdx);
+    }
 };
 
 class Articulation {
@@ -185,6 +189,7 @@ class Articulation {
     void setKDs(const std::vector<float>& kds);
     const std::vector<float>& getKDs() const { return _KDs; }
     void setEffortLimits(const std::vector<float>& effortLimits);
+    void setVelocityLimits(const std::vector<float>& limits);
     const std::vector<float>& getEffortLimits() const { return _effortLimits; }
 
     PxArticulationLink* link(int i) const { return _links[i]; }

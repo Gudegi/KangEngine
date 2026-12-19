@@ -1,7 +1,7 @@
 # Newton Viewer
 
-KangEngine can be used as a viewer for Newton simulations. Newton
-owns the simulation while `NewtonViewer` handles rendering and interaction.
+Run a saved KangEngine scene with Newton or use `NewtonViewer` to render
+an existing Newton simulation.
 
 ![Newton mjcf-test](../../images/newton/mjcf_test.png)
 
@@ -12,6 +12,52 @@ uv pip install "kangengine[newton]"
 ```
 
 From a source checkout, use `uv pip install -e "./python[newton]"` instead.
+
+## Compare PhysX and Newton
+
+Run the same ball drop with PhysX or Newton's XPBD solver on CPU.
+
+```bash
+python python/examples/simulation/scene_editor_ball_drop.py
+python python/examples/simulation/scene_editor_ball_drop.py --backend newton
+```
+
+Press **Enter** to drop the ball. To preview your own Z-up scene, open it
+in the [Scene Editor](tools/SCENE_EDITOR.md) with `--backend newton`.
+
+Open the viewport eye menu → **Physics Inspector** → **Contacts** to see
+contact normals. Force and contact mode require a solver that reports forces.
+In the Newton visualizer on CUDA, enable the collider display to inspect shape
+details. The Inspector skips live velocities on CUDA.
+
+## Run a saved scene
+
+Use an initialized Native App and a Z-up scene in meters. This CPU example
+loads [`robot.kscene`](simulation/ARTICULATION_BUILDER.md#save-a-robot-in-a-scene)
+and displays the pose after four steps.
+
+```python
+import kangengine as ke
+
+app.load_scene(path="robot.kscene")
+root: ke.scene.Prim = app.scene.get_root_prim()
+robot: ke.scene.Prim = app.scene.get_prim_at_path(path="/Robot")
+runtime = ke.physics.create_scene_runtime(root=root, backend="newton", dt=1 / 240)
+try:
+    for _ in range(4):
+        runtime.step()
+    runtime.sync_after_simulation()
+    app.update_and_draw()
+    print(runtime.get_state(prim=robot)["dof_positions"])
+finally:
+    runtime.release()
+```
+
+- For CUDA, pass `device="cuda:0"` to `create_scene_runtime()`.
+  Read poses from `runtime.state` after each `step()` because the buffers swap.
+- Call `release()` before editing, saving, or replacing the scene to restore poses.
+- Featherstone (default) ignores joint velocity and effort limits.
+  Use `solver_factory` to switch solvers.
 
 ## Basic example
 

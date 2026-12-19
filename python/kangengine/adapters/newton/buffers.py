@@ -6,7 +6,10 @@ from contextlib import nullcontext
 
 import numpy as np
 import torch
-import warp as wp
+
+from ._dependency import load_warp
+
+wp = load_warp()
 
 
 @wp.kernel

@@ -7,6 +7,7 @@ assets, and interactive tools.
 - [Scene Lighting](LIGHTING.md)
 - [Load Assets](LOAD_ASSETS.md)
 - [Camera and Viewer](CAMERA_VIEWER.md)
+- [Render a Scene in the Browser](BROWSER_SCENE.md)
 - [Video Recording](VIDEO_RECORDING.md)
 - [Debug Visualization and Text Rendering](DEBUG_VISUALIZATION.md)
 

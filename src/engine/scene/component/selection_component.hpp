@@ -47,6 +47,11 @@ class SelectionComponent : public ComponentBase {
     int bodyId() const { return _bodyId; }
     void setBodyId(int bodyId);
 
+    // Logical instances on a visual batch root, independent of mesh parts.
+    // Zero denotes an ordinary prim.
+    uint32_t batchInstanceCount() const { return _batchInstanceCount; }
+    void setBatchInstanceCount(uint32_t count);
+
     const std::string& userTag() const { return _userTag; }
     void setUserTag(std::string tag);
 
@@ -64,6 +69,7 @@ class SelectionComponent : public ComponentBase {
     int _envId = -1;
     int _objId = -1;
     int _bodyId = -1;
+    uint32_t _batchInstanceCount = 0;
     std::string _userTag;
 };
 

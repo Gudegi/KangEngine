@@ -3,8 +3,6 @@
 #include "PxPhysicsAPI.h"
 #include "physics_material.hpp"
 
-#include <cmath>
-#include <limits>
 #include <stdexcept>
 
 namespace KE::Physics {
@@ -27,20 +25,6 @@ inline MaterialCombineMode fromPhysX(physx::PxCombineMode::Enum mode) {
     case physx::PxCombineMode::eMAX: return MaterialCombineMode::Max;
     default: throw std::runtime_error("unknown PhysX material combine mode");
     }
-}
-
-inline void validateMaterial(const PhysicsMaterialDesc& material) {
-    // Keep cache quantization representable and reject values PhysX would ignore.
-    constexpr double maxFriction = (std::numeric_limits<int>::max() - 1.) / 10000.;
-    for (float friction : {material.staticFriction, material.dynamicFriction}) {
-        if (!std::isfinite(friction) || friction < 0.f || friction > maxFriction)
-            throw std::invalid_argument("friction must be finite, non-negative, and below 214748");
-    }
-    if (!std::isfinite(material.restitution) || material.restitution < 0.f ||
-        material.restitution > 1.f)
-        throw std::invalid_argument("restitution must be finite and in [0, 1]");
-    toPhysX(material.frictionCombineMode);
-    toPhysX(material.restitutionCombineMode);
 }
 
 inline PhysicsMaterialDesc materialDesc(const physx::PxMaterial& material) {

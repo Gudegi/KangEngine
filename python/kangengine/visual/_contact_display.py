@@ -13,6 +13,9 @@ CONTACT_COLORS = {
     "open": _ke.ColorType.LIGHT_GRAY,
     "stick": _ke.ColorType.PASTEL_CYAN,
     "slip": _ke.ColorType.PASTEL_ORANGE,
+    "sleeping": _ke.ColorType.ROYAL_BLUE,
+    "sleeping_normal": _ke.ColorType.ROYAL_BLUE,
+    "sleeping_force": _ke.ColorType.ROYAL_BLUE,
 }
 
 
@@ -63,6 +66,8 @@ class ContactDisplay:
         self.length = 0.2
         self.force_gain = 0.5
         self.count = 0
+        self.sleeping_count = 0
+        self._resting_sample = None
         self.revision = None
         self.version = 0
         self.stream = None
@@ -74,7 +79,7 @@ class ContactDisplay:
 
     def _batch(self, name, count, device):
         if name not in self.batches:
-            disk = name in ("open", "stick", "slip")
+            disk = name in ("open", "stick", "slip", "sleeping")
             mesh_name = "disk" if disk else "arrow"
             if mesh_name not in self.meshes:
                 self.meshes[mesh_name] = (
@@ -128,7 +133,8 @@ class ContactDisplay:
             self.thickness,
         )
         key = (source.contact_revision, options)
-        if key == self.revision:
+        # A paused body can wake on a pose edit without a new physics step.
+        if key == self.revision and not self.sleeping_count:
             return
         if not (self.normal or show_mode or show_force):
             self.hide()
@@ -137,8 +143,24 @@ class ContactDisplay:
 
         values, dt = source.contact_data(velocities=show_mode)
         data = torch.as_tensor(values, dtype=torch.float32)
-        self.count = len(data)
-        if not self.count:
+        self.sleeping_count = getattr(source, "sleeping_contact_count", 0)
+        self.count = len(data) - self.sleeping_count
+        # Recheck wakeups, but keep the uploaded glyphs while all CPU contacts rest.
+        if self.sleeping_count and not self.count and not data.is_cuda:
+            previous = self._resting_sample
+            if (
+                previous is not None
+                and self.revision is not None
+                and self.revision[1] == options
+                and previous[0] == dt
+                and torch.equal(previous[1], data)
+            ):
+                self.revision = key
+                return
+            self._resting_sample = (dt, data)
+        else:
+            self._resting_sample = None
+        if not len(data):
             self.hide()
             self.revision = (source.contact_revision, options)
             return
@@ -164,28 +186,40 @@ class ContactDisplay:
         radius = base * 0.025 * self.thickness
         active_batches = []
 
-        def draw(name, direction, lengths, width, active=None):
-            batch = self._batch(name, len(data), data.device)
-            active = visible if active is None else active & visible
-            glyph_matrices(batch["matrices"], points, direction, lengths, width, active)
+        def draw(name, rows, direction, lengths, width, active=None):
+            batch = self._batch(name, len(lengths), data.device)
+            mask = visible[rows] if active is None else active & visible[rows]
+            glyph_matrices(
+                batch["matrices"], points[rows], direction[rows], lengths, width, mask
+            )
             batch["active"] = True
             active_batches.append((name, batch))
 
-        if self.normal:
-            draw("normal", normals, data.new_full((len(data),), base), radius)
-        if show_force:
-            lengths = force_sizes * base * self.force_gain * self.force_scale
-            draw("force", forces, lengths, radius * 1.25)
-        if show_mode:
-            modes = contact_modes(normals, forces, data[:, 10:13])
-            for mode, name in enumerate(("open", "stick", "slip")):
+        # Sleeping rows form a CPU-only prefix. Keep live CUDA batches unchanged.
+        for sleeping in (False, True):
+            count = self.sleeping_count if sleeping else self.count
+            if not count:
+                continue
+            rows = slice(0, count) if sleeping else slice(self.sleeping_count, None)
+            if self.normal:
+                name = "sleeping_normal" if sleeping else "normal"
+                draw(name, rows, normals, data.new_full((count,), base), radius)
+            if show_force:
+                name = "sleeping_force" if sleeping else "force"
+                lengths = force_sizes[rows] * base * self.force_gain * self.force_scale
+                draw(name, rows, forces, lengths, radius * 1.25)
+            if sleeping:
                 draw(
-                    name,
-                    normals,
-                    data.new_full((len(data),), base * 0.015),
+                    "sleeping", rows, normals, data.new_full((count,), base * 0.015),
                     base * 0.2,
-                    modes == mode,
                 )
+            elif show_mode:
+                modes = contact_modes(normals[rows], forces[rows], data[rows, 10:13])
+                for mode, name in enumerate(("open", "stick", "slip")):
+                    draw(
+                        name, rows, normals, data.new_full((count,), base * 0.015),
+                        base * 0.2, modes == mode,
+                    )
 
         active_names = {name for name, _ in active_batches}
         for name, batch in self.batches.items():
@@ -227,6 +261,7 @@ class ContactDisplay:
         batch["active"] = False
 
     def hide(self):
+        self._resting_sample = None
         if self.stream is not None:
             current = torch.cuda.current_stream(self.stream.device)
             if current != self.stream:
@@ -247,5 +282,7 @@ class ContactDisplay:
         self.batches.clear()
         self.revision = None
         self.count = 0
+        self.sleeping_count = 0
+        self._resting_sample = None
         self.stream = None
         self.ready = None

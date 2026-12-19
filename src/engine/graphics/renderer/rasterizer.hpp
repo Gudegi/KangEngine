@@ -398,6 +398,11 @@ class Rasterizer : public RenderPipeline {
     }
     RayPickResult pickScreen(glm::vec2 ndc, const glm::mat4& view,
                               const glm::mat4& projection, int width, int height);
+    void requestScreenPick(glm::vec2 ndc, const glm::mat4& view,
+                           const glm::mat4& projection, int width, int height);
+    std::optional<RayPickResult> pollScreenPick() {
+        return _pickingPass.pollPick();
+    }
     Backend::Texture* renderInspection(const glm::mat4& view,
                                         const glm::mat4& projection, int width,
                                         int height, const RenderViewSettings& settings);
