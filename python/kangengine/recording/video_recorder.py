@@ -21,6 +21,7 @@ class VideoRecorder:
         fps: float = 30.0,
         *,
         codec: str | None = "libx264",
+        quality: int | None = None,
         retain_frames: bool = False,
         frame_dir: str | Path | None = None,
     ):
@@ -39,6 +40,7 @@ class VideoRecorder:
         self.codec = None if codec is None else str(codec)
         self.retain_frames = bool(retain_frames)
         self._fps = fps
+        self._quality = quality
         self._frames: list[np.ndarray] = []
         self._writer = None
         self._streamed_output: Path | None = None
@@ -177,6 +179,8 @@ class VideoRecorder:
         kwargs = {"fps": self._fps}
         if path.suffix.lower() != ".gif":
             kwargs["macro_block_size"] = 1
+            if self._quality is not None:
+                kwargs["quality"] = self._quality
             if self.codec is not None:
                 kwargs["codec"] = self.codec
         return imageio.get_writer(str(path), **kwargs)
