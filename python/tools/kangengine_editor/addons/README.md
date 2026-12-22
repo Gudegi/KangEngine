@@ -54,22 +54,72 @@ Only enable trusted files. They run with the editor's permissions.
   Both callbacks are optional. Hiding a panel does not call either one.
 - A module can add panels, workspaces, or both. Use existing built-in panels
   or panels from this module. Pass sequences of panel names for `left`,
-  `preview` (below `left`), and `hidden`, and one name for `bottom`. Use each
-  panel at most once per workspace.
+  `preview` (below `left`), `right` (alongside Scene), `inspector` (alongside
+  Inspector), and `hidden`. Pass one name for `bottom`. The first open tool in
+  each group is selected on a fresh layout. Use each panel once per workspace.
 
 ### Shared widgets
 
 Use `kangengine_editor.ui` inside a panel's draw callback to match the built-in
-tools. You can mix these widgets with `kangengine.imgui` controls.
+tools. These widgets and standard `kangengine.imgui` controls follow Preferences
+automatically, including changes made while the panel is open. For custom drawing,
+call `ui.color("primary")` inside the draw callback to get the current `ke.Vec4`
+for a button tone. Keep explicit colors for data such as a heatmap.
 
 - `ui.button("Bake", "primary", wide=True)` returns true on click. Use
   `neutral` (the default) for ordinary actions, `primary` for the main action,
   and `danger` for destructive actions. Other tones are `selected`, `success`
-  and `warning`.
+  and `warning`. Use `tooltip="Apply preview (Enter)"` to explain a shortcut
+  your tool handles.
 - `ui.same_line_if_fits("Reset")` keeps the next button on this row when
-  there is room for its label.
+  there is room for its label. Pass `checkbox=True` before a checkbox.
+- `name = ui.text_input("Name", name)` places a full-width field below its label.
 - `mode = ui.choice("solver", ("IK", "FK"), mode)` returns the selected option.
-  Give each group a distinct ID.
+  The active choice is underlined. Give each group a distinct ID.
 - `changed, xyz = ui.vector3("Offset", xyz, speed=0.01)` returns three values
   in X, Y, Z order. Store the returned values in the add-on when they change.
   Use `read_only=True` for measurements.
+- `ui.rotation("Local rotation (degrees)", motion.local_rotation(frame, joint))`
+  displays a `ke.Quat` as read-only XYZ Euler angles in degrees, like the
+  Inspector. The motion provides a rotation relative to the parent joint, or
+  relative to motion space for the root. Pass `relative_to=original` to show
+  the change in the original rotation's local axes.
+
+- `ui.steps(("Source", "Map", "Save"), current=1)` marks the second step
+  active. Pass the number of steps to mark the workflow complete.
+- `ui.status("Saved", "success")` adds an icon and wraps long messages.
+  Use `"warning"` for recoverable issues and `"danger"` for errors.
+- `ui.progress(0.75)` displays a fraction from zero to one. Call
+  `ui.progress()` while waiting for the first progress report.
+- `ui.mapping_row("hip", "Hips", "Pelvis", selected=True)` returns true
+  when clicked. Set `conflict=True` to flag an invalid assignment.
+
+For a searchable list, keep one `ui.MappingList()` per panel so the search
+and filter persist. Each row holds a source name, a target name (empty for
+unmapped), and an issue flag. A click returns the original row index even
+when the list is filtered.
+
+```python
+def draw_links(self):
+    rows = [("Hips", "Pelvis", False), ("Spine", "", False)]
+    clicked = self.links.draw("joints", rows, self.selected)
+    if clicked is not None:
+        self.selected = clicked
+```
+
+### Viewport interaction
+
+The active `EditorTool` can implement `draw_viewport_header(self)` for controls
+above the image and `draw_viewport_overlay(self)` for annotations. In the
+overlay, call `ui.viewport_pair(self.editor, "Source", "Target", a, b)` to show
+labels and connect two world-space `ke.Vec3` points. Omit either point to hide
+its marker and the line. These annotations are excluded from motion exports.
+
+An active `EditorTool` can override `hover_label(self, result)` to name a
+picked instance. Return an empty string for the default scene name. Hover
+does not select anything. Keep selection changes in `on_ray_picked`.
+
+Return `True` from `owns_input(self)` during a pending edit to block playback
+shortcuts and disable the shared timeline controls. Keep Apply and Cancel
+available in your tool. Check `self.editor.keyboard_input_captured` before
+handling keys so a text field or popup can consume them first.

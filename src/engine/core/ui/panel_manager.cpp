@@ -35,7 +35,7 @@ void PanelManager::init(GLFWwindow* window, Backend::GraphicsDevice* device) {
     _initialized = true;
     _workspaceIni = Preferences::settingsPath("layout.ini").u8string();
     ImGuiIO& io = ImGui::GetIO();
-    (void)io;
+    io.UserData = &_theme;
     io.ConfigFlags |=
         ImGuiConfigFlags_NavEnableKeyboard; // Enable Keyboard Controls
     // io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;      // Enable
@@ -76,17 +76,31 @@ void PanelManager::scaleDPI(GLFWwindow* window) {
 }
 
 void PanelManager::applyAppearance(int theme, float scale, float fontSize) {
+    if (theme < 0 || theme >= IM_ARRAYSIZE(editorThemes))
+        throw std::out_of_range("Unknown editor theme");
+    _theme = editorThemes[theme];
+
     // Rebuild from unscaled metrics so repeated changes do not compound.
     auto& style = ImGui::GetStyle();
     style = ImGuiStyle();
     applyDraculaTheme(style);
-    if (theme == 1)
-        ImGui::StyleColorsDark();
-    else if (theme == 2)
-        ImGui::StyleColorsLight();
+    if (_theme.baseColors)
+        _theme.baseColors(&style);
+    if (hasWorkspace())
+        applyWorkspaceStyle(style);
+
+    auto& gizmo = ImGuizmo::GetStyle();
+    for (int i = 0; i < 3; ++i) {
+        gizmo.Colors[ImGuizmo::DIRECTION_X + i] = _theme.axes[i];
+        auto& plane = gizmo.Colors[ImGuizmo::PLANE_X + i];
+        const float alpha = plane.w;
+        plane = _theme.axes[i];
+        plane.w = alpha;
+    }
+
     auto& io = ImGui::GetIO();
     io.FontGlobalScale = _dpiScale * scale;
-    style.ScaleAllSizes(io.FontGlobalScale);
+    style.ScaleAllSizes(io.FontGlobalScale * (fontSize / panelFontSize));
     if (_fontSize != fontSize || io.Fonts->Fonts.empty()) {
         _fontSize = fontSize;
         loadFont(getAssetPath("fonts/godoFont/GodoM.ttf"), true);
@@ -143,7 +157,7 @@ void PanelManager::preRender(int width, int height, float deltaTime) {
     ImGui::NewFrame();
     ImGuizmo::BeginFrame();
 
-    beginDockSpace(ImGui::GetIO().FontGlobalScale);
+    beginDockSpace(panelScale());
 }
 
 void PanelManager::postRender(Backend::RenderTarget* target) {

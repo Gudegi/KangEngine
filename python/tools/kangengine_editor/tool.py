@@ -29,11 +29,25 @@ class EditorTool:
     def pre_render(self) -> None:
         """Evaluate the current pose after the editor advances playback."""
 
+    def draw_viewport_header(self) -> None:
+        """Draw controls above the viewport image."""
+
+    def draw_viewport_overlay(self) -> None:
+        """Draw non-interactive annotations over the viewport image."""
+
     def draw_timeline(self) -> None:
         """Append tracks to the native timeline."""
 
     def draw_inspector(self, prim) -> None:
         """Append selection details to the inspector."""
+
+    def hover_label(self, result: ke.RayPickResult) -> str:
+        """Name an instance under the pointer, or leave the scene name in place."""
+        return ""
+
+    def owns_input(self) -> bool:
+        """Reserve playback shortcuts while a tool gesture is pending."""
+        return False
 
     def on_ray_picked(self, result) -> None:
         """Handle a viewport pick when this document is active."""

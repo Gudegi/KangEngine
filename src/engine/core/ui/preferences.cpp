@@ -37,7 +37,6 @@ SelectionOutlineConfig* outlineConfig(App& app) {
 constexpr const char* pages[] = {
     ICON_FA_PALETTE "   Interface", ICON_FA_COMPASS "   Navigation",
     ICON_FA_DESKTOP "   Display", ICON_FA_CUBE "   Viewport"};
-constexpr const char* themes[] = {"Dracula", "Dark", "Light"};
 constexpr const char* editorAddonsKey = "editor_addons";
 constexpr const char* editorFoldersKey = "editor_addon_folders";
 
@@ -47,12 +46,12 @@ template <typename T> struct NumberSetting {
     T min, max;
 
     T read(const YAML::Node& values, T fallback) const {
-        const auto value = values[key].as<T>(fallback);
+        const auto value = values[key].template as<T>(fallback);
         return value >= min && value <= max ? value : fallback;
     }
 };
 
-constexpr NumberSetting<int> theme{"theme", 0, IM_ARRAYSIZE(themes) - 1};
+constexpr NumberSetting<int> theme{"theme", 0, IM_ARRAYSIZE(editorThemes) - 1};
 constexpr NumberSetting<int> uiScale{"ui_scale", 75, 175};
 constexpr NumberSetting<int> fontSize{"font_size", 12, 22};
 constexpr NumberSetting<float> orbit{"orbit", .05f, 2.f};
@@ -80,7 +79,8 @@ const char* row(const char* id) {
 
 } // namespace
 
-Preferences::Preferences(App& app) : _app(app), _path(settingsPath("preferences.yaml")) {
+Preferences::Preferences(App& app)
+    : _app(app), _path(settingsPath("preferences.yaml")) {
     if (std::ifstream file(_path); file) {
         try {
             _values = YAML::Load(file);
@@ -92,11 +92,11 @@ Preferences::Preferences(App& app) : _app(app), _path(settingsPath("preferences.
     if (!_values.IsMap())
         _values = YAML::Node(YAML::NodeType::Map);
     apply(false);
-    beforeFrame();
 }
 
 std::vector<std::string> Preferences::recentFiles() const {
-    return _values["recent_files"].as<std::vector<std::string>>(std::vector<std::string>{});
+    return _values["recent_files"].as<std::vector<std::string>>(
+        std::vector<std::string>{});
 }
 
 void Preferences::rememberFile(const std::string& path) {
@@ -130,7 +130,6 @@ void Preferences::apply(bool reset) {
     };
     _theme = theme.read(values, 0);
     _scale = uiScale.read(values, 100);
-    _fontSize = fontSize.read(values, int(panelFontSize));
     _app._panelManager.showTooltips = toggle("tooltips", true);
     _appearanceChanged = true;
 
@@ -192,7 +191,8 @@ bool Preferences::saveEditorAddons(const std::vector<std::string>& ids,
                                    const std::vector<std::string>& folders) {
     // A failed opt-in must not be saved later by an unrelated settings edit.
     auto next = YAML::Clone(_values);
-    const auto setList = [&](const char* key, const std::vector<std::string>& values) {
+    const auto setList = [&](const char* key,
+                             const std::vector<std::string>& values) {
         if (values.empty())
             next.remove(key);
         else
@@ -235,6 +235,9 @@ bool Preferences::write(const YAML::Node& values) const {
 void Preferences::beforeFrame() {
     // Changing the atlas is only safe between ImGui frames.
     if (_appearanceChanged) {
+        // Workspaces are registered during setup, after preferences load.
+        _fontSize =
+            fontSize.read(_values, _app._panelManager.defaultFontSize());
         _app.getUiScale().setUserScale(_scale / 100.f);
         _app._panelManager.applyAppearance(_theme, _scale / 100.f, _fontSize);
         _appearanceChanged = false;
@@ -285,8 +288,10 @@ void Preferences::drawPage() {
     switch (_page) {
     case 0:
         if (group("Appearance")) {
-            if (ImGui::Combo(row("##Theme"), &_theme, themes,
-                             IM_ARRAYSIZE(themes))) {
+            if (ImGui::Combo(
+                    row("##Theme"), &_theme,
+                    [](void*, int i) { return editorThemes[i].name; }, nullptr,
+                    IM_ARRAYSIZE(editorThemes))) {
                 store(theme.key, _theme);
                 _appearanceChanged = true;
             }

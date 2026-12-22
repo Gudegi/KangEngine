@@ -610,7 +610,7 @@ SceneTree::Action drawRow(SceneTree& tree, const SceneTree::Row& item,
         ImGui::PushStyleColor(
             ImGuiCol_Text, muted
                                ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)
-                               : ImVec4(0.48f, 0.72f, 0.94f, 1.0f));
+                               : editorTheme().primary);
 
     const bool branch = item.branch && !tree.filtering();
     ImGuiTreeNodeFlags flags =
@@ -678,7 +678,7 @@ inline void primSummary(const char* name, const char* path, const char* type,
         ImGui::TextUnformatted(type);
         property("Source");
         if (external) {
-            ImGui::TextColored(ImVec4(0.48f, 0.72f, 0.94f, 1.0f),
+            ImGui::TextColored(editorTheme().primary,
                                ICON_FA_LOCK "  ExternalBuffer");
         } else {
             ImGui::TextUnformatted("SceneGraph");
@@ -700,7 +700,7 @@ inline bool decomposeTransform(const glm::mat4& matrix, glm::vec3& translation,
     if (!glm::decompose(matrix, scale, rotation, translation, skew,
                         perspective))
         return false;
-    rotationDegrees = glm::degrees(glm::eulerAngles(glm::normalize(rotation)));
+    rotationDegrees = EditorWidgets::rotationDegrees(rotation);
     return true;
 }
 

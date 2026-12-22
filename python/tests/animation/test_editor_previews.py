@@ -3,6 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 import sys
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -27,7 +28,9 @@ from kangengine_editor.animation.ik_retarget_editor import IKRetargetConfigEdito
 from kangengine_editor.animation.motion_editor import MotionDocument, MotionEditor
 from kangengine_editor.animation.motion_viewer import Clip, MotionTools
 from kangengine_editor.animation.preview_stage import PreviewStage
-from kangengine_editor.animation.retarget_editor_common import RetargetMotionPreview, RetargetViewMode
+from kangengine_editor.animation.retarget_editor_common import (
+    PairBrowser, RetargetMotionPreview, RetargetViewMode,
+)
 from kangengine_editor.editor import Editor
 
 
@@ -157,7 +160,8 @@ def ik(monkeypatch):
     app.get_delta_time.return_value = 1 / 60
     app.playback_controller = PlaybackController()
     editor = IKRetargetConfigEditor(app)
-    editor.stage = SimpleNamespace(path="/IK", app=app, display_state=lambda state: state)
+    editor.stage = SimpleNamespace(path="/IK", app=app, up_axis=ke.UpAxis.Z, display_state=lambda state: state)
+    monkeypatch.setattr(ik_retarget_editor, "frame_subjects", Mock())
     app.scene.native.get_prim_at_path.return_value = None
     monkeypatch.setattr(ke.visual.SkeletalVisual, "define", Mock(side_effect=Mock))
     editor._source_loader = Mock(
@@ -188,8 +192,14 @@ def ik(monkeypatch):
     return editor
 
 
+def solve_frame(ik, frame):
+    ik._solve(start=frame, count=1)
+    if ik._pending_solve:
+        ik._finish_solve()
+
+
 def test_failed_source_replacement_keeps_solution_and_playback(ik):
-    ik._solve(start=0, count=1)
+    solve_frame(ik, 0)
     ik.sequencer.set_current_frame(7)
     before = ik.source_motion, ik.source_visual, ik.source_path, ik.solve_result
     ke.visual.SkeletalVisual.define.side_effect = RuntimeError("source preview")
@@ -203,20 +213,59 @@ def test_failed_source_replacement_keeps_solution_and_playback(ik):
 
 
 def test_replacing_same_length_source_invalidates_result(ik):
-    ik._solve(start=0, count=1)
+    solve_frame(ik, 0)
     assert ik.solve_result is not None, ik.status
-    ik._solve(start=0, count=1)
+    solve_frame(ik, 0)
     assert pyroki.retarget_motion_offline.call_count == 1
     ik._load_source_motion("b.bvh")
     assert ik.solve_result is None
-    ik._solve(start=0, count=1)
+    solve_frame(ik, 0)
     assert pyroki.retarget_motion_offline.call_count == 2
+
+
+def test_pending_ik_solve_allows_scrubbing_and_discards_late_result(ik):
+    release = Event()
+    solve = pyroki.retarget_motion_offline.side_effect
+
+    def delayed(*args, **kwargs):
+        assert release.wait(timeout=5)
+        return solve(*args, **kwargs)
+
+    pyroki.retarget_motion_offline.side_effect = delayed
+    ik._solve(start=0, count=1)
+    pending = ik._pending_solve
+    try:
+        ik.sequencer.set_current_frame(7)
+        ik.pre_render()
+        assert ik.frame == 7 and ik.solve_result is None
+        ik._load_source_motion("replacement.bvh")
+    finally:
+        release.set()
+    pending.future.result(timeout=5)
+    ik.pre_render()
+    assert ik._solution_range() is None and ik.solve_result is None
+
+
+def test_failed_ik_solve_keeps_inputs_and_drops_previous_result(ik):
+    solve_frame(ik, 0)
+    assert ik._solution_range() == range(1)
+    motion, config = ik.source_motion, ik.config
+    solve = pyroki.retarget_motion_offline.side_effect
+    pyroki.retarget_motion_offline.side_effect = RuntimeError("solver failure")
+    solve_frame(ik, 1)
+    assert "solver failure" in ik.status
+    assert ik._solution_range() is None and ik.solve_result is None
+    assert ik.view_mode is RetargetViewMode.EDIT_MAPPING
+    assert ik.source_motion is motion and ik.config is config
+    pyroki.retarget_motion_offline.side_effect = solve
+    solve_frame(ik, 1)
+    assert ik._solution_range() == range(1, 2)
 
 
 def test_changed_settings_block_stale_result_and_save(ik, monkeypatch):
     save = Mock()
     monkeypatch.setattr(ke.animation, "save_articulation_motion_npz", save)
-    ik._solve(start=0, count=1)
+    solve_frame(ik, 0)
     ik.detect_contacts = not ik.detect_contacts
     with pytest.raises(ValueError, match="current IK settings"):
         ik.check_output_range(range(1))
@@ -234,7 +283,7 @@ def test_changed_settings_block_stale_result_and_save(ik, monkeypatch):
 @pytest.fixture
 def mapped_ik():
     editor = IKRetargetConfigEditor(Mock())
-    editor.stage = Mock()
+    editor.stage = Mock(up_axis=ke.UpAxis.Z, display_state=lambda state: state)
     editor.app.get_delta_time.return_value = 0.0
     editor.source_motion = walking_clip()
     root, joint = editor.source_motion.node_names()[:2]
@@ -247,6 +296,41 @@ def mapped_ik():
         Mock(), Mock(), tuple(editor.link_mappings), root, "target"
     )
     return editor
+
+
+def test_mapping_issues_distinguish_shared_sources_and_duplicate_targets(mapped_ik):
+    browser = PairBrowser()
+    motion = mapped_ik.source_motion
+    source, other = motion.node_names()[:2]
+    targets = ("ankle", "foot")
+    mappings = [IKEffectorMapping(source, link) for link in targets]
+    browser.update(motion, targets, mappings)
+    assert browser.issues == 0 and browser.mapped == 1
+    assert browser.missing == motion.num_joints() - 1
+    mapped_ik.link_mappings = mappings
+    mapped_ik._select_pair(source, "foot")
+    assert mapped_ik.selected_mapping == 1
+    mappings.append(IKEffectorMapping(other, "ankle"))
+    browser.update(motion, targets, mappings)
+    assert browser.issues == 2
+    mappings[-1] = IKEffectorMapping(other, "unknown")
+    browser.update(motion, targets, mappings)
+    assert browser.issues == 1 and browser.rows[2][2]
+
+
+@pytest.mark.parametrize("up_axis", [ke.UpAxis.Y, ke.UpAxis.Z])
+def test_preview_floor_keeps_motion_and_vertical_travel(monkeypatch, up_axis):
+    app = Mock(up_axis=up_axis)
+    stage = PreviewStage(app, "Angle", ke.UpAxis.Y)
+    monkeypatch.setattr(ke.visual.SkeletalVisual, "define", Mock())
+    motion = walking_clip()
+    roots = motion.root_translations().copy()
+    preview = RetargetMotionPreview(stage, None, "/A", motion)
+    preview.align_floor()
+    first = preview.points()[0].copy()
+    preview.apply_frame(25)
+    np.testing.assert_allclose(preview.points()[0] - first, stage.points(roots[25] - roots[0]), atol=1e-6)
+    np.testing.assert_array_equal(motion.root_translations(), roots)
 
 
 def test_ik_preview_follows_source_root(mapped_ik):
@@ -272,7 +356,7 @@ def test_ik_preview_follows_source_root(mapped_ik):
 @pytest.fixture
 def g1_editor(monkeypatch):
     editor = IKRetargetConfigEditor(Mock())
-    editor.stage = SimpleNamespace(path="/IK", app=editor.app, display_state=lambda state: state)
+    editor.stage = SimpleNamespace(path="/IK", app=editor.app, up_axis=ke.UpAxis.Z, display_state=lambda state: state)
     editor.app.scene.native.get_prim_at_path.return_value = None
     pair = Path(__file__).resolve().parents[3] / "assets/retarget/ik/pairs"
     load = Mock(return_value=Mock())
@@ -450,6 +534,7 @@ def test_pair_stages_source_and_target_before_replacing_either(g1_editor, monkey
 def test_ik_shares_scaled_source_and_only_copies_requested_rows(mapped_ik, monkeypatch):
     editor = mapped_ik
     editor.stage.app = editor.app
+    monkeypatch.setattr(ik_retarget_editor, "frame_subjects", Mock())
     monkeypatch.setattr(ke.visual.SkeletalVisual, "define", Mock())
     editor.source_visual = editor._build_source_visual("/IK/Source/Skeleton", editor.source_motion)
     scale = Mock(wraps=ke.animation.scale_skeleton_motion)
@@ -561,10 +646,12 @@ def test_idle_controls_keep_mapping_and_auxiliary_objects(mapped_ik, monkeypatch
     editor.auxiliary_points.append(point)
     editor.selected_mapping = editor.selected_auxiliary = 0
     ui = Mock()
+    ui.calc_text_size.return_value = (16, 16)
     ui.selectable.return_value = False
     ui.input_text.side_effect = ui.checkbox.side_effect = lambda label, value: (False, value)
     ui.slider_float.side_effect = lambda label, value, *_: (False, float(np.float32(value)))
     monkeypatch.setattr(ik_retarget_editor, "imgui", ui)
+    monkeypatch.setattr(ik_retarget_editor.ui, "imgui", ui)
     monkeypatch.setattr(ik_retarget_editor, "retarget_button", Mock(return_value=False))
     editor._render_mapping_panel()
     editor._render_auxiliary_panel()
@@ -573,10 +660,10 @@ def test_idle_controls_keep_mapping_and_auxiliary_objects(mapped_ik, monkeypatch
 
 
 def test_ik_target_shares_one_mjcf_description(monkeypatch):
-    app = Mock()
+    app = Mock(up_axis=ke.UpAxis.Z)
     app.scene.native = ke.scene.create_backend(ke.scene.BackendType.NATIVE)
     editor = IKRetargetConfigEditor(app)
-    editor.stage = SimpleNamespace(path="/IK")
+    editor.stage = SimpleNamespace(path="/IK", points=np.asarray)
     mjcf = Path(ke.__file__).resolve().parent / "assets/characters/kw/kw5.xml"
     profile = SimpleNamespace(
         visual_skeleton=mjcf, joint_order=(), rest_configuration=(),
@@ -595,6 +682,14 @@ def test_ik_target_shares_one_mjcf_description(monkeypatch):
     surface = editor.target_visual
     assert surface.asset.num_bodies == surface.skeleton_tree.num_joints()
 
+    # The first frame must be ready even when no viewport UI is drawn.
+    fit = Mock()
+    monkeypatch.setattr(ik_retarget_editor, "frame_subjects", fit)
+    editor.pre_render()
+    editor.pre_render()
+    fit.assert_called_once()
+    assert ke.imgui._editor_mesh_floor(root, app.up_axis) == pytest.approx(0, abs=1e-5)
+
 
 def test_preview_stage_points_keep_identity_and_convert_axes():
     app = Mock(up_axis=ke.UpAxis.Z)
@@ -607,6 +702,7 @@ def test_preview_stage_points_keep_identity_and_convert_axes():
 def test_ik_rest_pose_only_updates_when_placement_changes():
     editor = IKRetargetConfigEditor(Mock())
     editor.target_visual = Mock()
+    editor._align_robot = Mock()
     editor.mapper = Mock()
     editor.rest_q = np.zeros(7)
     for _ in range(60):
@@ -620,10 +716,12 @@ def test_ik_rest_pose_only_updates_when_placement_changes():
 
 def test_replacing_a_solution_updates_the_same_frame_once(ik):
     ik.target_visual = Mock()
+    ik._align_robot = Mock()
+    ik._robot_points = Mock()
     ik.mapper = Mock()
     for contacts in (True, False):
         ik.detect_contacts = contacts
-        ik._solve(start=0, count=1)
+        solve_frame(ik, 0)
         ik.solved_q = np.zeros((1, 7))
         ik.pre_render()
         ik.pre_render()
@@ -634,7 +732,7 @@ def test_replacing_a_solution_updates_the_same_frame_once(ik):
 def test_partial_solve_stays_on_source_frame(ik):
     ik.sequencer.set_loop_range(40, 55)
     ik.sequencer.set_current_frame(45)
-    ik._solve(start=45, count=1)
+    solve_frame(ik, 45)
     assert ik.solve_result is not None, ik.status
     assert ik.sequencer.current_frame() == 45
     assert ik.sequencer.loop_range() == (40, 55)
@@ -649,7 +747,7 @@ def test_partial_solve_stays_on_source_frame(ik):
     ik._apply_target_pose.assert_called_with()
     ik._set_view_mode(RetargetViewMode.EDIT_MAPPING)
     ik.check_output_range(range(45, 47))
-    ik._solve(start=45, count=1)
+    solve_frame(ik, 45)
     assert ik.sequencer.current_frame() == 45
     assert ik.view_mode is RetargetViewMode.PREVIEW_RESULT
 
@@ -682,7 +780,7 @@ def test_retarget_seeks_exact_frames_and_stops(ik, fps):
 def test_preview_end_and_loop_range(render):
     panel = ke.MotionSequencerPanel()
     panel.set_motion("Preview", 120, 30)
-    tool = Mock(sequencer=panel, showing_result=True)
+    tool = Mock(sequencer=panel, showing_result=True, frame_requested=False)
     tool.get_delta_time.return_value = tool.app.get_delta_time.return_value = 0.1
     tool.loaded = [Mock()]
     tool.motion = walking_clip()

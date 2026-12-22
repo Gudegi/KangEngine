@@ -291,7 +291,7 @@ def check_results(app, folder):
     assert np.count_nonzero(preview() != panned) > 1000
     click(app, 18, 466)
     np.testing.assert_array_equal(preview(), panned)
-    click(app, 18, 579)  # Fit
+    click(app, 18, 560)  # Fit
     np.testing.assert_array_equal(preview(), latest)
     app._panel_layout.select_workspace("Layout")
     settle(app)
@@ -327,7 +327,7 @@ def check_results(app, folder):
 
 
 def main():
-    with isolated_preferences() as folder:
+    with isolated_preferences(font_size=14) as folder:
         app = Editor(parse_args(["--workspace", "Rendering"]))
         try:
             app.initialize(

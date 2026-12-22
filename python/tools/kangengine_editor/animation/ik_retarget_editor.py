@@ -15,9 +15,12 @@ from __future__ import annotations
 
 import gc
 import os
-from dataclasses import replace
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass, replace
 from operator import attrgetter
 from pathlib import Path
+from time import monotonic
 
 # The editor repeatedly recompiles differently shaped preview problems. Let
 # JAX grow its allocation on demand so CUDA Graph instantiation still has room.
@@ -34,24 +37,32 @@ from kangengine.animation.retarget.ik import (
 )
 from kangengine import imgui
 
+from .. import ui
 from .preview_stage import PreviewStage
 from .retarget_editor_common import (
+    JOINT_RADIUS,
+    PREVIEW_FRAMES,
+    PREVIEW_OFFSET,
     RetargetFileDialogs,
     RetargetMotionPreview,
     RetargetSourceLoader,
     RetargetSourcePanel,
     RetargetSourceSettings,
     RetargetViewMode,
+    config_output_path,
+    confirm_clear,
+    PairBrowser,
+    frame_subjects,
+    quick_scale,
     retarget_assets_directory,
     retarget_button,
-    retarget_path_input,
-    retarget_view_mode_buttons,
+    show_status,
     validate_same_skeleton,
+    viewport_controls,
 )
 
 
 _TARGET_COORDINATES = ke.animation.CoordinateSystem.Z_UP_X_FORWARD
-_PREVIEW_OFFSET = 1.25
 _CONFIG_FIELDS = (
     "region_scales", "root_height_offset", "source_root_joint", "target_root_link",
     "link_mappings", "auxiliary_points", "local_alignment_pairs", "foot_shape_pairs",
@@ -69,8 +80,18 @@ def _edited(item, **values):
 
 def _weight_slider(label, value):
     # ImGui returns a float32 even when the original weight was untouched.
-    changed, weight = imgui.slider_float(label, value, 0.0, 10.0)
+    ui.hint(label)
+    imgui.set_next_item_width(-1)
+    changed, weight = imgui.slider_float(f"##{label}", value, 0.0, 10.0)
     return weight if changed else value
+
+
+@dataclass(frozen=True)
+class _PendingSolve:
+    future: Future
+    request_key: tuple
+    progress: deque
+    started: float
 
 
 class IKRetargetConfigEditor:
@@ -100,6 +121,8 @@ class IKRetargetConfigEditor:
         self._scaled_key = None
         self.view_mode = RetargetViewMode.EDIT_MAPPING
         self.dialogs = RetargetFileDialogs()
+        self.browser = PairBrowser()
+        self.frame_requested = False
         self.target_visual = None
         self.source_panel = RetargetSourcePanel(
             path_text=source_path_text,
@@ -124,8 +147,6 @@ class IKRetargetConfigEditor:
         self.selected_source_joint_name = None
         self.selected_target_link_name = None
         self.selected_auxiliary = -1
-        self.new_source_joint = ""
-        self.new_target_link = ""
         self.new_pair_first = ""
         self.new_pair_second = ""
         self.new_region_name = ""
@@ -147,13 +168,16 @@ class IKRetargetConfigEditor:
         self.sequencer = ke.MotionSequencerPanel()
         self._clear_solution()
         self.sequencer.set_playing(False)
-        self.status = "Load an IK pair config, then choose a source motion."
+        self.status = ""
 
     @property
     def frame(self) -> int:
         return self.sequencer.current_frame()
 
     def _clear_solution(self) -> None:
+        self._pending_solve = None
+        self.saved_motion = None
+        self._result_origin = None
         self.solve_result = None
         self.solved_q = None
         self._solved_request_key = None
@@ -175,7 +199,8 @@ class IKRetargetConfigEditor:
 
     def setup(self) -> None:
         self.stage = PreviewStage(self.app, "IK", ke.UpAxis.Z)
-        self.stage.set_camera([5.0, -8.0, 3.0], [0.0, 0.0, 1.0])
+        self.stage.setup_studio()
+        self.stage.set_camera([2.5, -4.5, 1.8], [0.0, 0.0, 1.0])
         self.app.create_standard_materials()
         if self.config_path_text:
             self._try_load_config()
@@ -188,7 +213,10 @@ class IKRetargetConfigEditor:
         if self.source_visual.motion is source:
             self.source_visual.apply_frame(self.frame)
         else:
-            self.source_visual.set_motion(source, frame=self.frame)
+            self.source_visual.set_motion(source)
+            self.source_visual.align_floor()
+            self.source_visual.apply_frame(self.frame)
+            self.frame_requested = True
 
     def _build_source_visual(self, path, motion):
         return RetargetMotionPreview(
@@ -200,7 +228,8 @@ class IKRetargetConfigEditor:
             config=ke.visual.SkeletalVisualConfig(
                 bone_color=ke.Vec4(0.25, 0.65, 1.0, 1.0),
                 joint_color=ke.Vec4(1.0, 0.82, 0.2, 1.0),
-                joint_radius=0.035,
+                joint_radius=JOINT_RADIUS,
+                bone_radius=0.014,
                 show_joints=True,
             ),
             joint_pickable=True,
@@ -215,6 +244,7 @@ class IKRetargetConfigEditor:
         if self.target_visual is not None and RetargetViewMode.PREVIEW_SOURCE in transition:
             self.target_visual.set_visible(mode is not RetargetViewMode.PREVIEW_SOURCE)
         self.view_mode = mode
+        self.frame_requested = True
 
     def _set_view_mode(self, mode: RetargetViewMode) -> None:
         if mode is RetargetViewMode.PREVIEW_RESULT and self._sync_solution() is None:
@@ -234,7 +264,9 @@ class IKRetargetConfigEditor:
         path = self._preview_path("Source", current)
         scaled = ke.animation.scale_skeleton_motion(motion, multiplier)
         try:
-            return self._build_source_visual(f"{path}/Skeleton", scaled)
+            preview = self._build_source_visual(f"{path}/Skeleton", scaled)
+            preview.align_floor()
+            return preview
         except Exception:
             self.app.remove_prim(path)
             raise
@@ -296,7 +328,7 @@ class IKRetargetConfigEditor:
             target = asset.create(
                 app=self.app, path=path, material=self.app.standard_materials.pbr
             )
-            self._show_target_pose(target, mapper, rest_q, x)
+            state = self._show_target_pose(target, mapper, rest_q, x)
             if pair is None and self.view_mode is RetargetViewMode.PREVIEW_SOURCE:
                 target.set_visible(False)
             if self.pyroki_model is not None:
@@ -324,6 +356,11 @@ class IKRetargetConfigEditor:
         self.target_link_names = model.link_names
         self.rest_q = rest_q
         self.target_visual = target
+        self._target_state = state
+        self._target_points = self._link_points = None
+        self._robot_origin = np.zeros(3, dtype=np.float32)
+        self._rest_origin = None
+        self.frame_requested = True
         self._target_path = path
         self._displayed_target = (None, x)
         return preview
@@ -358,18 +395,24 @@ class IKRetargetConfigEditor:
         self.source_path_text = str(source_path)
         self.source_motion = motion
         self.source_visual = preview
+        self._source_indices = {name: i for i, name in enumerate(motion.node_names())}
+        self.browser = PairBrowser()
+        self._select_pair()
+        self.frame_requested = True
         self._scaled_key = (motion, self._source_multiplier)
         self._scaled_motion = preview.motion
         self.app.playback_controller.add_target(self.sequencer)
         self.sequencer.set_motion("Source", motion.num_frames(), motion.fps())
         self.sequencer.set_playing(False)
         self._preview_config = self._preview_key = None
-        self.status = f"Loaded source motion: {source_path.name}"
+        self._config_inputs = None
+        self._preview_error = self.status = ""
 
     def _try_load_source_motion(self) -> None:
         try:
             self._load_source_motion(self.source_path_text)
         except Exception as error:
+            self.source_path_text = str(self.source_path or "")
             self.status = f"Source load failed: {error}"
 
     def _release_loaded_assets(self) -> None:
@@ -382,6 +425,7 @@ class IKRetargetConfigEditor:
         self._preview_error = ""
         self._release_source()
         self._release_target()
+        self.browser = PairBrowser()
         self.view_mode = RetargetViewMode.EDIT_MAPPING
 
     def _release_source(self) -> None:
@@ -398,6 +442,7 @@ class IKRetargetConfigEditor:
         if self.target_visual is not None:
             self.target_visual.remove()
             self.target_visual = None
+            self._target_state = self._target_points = self._link_points = None
             self._target_path = None
 
     def _load_target_profile(self, path: str | Path) -> None:
@@ -418,11 +463,18 @@ class IKRetargetConfigEditor:
         settings = RetargetSourceSettings()
         settings.apply_profile(config.source_profile)
         source = None
-        if self.source_path_text:
-            source_path = Path(self.source_path_text).expanduser().resolve()
-            source = self._source_loader(source_path, config, settings).load(source_path)
+        if self.source_path or self.source_path_text:
+            source_path = (
+                self.source_path or Path(self.source_path_text).expanduser().resolve()
+            )
+            source = self._source_loader(source_path, config, settings).load(
+                source_path
+            )
         preview = self._create_target(
-            config.target_profile, config.target_profile_path, pair=config, source=source
+            config.target_profile,
+            config.target_profile_path,
+            pair=config,
+            source=source,
         )
         self._saved_config = config
         self.config_path_text = str(config_path)
@@ -432,14 +484,11 @@ class IKRetargetConfigEditor:
         }
         self.default_root_scale = config.root_position_scale
         self._reset_all()
-        self.selected_mapping = -1
-        self.selected_source_joint_name = None
-        self.selected_target_link_name = None
         self.selected_auxiliary = -1
         if source is not None:
             self._install_source(source_path, source, preview)
         else:
-            self.status = f"Loaded config: {config_path.name}; choose a source motion."
+            self.status = ""
 
     def _try_load_config(self) -> None:
         try:
@@ -457,7 +506,9 @@ class IKRetargetConfigEditor:
     def _show_target_pose(visual, mapper, q, x):
         pose = q.copy()
         pose[0] += x
-        visual.apply_state(mapper.to_skeleton_state(pose))
+        state = mapper.to_skeleton_state(pose)
+        visual.apply_state(state)
+        return state
 
     def _apply_target_pose(self, q=None) -> None:
         if self.target_visual is None:
@@ -466,7 +517,8 @@ class IKRetargetConfigEditor:
         key = (None if q is None else self.frame, x)
         if key == self._displayed_target:
             return
-        self._show_target_pose(
+        self._target_points = self._link_points = None
+        self._target_state = self._show_target_pose(
             self.target_visual, self.mapper, self.rest_q if q is None else q, x
         )
         self._displayed_target = key
@@ -479,12 +531,13 @@ class IKRetargetConfigEditor:
             self.status = "Choose an output config path before saving."
             return
         config = self._working_config()
-        output_path = Path(self.output_path_text).expanduser().resolve()
+        output_path = config_output_path(
+            Path(self.output_path_text).expanduser().resolve(), "ik"
+        )
         config.save(output_path)
         self._saved_config = config
         self.output_path_text = str(output_path)
-        self.status = f"Saved {output_path}"
-        print(self.status)
+        self.status = f"Config saved: {output_path}"
 
     def _reset_source(self) -> None:
         self.sequencer.set_current_frame(0)
@@ -518,11 +571,12 @@ class IKRetargetConfigEditor:
         self.source_root_joint = self.config.source_root_joint
         self.target_root_link = self.config.target_root_link
         self.link_mappings = list(self.config.link_mappings)
+        self._select_pair()
         self.auxiliary_points = list(self.config.auxiliary_points)
         self.local_alignment_pairs = list(self.config.local_alignment_pairs)
         self.foot_shape_pairs = list(self.config.foot_shape_pairs)
         self.contact_links = list(self.config.contact_links)
-        self.status = "All scale values reset to config defaults."
+        self.status = "Restored the pair settings and link mappings."
 
     def _current_config(self):
         # Compare live lists before packing the immutable solver input.
@@ -534,6 +588,7 @@ class IKRetargetConfigEditor:
             )
             base, scale, root_scale, *fields = values
             try:
+                self._config_error = ""
                 self._cached_config = replace(
                     base,
                     translation_scale=scale,
@@ -543,6 +598,10 @@ class IKRetargetConfigEditor:
                         for name, value in zip(_CONFIG_FIELDS, fields)
                     },
                 )
+                if self.pyroki_model is not None and self.source_motion is not None:
+                    from kangengine.adapters.pyroki import validate_profile
+
+                    validate_profile(self._cached_config, self.pyroki_model)
             except ValueError as error:
                 self._cached_config = None
                 self._config_error = str(error)
@@ -573,9 +632,10 @@ class IKRetargetConfigEditor:
         maximum: float,
     ) -> tuple[float, float, float]:
         result = list(value)
+        ui.hint(label)
         for axis, axis_name in enumerate("xyz"):
             changed, component = imgui.slider_float(
-                f"{label} {axis_name}",
+                f"{axis_name.upper()}##{label}",
                 float(result[axis]),
                 minimum,
                 maximum,
@@ -586,9 +646,10 @@ class IKRetargetConfigEditor:
 
     def _quat_controls(self, label: str, value) -> tuple[float, float, float, float]:
         result = list(value)
+        ui.hint(label)
         for index, component_name in enumerate("wxyz"):
             changed, component = imgui.slider_float(
-                f"{label} {component_name}", float(result[index]), -1.0, 1.0
+                f"{component_name.upper()}##{label}", float(result[index]), -1.0, 1.0
             )
             if changed:
                 result[index] = float(component)
@@ -600,10 +661,10 @@ class IKRetargetConfigEditor:
         return tuple(float(component) / norm for component in result)
 
     def _source_x(self) -> float:
-        return 0.0 if self.overlap_preview else -_PREVIEW_OFFSET
+        return 0.0 if self.overlap_preview else -PREVIEW_OFFSET
 
     def _target_x(self) -> float:
-        return 0.0 if self.overlap_preview else _PREVIEW_OFFSET
+        return 0.0 if self.overlap_preview else PREVIEW_OFFSET
 
     def _scaled_source(self):
         ratio = self._source_multiplier
@@ -649,8 +710,10 @@ class IKRetargetConfigEditor:
         frame, x = key
         points = self._target_preview_positions[frame].copy()
         points[:, 0] += x
+        if self.source_visual is not None:
+            points -= self.source_visual.origin
         self.app.log_debug_points(
-            f"{self.stage.path}/scaled_targets", self.stage.points(points), _TARGET_COLOR, 11.0
+            f"{self.stage.path}/scaled_targets", self.stage.points(points), _TARGET_COLOR, 5.0
         )
         self._displayed_points = key
 
@@ -661,6 +724,8 @@ class IKRetargetConfigEditor:
         )
 
     def _solve(self, *, start: int, count: int | None) -> None:
+        if self._pending_solve is not None:
+            return
         if self.source_motion is None or self.config is None:
             self.status = "Load a config and source motion before solving."
             return
@@ -668,7 +733,6 @@ class IKRetargetConfigEditor:
             from kangengine.adapters.pyroki import (
                 PyrokiTrajectoryIKConfig,
                 retarget_motion_offline,
-                validate_profile,
             )
 
             config = self._working_config()
@@ -682,7 +746,6 @@ class IKRetargetConfigEditor:
                 return
             if self.pyroki_model is None:
                 raise RuntimeError("load an IK retarget config before solving")
-            validate_profile(config, self.pyroki_model)
             topology_key = (
                 end - start,
                 tuple(mapping.target_link for mapping in config.link_mappings),
@@ -692,43 +755,59 @@ class IKRetargetConfigEditor:
                 tuple(config.contact_links) if self.detect_contacts else (),
                 any(mapping.rotation_weight > 0.0 for mapping in config.link_mappings),
             )
+            self._clear_solution()
             if (
                 self._solver_topology_key is not None
                 and topology_key != self._solver_topology_key
             ):
                 import jax
 
-                self._clear_solution()
                 jax.clear_caches()
                 gc.collect()
             self._solver_topology_key = topology_key
             source = self._source_slice(start, end)
-            self.status = f"Solving {source.num_frames()} frame(s)..."
-            result = retarget_motion_offline(
-                source,
-                self.pyroki_model,
-                config,
-                self.layout,
-                detect_contacts=self.detect_contacts,
-                config=PyrokiTrajectoryIKConfig(
-                    whole_trajectory_max_frames=1000,
-                    window_size=512,
-                    window_overlap=32,
-                ),
+            # The worker owns a motion slice and solver inputs. All scene and
+            # timeline updates stay on the editor thread.
+            progress = deque(maxlen=1)
+            executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="Retarget")
+            try:
+                future = executor.submit(
+                    retarget_motion_offline,
+                    source,
+                    self.pyroki_model,
+                    config,
+                    self.layout,
+                    detect_contacts=self.detect_contacts,
+                    config=PyrokiTrajectoryIKConfig(
+                        whole_trajectory_max_frames=1000,
+                        window_size=512,
+                        window_overlap=32,
+                    ),
+                    progress_callback=progress.append,
+                )
+            finally:
+                executor.shutdown(wait=False)
+            self._pending_solve = _PendingSolve(
+                future, request_key, progress, monotonic()
             )
+            self.status = ""
+        except Exception as error:
+            self._clear_solution()
+            self.status = f"IK solve failed: {error}"
+
+    def _finish_solve(self):
+        pending = self._pending_solve
+        self._pending_solve = None
+        try:
+            result = pending.future.result()
             self.solve_result = result
             self.solved_q = result.motion.q
-            self._solved_request_key = request_key
+            self._solved_request_key = pending.request_key
             self._displayed_target = None
-            self._preview_solution(start)
-            solve = result.solve
-            self.status = (
-                f"Solved {result.motion.num_frames()} frame(s): "
-                f"RMSE {solve.initial_position_rmse:.4f} → "
-                f"{solve.position_rmse:.4f} m, iterations={solve.iterations}, "
-                f"converged={solve.converged}"
-            )
+            self._preview_solution(pending.request_key[1])
+            self.status = ""
         except Exception as error:
+            self._clear_solution()
             self.status = f"IK solve failed: {error}"
 
     def _sync_solution(self) -> range | None:
@@ -736,6 +815,8 @@ class IKRetargetConfigEditor:
         if solved is None and self.view_mode is RetargetViewMode.PREVIEW_RESULT:
             self._apply_view_mode(RetargetViewMode.EDIT_MAPPING)
         if solved != self._tracked_solution:
+            if solved is None and self.saved_motion:
+                self.status = "Settings changed. Solve again to save a new motion."
             self._set_solution_tracks(solved)
             self._tracked_solution = solved
         return solved
@@ -749,20 +830,13 @@ class IKRetargetConfigEditor:
         # original clock and loop bounds when solving only a subrange.
         self.sequencer._set_key_tracks(
             [
-                (
-                    "Source",
-                    ke.Vec4(*ke.preset_rgba(ke.ColorType.PASTEL_SKY)),
-                    [(0, self.source_motion.num_frames() - 1)],
-                ),
-                (
-                    "IK Result",
-                    ke.Vec4(*ke.preset_rgba(ke.ColorType.PASTEL_GREEN)),
-                    [(solved[0], solved[-1])],
-                ),
+                ("Source", None, [(0, self.source_motion.num_frames() - 1)]),
+                ("IK Result", None, [(solved[0], solved[-1])]),
             ]
         )
 
     def _preview_solution(self, start: int) -> None:
+        self.sequencer.set_playing(False)
         self.sequencer.set_current_frame(start)
         self._set_view_mode(RetargetViewMode.PREVIEW_RESULT)
 
@@ -771,10 +845,16 @@ class IKRetargetConfigEditor:
             self.status = "Solve an IK motion before saving it."
             return
         try:
-            path = Path(self.motion_output_path_text).expanduser().resolve()
+            path = (
+                Path(self.motion_output_path_text)
+                .expanduser()
+                .resolve()
+                .with_suffix(".npz")
+            )
             saved = ke.animation.save_articulation_motion_npz(
                 self.solve_result.motion, path
             )
+            self.saved_motion = saved
             self.motion_output_path_text = str(saved)
             self.status = f"Saved IK motion: {saved}"
         except Exception as error:
@@ -806,7 +886,29 @@ class IKRetargetConfigEditor:
             self.app.clear_debug_points(f"{self.stage.path}/scaled_targets")
             self._displayed_points = None
 
+    @property
+    def _target_visible(self) -> bool:
+        return (
+            self.target_visual is not None
+            and self.view_mode is not RetargetViewMode.PREVIEW_SOURCE
+        )
+
     def pre_render(self) -> None:
+        self._update_pose()
+        has_target = self._target_visible
+        if has_target:
+            self._align_robot()
+        if self.frame_requested and (self.source_visual is not None or has_target):
+            frame_subjects(
+                self.stage,
+                self.source_visual.points() if self.source_visual is not None else None,
+                self._robot_points() if has_target else None,
+            )
+            self.frame_requested = False
+
+    def _update_pose(self) -> None:
+        if self._pending_solve and self._pending_solve.future.done():
+            self._finish_solve()
         if self.source_motion is None:
             self._apply_target_pose()
             return
@@ -830,34 +932,53 @@ class IKRetargetConfigEditor:
         else:
             self._apply_target_pose()
 
-    def on_ray_picked(self, result) -> None:
-        if (
-            self.view_mode is RetargetViewMode.EDIT_MAPPING
-            and self.source_visual is not None
-            and self.source_motion is not None
-        ):
+    def _picked_item(self, result):
+        if self.view_mode is not RetargetViewMode.EDIT_MAPPING or not result.hit:
+            return None
+        if self.source_visual is not None:
             joint = self.source_visual.joint_from_pick(result)
             if joint is not None:
-                name = self.source_motion.skeleton_tree.node_name(joint)
-                self.selected_source_joint_name = name
-                self.new_source_joint = name
-                self.status = f"Selected source joint: {name}"
-                return
-        if (
-            self.view_mode is RetargetViewMode.EDIT_MAPPING
-            and result.hit
-            and result.prim
-        ):
+                return "Source", self.source_motion.skeleton_tree.node_name(joint)
+        if result.prim:
             binding = result.prim.get_articulation_binding_component()
             if (
                 binding
                 and binding.articulation_root_path == self._target_path
                 and binding.body_name in self.target_link_names
             ):
-                self.selected_target_link_name = self.new_target_link = (
-                    binding.body_name
-                )
-                self.status = f"Selected target link: {binding.body_name}"
+                return "Robot", binding.body_name
+        return None
+
+    def hover_label(self, result):
+        picked = self._picked_item(result)
+        return "   /   ".join(picked) if picked else ""
+
+    def _select_pair(self, source=None, target=None):
+        self.browser.search = ""
+        self.selected_mapping = -1
+        for idx, mapping in enumerate(self.link_mappings):
+            if (
+                (source is None or mapping.source_joint == source)
+                and (target is None or mapping.target_link == target)
+                and (source or target)
+            ):
+                self.selected_mapping = idx
+                source, target = mapping.source_joint, mapping.target_link
+                break
+        self.selected_source_joint_name = source
+        self.selected_target_link_name = target or None
+
+    def on_ray_picked(self, result) -> None:
+        picked = self._picked_item(result)
+        if picked:
+            side, name = picked
+            if side == "Source":
+                self._select_pair(source=name)
+            elif self.selected_source_joint_name:
+                self.selected_target_link_name = name
+                self.browser.search = ""
+            else:
+                self._select_pair(target=name)
 
     def _clear_all(self) -> None:
         self._release_loaded_assets()
@@ -877,14 +998,9 @@ class IKRetargetConfigEditor:
         self.foot_shape_pairs = []
         self.contact_links = []
         self.confirm_clear_all = False
-        self.status = "Editor cleared. Load an IK pair config to begin."
+        self.status = ""
 
     def _render_alignment_panel(self) -> None:
-        imgui.separator()
-        imgui.text("1. Source / Target Alignment")
-        _, self.overlap_preview = imgui.checkbox(
-            "overlay source and target", self.overlap_preview
-        )
         changed, frame = imgui.slider_float(
             "source frame",
             float(self.frame),
@@ -893,127 +1009,108 @@ class IKRetargetConfigEditor:
         )
         if changed:
             self.sequencer.set_current_frame(round(frame))
+        ui.hint("Source scale multiplier")
+        imgui.set_next_item_width(-1)
         changed, scale_multiplier = imgui.slider_float(
-            "source scale multiplier", self._source_multiplier, 0.01, 100.0
+            "##source_multiplier", self._source_multiplier, 0.01, 100.0
         )
         if changed:
             self._source_multiplier = scale_multiplier
+        ui.hint("Root height offset")
+        imgui.set_next_item_width(-1)
         changed, root_height = imgui.slider_float(
-            "root height offset", self.root_height_offset, -0.5, 0.5
+            "##root_height", self.root_height_offset, -0.5, 0.5
         )
         if changed:
             self.root_height_offset = float(root_height)
-        imgui.text(
+        imgui.text_wrapped(
             f"frame {self.frame}/{self.source_motion.num_frames() - 1} | "
             f"{self.source_motion.fps():g} fps | pair scale {self.source_scale:.6g}"
         )
         if retarget_button("Reset source alignment", "warning"):
             self._reset_source()
 
-    def _render_mapping_panel(self) -> None:
-        imgui.separator()
-        imgui.text("2. Link Mapping")
-        _, self.source_root_joint = imgui.input_text(
-            "source root joint", self.source_root_joint
-        )
-        _, self.target_root_link = imgui.input_text(
-            "target root link", self.target_root_link
-        )
-        imgui.text("Source joints")
-        imgui.same_line()
-        imgui.text("                              Target links")
-        imgui.begin_child(
-            "ik_source_joint_list",
-            440.0,
-            220.0,
-            True,
-            imgui.WindowFlags_HorizontalScrollbar,
-        )
-        mapped_from_source = {
-            mapping.source_joint: mapping.target_link for mapping in self.link_mappings
-        }
-        for source_name in self.source_motion.node_names():
-            mapped = mapped_from_source.get(source_name)
-            label = f"{source_name} -> {mapped}" if mapped is not None else source_name
-            if imgui.selectable(
-                f"{label}##ik_source_{source_name}",
-                self.selected_source_joint_name == source_name,
-            ):
-                self.selected_source_joint_name = source_name
-                self.new_source_joint = source_name
-        imgui.end_child()
-        imgui.same_line()
-        imgui.begin_child(
-            "ik_target_link_list",
-            440.0,
-            220.0,
-            True,
-            imgui.WindowFlags_HorizontalScrollbar,
-        )
-        mapped_to_target = {
-            mapping.target_link: mapping.source_joint for mapping in self.link_mappings
-        }
-        for target_name in self.target_link_names:
-            mapped = mapped_to_target.get(target_name)
-            label = f"{target_name} <- {mapped}" if mapped is not None else target_name
-            if imgui.selectable(
-                f"{label}##ik_target_{target_name}",
-                self.selected_target_link_name == target_name,
-            ):
-                self.selected_target_link_name = target_name
-                self.new_target_link = target_name
-        imgui.end_child()
-        selected_source = self.selected_source_joint_name or "<none>"
-        selected_target = self.selected_target_link_name or "<none>"
-        imgui.text(f"Selected: {selected_source} -> {selected_target}")
-        if retarget_button("Map Pair", "primary"):
-            if (
-                self.selected_source_joint_name is None
-                or self.selected_target_link_name is None
-            ):
-                self.status = "Select one source joint and one target link first."
+    def draw_pair(self):
+        if self.view_mode is RetargetViewMode.PREVIEW_RESULT and self._tracked_solution:
+            ui.section("Robot preview")
+            ui.property_row("Robot", self.target_profile.name)
+            ui.property_row(
+                "Frame", f"{self.frame} / {self.source_motion.num_frames() - 1}"
+            )
+            if self.frame not in self._tracked_solution:
+                ui.status(
+                    "Outside the solved range. The robot is in its rest pose.",
+                    "warning",
+                )
+                if retarget_button("Go to solved frame"):
+                    self.sequencer.set_current_frame(self._tracked_solution.start)
             else:
-                source_name = self.selected_source_joint_name
-                target_name = self.selected_target_link_name
-                retained = [
-                    mapping
-                    for mapping in self.link_mappings
-                    if mapping.source_joint != source_name
-                    and mapping.target_link != target_name
-                ]
-                previous = next(
-                    (
-                        mapping
-                        for mapping in self.link_mappings
-                        if mapping.source_joint == source_name
-                    ),
-                    None,
+                ui.property_row("Links", str(len(self.link_mappings)))
+                ui.property_row("Frame rate", f"{self.source_motion.fps():g} fps")
+                ui.hint(
+                    "Compare the robot and the source in Overlay or scrub the timeline."
                 )
-                retained.append(
-                    ke.animation.IKEffectorMapping(source_name, target_name)
-                    if previous is None
-                    else replace(previous, target_link=target_name)
-                )
-                self.link_mappings = retained
-                self.selected_mapping = len(retained) - 1
-                self.status = f"Mapped {source_name} -> {target_name}"
-        imgui.begin_child("ik_link_mappings", 0.0, 190.0, True)
-        for index, mapping in enumerate(self.link_mappings):
-            label = f"{mapping.source_joint} -> {mapping.target_link}"
-            if imgui.selectable(
-                f"{label}##mapping_{index}", self.selected_mapping == index
+            return
+        ui.section("Link assignment")
+        if self._pending_solve or self.view_mode is not RetargetViewMode.EDIT_MAPPING:
+            ui.hint("Return to Mapping to edit links and weights.")
+            return
+        if self.config is None or self.source_motion is None:
+            ui.hint("Open a motion and a robot pair to inspect the link assignments.")
+            return
+        self.browser.update(
+            self.source_motion, self.target_link_names, self.link_mappings
+        )
+        source = self.selected_source_joint_name
+        previous = (
+            self.link_mappings[self.selected_mapping]
+            if self.selected_mapping >= 0
+            else None
+        )
+        target, assign, remove = self.browser.choose_target(
+            source,
+            self.selected_target_link_name,
+            previous.target_link if previous else None,
+        )
+        self.selected_target_link_name = target
+        if assign:
+            # Preserve calibrated weights and offsets when replacing a link.
+            pair = (
+                replace(previous, target_link=target)
+                if previous
+                else ke.animation.IKEffectorMapping(source, target)
+            )
+            if previous:
+                self.link_mappings[self.selected_mapping] = pair
+            else:
+                self.link_mappings.append(pair)
+            self.link_mappings = [
+                m for m in self.link_mappings if m is pair or m.target_link != target
+            ]
+            self._select_pair(source, target)
+            self.status = f"Mapped {source} -> {target}"
+        elif remove:
+            self.link_mappings.pop(self.selected_mapping)
+            self._select_pair(source)
+            self.status = f"Unmapped {source}"
+        if self.selected_mapping >= 0:
+            # One source joint can drive several effectors, e.g. ankle and toe.
+            ui.same_line_if_fits("Add link")
+            if retarget_button(
+                "Add link",
+                tooltip="Keep this pair and choose another link for the same joint",
             ):
-                self.selected_mapping = index
-        imgui.end_child()
+                self.selected_mapping = -1
+                self.selected_target_link_name = None
+                self.browser.search = ""
+                return
+            ui.section("Weights and offsets")
+            self._render_mapping_panel()
+
+    def _render_mapping_panel(self) -> None:
         if 0 <= self.selected_mapping < len(self.link_mappings):
             mapping = self.link_mappings[self.selected_mapping]
-            _, source_joint = imgui.input_text(
-                "source joint##mapping", mapping.source_joint
-            )
-            _, target_link = imgui.input_text(
-                "target link##mapping", mapping.target_link
-            )
-            _, region = imgui.input_text("region##mapping", mapping.region or "")
+            region = ui.text_input("Mapping region", mapping.region or "")
             position_weight = _weight_slider("position weight", mapping.position_weight)
             rotation_weight = _weight_slider("rotation weight", mapping.rotation_weight)
             position_offset = self._vec3_controls(
@@ -1041,8 +1138,6 @@ class IKRetargetConfigEditor:
             try:
                 self.link_mappings[self.selected_mapping] = _edited(
                     mapping,
-                    source_joint=source_joint,
-                    target_link=target_link,
                     region=region or None,
                     position_weight=position_weight,
                     rotation_weight=rotation_weight,
@@ -1052,30 +1147,9 @@ class IKRetargetConfigEditor:
                 )
             except ValueError as error:
                 self.status = f"Mapping edit rejected: {error}"
-            if retarget_button("Remove selected mapping", "danger"):
-                self.link_mappings.pop(self.selected_mapping)
-                self.selected_mapping = -1
-        _, self.new_source_joint = imgui.input_text(
-            "new source joint", self.new_source_joint
-        )
-        _, self.new_target_link = imgui.input_text(
-            "new target link", self.new_target_link
-        )
-        if retarget_button("Add mapping", "success"):
-            try:
-                self.link_mappings.append(
-                    ke.animation.IKEffectorMapping(
-                        self.new_source_joint, self.new_target_link
-                    )
-                )
-                self.selected_mapping = len(self.link_mappings) - 1
-            except Exception as error:
-                self.status = f"Mapping add failed: {error}"
 
     def _render_scale_panel(self) -> None:
-        imgui.separator()
-        imgui.text("3. Target Scale")
-        imgui.text("Cyan points show the current scaled IK targets.")
+        ui.hint("Cyan points show the scaled IK targets.")
         remove_region = None
         for name, values in tuple(self.region_scales.items()):
             self.region_scales[name] = self._scale3_controls(name, values)
@@ -1084,7 +1158,7 @@ class IKRetargetConfigEditor:
         if remove_region is not None:
             del self.region_scales[remove_region]
         _, self.new_region_name = imgui.input_text("new region", self.new_region_name)
-        imgui.same_line()
+        ui.same_line_if_fits("Add region")
         if retarget_button("Add region", "success") and self.new_region_name:
             self.region_scales.setdefault(self.new_region_name, (1.0, 1.0, 1.0))
             self.new_region_name = ""
@@ -1098,9 +1172,13 @@ class IKRetargetConfigEditor:
             self.root_scale = self._scale3_controls("root", self.root_scale)
 
     def _render_auxiliary_panel(self) -> None:
-        imgui.separator()
-        imgui.text("4. Auxiliary Points")
-        imgui.begin_child("ik_auxiliary_points", 0.0, 130.0, True)
+        imgui.begin_child(
+            "ik_auxiliary_points",
+            0.0,
+            130.0,
+            True,
+            imgui.WindowFlags_HorizontalScrollbar,
+        )
         for index, point in enumerate(self.auxiliary_points):
             if imgui.selectable(
                 f"{point.name}: {point.source_joint} -> {point.target_link}##aux_{index}",
@@ -1110,17 +1188,17 @@ class IKRetargetConfigEditor:
         imgui.end_child()
         if 0 <= self.selected_auxiliary < len(self.auxiliary_points):
             point = self.auxiliary_points[self.selected_auxiliary]
-            _, name = imgui.input_text("name##aux", point.name)
-            _, source_joint = imgui.input_text("source joint##aux", point.source_joint)
-            _, target_link = imgui.input_text("target link##aux", point.target_link)
-            _, region = imgui.input_text("region##aux", point.region or "")
+            name = ui.text_input("Point name", point.name)
+            source_joint = ui.text_input("Point source joint", point.source_joint)
+            target_link = ui.text_input("Point robot link", point.target_link)
+            region = ui.text_input("Point region", point.region or "")
             source_offset = self._vec3_controls(
                 "source offset", point.source_offset, minimum=-1.0, maximum=1.0
             )
             target_offset = self._vec3_controls(
                 "target offset", point.target_offset, minimum=-1.0, maximum=1.0
             )
-            weight = _weight_slider("weight##aux", point.weight)
+            weight = _weight_slider("Point weight", point.weight)
             try:
                 self.auxiliary_points[self.selected_auxiliary] = _edited(
                     point,
@@ -1142,8 +1220,8 @@ class IKRetargetConfigEditor:
                 self.auxiliary_points.append(
                     ke.animation.AuxiliaryRetargetPoint(
                         name=f"aux_{len(self.auxiliary_points)}",
-                        source_joint=self.new_source_joint,
-                        target_link=self.new_target_link,
+                        source_joint=self.selected_source_joint_name or "",
+                        target_link=self.selected_target_link_name or "",
                         target_offset=(0.0, 0.0, 0.0),
                     )
                 )
@@ -1155,16 +1233,14 @@ class IKRetargetConfigEditor:
         imgui.text(label)
         remove = None
         for index, pair in enumerate(values):
-            imgui.text(f"{pair[0]} -> {pair[1]}")
-            imgui.same_line()
+            imgui.text_wrapped(f"{pair[0]} -> {pair[1]}")
+            ui.same_line_if_fits("Remove")
             if retarget_button(f"Remove##{label}_{index}", "danger"):
                 remove = index
         if remove is not None:
             values.pop(remove)
 
     def _render_constraints_panel(self) -> None:
-        imgui.separator()
-        imgui.text("5. Alignment / Foot Shape")
         self._render_pair_list("Local alignment", self.local_alignment_pairs)
         self._render_pair_list("Foot shape", self.foot_shape_pairs)
         _, self.new_pair_first = imgui.input_text(
@@ -1177,13 +1253,11 @@ class IKRetargetConfigEditor:
             self.local_alignment_pairs.append(
                 (self.new_pair_first, self.new_pair_second)
             )
-        imgui.same_line()
+        ui.same_line_if_fits("Add foot shape")
         if retarget_button("Add foot shape", "success"):
             self.foot_shape_pairs.append((self.new_pair_first, self.new_pair_second))
 
     def _render_contact_panel(self) -> None:
-        imgui.separator()
-        imgui.text("6. Contacts")
         _, self.detect_contacts = imgui.checkbox(
             "detect contacts while solving", self.detect_contacts
         )
@@ -1197,172 +1271,303 @@ class IKRetargetConfigEditor:
                 self.contact_links.remove(link)
         imgui.end_child()
 
-    def _render_solve_panel(self) -> None:
-        imgui.separator()
-        imgui.text("7. Solve / Preview")
-        if retarget_button("Preview Current Frame", "primary"):
-            self._solve(start=self.frame, count=1)
-        imgui.same_line()
-        if retarget_button("Solve 100 Frames", "primary"):
-            self._solve(start=self.frame, count=100)
-        if retarget_button("Solve Full Motion", "success"):
-            self._solve(start=0, count=None)
-        solved = self._sync_solution()
-        if solved is not None:
-            solve = self.solve_result.solve
-            imgui.text_wrapped(
-                f"RMSE {solve.initial_position_rmse:.4f} -> "
-                f"{solve.position_rmse:.4f} m | iterations {solve.iterations} | "
-                f"converged {solve.converged}"
+    def _render_solve_panel(self, solved):
+        total = self.source_motion.num_frames()
+        ui.property_row(
+            "Mapping", f"{len(self.link_mappings)} links   /   {total} frames"
+        )
+        if self._current_config() is None or not self.link_mappings:
+            ui.status(
+                self._config_error or "Add a link mapping before solving.", "warning"
             )
-            _, self.motion_output_path_text = imgui.input_text(
-                "Motion output", self.motion_output_path_text
+            return
+        if self._preview_error:
+            ui.status(self._preview_error, "danger")
+            return
+        if solved is None or len(solved) < total:
+            if retarget_button(
+                "Preview frame", "primary" if solved is None else "neutral"
+            ):
+                self._solve(start=self.frame, count=1)
+            if total - self.frame > PREVIEW_FRAMES:
+                label = f"Next {PREVIEW_FRAMES}"
+                ui.same_line_if_fits(label)
+                if retarget_button(label):
+                    self._solve(start=self.frame, count=PREVIEW_FRAMES)
+            ui.same_line_if_fits("Solve full motion")
+            if retarget_button("Solve full motion", "primary" if solved else "neutral"):
+                self._solve(start=0, count=None)
+            solved = self._tracked_solution
+        if self._pending_solve:
+            return
+        if solved is None:
+            ui.hint("Check one pose before solving the full clip.")
+            return
+        solve = self.solve_result.solve
+        full = len(solved) == total
+        span = (
+            f"All {total} frames"
+            if full
+            else f"Frames {solved.start} - {solved.stop - 1}"
+        )
+        ui.status(span + " ready", "success" if full else "warning")
+        ui.progress(len(solved) / total)
+        ui.hint(
+            f"RMSE {solve.initial_position_rmse:.4f} -> {solve.position_rmse:.4f} m"
+            f"   /   {solve.iterations} iterations"
+        )
+        if not solve.converged:
+            ui.status(
+                "Solver did not converge. Check the pose before saving.", "warning"
             )
-            imgui.same_line()
-            if retarget_button("Browse##motion_output"):
-                self.dialogs.open_save(
-                    "motion_output",
-                    "Save IK Articulation Motion",
-                    "NPZ motion{.npz}",
-                    self.motion_output_path_text,
+        selected = self.dialogs.save(
+            "motion_output",
+            "Save motion" if full else "Save excerpt",
+            "NPZ motion{.npz}",
+            self.motion_output_path_text,
+            primary=full,
+        )
+        if selected:
+            self.motion_output_path_text = selected
+            self._save_solved_motion()
+
+    def _render_inputs(self):
+        if self.source_panel.choose(
+            self.dialogs,
+            loaded=self.source_motion is not None,
+            filters="Motion files{.bvh,.fbx}",
+            use_defaults=self.config is None,
+        ):
+            self._try_load_source_motion()
+        ui.same_line_if_fits("Open pair...")
+        path = self.dialogs.choose(
+            "pair_config",
+            "Open pair",
+            "JSON files{.json}",
+            retarget_assets_directory() / "ik" / "pairs",
+            primary=self.source_motion is not None and self.config is None,
+        )
+        if path:
+            self.config_path_text = path
+            self._try_load_config()
+        ui.property_row(
+            "Source", self.source_path.name if self.source_path else "BVH / FBX"
+        )
+        ui.property_row(
+            "Robot",
+            self.target_profile.name if self.target_profile else "From pair config",
+        )
+        if self.config is None:
+            ui.hint("A pair JSON loads the robot and link mappings together.")
+        else:
+            ui.property_row("Profile", self.config.source_profile.name)
+
+    def _render_options(self):
+        if self.source_panel.render_options():
+            self._try_load_source_motion()
+        if self.source_motion is not None:
+            factor = quick_scale("Source", self._source_multiplier)
+            if factor is not None:
+                self._multiply_source_scale(factor)
+        self.target_profile_path_text = ui.text_input(
+            "Robot profile", self.target_profile_path_text
+        )
+        path = self.dialogs.choose(
+            "target_profile",
+            "Open profile",
+            "JSON files{.json}",
+            retarget_assets_directory() / "ik" / "targets",
+        )
+        ui.same_line_if_fits("Load profile")
+        if path:
+            self.target_profile_path_text = path
+        if retarget_button("Load profile") or path:
+            self._try_load_target_profile()
+        if self.target_profile is not None:
+            ui.property_row("URDF", str(self.target_profile.skeleton))
+            ui.property_row("Visual", str(self.target_profile.visual_skeleton))
+
+    def draw_viewport_header(self):
+        solved = self._tracked_solution
+        if self.source_motion is None:
+            step = 0
+        elif self.config is None:
+            step = 1
+        elif (
+            not self.link_mappings
+            or self._preview_error
+            or self._current_config() is None
+        ):
+            step = 2
+        elif solved is None or len(solved) < self.source_motion.num_frames():
+            step = 3
+        else:
+            step = 5 if self.saved_motion else 4
+        mode, overlay = viewport_controls(
+            self,
+            step,
+            overlay=self.overlap_preview,
+            ready=solved is not None,
+            busy=self._pending_solve is not None,
+        )
+        if mode is not self.view_mode:
+            self._set_view_mode(mode)
+        if overlay != self.overlap_preview:
+            self.overlap_preview = overlay
+            self.frame_requested = True
+
+    def _align_robot(self):
+        # Measure the rest pose and the first solved pose independently. Apply
+        # only a constant display offset, even when scrubbing an excerpt.
+        solved = self._displayed_target[0] is not None
+        origin = self._result_origin if solved else self._rest_origin
+        if origin is self._robot_origin:
+            return
+        root = self.app.scene.native.get_prim_at_path(self._target_path)
+        if origin is None:
+            bottom = imgui._editor_mesh_floor(root, self.app.up_axis)
+            origin = np.zeros(3, dtype=np.float32)
+            if bottom is not None:
+                origin[2] = bottom + self._robot_origin[2]
+            if solved:
+                origin[:2] = self.solved_q[0, :2]
+                self._result_origin = origin
+            else:
+                self._rest_origin = origin
+        root.set_local_translation(ke.Vec3(*-origin))
+        self._robot_origin = origin
+        self._target_points = self._link_points = None
+
+    def _robot_points(self):
+        if self._target_points is None:
+            local = np.asarray(self._target_state.compute_global_matrices())[:, :3, 3]
+            local -= self._robot_origin
+            self._target_points = self.stage.points(local)
+        return self._target_points
+
+    def _link_point(self, name):
+        # Some fixed URDF links (e.g. a sole) have no separate MJCF body.
+        # The mapping view always shows the robot in its rest configuration.
+        if self._link_points is None:
+            tree = self._target_state.skeleton_tree
+            self._link_points = dict(zip(tree.node_names(), self._robot_points()))
+            missing = set(self.target_link_names).difference(self._link_points)
+            if missing:
+                urdf = self.pyroki_model.urdf
+                profile = self.target_profile
+                if profile.rest_configuration:
+                    urdf.update_cfg(
+                        dict(zip(profile.joint_order, profile.rest_configuration))
+                    )
+                root = self.rest_q[:3] - self._robot_origin
+                root[0] += self._target_x()
+                for link in missing:
+                    self._link_points[link] = self.stage.points(
+                        root + urdf.get_transform(link)[:3, 3]
+                    )
+        return self._link_points.get(name)
+
+    def draw_viewport_overlay(self):
+        has_source = self.source_visual is not None
+        has_target = self._target_visible
+        if not has_source and not has_target:
+            return
+
+        source = "Source" if has_source else ""
+        target = "Robot" if has_target else ""
+        if has_source and has_target and self.overlap_preview:
+            source, target = "Source  +  Robot", ""
+        a = b = None
+        if self.view_mode is RetargetViewMode.EDIT_MAPPING:
+            if has_source and self.selected_source_joint_name in self._source_indices:
+                a = ke.Vec3(
+                    *self.source_visual.points()[
+                        self._source_indices[self.selected_source_joint_name]
+                    ]
                 )
-            selected = self.dialogs.selected("motion_output")
-            if selected is not None:
-                self.motion_output_path_text = selected
-                self._save_solved_motion()
-            if retarget_button("Save Solved Motion", "success"):
-                self._save_solved_motion()
+            if has_target and self.selected_target_link_name:
+                point = self._link_point(self.selected_target_link_name)
+                if point is not None:
+                    b = ke.Vec3(*point)
+        ui.viewport_pair(self.app, source, target, a, b)
+
+    def draw_output(self):
+        pending = self._pending_solve
+        if pending:
+            _, start, end, _ = pending.request_key
+            ui.section("Solving robot motion")
+            ui.property_row("Robot", self.target_profile.name)
+            ui.property_row("Frames", f"{start} - {end - 1}")
+            ui.property_row("Elapsed", f"{monotonic() - pending.started:.0f} s")
+            if pending.progress:
+                step = pending.progress[-1]
+                ui.progress(step.frames_completed / step.frame_count)
+                ui.property_row(
+                    "Solved", f"{step.frames_completed} of {step.frame_count} frames"
+                )
+            else:
+                ui.progress()
+            ui.hint("You can scrub the source while the robot motion is being solved.")
+            return
+        ui.section("NPZ motion")
+        if self.source_motion is not None and self.config is not None:
+            self._render_solve_panel(self._tracked_solution)
+        else:
+            ui.hint("Open a source motion and a robot pair to preview the result.")
+        show_status(self.status)
 
     def draw(self) -> None:
-        if retarget_button("Clear All", "danger"):
-            self.confirm_clear_all = True
-        if self.confirm_clear_all:
-            imgui.same_line()
-            imgui.text("Remove config, source, target, preview, and solved motion?")
-            if retarget_button("Confirm Clear All", "danger"):
-                self._clear_all()
-            imgui.same_line()
-            if retarget_button("Cancel Clear"):
-                self.confirm_clear_all = False
-        imgui.separator()
-        imgui.text("1. Source Motion")
-        source_action = self.source_panel.render(
-            self.dialogs,
-            label="Source motion",
-            loaded=self.source_motion is not None,
-            current_scale=(
-                None
-                if self.source_motion is None
-                else self._source_multiplier
-            ),
-            filters="Motion files{.bvh,.fbx}",
-            use_file_scale_on_select=self.config is None,
-        )
-        if source_action.load_requested:
-            self._try_load_source_motion()
-        if source_action.selected_path is not None:
-            self.status = "Source selected. Review import settings, then load it."
-        if source_action.scale_factor is not None:
-            self._multiply_source_scale(source_action.scale_factor)
-        imgui.separator()
-        imgui.text("2. Target Profile")
-        _, self.target_profile_path_text = retarget_path_input(
-            "Target profile", self.target_profile_path_text
-        )
-        imgui.same_line()
-        if retarget_button("Browse##target_profile"):
-            self.dialogs.open_file(
-                "target_profile",
-                "Select IK Target Profile",
-                "JSON files{.json}",
-                str(retarget_assets_directory() / "ik" / "targets"),
-            )
-        imgui.same_line()
-        if retarget_button("Load##target_profile", "primary"):
-            self._try_load_target_profile()
-        selected_path = self.dialogs.selected("target_profile")
-        if selected_path is not None:
-            self.target_profile_path_text = selected_path
-            self.status = "Target profile selected. Load it when ready."
-        if self.target_profile is not None:
-            imgui.text(f"Robot: {self.target_profile.name}")
-            imgui.text_wrapped(f"Kinematics (URDF): {self.target_profile.skeleton}")
-            imgui.text_wrapped(
-                f"Visual/articulation: {self.target_profile.visual_skeleton}"
-            )
-        imgui.separator()
-        imgui.text("3. Pair Config")
-        _, self.config_path_text = retarget_path_input(
-            "Pair config", self.config_path_text
-        )
-        imgui.same_line()
-        if retarget_button("Browse##pair_config"):
-            self.dialogs.open_file(
-                "pair_config",
-                "Select IK Retarget Config",
-                "JSON files{.json}",
-                str(retarget_assets_directory()),
-            )
-        imgui.same_line()
-        if retarget_button("Load##pair_config", "primary"):
-            self._try_load_config()
-        selected_path = self.dialogs.selected("pair_config")
-        if selected_path is not None:
-            self.config_path_text = selected_path
-            self.status = "Pair config selected. Load it when ready."
-
-        imgui.separator()
-        selected_mode = retarget_view_mode_buttons(
-            self.view_mode,
-            source_available=self.source_motion is not None,
-            result_available=self._solution_range() is not None,
-        )
-        if selected_mode is not self.view_mode:
-            self._set_view_mode(selected_mode)
-        imgui.text_disabled("Edit Mapping enables picking; previews are read-only.")
-
-        if self.config is None:
-            imgui.text_wrapped(self.status)
+        ui.section("Robot inputs")
+        if self._pending_solve:
+            ui.status("Solving motion. Editing resumes when the solve finishes.")
             return
-
-        imgui.text(
-            f"Motion profile: {self.config.source_profile.name}  "
-            f"({self.config.source_profile.coordinate_system})"
-        )
-        if self.source_motion is None:
-            imgui.text_wrapped(self.status)
-            return
-
-        self._render_alignment_panel()
-        self._render_mapping_panel()
-        self._render_scale_panel()
-        self._render_auxiliary_panel()
-        self._render_constraints_panel()
-        self._render_contact_panel()
-        self._render_solve_panel()
-        imgui.separator()
-        imgui.text("8. Save Pair Config")
-        if retarget_button("Reset all", "warning"):
-            self._reset_all()
-        imgui.separator()
-        _, self.output_path_text = imgui.input_text(
-            "Output config", self.output_path_text
-        )
-        imgui.same_line()
-        if retarget_button("Browse##output_config"):
-            self.dialogs.open_save(
+        self._render_inputs()
+        if self.config is not None:
+            ui.section("Pair config")
+            path = self.dialogs.save(
                 "output_config",
-                "Save IK Retarget Config",
+                "Save config",
                 "JSON files{.json}",
                 self.output_path_text,
             )
-        selected_path = self.dialogs.selected("output_config")
-        if selected_path is not None:
-            self.output_path_text = selected_path
-            self._try_save()
-        if retarget_button("Save IK retarget config", "success"):
-            self._try_save()
-        imgui.separator()
-        if self._preview_error and self.view_mode is RetargetViewMode.EDIT_MAPPING:
-            imgui.text_wrapped(self._preview_error)
-        imgui.text_wrapped(self.status)
+            if path:
+                self.output_path_text = path
+                self._try_save()
+            ui.same_line_if_fits("Reset edits")
+            if retarget_button("Reset edits", "warning"):
+                self._reset_all()
+            if self.has_unsaved_edits():
+                ui.status("Unsaved pair changes", "warning")
+        if imgui.collapsing_header("Import and robot settings"):
+            self._render_options()
+            if self.source_motion or self.target_profile:
+                confirm_clear(self)
+        if self.source_motion is None or self.config is None:
+            return
+        if self.view_mode is not RetargetViewMode.EDIT_MAPPING:
+            ui.hint("Use the timeline to scrub. Switch to Mapping to edit links.")
+            return
+        if imgui.collapsing_header("Pair settings"):
+            self.source_root_joint = ui.text_input(
+                "Source root joint", self.source_root_joint
+            )
+            self.target_root_link = ui.text_input(
+                "Robot root link", self.target_root_link
+            )
+            for title, panel in (
+                ("Alignment", self._render_alignment_panel),
+                ("Target scale", self._render_scale_panel),
+                ("Auxiliary points", self._render_auxiliary_panel),
+                ("Alignment and foot shape", self._render_constraints_panel),
+                ("Contacts", self._render_contact_panel),
+            ):
+                if imgui.collapsing_header(title):
+                    panel()
+        self.browser.update(
+            self.source_motion, self.target_link_names, self.link_mappings
+        )
+        idx = self.browser.draw(
+            self.selected_source_joint_name, self.selected_target_link_name
+        )
+        if idx is not None:
+            self._select_pair(*self.browser.pairs[idx])

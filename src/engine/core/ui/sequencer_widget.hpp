@@ -94,7 +94,8 @@ struct FrameTrack {
 
 struct KeyTrack {
     std::string label;
-    unsigned int color;
+    // An explicit data color overrides the current theme.
+    std::optional<unsigned int> color;
     // Inclusive frame bounds. A single frame represents a key.
     std::vector<std::array<int, 2>> intervals;
 };

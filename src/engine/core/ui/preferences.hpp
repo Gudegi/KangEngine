@@ -50,8 +50,8 @@ class Preferences {
     bool _confirmReset = false;
     float _lastFontSize = 0;
     int _page = 0;
-    // Initialized by apply() from stored values or the reset defaults.
-    int _theme, _fontSize, _scale;
+    int _theme, _scale;
+    int _fontSize = 0;
     bool _showFPS, _showAxes;
 };
 

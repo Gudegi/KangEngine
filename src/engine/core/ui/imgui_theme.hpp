@@ -1,11 +1,10 @@
 #pragma once
 
-#include <imgui.h>
+#include "editor_theme.hpp"
+#include <imgui_internal.h>
 #include <IconsFontAwesome7.h>
 
 namespace KE {
-
-inline constexpr float panelFontSize = 14.0f;
 
 // GLFW uses logical coordinates on Retina. The web canvas already supplies
 // framebuffer pixels, so only GLFW needs a separate rasterization density.
@@ -57,7 +56,7 @@ inline void applyDraculaTheme(ImGuiStyle& style) {
     colors[ImGuiCol_Button] = ImVec4{0.13f, 0.13f, 0.17f, 1.0f};
     colors[ImGuiCol_ButtonHovered] = ImVec4{0.19f, 0.2f, 0.25f, 1.0f};
     colors[ImGuiCol_ButtonActive] = ImVec4{0.16f, 0.16f, 0.21f, 1.0f};
-    colors[ImGuiCol_CheckMark] = ImVec4{0.74f, 0.58f, 0.98f, 1.0f};
+    colors[ImGuiCol_CheckMark] = editorThemes[0].primary;
 
     // Popups
     colors[ImGuiCol_PopupBg] = ImVec4{0.1f, 0.1f, 0.13f, 0.92f};
@@ -111,6 +110,32 @@ inline void applyDraculaTheme(ImGuiStyle& style) {
     style.FrameRounding = 3;
     style.PopupRounding = 4;
     style.ChildRounding = 4;
+}
+
+// Install once for the entire workspace, including menus and modal windows.
+inline void applyWorkspaceStyle(ImGuiStyle& style) {
+    auto& colors = style.Colors;
+    const auto surface = colors[ImGuiCol_WindowBg];
+    const auto text = colors[ImGuiCol_Text];
+    const auto accent = editorTheme().primary;
+    colors[ImGuiCol_CheckMark] = colors[ImGuiCol_NavCursor] = accent;
+    colors[ImGuiCol_TabSelectedOverline] = colors[ImGuiCol_SliderGrabActive] = accent;
+    colors[ImGuiCol_FrameBg] = ImLerp(surface, text, 0.09f);
+    colors[ImGuiCol_FrameBgHovered] = ImLerp(surface, accent, 0.20f);
+    colors[ImGuiCol_FrameBgActive] = ImLerp(surface, accent, 0.28f);
+    colors[ImGuiCol_Header] = ImLerp(surface, accent, 0.14f);
+    colors[ImGuiCol_HeaderHovered] = ImLerp(surface, accent, 0.30f);
+    colors[ImGuiCol_HeaderActive] = ImLerp(surface, accent, 0.42f);
+    colors[ImGuiCol_TabSelected] = ImLerp(surface, accent, 0.20f);
+    colors[ImGuiCol_Button] = ImLerp(surface, text, 0.13f);
+    colors[ImGuiCol_ButtonHovered] = colors[ImGuiCol_HeaderHovered];
+    colors[ImGuiCol_ButtonActive] = colors[ImGuiCol_HeaderActive];
+    colors[ImGuiCol_TextDisabled] = ImLerp(surface, text, 0.68f);
+    colors[ImGuiCol_Separator] = ImLerp(surface, text, 0.28f);
+    colors[ImGuiCol_SeparatorHovered] = colors[ImGuiCol_SeparatorActive] = accent;
+    colors[ImGuiCol_ScrollbarGrab] = colors[ImGuiCol_Separator];
+    colors[ImGuiCol_ScrollbarGrabHovered] = ImLerp(surface, text, 0.46f);
+    colors[ImGuiCol_ScrollbarGrabActive] = accent;
 }
 
 } // namespace KE

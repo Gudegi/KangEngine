@@ -122,6 +122,12 @@ std::string defaultMotionScenePath(const std::string& path,
     return "/" + Scene::PrimPath::safeToken(name, "motion");
 }
 
+bool widgetOwnsKeyboard() {
+    return ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() ||
+           ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId |
+                                       ImGuiPopupFlags_AnyPopupLevel);
+}
+
 bool isPickablePrim(const Scene::Prim* prim) {
     if (!prim)
         return true;
@@ -250,7 +256,11 @@ struct App::IO {
     bool isHelpKeyPressed = false;       // Shift + /
     bool isScreenshotKeyPressed = false; // t
     bool isEscKeyPressed = false;
+    bool remoteWidgetActive = false;
     bool isPickMode = false; // Force-drag hover callbacks.
+    glm::vec2 hoverNDC{0.0f};
+    double nextHover = 0.0;
+    bool hoverRequested = false;
 };
 
 struct App::RenderVariable {
@@ -1096,6 +1106,9 @@ void App::executeFrame(bool update, bool displayPaced) {
             _preferences = std::make_unique<Preferences>(*this);
         if (_preferences)
             _preferences->beforeFrame();
+        // Remote shortcuts run after widgets. Remember who owned the key before
+        // NewFrame can dismiss a popup or deactivate a text field.
+        _io->remoteWidgetActive = _uiReadback && !_hideUI && widgetOwnsKeyboard();
         _panelManager.preRender(_width, _height,
                                 static_cast<float>(frameDelta));
         frameGuard.uiFrame = true;
@@ -1150,9 +1163,27 @@ void App::executeFrame(bool update, bool displayPaced) {
         _mousePickRequested = false;
         _io->forcePickRequested = false;
     }
-    if (_renderer.capabilities().screenPicking &&
-        (_mousePickRequested ||
-         (_io->isPickMode && !_renderer.hasPendingPick()))) {
+    // Reuse the picking pass at tooltip cadence. Clicks always take priority.
+    auto* viewport = _editorViewportPanel;
+    const bool picking = _renderer.capabilities().screenPicking;
+    const bool hover = picking && viewport && viewport->describeHover &&
+                       !_mousePickRequested && !_io->isPickMode &&
+                       _io->pointer.action == InputController::Action::None &&
+                       isEditorViewportInputActive() && !viewport->viewGuizmoCapturesMouse() &&
+                       !_gizmo.isOver() && !_gizmo.isUsing();
+    const auto hoverNDC = hover ? getMouseNDC() : glm::vec2(0.f);
+    if (viewport && (!hover || hoverNDC != _io->hoverNDC)) {
+        viewport->hoverLabel.clear();
+        _io->hoverRequested = false;
+    }
+    const bool sample = hover && ImGui::GetTime() >= _io->nextHover;
+    if (picking && (_mousePickRequested ||
+                    ((_io->isPickMode || sample) && !_renderer.hasPendingPick()))) {
+        _io->hoverRequested = sample;
+        if (sample) {
+            _io->hoverNDC = hoverNDC;
+            _io->nextHover = ImGui::GetTime() + ImGui::GetStyle().HoverStationaryDelay;
+        }
         _pickIsClick = _mousePickRequested;
         _pickForceDrag = _io->forcePickRequested;
         _pickLookDir = frameCamera.getCameraLookDir();
@@ -1164,7 +1195,7 @@ void App::executeFrame(bool update, bool displayPaced) {
         _mousePickRequested = false;
         _io->forcePickRequested = false;
     }
-    if (!_renderer.capabilities().screenPicking) {
+    if (!picking) {
         _mousePickRequested = false;
         _io->forcePickRequested = false;
     }
@@ -1198,7 +1229,16 @@ void App::executeFrame(bool update, bool displayPaced) {
                 }
                 onRayPicked(_interaction.lastPick());
             }
-            if (_io->isPickMode) {
+            if (_io->hoverRequested) {
+                // Retain only text across frames. Scene prims can disappear before the next pick.
+                viewport->hoverLabel.clear();
+                if (mousePick.hit) {
+                    viewport->hoverLabel = viewport->describeHover(mousePick);
+                    if (viewport->hoverLabel.empty() && mousePick.prim)
+                        viewport->hoverLabel = mousePick.prim->getName();
+                }
+            }
+            if (_io->isPickMode || _io->hoverRequested) {
                 _interaction.handleHoverPick(mousePick);
                 onRayPickHover(_interaction.lastPick());
             }
@@ -1434,9 +1474,9 @@ void App::processPlaybackHotkeys() {
     // loss.
     if (!_hideUI && ImGui::GetCurrentContext()) {
         if (isKeyboardInputCaptured() || _gizmo.isUsing() ||
-            ImGui::IsAnyItemActive() ||
-            ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId |
-                                            ImGuiPopupFlags_AnyPopupLevel))
+            (mode == PlaybackMode::Motion && _editorViewportPanel &&
+             _editorViewportPanel->toolOwnsInput &&
+             _editorViewportPanel->toolOwnsInput()))
             return;
     }
     const auto handle = [this, preview, mode](char key) {
@@ -1625,6 +1665,7 @@ void App::resetRemoteInput() {
     io.ClearInputMouse();
     io.ClearInputKeys();
     _remoteKeys.clear();
+    _io->remoteWidgetActive = false;
     // Cancel the gesture without interpreting a disconnect as a click.
     _io->pointer.begin(InputController::Action::None);
     _mousePickRequested = false;
@@ -2584,18 +2625,16 @@ void App::processInput() {
         _io->isPickMode = false;
     }
 
-    const bool uiOwnsEscape =
-        !_hideUI &&
-        (ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() ||
-         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId |
-                                         ImGuiPopupFlags_AnyPopupLevel));
+    const bool uiOwnsEscape = !_hideUI && (_io->remoteWidgetActive || widgetOwnsKeyboard());
     if (escape == Shortcut::Cancel && !uiOwnsEscape) {
         _renderer.cancelPick();
         _mousePickRequested = false;
         _io->pointer.begin(InputController::Action::None);
         _io->isPickMode = false;
         bool endedForceDrag = false;
-        if (_interaction.cancelActiveInteraction(endedForceDrag)) {
+        // A workspace selection is persistent, including a motion tool's handle.
+        if ((!_panelManager.hasWorkspace() || _interaction.isForceDragActive()) &&
+            _interaction.cancelActiveInteraction(endedForceDrag)) {
             if (endedForceDrag) {
                 if (_physicsPreview.active())
                     _physicsPreview.endDrag();
@@ -2661,7 +2700,7 @@ bool App::isKeyboardInputCaptured() const {
     if (_hideUI || !ImGui::GetCurrentContext())
         return false;
     const auto& io = ImGui::GetIO();
-    return io.WantTextInput ||
+    return _io->remoteWidgetActive || widgetOwnsKeyboard() ||
            (io.WantCaptureKeyboard && !isEditorViewportInputActive());
 }
 

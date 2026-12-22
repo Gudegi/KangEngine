@@ -2,16 +2,27 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from enum import Enum
+from functools import cache
 from pathlib import Path
+
+import numpy as np
 
 import kangengine as ke
 from kangengine import imgui
 from kangengine.animation.retarget import load_retarget_motion
 from kangengine.app.playback_controller import _motion_frame
 
-from ..ui import button as retarget_button
+from .. import ui
+from .preview_stage import studio_lights
+from ..ui import button as retarget_button, same_line_if_fits
+
+
+PREVIEW_FRAMES = 100
+JOINT_RADIUS = 0.019
+PREVIEW_OFFSET = 1.1
 
 
 class RetargetViewMode(Enum):
@@ -25,24 +36,21 @@ class RetargetViewMode(Enum):
 def retarget_view_mode_buttons(
     mode: RetargetViewMode,
     *,
-    source_available: bool,
     result_available: bool,
 ) -> RetargetViewMode:
     """Draw the common Mapping/Source/Result mode switch."""
 
     options = (
         (RetargetViewMode.EDIT_MAPPING, "Mapping", True),
-        (RetargetViewMode.PREVIEW_SOURCE, "Source", source_available),
+        (RetargetViewMode.PREVIEW_SOURCE, "Source", True),
         (RetargetViewMode.PREVIEW_RESULT, "Result", result_available),
     )
     selected = mode
     for index, (candidate, label, enabled) in enumerate(options):
         if index:
-            imgui.same_line()
+            same_line_if_fits(label)
         active = candidate is mode
-        if enabled and retarget_button(
-            label, "selected" if active else "neutral"
-        ):
+        if enabled and retarget_button(label, "selected" if active else "neutral"):
             selected = candidate
         elif not enabled:
             imgui.text_disabled(label)
@@ -59,14 +67,203 @@ def dialog_location(value: str) -> tuple[str, str]:
     return str(parent.resolve()), candidate.name
 
 
+@cache
 def retarget_assets_directory() -> Path:
     return Path(ke.__file__).resolve().parent / "assets" / "retarget"
 
 
-def retarget_path_input(label: str, value: str) -> tuple[bool, str]:
-    imgui.text(label)
-    imgui.set_next_item_width(-imgui.calc_text_size("Browse  Load    ")[0] - 14)
-    return imgui.input_text(f"##{label}", value)
+def config_output_path(path: Path, method: str) -> Path:
+    suffix = f"_{method}_retarget.json"
+    if path.name.endswith(suffix):
+        return path
+    name = path.stem if path.suffix.lower() == ".json" else path.name
+    return path.with_name(name + suffix)
+
+
+def confirm_clear(editor):
+    if retarget_button("Clear all", "danger"):
+        editor.confirm_clear_all = True
+    if editor.confirm_clear_all:
+        ui.hint("Discard all inputs, mapping and results?")
+        if retarget_button("Discard all", "danger"):
+            editor._clear_all()
+        same_line_if_fits("Cancel")
+        if retarget_button("Cancel"):
+            editor.confirm_clear_all = False
+
+
+class PairBrowser:
+    """Keep the full names for edits while showing compact skeleton labels."""
+
+    def __init__(self):
+        self.table = ui.MappingList()
+        self.search = ""
+        self.rows = []
+        self.pairs = []
+        self._mapping = None
+
+    def update(self, motion, targets, mapping):
+        # Rebuild only when inputs change, including in-place mapping edits.
+        if (
+            self._mapping == mapping
+            and self.motion is motion
+            and self.targets is targets
+        ):
+            return
+        self.motion = motion
+        self.targets = targets
+        self._mapping = mapping.copy()
+        sources = motion.node_names()
+        if isinstance(mapping, dict):
+            pairs = list(mapping.items())
+        else:
+            pairs = [(m.source_joint, m.target_link) for m in mapping]
+        by_source = {a for a, _ in pairs}
+        by_target = Counter(b for _, b in pairs)
+        self.owners = {b: a for a, b in pairs}
+        available = set(sources)
+        valid_targets = set(targets)
+        self.pairs = pairs + [(a, "") for a in sources if a not in by_source]
+        self.rows = [
+            (
+                a.rsplit(":", 1)[-1],
+                b.rsplit(":", 1)[-1],
+                a not in available
+                or (bool(b) and b not in valid_targets)
+                or by_target[b] > 1,
+            )
+            for a, b in self.pairs
+        ]
+        self.issues = sum(row[2] for row in self.rows)
+        self.mapped = len(by_source)
+        self.missing = len(self.rows) - len(pairs)
+
+    def draw(self, source, target):
+        ui.section("Joint map")
+        ui.property_row(
+            "Coverage", f"{self.mapped} mapped   /   {self.missing} unmapped"
+        )
+        if self.issues:
+            ui.status(f"Check {self.issues} conflicting or missing entries.", "warning")
+        selected = next(
+            (
+                idx
+                for idx, pair in enumerate(self.pairs)
+                if pair[0] == source and (not target or pair[1] == target)
+            ),
+            None,
+        )
+        idx = self.table.draw("joints or links", self.rows, selected)
+        if idx is not None:
+            self.search = ""
+            return idx
+        return None
+
+    def choose_target(self, source, target, current):
+        ui.property_row("Source joint", source or "Select a row in Joint map")
+        ui.property_row("Current target", current or "Unmapped")
+        self.search = ui.text_input("Find a target", self.search)
+        query = self.search.casefold()
+        if imgui.begin_child(
+            "targets", height=imgui.calc_text_size("Ag")[1] * 6, border=True
+        ):
+            for name in self.targets:
+                if query and query not in name.casefold():
+                    continue
+                label = name + (
+                    "   (in use)" if name in self.owners and name != current else ""
+                )
+                if imgui.selectable(label, target == name):
+                    target = name
+        imgui.end_child()
+        if target:
+            ui.property_row("Selected", target)
+        owner = self.owners.get(target)
+        if owner and target != current:
+            ui.status(f"Replacing this link will unmap {owner}.", "warning")
+        imgui.begin_disabled(not source or not target or target == current)
+        label = "Replace pair" if current or owner else "Map pair"
+        assign = retarget_button(label, "primary")
+        imgui.end_disabled()
+        same_line_if_fits("Unmap")
+        imgui.begin_disabled(not current)
+        remove = retarget_button("Unmap", "warning")
+        imgui.end_disabled()
+        return target, assign, remove
+
+
+def floor_delta(app, points, surface_path=None):
+    """Vertical display correction in meters, independent of the bind and solve data."""
+    if surface_path:
+        root = app.scene.native.get_prim_at_path(surface_path)
+        bottom = imgui._editor_mesh_floor(root, app.up_axis)
+        if bottom is not None:
+            return -bottom
+    up = 2 if app.up_axis == ke.UpAxis.Z else 1
+    return JOINT_RADIUS - float(points[:, up].min())
+
+
+def frame_subjects(stage, *groups):
+    """Fit world-space bounds with margin for the viewport labels and controls."""
+    app = stage.app
+    points = np.concatenate([p for p in groups if p is not None])
+    lower, upper = points.min(axis=0), points.max(axis=0)
+    center = (lower + upper) * 0.5
+    up = 2 if app.up_axis == ke.UpAxis.Z else 1
+    depth = 3 - up
+    span = upper - lower
+    aspect = app.get_render_width() / max(1, app.get_render_height())
+    half_fov = np.radians(app.get_camera().get_fov()) * 0.5
+    height = max(span[up], span[0] / max(aspect, 0.5), 0.25)
+    distance = 0.68 * height / np.tan(half_fov) + span[depth] * 0.5
+    offset = (0, -1, 0.14) if up == 2 else (0, 0.14, 1)
+    if stage.lights:
+        studio_lights(*stage.lights, center, height, app.up_axis)
+    app.set_camera_view(position=center + distance * np.asarray(offset), target=center)
+
+
+def viewport_controls(editor, step, *, overlay, ready, busy=False):
+    ui.steps(("Source", "Target", "Mapping", "Preview", "Save"), step)
+    if busy:
+        return editor.view_mode, overlay
+    if editor.source_motion is None:
+        return editor.view_mode, overlay
+    mode = retarget_view_mode_buttons(editor.view_mode, result_available=ready)
+    if mode is not RetargetViewMode.PREVIEW_SOURCE and editor.config is not None:
+        same_line_if_fits("Side by side")
+        view = ui.choice(
+            "compare",
+            ("Side by side", "Overlay"),
+            "Overlay" if overlay else "Side by side",
+        )
+        overlay = view == "Overlay"
+    same_line_if_fits("Frame all")
+    if retarget_button("Frame all", tooltip="Fit the visible rigs in the viewport"):
+        editor.frame_requested = True
+    return mode, overlay
+
+
+def show_status(message):
+    if not message:
+        return
+    if "failed" in message or "rejected" in message:
+        tone = "danger"
+    elif message.startswith("Saved ") or " saved:" in message:
+        tone = "success"
+    else:
+        tone = "selected"
+    ui.status(message, tone)
+
+
+def quick_scale(label, value):
+    ui.hint(f"{label} scale   {value:g}")
+    for index, factor in enumerate((100.0, 10.0, 0.1, 0.01)):
+        text = f"x{factor:g}"
+        if index:
+            same_line_if_fits(text)
+        if retarget_button(f"{text}##{label}"):
+            return factor
+    return None
 
 
 _COORDINATES = tuple(ke.utils.CoordinateSystem)
@@ -76,7 +273,7 @@ _COORDINATE_LABELS = ("Y up / +Z forward", "Y up / -Z forward", "Z up / +X forwa
 def coordinates(label, value):
     idx = _COORDINATES.index(value)
     imgui.text(label)
-    imgui.same_line()
+    same_line_if_fits(_COORDINATE_LABELS[idx])
     if imgui.button(f"{_COORDINATE_LABELS[idx]}##{label}"):
         return _COORDINATES[(idx + 1) % len(_COORDINATES)]
     return value
@@ -84,6 +281,16 @@ def coordinates(label, value):
 
 class RetargetFileDialogs:
     """Small adapter around the shared ImGui file-dialog lifecycle."""
+
+    def choose(self, key, label, filters, path, *, primary=False):
+        if retarget_button(f"{label}...##{key}", "primary" if primary else "neutral"):
+            self.open_file(key, label, filters, str(path))
+        return self.selected(key)
+
+    def save(self, key, label, filters, path, *, primary=False):
+        if retarget_button(f"{label}...##{key}", "success" if primary else "neutral"):
+            self.open_save(key, label, filters, path)
+        return self.selected(key)
 
     @staticmethod
     def open_file(key: str, title: str, filters: str, current_value: str = "") -> None:
@@ -122,6 +329,7 @@ class RetargetMotionPreview:
         self._rotations = None
         self.motion = motion
         self.offset = tuple(float(value) for value in offset)
+        self.origin = (0.0, 0.0, 0.0)
         visual_config = ke.visual.SkeletalVisualConfig() if config is None else config
         self.visual = ke.visual.SkeletalVisual.define(
             app=stage.app,
@@ -130,6 +338,7 @@ class RetargetMotionPreview:
             state=self._sample_display_state(0),
             config=visual_config,
         )
+        stage.app.set_renderable_casts_shadow(self.visual.bone_handle())
         self.visual.set_bone_pickable(False)
         self.visual.set_joint_pickable(joint_pickable)
         self._displayed_state = (0, self.offset, None, None)
@@ -150,9 +359,9 @@ class RetargetMotionPreview:
         state = self.motion.frame(frame)
         root = state.root_translation()
         translation = (
-            root.x + self.offset[0],
-            root.y + self.offset[1],
-            root.z + self.offset[2],
+            root.x + self.offset[0] - self.origin[0],
+            root.y + self.offset[1] - self.origin[1],
+            root.z + self.offset[2] - self.origin[2],
         )
         state.set_root_translation(translation)
 
@@ -164,7 +373,29 @@ class RetargetMotionPreview:
             self.skin.apply_pose(translation, self._rotations[frame])
         if self.surface is not None:
             self.surface.apply_state(state)
-        return self.stage.display_state(state)
+        self.display_state = self.stage.display_state(state)
+        self._points = None
+        return self.display_state
+
+    def points(self):
+        if self._points is None:
+            self._points = np.asarray(self.display_state.compute_global_matrices())[
+                :, :3, 3
+            ]
+        return self._points
+
+    def align_floor(self):
+        # Sample once at the start of a clip. Re-snapping every frame erases jumps.
+        self.apply_frame(0)
+        path = f"{self.path}/surface" if self.surface is not None else None
+        delta = floor_delta(self.stage.app, self.points(), path)
+        root = self.motion.root_translation(0)
+        if self.stage.up_axis == ke.UpAxis.Z:
+            self.origin = (root.x, root.y, self.origin[2] - delta)
+        else:
+            self.origin = (root.x, self.origin[1] - delta, root.z)
+        self._displayed_state = None
+        self.apply_frame(0)
 
     def set_motion(self, motion, *, frame: int = 0) -> None:
         self.motion = motion
@@ -278,16 +509,9 @@ class RetargetSourceSettings:
         imgui.text_wrapped("Removes the top-level container before loading.")
 
 
-@dataclass(frozen=True)
-class RetargetSourcePanelAction:
-    load_requested: bool = False
-    selected_path: str | None = None
-    scale_factor: float | None = None
-
-
 @dataclass
 class RetargetSourcePanel:
-    """Shared source-motion import and post-load scale controls."""
+    """Shared source file selection and import settings."""
 
     path_text: str = ""
     settings: RetargetSourceSettings | None = None
@@ -303,55 +527,28 @@ class RetargetSourcePanel:
         self.path_text = ""
         self.settings = RetargetSourceSettings()
 
-    def render(
+    def choose(
         self,
-        dialogs: RetargetFileDialogs,
+        dialogs,
         *,
-        label: str,
-        loaded: bool,
-        current_scale: float | None = None,
-        filters: str = "Motion files{.bvh,.fbx,.npz,.npy,.pkl}",
-        use_file_scale_on_select: bool = True,
-    ) -> RetargetSourcePanelAction:
-        assert self.settings is not None
-        self.settings.render(f"{label} input")
-        _, self.path_text = retarget_path_input(label, self.path_text)
-        imgui.same_line()
-        if retarget_button(f"Browse##{self.dialog_key}"):
-            dialogs.open_file(
-                self.dialog_key,
-                f"Select {label}",
-                filters,
-                self.path_text,
-            )
-        imgui.same_line()
-        load_requested = retarget_button(f"Load##{self.dialog_key}", "primary")
-
-        selected_path = dialogs.selected(self.dialog_key)
-        if selected_path is not None:
-            self.path_text = selected_path
-            if use_file_scale_on_select:
-                self.settings.use_file_defaults(selected_path)
-
-        scale_factor = None
-        if loaded:
-            scale_text = "?" if current_scale is None else f"{current_scale:g}"
-            imgui.text(f"Source quick scale: {scale_text}")
-            imgui.same_line()
-            factors = (100.0, 10.0, 0.1, 0.01)
-            for index, factor in enumerate(factors):
-                if retarget_button(
-                    f"x{factor:g}##{self.dialog_key}_quick_scale_{factor:g}"
-                ):
-                    scale_factor = factor
-                if index != len(factors) - 1:
-                    imgui.same_line()
-
-        return RetargetSourcePanelAction(
-            load_requested=load_requested,
-            selected_path=selected_path,
-            scale_factor=scale_factor,
+        loaded,
+        use_defaults,
+        filters="Motion files{.bvh,.fbx,.npz,.npy,.pkl}",
+    ):
+        path = dialogs.choose(
+            self.dialog_key, "Open source", filters, self.path_text, primary=not loaded
         )
+        if not path:
+            return False
+        self.path_text = path
+        if use_defaults:
+            self.settings.use_file_defaults(path)
+        return True
+
+    def render_options(self):
+        self.path_text = ui.text_input("Source path", self.path_text)
+        self.settings.render()
+        return retarget_button("Load source with these settings")
 
 
 def validate_same_skeleton(reference, candidate) -> None:
@@ -362,16 +559,21 @@ def validate_same_skeleton(reference, candidate) -> None:
 
 
 __all__ = [
+    "PREVIEW_FRAMES",
     "RetargetFileDialogs",
     "RetargetMotionPreview",
     "RetargetSourceLoader",
     "RetargetSourcePanel",
-    "RetargetSourcePanelAction",
     "RetargetSourceSettings",
     "RetargetViewMode",
+    "config_output_path",
+    "confirm_clear",
     "dialog_location",
     "retarget_button",
-    "retarget_path_input",
+    "PairBrowser",
+    "frame_subjects",
+    "viewport_controls",
+    "quick_scale",
     "retarget_view_mode_buttons",
     "retarget_assets_directory",
     "validate_same_skeleton",

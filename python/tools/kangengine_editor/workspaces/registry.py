@@ -102,12 +102,16 @@ class Registration:
     def register_workspace(
         self, name: str, *, left: tuple[str, ...] = (), bottom: str = "",
         preview: tuple[str, ...] = (), hidden: tuple[str, ...] = (),
+        right: tuple[str, ...] = (), inspector: tuple[str, ...] = (),
     ) -> None:
         _check_name(name)
         if name in self.workspaces:
             raise ValueError(f"Duplicate workspace: {name}")
         options = {}
-        for slot, names in (("left", left), ("preview", preview), ("hidden", hidden)):
+        for slot, names in (
+            ("left", left), ("preview", preview), ("right", right),
+            ("inspector", inspector), ("hidden", hidden),
+        ):
             if isinstance(names, str):
                 raise TypeError(f"{slot} expects a sequence of panel names")
             names = tuple(names)

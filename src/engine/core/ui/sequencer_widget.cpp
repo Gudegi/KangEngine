@@ -22,14 +22,14 @@ PlaybackAction playbackButtons(bool playing, bool& loop, float playWidth,
     if (EditorWidgets::button(playing ? "Pause" : "Play", "primary", playWidth))
         action = PlaybackAction::Toggle;
     if (showStep) {
-        ImGui::SameLine();
+        EditorWidgets::sameLineIfFits(EditorWidgets::buttonWidth("Step"));
         if (ImGui::Button("Step"))
             action = PlaybackAction::Step;
     }
-    ImGui::SameLine();
+    EditorWidgets::sameLineIfFits(EditorWidgets::buttonWidth("Reset"));
     if (ImGui::Button("Reset"))
         action = PlaybackAction::Reset;
-    ImGui::SameLine();
+    EditorWidgets::sameLineIfFits(EditorWidgets::checkboxWidth("Loop"));
     ImGui::Checkbox("Loop", &loop);
     return action;
 }
@@ -104,7 +104,7 @@ static bool SequencerAddDelButton(ImDrawList* draw_list, ImVec2 pos,
     bool overBtn = btnRect.Contains(io.MousePos);
     bool containedClick = overBtn && btnRect.Contains(io.MouseClickedPos[0]);
     bool clickedBtn = containedClick && io.MouseReleased[0];
-    int btnColor = overBtn ? 0xAAEAFFAA : 0x77A3B2AA;
+    const auto btnColor = ImGui::GetColorU32(overBtn ? ImGuiCol_CheckMark : ImGuiCol_TextDisabled);
     if (containedClick && io.MouseDownDuration[0] > 0)
         btnRect.Expand(2.0f);
 
@@ -137,16 +137,24 @@ void FrameTrack::drawInterval(ImDrawList* draw, int start, int end,
     const float left = key ? xAt(start + 0.5) - keyRadius : xAt(start);
     const float right = key ? xAt(start + 0.5) + keyRadius : xAt(end + 1.0);
     const ImRect rect(left, y + 2.f, right, y + height - 2.f);
-    if (rect.Overlaps(ImRect(draw->GetClipRectMin(), draw->GetClipRectMax())))
+    if (!rect.Overlaps(ImRect(draw->GetClipRectMin(), draw->GetClipRectMax())))
+        return;
+    if (key) {
+        const auto center = rect.GetCenter();
+        draw->AddQuadFilled({center.x, rect.Min.y}, {rect.Max.x, center.y},
+                            {center.x, rect.Max.y}, {rect.Min.x, center.y}, color);
+    } else {
         draw->AddRectFilled(rect.Min, rect.Max, color, rounding);
+    }
 }
 
-static int drawKeyTrack(const KeyTrack& track, ImDrawList* draw, ImVec2 origin,
+static int drawKeyTrack(const KeyTrack& track, ImU32 color, ImDrawList* draw, ImVec2 origin,
                         float frameWidth, float height, float pressX) {
     const FrameTrack row{origin.x, origin.y, height, frameWidth};
-    const float radius = ImMax(3.0f, frameWidth * 0.5f);
+    const float radius = ImMax(3.0f * panelScale(), frameWidth * 0.5f);
     int frame = static_cast<int>(row.frameAt(pressX));
     float closest = radius;
+    const float rounding = ImGui::GetStyle().FrameRounding;
     for (const auto& [start, end] : track.intervals) {
         if (start == end) {
             const float distance = ImAbs(pressX - row.xAt(start + 0.5));
@@ -155,7 +163,7 @@ static int drawKeyTrack(const KeyTrack& track, ImDrawList* draw, ImVec2 origin,
                 closest = distance;
             }
         }
-        row.drawInterval(draw, start, end, track.color, 2.f, radius);
+        row.drawInterval(draw, start, end, color, rounding, radius);
     }
     return frame;
 }
@@ -325,10 +333,12 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
         *firstFrame = sequence->GetFrameMin();
 
     const int firstFrameUsed = firstFrame ? *firstFrame : 0;
-    const auto surface = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
-    const auto text = ImGui::GetStyleColorVec4(ImGuiCol_Text);
-    const auto ruler = ImGui::GetColorU32(ImLerp(surface, text, 0.13f));
-    const auto accent = ImGui::GetColorU32(ImGuiCol_CheckMark);
+    const auto& theme = editorTheme();
+    const auto ruler = ImGui::GetColorU32(ImGuiCol_Button);
+    const auto tick = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    const auto grid = ImGui::GetColorU32(ImGuiCol_Separator, 0.65f);
+    const auto marker = ImGui::GetColorU32(theme.onColor);
+    const auto accent = ImGui::GetColorU32(theme.warning);
     if (expanded && !*expanded) {
         ImGui::InvisibleButton(
             "canvas", ImVec2(canvas_size.x - canvas_pos.x, (float)itemHeight));
@@ -374,10 +384,9 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
         draw_list->AddRectFilled(canvas_pos, canvas_pos + canvas_size,
                                  ImGui::GetColorU32(ImGuiCol_WindowBg), 0);
         if (config.legendWidthValue) {
-            const unsigned int splitterColor = legendResizeHeld ? 0xFF9F8CFF
-                                               : legendResizeHovered
-                                                   ? 0xAA9F8CFF
-                                                   : 0x55404040;
+            const auto splitterColor = ImGui::GetColorU32(
+                legendResizeHeld ? ImGuiCol_SeparatorActive :
+                legendResizeHovered ? ImGuiCol_SeparatorHovered : ImGuiCol_Separator);
             draw_list->AddLine(
                 ImVec2(canvas_pos.x + legendWidth, canvas_pos.y + itemHeight),
                 ImVec2(canvas_pos.x + legendWidth,
@@ -453,12 +462,12 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
                 draw_list->AddLine(
                     ImVec2((float)px, canvas_pos.y + (float)tiretStart),
                     ImVec2((float)px, canvas_pos.y + (float)tiretEnd - 1),
-                    0xFF606060, 1);
+                    tick, 1);
 
                 draw_list->AddLine(
                     ImVec2((float)px, canvas_pos.y + (float)itemHeight),
                     ImVec2((float)px, canvas_pos.y + (float)regionHeight - 1),
-                    0x30606060, 1);
+                    grid, 1);
             }
 
             if (baseIndex && px > (canvas_pos.x + legendWidth)) {
@@ -481,13 +490,9 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
 
             if (px <= (canvas_size.x + canvas_pos.x) &&
                 px >= (canvas_pos.x + legendWidth)) {
-                // draw_list->AddLine(ImVec2((float)px, canvas_pos.y +
-                // (float)tiretStart), ImVec2((float)px, canvas_pos.y +
-                // (float)tiretEnd - 1), 0xFF606060, 1);
-
                 draw_list->AddLine(ImVec2(float(px), float(tiretStart)),
                                    ImVec2(float(px), float(tiretEnd)),
-                                   0x30606060, 1);
+                                   grid, 1);
             }
         };
         const int frameMin = sequence->GetFrameMin();
@@ -497,13 +502,6 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
         }
         if ((frameMax - frameMin) % frameStep != 0)
             drawLine(frameMax, itemHeight);
-        /*
-                 draw_list->AddLine(canvas_pos, ImVec2(canvas_pos.x,
-           canvas_pos.y + controlHeight), 0xFF000000, 1);
-                 draw_list->AddLine(ImVec2(canvas_pos.x, canvas_pos.y +
-           itemHeight), ImVec2(canvas_size.x, canvas_pos.y + itemHeight),
-           0xFF000000, 1);
-                 */
         // clip content
 
         draw_list->PushClipRect(childFramePos, childFramePos + childFrameSize,
@@ -550,8 +548,8 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
         }
 
         // slots background
-        const ImU32 trackColors[] = {ImGui::GetColorU32(ImLerp(surface, text, 0.10f)),
-                                     ImGui::GetColorU32(ImLerp(surface, text, 0.06f))};
+        const ImU32 trackColors[] = {ImGui::GetColorU32(ImGuiCol_FrameBg),
+                                     ImGui::GetColorU32(ImGuiCol_WindowBg)};
         customHeight = 0;
         for (int i = 0; i < sequenceCount; i++) {
             ImU32 col = trackColors[i & 1];
@@ -596,7 +594,7 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
                 ImVec2(contentMin.x + canvas_size.x,
                        contentMin.y + itemHeight * (*selectedEntry + 1) +
                            customHeight),
-                0x801080FF, 1.f);
+                ImGui::GetColorU32(ImGuiCol_HeaderActive), 1.f);
         }
 
         // slots
@@ -612,7 +610,8 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
                 const bool active = trackActive && press.x >= topRect.Min.x &&
                     press.y >= pos.y - 1 && press.y < pos.y - 1 + itemHeight;
                 const int anchor = drawKeyTrack(
-                    *track, draw_list, pos, framePixelWidth, float(itemHeight),
+                    *track, track->color.value_or(theme.trackColor(i)), draw_list, pos,
+                    framePixelWidth, float(itemHeight),
                     active ? press.x : pos.x);
                 if (active && currentFrame && (sequenceOptions & SequencerChangeFrame)) {
                     sequence->activeKeyTrack = i;
@@ -654,13 +653,13 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
                     markerX <= contentMin.x + canvas_size.x) {
                     draw_list->AddLine(
                         ImVec2(markerX, slotP1.y),
-                        ImVec2(markerX, slotP2.y), 0xFFFFFFFF,
+                        ImVec2(markerX, slotP2.y), marker,
                         std::max(2.0f, config.cursorWidth * 0.35f));
                     draw_list->AddTriangleFilled(
                         ImVec2(markerX, slotP1.y),
                         ImVec2(markerX - 4.0f, slotP1.y + 5.0f),
                         ImVec2(markerX + 4.0f, slotP1.y + 5.0f),
-                        0xFFFFFFFF);
+                        marker);
                 }
             }
             if (ImRect(slotP1, slotP2).Contains(io.MousePos) &&
@@ -679,7 +678,7 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
                 ImRect(slotP1, slotP2)};
 
             const unsigned int quadColor[] = {
-                0xFFFFFFFF, 0xFFFFFFFF, slotColor + (selected ? 0 : 0x202020)};
+                marker, marker, ImGui::GetColorU32(ImGuiCol_Text, 0.15f)};
             if (movingEntry == -1 &&
                 (sequenceOptions &
                  SequencerEditStartEnd)) // TODOFOCUS &&
@@ -840,14 +839,16 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
                 ImVec2(contentMin.x + 100, canvas_pos.y + 2),
                 ImVec2(contentMin.x + 100 + 30, canvas_pos.y + itemHeight - 2));
             bool inRectCopy = rectCopy.Contains(io.MousePos);
-            unsigned int copyColor = inRectCopy ? 0xFF1080FF : 0xFF000000;
+            const auto copyColor = ImGui::GetColorU32(
+                inRectCopy ? ImGuiCol_CheckMark : ImGuiCol_Text);
             draw_list->AddText(rectCopy.Min, copyColor, "Copy");
 
             ImRect rectPaste(
                 ImVec2(contentMin.x + 140, canvas_pos.y + 2),
                 ImVec2(contentMin.x + 140 + 30, canvas_pos.y + itemHeight - 2));
             bool inRectPaste = rectPaste.Contains(io.MousePos);
-            unsigned int pasteColor = inRectPaste ? 0xFF1080FF : 0xFF000000;
+            const auto pasteColor = ImGui::GetColorU32(
+                inRectPaste ? ImGuiCol_CheckMark : ImGuiCol_Text);
             draw_list->AddText(rectPaste.Min, pasteColor, "Paste");
 
             if (inRectCopy && io.MouseReleased[0]) {
@@ -876,25 +877,26 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
             ImVec2 scrollBarA(scrollBarMin.x + legendWidth, scrollBarMin.y - 2);
             ImVec2 scrollBarB(scrollBarMin.x + canvas_size.x,
                               scrollBarMax.y - 1);
-            draw_list->AddRectFilled(scrollBarA, scrollBarB, 0xFF222222, 0);
+            const float rounding = ImGui::GetStyle().ScrollbarRounding;
 
             ImRect scrollBarRect(scrollBarA, scrollBarB);
             bool inScrollBar = scrollBarRect.Contains(io.MousePos);
 
-            draw_list->AddRectFilled(scrollBarA, scrollBarB, 0xFF101010, 8);
+            draw_list->AddRectFilled(scrollBarA, scrollBarB,
+                                     ImGui::GetColorU32(ImGuiCol_ScrollbarBg), rounding);
 
             ImVec2 scrollBarC(scrollBarMin.x + legendWidth + startFrameOffset,
                               scrollBarMin.y);
             ImVec2 scrollBarD(scrollBarMin.x + legendWidth + barWidthInPixels +
                                   startFrameOffset,
                               scrollBarMax.y - 2);
-            draw_list->AddRectFilled(
-                scrollBarC, scrollBarD,
-                (inScrollBar || movingScrollBar) ? 0xFF606060 : 0xFF505050, 6);
+            const auto grab = movingScrollBar ? ImGuiCol_ScrollbarGrabActive :
+                              inScrollBar ? ImGuiCol_ScrollbarGrabHovered : ImGuiCol_ScrollbarGrab;
+            draw_list->AddRectFilled(scrollBarC, scrollBarD, ImGui::GetColorU32(grab), rounding);
 
             ImRect barHandleLeft(scrollBarC,
-                                 ImVec2(scrollBarC.x + 14, scrollBarD.y));
-            ImRect barHandleRight(ImVec2(scrollBarD.x - 14, scrollBarC.y),
+                                 ImVec2(scrollBarC.x + config.scrollBarHeight, scrollBarD.y));
+            ImRect barHandleRight(ImVec2(scrollBarD.x - config.scrollBarHeight, scrollBarC.y),
                                   scrollBarD);
 
             bool onLeft = barHandleLeft.Contains(io.MousePos);
@@ -905,10 +907,10 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
 
             draw_list->AddRectFilled(
                 barHandleLeft.Min, barHandleLeft.Max,
-                (onLeft || sizingLBar) ? 0xFFAAAAAA : 0xFF666666, 6);
+                (onLeft || sizingLBar) ? accent : tick, rounding);
             draw_list->AddRectFilled(
                 barHandleRight.Min, barHandleRight.Max,
-                (onRight || sizingRBar) ? 0xFFAAAAAA : 0xFF666666, 6);
+                (onRight || sizingRBar) ? accent : tick, rounding);
 
             ImRect scrollBarThumb(scrollBarC, scrollBarD);
             const float minBarWidth = config.minScrollBarWidth;

@@ -1,7 +1,7 @@
 #include "motion_sequencer_panel.hpp"
 #include "panel_layout.hpp"
 #include "animation/frame_time.hpp"
-#include "engine/graphics/material/colors.hpp"
+#include "editor_widgets.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
 
@@ -59,17 +59,8 @@ class MotionSequencerPanel::MotionSequence : public UI::SequenceInterface {
             *end = &track.end;
         if (type)
             *type = 0;
-        if (color) {
-            constexpr ColorType colors[] = {
-                ColorType::PASTEL_SKY,    ColorType::PASTEL_GREEN,
-                ColorType::PASTEL_CORAL,  ColorType::PASTEL_PURPLE,
-                ColorType::PASTEL_YELLOW,
-            };
-            const Color& pg = ColorLibrary::get(
-                colors[item % (sizeof(colors) / sizeof(colors[0]))]);
-            *color =
-                ImGui::ColorConvertFloat4ToU32(ImVec4(pg.r, pg.g, pg.b, pg.a));
-        }
+        if (color)
+            *color = editorTheme().trackColor(item);
     }
 
   private:
@@ -238,7 +229,7 @@ void MotionSequencerPanel::handlePlaybackShortcuts() {
 
 void MotionSequencerPanel::processPlaybackShortcuts(bool accelerate,
                                                    bool togglePlayback) {
-    if (!GImGui || !GImGui->WithinFrameScope)
+    if (!GImGui || !GImGui->WithinFrameScope || (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled))
         return;
     const int frame = ImGui::GetFrameCount();
     if (frame == _lastPlaybackShortcutFrame)
@@ -257,25 +248,18 @@ void MotionSequencerPanel::processPlaybackShortcuts(bool accelerate,
         setCurrentFrame(*seek);
 }
 
-float MotionSequencerPanel::updateRowHeight() {
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    _uiScale.update(static_cast<int>(viewport->WorkSize.x * viewport->DpiScale),
-                    static_cast<int>(viewport->WorkSize.y * viewport->DpiScale),
-                    static_cast<int>(viewport->WorkSize.x),
-                    static_cast<int>(viewport->WorkSize.y), viewport->DpiScale);
-    const auto logicalPx = [this](float value) {
-        return _uiScale.logicalPx(value);
-    };
+float MotionSequencerPanel::logicalPx(float value) const {
+    return _uiScale.logicalPx(value) * panelScale();
+}
+
+float MotionSequencerPanel::trackHeight() const {
     return std::ceil(std::max(logicalPx(20.0f),
                               ImGui::GetTextLineHeight() + logicalPx(8.0f)));
 }
 
 void MotionSequencerPanel::buildPanel() {
-    const float rowHeight = updateRowHeight();
+    const float rowHeight = trackHeight();
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const auto logicalPx = [this](float value) {
-        return _uiScale.logicalPx(value);
-    };
     const float panelPaddingY = logicalPx(10.0f);
     const float itemSpacingY = logicalPx(6.0f);
     const float sequencerMinHeight =
@@ -356,43 +340,37 @@ std::pair<std::string, bool> MotionSequencerPanel::buildTimeline() {
     if (!GImGui || !GImGui->WithinFrameScope)
         return {};
     ImGui::PushID(this);
-    auto result = drawTimeline(updateRowHeight());
+    auto result = drawTimeline(trackHeight());
     ImGui::PopID();
     return result;
 }
 
 std::pair<std::string, bool> MotionSequencerPanel::drawTimeline(float rowHeight) {
-    const auto logicalPx = [this](float value) {
-        return _uiScale.logicalPx(value);
-    };
     const ImGuiStyle& style = ImGui::GetStyle();
     // Preserve built-in arrow acceleration and leave Space to the application.
     processPlaybackShortcuts(true, false);
 
     const double d = duration();
     const double displayTime = std::min(_time, d);
-    const auto buttonWidth = [&style](const char* label) {
-        return ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.0f;
-    };
+    using EditorWidgets::buttonWidth;
+    using EditorWidgets::checkboxWidth;
+    using EditorWidgets::sameLineIfFits;
     const auto buttonMinWidth = [&](const char* label, float minWidth) {
         return std::max(logicalPx(minWidth), buttonWidth(label));
-    };
-    const auto checkboxWidth = [&style](const char* label) {
-        return ImGui::GetFrameHeight() + style.ItemInnerSpacing.x +
-               ImGui::CalcTextSize(label).x;
     };
     const char* foldLabel = _folded ? "Show" : "Hide";
     if (ImGui::Button(foldLabel,
                       ImVec2(buttonMinWidth(foldLabel, 52.0f), 0.0f)))
         _folded = !_folded;
-    ImGui::SameLine();
-    ImGui::Text("%g fps", _fps);
-    ImGui::SameLine();
+    sameLineIfFits(ImGui::CalcTextSize("000 fps").x);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%g fps", _fps);
     const float frameInputWidth = ImGui::CalcTextSize("000000").x +
                                   style.FramePadding.x * 2.0f;
-    const float statusWidth = ImGui::CalcTextSize("Frame").x + frameInputWidth +
-        ImGui::CalcTextSize("/000000  0000.000s / 0000.000s").x +
-        style.ItemSpacing.x * 2.0f;
+    const float frameWidth = ImGui::CalcTextSize("Frame").x + style.ItemSpacing.x + frameInputWidth;
+    sameLineIfFits(frameWidth);
+    const float statusWidth = frameWidth + style.ItemSpacing.x +
+                              ImGui::CalcTextSize("/ 000000   0000.000 s / 0000.000 s").x;
     const float statusStartX = ImGui::GetCursorPosX();
     const float playButtonWidth =
         std::max(buttonMinWidth("Play", 58.0f), buttonMinWidth("Pause", 58.0f));
@@ -420,8 +398,11 @@ std::pair<std::string, bool> MotionSequencerPanel::drawTimeline(float rowHeight)
                         ImGuiInputTextFlags_EnterReturnsTrue))
         setCurrentFrame(inputFrame);
     ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::Text("/%d  %.3fs / %.3fs", std::max(_numFrames - 1, 0), displayTime, d);
+    char time[80];
+    std::snprintf(time, sizeof(time), "/ %d   %.3f s / %.3f s",
+                  std::max(_numFrames - 1, 0), displayTime, d);
+    sameLineIfFits(ImGui::CalcTextSize(time).x);
+    ImGui::TextDisabled("%s", time);
 
     if (_folded)
         return {};
@@ -435,13 +416,13 @@ std::pair<std::string, bool> MotionSequencerPanel::drawTimeline(float rowHeight)
         setPlaying(!_playing);
     else if (action == UI::PlaybackAction::Reset)
         setCurrentFrame(0);
-    ImGui::SameLine();
+    sameLineIfFits(checkboxWidth("Fit clip"));
     const bool fitToContentChanged =
         ImGui::Checkbox("Fit clip", &_fitToContent);
-    ImGui::SameLine();
+    sameLineIfFits(speedSliderWidth + style.ItemInnerSpacing.x + ImGui::CalcTextSize("Speed").x);
     ImGui::SetNextItemWidth(speedSliderWidth);
     ImGui::SliderFloat("Speed", &_timeScale, 0.0f, 4.0f, "%.2fx");
-    ImGui::SameLine();
+    sameLineIfFits(buttonWidth("Presets"));
     if (ImGui::Button("Presets"))
         ImGui::OpenPopup("Playback speed");
     if (ImGui::BeginPopup("Playback speed")) {
@@ -454,7 +435,7 @@ std::pair<std::string, bool> MotionSequencerPanel::drawTimeline(float rowHeight)
         ImGui::EndPopup();
     }
 
-    ImGui::SameLine();
+    sameLineIfFits(buttonWidth("Range"));
     ImGui::BeginDisabled(!_loop || _tracks.empty());
     if (ImGui::Button("Range"))
         ImGui::OpenPopup("Playback range");
@@ -516,7 +497,7 @@ std::pair<std::string, bool> MotionSequencerPanel::drawTimeline(float rowHeight)
     const bool changed =
         UI::sequencer(&sequence, &frame, &_expanded, &_selectedTrack,
                       &_firstFrame, UI::SequencerChangeFrame, config);
-    _legendWidth = legendWidth / std::max(_uiScale.value(), 1e-6f);
+    _legendWidth = legendWidth / logicalPx(1.0f);
     if (changed)
         setCurrentFrame(frame);
 

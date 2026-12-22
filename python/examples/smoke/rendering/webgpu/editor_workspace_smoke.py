@@ -1,18 +1,24 @@
 """Exercise workspace layouts and motion tools with windowless ImGui input."""
 
+from dataclasses import replace
 from pathlib import Path
 import sys
+import time
 from unittest.mock import patch
 
 import kangengine as ke
+from kangengine.animation._editing.sample_motion import walking_clip
 from kangengine.app.mcp.control import camera_get
+from kangengine.exports import save_motion_bvh
 import numpy as np
+from preferences_smoke import preferences
 from remote_ui_smoke import (
-    click, click_button, isolated_preferences, pointer, preferences_path, press, widget_position,
+    capture, click, click_button, isolated_preferences, pointer, preferences_path, press, widget_position,
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from kangengine_editor import ui
 from kangengine_editor.editor import Editor, parse_args
 from kangengine_editor.workspaces import registry
 from simulation.scene_editor_ball_drop import BallDrop
@@ -24,6 +30,13 @@ def switch(app, name):
     for _ in range(3):
         app.update_and_draw()
     assert app._panel_layout.workspace == name
+
+
+def tool_row(app, name):
+    # At the 14 px smoke preset the View menu uses 18 px rows after the built-ins.
+    panels = [panel for panel in app.registry.panels if panel != "Add-ons"]
+    row = len(panels) if name == "Reset Dock Layout" else panels.index(name)
+    return 169 + row * 18
 
 
 def open_from_view(app, name, menu_y):
@@ -84,7 +97,7 @@ def check_motion_tools(app, motion):
     click_button(app, "Edit Motion", colored=True)
     edit = app.tools["Edit"]
     assert edit.frame == 89 and edit.range_start <= 89 <= edit.range_end
-    click_button(app, "Add target")
+    click_button(app, "Add target", colored=True)
     assert edit.edits.target(89, edit.joint_idx) is not None, edit.status
     app.close_motion()
     edit = app.open_motion()
@@ -135,12 +148,129 @@ def check_motion_tools(app, motion):
     app._panel_layout.select_workspace("Animation")
 
 
+def check_retarget(app, directory):
+    def choose(key, path):
+        def selection(dialog):
+            return dialog == key, str(path) if dialog == key else ""
+
+        with patch.object(ke.imgui, "display_file_dialog", selection):
+            app.update_and_draw()
+        assert not app.registry.panel_errors
+
+    motion = save_motion_bvh(directory / "Walk.bvh", walking_clip())
+    pair = directory / "walk_angle_retarget.json"
+    result = directory / "result.bvh"
+    for _ in range(3):
+        app.update_and_draw()
+    click_button(app, "Angle##method", colored=True)
+    angle = app.tools["Angle"]
+    choose("angle_source_motion", motion)
+    choose("target_skeleton", motion)
+    assert angle.config is not None, angle.status
+    click_button(app, "Auto-map matching names", colored=True)
+    assert len(angle.config.joint_map) == angle.source_edit.tree.num_joints()
+    # Equal rigs should line up in both depth and height, regardless of bind origin.
+    def positions(rig):
+        return np.asarray([np.asarray(j.get_world_translation()) for j in rig.joint_prims])
+
+    left, right = positions(angle.source_edit), positions(angle.target_edit)
+    np.testing.assert_allclose(left[:, 1:], right[:, 1:], atol=1e-5)
+    assert left[:, 2].min() > 0
+    angle.browser.table.query = "leftshoulder"
+    rows = {}
+    draw_row = ui.mapping_row
+
+    def record(row, *args, **kwargs):
+        rows[row] = ke.imgui.cursor_screen_pos()
+        return draw_row(row, *args, **kwargs)
+
+    with patch.object(ui, "mapping_row", record):
+        app.update_and_draw()
+    assert list(rows) == ["3"], rows
+    x, y = rows["3"]
+    click(app, x + 12, y + 8)
+    assert angle.selected_source_joint == angle.selected_target_joint == 3
+    angle.browser.table.query = ""
+    click_button(app, "Overlay##compare", colored=True)
+    np.testing.assert_allclose(positions(angle.source_edit), positions(angle.target_edit), atol=1e-5)
+    click_button(app, "Side by side##compare", colored=True)
+    np.testing.assert_allclose(positions(angle.target_edit), right, atol=1e-5)
+    choose("save_retarget_config", pair)
+    assert pair.is_file(), angle.status
+    click_button(app, "Preview full motion", colored=True)
+    click_button(app, "Overlay##compare", colored=True)
+    np.testing.assert_allclose(angle.source_preview.points(), angle.target_preview.points(), atol=1e-5)
+    click_button(app, "Side by side##compare", colored=True)
+    choose("save_retarget_motion", result)
+    saved = ke.asset.BVHLoader.load_motion(bvh_path=str(result), scale=1.0)
+    assert saved.num_frames() == angle.source_motion.num_frames()
+
+    # Failed replacements leave the previous preview usable.
+    preview = angle.result_motion
+    choose("angle_source_motion", directory / "missing.bvh")
+    assert angle.result_motion is preview and angle.showing_result
+    choose("retarget_config", directory / "missing_angle_retarget.json")
+    assert angle.result_motion is preview and angle.showing_result
+
+    # A new clip retains the mapping, but requires a fresh result.
+    replacement = save_motion_bvh(directory / "Other.bvh", walking_clip())
+    choose("angle_source_motion", replacement)
+    assert angle.source_edit.asset_path == replacement, angle.status
+    assert angle.config.joint_map and angle.result_motion is None
+    click_button(app, "Preview full motion", colored=True)
+    click_button(app, "Mapping", colored=True)
+    angle._select_source(0)
+    click_button(app, "Unmap", colored=True)
+    assert angle.result_motion is None and not app.playback_controller.has_targets
+    stale = directory / "stale.bvh"
+    angle.motion_path_text = str(stale)
+    angle._save_motion()
+    assert not stale.exists()
+
+    angle._clear_all()
+    choose("retarget_config", pair)
+    assert angle.config.joint_map and not angle.has_unsaved_edits(), angle.status
+    angle._compute_retarget(5)
+    assert angle.result_motion.num_frames() == 5
+    with patch.object(ke.animation, "AngleRetargeter", side_effect=ValueError("bad pose")):
+        angle._compute_retarget(None)
+    assert angle.result_motion is None and "bad pose" in angle.status
+    assert angle.config.joint_map and not app.playback_controller.has_targets
+    angle._compute_retarget(5)
+    assert angle.result_motion is not None
+    angle.target_edit.multiply_root_scale(2)
+    angle.motion_path_text = str(stale)
+    angle._save_motion()
+    assert not stale.exists() and angle.result_motion is None
+
+    click_button(app, "Robot IK##method", colored=True)
+    choose("ik_source_motion", motion)
+    assert app.tools["IK"].source_path == motion
+    click_button(app, "Angle##method", colored=True)
+    assert angle.config.joint_map and not app.registry.panel_errors
+
+
+def check_retarget_y_up(app):
+    angle = app.tools["Angle"]
+    for _ in range(3):
+        app.update_and_draw()
+    assert app.up_axis == ke.UpAxis.Y
+    for rig in (angle.source_edit, angle.target_edit):
+        points = [joint.get_world_translation() for joint in rig.joint_prims]
+        assert abs(points[0].z) < 1e-5
+        assert 0 < min(p.y for p in points) < 0.03
+    assert not angle.has_unsaved_edits()
+
+
 def check_welcome(app):
     app._welcome = app.args.welcome
     for _ in range(4):
         app.update_and_draw()
     press(app, ke.keys.ESCAPE)
     assert not app._welcome
+    # The menu owns its dismissal key. A click in the viewport must regain focus.
+    click(app, 18, 10)
+    press(app, ke.keys.ESCAPE)
     # In the empty editor Escape still opens the exit prompt and cancels it.
     click(app, 400, 400)
     assert not app.keyboard_input_captured
@@ -356,6 +486,19 @@ def check_tool_failures(app):
     background = app.open_tool("Background")
     foreground = app.open_tool("Foreground")
     foreground.sequencer.set_motion("Preview", 10, 30)
+    with (
+        patch.object(foreground, "draw_viewport_header", side_effect=lambda: ui.steps(("Open", "Save"), 1)) as header,
+        patch.object(foreground, "draw_viewport_overlay", side_effect=lambda: ui.viewport_pair(app, "A", "B")) as overlay,
+        patch.object(background, "draw_viewport_header") as hidden,
+    ):
+        app.update_and_draw()
+        header.assert_called_once()
+        overlay.assert_called_once()
+        hidden.assert_not_called()
+        assert not foreground._callback_error
+    with patch.object(foreground, "owns_input", return_value=True):
+        press(app, ke.keys.SPACE)
+        assert not app.playback_controller.playing
     with patch.object(background, "poll", side_effect=ValueError("job failed")) as poll:
         with patch.object(foreground, "pre_render") as render:
             app.update_and_draw()
@@ -421,7 +564,7 @@ def check_addon(app, directory, events):
                 assert app.monitor_frame == frame
 
     edit._seek(17)
-    open_from_view(app, "Training Monitor", 331)
+    open_from_view(app, "Training Monitor", tool_row(app, "Training Monitor"))
     assert layout.workspace == "Layout" and not app.playback_controller.playing
     assert app.monitor_frame == app.timeline_frame() == 17
     assert app.playback_controller.get_targets() == [edit.timeline]
@@ -472,6 +615,70 @@ def check_reenabled(app):
     assert layout.is_panel_open("Training Monitor")
 
 
+def check_theme(app, directory):
+    # Render the same controls through the built-in and external panel paths.
+    bounds = {}
+    colors = {}
+    tones = ("neutral", "primary", "selected", "success", "warning", "danger")
+
+    def draw(name):
+        x, y = ke.imgui.cursor_screen_pos()
+        width, _ = ke.imgui.content_region_avail()
+        ui.heading("Tools")
+        ui.section("Actions")
+        for index, tone in enumerate(tones):
+            if index:
+                ui.same_line_if_fits(tone)
+            ui.button(tone, tone)
+        ui.choice("Mode", ("Local", "World"), "Local")
+        ui.vector3("Translation", [0, 1, 2])
+        ui.rotation("Local rotation (degrees)", ke.Quat(1, 0, 0, 0))
+        ui.property_row("Frame", "24")
+        ui.hint("Preview")
+        ke.imgui.checkbox("Enabled", True)
+        bounds[name] = (int(x), int(y), int(width), int(ke.imgui.cursor_screen_pos()[1]))
+        colors[name] = tuple(float(v) for v in np.asarray(ui.color("primary")))
+
+    app.draw_example = draw
+    panels = app.registry.panels
+    panels["Motion Tools"] = replace(panels["Motion Tools"], draw=lambda app: draw("builtin"))
+
+    def draw_side(name):
+        ui.status("Mapped", "success")
+        ui.progress(0.75)
+        ui.mapping_row("link", "A", "B", selected=True)
+        colors[name] = tuple(float(v) for v in np.asarray(ui.color("primary")))
+
+    app.draw_side = draw_side
+
+    def compare():
+        pixels = capture(app)
+
+        def region(name):
+            x, y, width, end = bounds[name]
+            return pixels[y:end, x:x + width]
+
+        assert colors["builtin"] == colors["addon"] == colors["top"] == colors["bottom"]
+        np.testing.assert_allclose(region("builtin"), region("addon"), atol=1)
+        return region("addon")
+
+    for _ in range(4):
+        app.update_and_draw()
+    original = compare()
+    presets = {colors["addon"]}
+    for index in (1, 2, 0):
+        preferences(app)
+        click(app, 694, 331)  # Theme
+        click(app, 610, 358 + 23 * index)
+        assert f"theme: {index}" in preferences_path(directory).read_text()
+        assert colors["builtin"] == colors["addon"]
+        presets.add(colors["addon"])
+        click(app, 766, 620)  # Close
+        current = compare()
+        assert np.array_equal(current, original) == (index == 0)
+    assert len(presets) == 3
+
+
 def check_overflow(app):
     layout = app._panel_layout
     assert not layout.has_panel("Training Monitor") and not app._editor_addons
@@ -483,12 +690,77 @@ def check_overflow(app):
     switch(app, "Layout")
 
 
-def run_session(args, check, *params, width=1000):
+def check_joint_rotation(app):
+    edit = app.tools["Edit"]
+    edit._seek(20)
+    for _ in range(4):
+        app.update_and_draw()
+    # Hover the head while the right hand owns the Inspector and gizmo.
+    with patch.object(edit, "hover_label", wraps=edit.hover_label) as describe:
+        pointer(app, 1024, 204, 0)
+        deadline = time.monotonic() + 2
+        while not describe.called and time.monotonic() < deadline:
+            app.update_and_draw()
+        assert describe.called
+        assert edit.names[describe.call_args.args[0].instance_index] == "Head"
+        assert edit.names[edit.joint_idx] == "RightHand"
+        assert app.get_selection().prim == edit.handle.prim
+
+    press(app, ke.keys.ESCAPE)
+    assert app.keyboard_input_captured and app.get_selection().prim == edit.handle.prim
+    press(app, ke.keys.ESCAPE)
+    click_button(app, "FK##mode", colored=True)
+    joint = edit.joint_idx
+    parent = edit.parents[joint]
+    assert edit.mode == "FK" and parent >= 0
+
+    def inspector_rotation():
+        with patch.object(ui, "rotation", wraps=ui.rotation) as draw:
+            app.update_and_draw()
+        values = {call.args[0]: call.args[1] for call in draw.call_args_list}
+        return np.asarray(values["Local rotation (degrees)"])
+
+    # Rotate 90 degrees around parent-local Z using a world-aligned handle.
+    original = inspector_rotation()
+    matrix = edit.result.matrices[edit.frame, joint].copy()
+    matrix[:3, :3] = edit.result.matrices[edit.frame, parent, :3, :3] @ [
+        [0, -1, 0], [1, 0, 0], [0, 0, 1]
+    ]
+    expected = np.array([1, 0, 0, 1]) / np.sqrt(2)
+    for action in ("Cancel", "Apply"):
+        edit.handle.set_local_matrix(matrix.T.copy())
+        app.update_and_draw()
+        assert edit.pending is not None
+        np.testing.assert_allclose(abs(inspector_rotation() @ expected), 1, atol=1e-6)
+        if action == "Cancel":
+            before = edit.edits
+            press(app, ke.keys.SPACE)
+            assert not app.playback_controller.playing
+            click(app, 1610, 88)  # Scene path filter at FHD
+            app.send_text_input(text="abc")
+            app.update_and_draw()
+            assert app.keyboard_input_captured
+            for key in (ke.keys.SPACE, ke.keys.BACKSPACE, ke.keys.ENTER):
+                press(app, key)
+                assert edit.pending is not None and edit.edits is before
+        else:
+            with patch.object(edit, "_commit", side_effect=ValueError("invalid pose")):
+                click_button(app, action, colored=True)
+            assert edit.pending is not None and "Apply failed" in edit.status
+        click_button(app, action, colored=True)
+        assert edit.pending is None
+        if action == "Cancel":
+            assert edit.edits is before and "canceled" in edit.status
+        saved = original if action == "Cancel" else expected
+        np.testing.assert_allclose(abs(inspector_rotation() @ saved), 1, atol=1e-6)
+
+
+def run_session(args, check, *params, width=1000, height=850):
     app = Editor(parse_args(args))
     try:
         app.initialize(
             width=width,
-            height=850,
+            height=height,
             up_axis=ke.UpAxis.Y if app.args.y_up else ke.UpAxis.Z,
             headless=True,
             graphics_backend_type=ke.render.BackendType.WEBGPU,
@@ -549,7 +821,7 @@ def check_layout_restore(app, rects, reset):
         assert timeline_rect(app) == rects["Layout"]
         assert not layout.is_panel_open("Inspector")
         click(app, 165, 10)
-        click(app, 200, 335)  # View -> Reset Dock Layout
+        click(app, 200, tool_row(app, "Reset Dock Layout"))
     for _ in range(3):
         app.update_and_draw()
     assert not layout.is_panel_open("Timeline") and layout.is_panel_open("Inspector")
@@ -558,7 +830,27 @@ def check_layout_restore(app, rects, reset):
 
 
 def main():
+    with isolated_preferences():
+        run_session(["--edit"], check_joint_rotation, width=1920, height=1080)
+
+    with isolated_preferences(font_size=14) as directory, patch.object(registry, "ADDON_DIR", directory):
+        (directory / "example.py").write_text(
+            'def register(editor):\n'
+            '    editor.register_panel("Example", lambda app: app.draw_example("addon"))\n'
+            '    editor.register_panel("Top", lambda app: app.draw_side("top"))\n'
+            '    editor.register_panel("Bottom", lambda app: app.draw_side("bottom"))\n'
+            '    editor.register_workspace("Pair", left=("Motion Tools",), preview=("Example",),\n'
+            '                              right=("Top",), inspector=("Bottom",))\n'
+        )
+        run_session(["--workspace", "Pair", "--enable-addon", "example"], check_theme, directory)
+
     with isolated_preferences() as directory, patch.object(registry, "entry_points", return_value=[]):
+        run_session(["--workspace", "Retarget"], check_retarget, directory, width=1920, height=1080)
+        clip = str(directory / "Walk.bvh")
+        run_session(["--retarget", "angle", "--motion", clip, "--model", clip],
+                    check_retarget_y_up, width=1920, height=1080)
+
+    with isolated_preferences(font_size=14) as directory, patch.object(registry, "entry_points", return_value=[]):
         rects = {}
         start = ["--workspace", "Layout"]
         run_session(start, customize_layout, rects)
@@ -566,7 +858,7 @@ def main():
         run_session(start, check_layout_restore, rects, True)
         run_session(start, check_layout_restore, rects, False)
 
-    with isolated_preferences() as directory, patch.object(registry, "ADDON_DIR", directory):
+    with isolated_preferences(font_size=14) as directory, patch.object(registry, "ADDON_DIR", directory):
         run_session([], check_welcome)
         run_session(["--studio"], check_studio)
         run_session([], check_workspaces, directory)
@@ -584,6 +876,9 @@ def main():
             '    app.monitor_frame = app.timeline_frame()\n'
             '    app.monitor_calls = getattr(app, "monitor_calls", 0) + 1\n'
             'def fail(app):\n'
+            '    from kangengine_editor import ui\n'
+            '    ui.heading("Failure")\n'
+            '    ui.button("Stop", "danger")\n'
             '    app.fail_calls = getattr(app, "fail_calls", 0) + 1\n'
             '    raise ValueError("draw failed")\n'
             'def on_scene_replaced(app):\n'

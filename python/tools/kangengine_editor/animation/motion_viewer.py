@@ -13,6 +13,7 @@ from kangengine import animation, asset, imgui, scene, visual
 from kangengine.utils import CoordinateSystem, coordinate_conversion_matrix
 
 from .. import ui
+from .preview_stage import studio_floor, studio_lights
 
 
 _STAGE_COORDINATES = CoordinateSystem.Y_UP_Z_FORWARD
@@ -168,18 +169,7 @@ class MotionTools:
         self.get_camera().set_fov(34.0)
 
         stage = f"{self._motion_preview_root()}/Studio"
-        floor_material = self.create_pbr_material(
-            base_color=(0.12, 0.145, 0.19, 1.0),
-            roughness=0.83,
-            metallic=0.0,
-        )
-        self.floor = self.scene.add_mesh(
-            path=f"{stage}/Floor",
-            mesh_data=ke.geometry.create_plane_data(100.0, ke.UpAxis.Y),
-            material=floor_material,
-        )
-        self.floor.prim.set_pickable(False)
-        self.floor.set_casts_shadow(False)
+        self.floor = studio_floor(self, f"{stage}/Floor", ke.UpAxis.Y)
 
         key = scene.DirectionalLight()
         key.direction = ke.Vec3(-0.5, -1.0, -0.65)
@@ -421,16 +411,7 @@ class MotionTools:
         self.set_camera_view(position=center + size * np.array(offset), target=center)
         if self.floor is None:
             return
-        for prim, offset, color, intensity in (
-            (self.fill, (-1.25, 0.75, 1.1), (0.52, 0.72, 1.0), 7.5),
-            (self.rim, (0.85, 0.9, -1.1), (1.0, 0.69, 0.43), 10.0),
-        ):
-            light = scene.PointLight()
-            light.position = ke.Vec3(*(center + size * np.asarray(offset)))
-            light.color = ke.Vec3(*color)
-            light.intensity = intensity * size**2
-            light.range = size * 6.0
-            prim.set_point_light(light)
+        studio_lights(self.fill, self.rim, center, size, self.up_axis)
 
     def _apply_pose(self) -> None:
         pose = (self.sequencer.current_time(), self.sequencer.loop())
@@ -449,12 +430,12 @@ class MotionTools:
 
     def _path_input(self, label: str, field_name: str, filters: str) -> None:
         value = getattr(self, field_name)
-        imgui.text(label)
+        imgui.text_wrapped(label)
         browse = f"Browse##{field_name}"
         imgui._set_width_before_button(browse)
         _, value = imgui.input_text(f"##{field_name}", value)
-        imgui.same_line()
-        if imgui.button(browse):
+        ui.same_line_if_fits(browse)
+        if ui.button(browse):
             self.dialogs.open_file(field_name, label, filters, value)
         selected = self.dialogs.selected(field_name)
         setattr(self, field_name, value if selected is None else selected)
@@ -468,14 +449,14 @@ class MotionTools:
                 self.status = f"Load failed: {error}"
         clip = self.clips.get(slot)
         if clip is not None:
-            imgui.same_line()
+            ui.same_line_if_fits("Show", checkbox=True)
             changed, visible = imgui.checkbox(f"Show##{slot}", clip.visible)
             if changed:
                 clip.visible = visible
                 clip.visual.set_visible(visible)
                 self._arrange()
-            imgui.same_line()
-            if imgui.button(f"Unload##{slot}"):
+            ui.same_line_if_fits("Unload")
+            if ui.button(f"Unload##{slot}", "danger"):
                 self._remove(slot)
                 self._arrange()
                 self.status = ""
@@ -493,13 +474,9 @@ class MotionTools:
             self.skeletal_coordinates = coordinates(
                 "Motion axes", self.skeletal_coordinates
             )
-            imgui.set_next_item_width(108.0)
-            _, self.skeletal_scale = imgui.input_text(
-                "Scale (blank = auto)", self.skeletal_scale
-            )
+            self.skeletal_scale = ui.text_input("Scale (blank = auto)", self.skeletal_scale)
             if Path(self.skeletal_path).suffix.lower() == ".fbx":
-                imgui.set_next_item_width(108.0)
-                _, self.fbx_clip = imgui.input_text("FBX clip (-1 = auto)", self.fbx_clip)
+                self.fbx_clip = ui.text_input("FBX clip (-1 = auto)", self.fbx_clip)
             else:
                 _, self.bvh_armature = imgui.checkbox(
                     "BVH has armature root", self.bvh_armature
@@ -522,8 +499,7 @@ class MotionTools:
                     self.robot_input_coordinates = coordinates(
                         "Robot BVH axes", self.robot_input_coordinates
                     )
-                    imgui.set_next_item_width(108.0)
-                    _, self.robot_bvh_scale = imgui.input_text(
+                    self.robot_bvh_scale = ui.text_input(
                         "Robot BVH scale (blank = 1)", self.robot_bvh_scale
                     )
                 _, self.clamp_to_limits = imgui.checkbox(
@@ -536,12 +512,13 @@ class MotionTools:
         if self.clips and imgui.button("Frame subjects"):
             self.frame_subjects()
         if self.floor is not None:
-            imgui.same_line()
+            if self.clips:
+                ui.same_line_if_fits("Floor", checkbox=True)
             changed, self.show_floor = imgui.checkbox("Floor", self.show_floor)
             if changed:
                 self.floor.set_visible(self.show_floor)
         if self.clips or self.floor is not None:
-            imgui.same_line()
+            ui.same_line_if_fits("Save PNG...")
         if ui.button("Save PNG...", "success"):
             self.sequencer.set_playing(False)
             day = datetime.now().strftime("%Y%m%d-%H%M%S-%f")

@@ -66,14 +66,16 @@ class Editor(MotionTools, SceneEditor):
             self._set_editor_controls(
                 lambda: animation.draw_file_menu(owner()),
                 lambda prim: owner()._draw_inspector(prim),
+                lambda hit: owner()._hover_label(hit),
+                lambda: owner()._tool_owns_input(),
+                lambda: owner()._draw_viewport("draw_viewport_header"),
+                lambda: owner()._draw_viewport("draw_viewport_overlay"),
             )
             if self.args.path is None and not self.args.studio:
                 self.set_background_color(ke.Vec4(0.035, 0.046, 0.074, 1.0))
                 if self.args.edit is None and not self.args.retarget:
                     self._show_grid()
-        if self.args.path is None and (
-            self.args.edit is not None or self.args.retarget
-        ):
+        if self.args.path is None and self.args.edit is not None:
             self.scene.add_ground(path=f"{self._motion_preview_root()}/Ground")
         if self.args.edit is not None:
             self.open_motion(
@@ -133,6 +135,35 @@ class Editor(MotionTools, SceneEditor):
         self._clear_tools()
         if self.registry is not None:
             self.registry.notify(self, "on_scene_replaced")
+
+    def _input_tool(self):
+        tool = self.tools.get(self.active)
+        if not self._physics_preview_active and (
+            self.active == "Edit" or isinstance(tool, EditorTool)
+        ):
+            return tool
+        return None
+
+    def _draw_viewport(self, event):
+        if self._physics_preview_active:
+            return
+        tool = self.tools.get(self.active)
+        if isinstance(tool, EditorTool) or (
+            self.active in ("Angle", "IK") and self._panel_layout.workspace == "Retarget"
+        ):
+            _call_tool(tool, event)
+
+    def _hover_label(self, hit):
+        if self.active in ("Angle", "IK") and not self._physics_preview_active:
+            return self.tools[self.active].hover_label(hit)
+        tool = self._input_tool()
+        if tool is None:
+            return ""
+        return _call_tool(tool, "hover_label", hit) or ""
+
+    def _tool_owns_input(self):
+        tool = self._input_tool()
+        return tool is not None and bool(_call_tool(tool, "owns_input"))
 
     def _draw_inspector(self, prim):
         tool = self.tools.get(self.active)
@@ -466,6 +497,12 @@ class Editor(MotionTools, SceneEditor):
 
     def _draw_timeline(self):
         timeline = self._active_timeline()
+        if timeline is None and self._panel_layout.workspace == "Retarget":
+            if self.active == "Angle" and self.tools["Angle"].source_motion is not None:
+                imgui.text_wrapped("Choose Source or preview a mapped motion to start playback.")
+            else:
+                imgui.text_wrapped("Open a source motion in Retarget to preview it here.")
+            return
         if timeline is None:
             imgui.text_wrapped("Load or show a motion to use the timeline.")
             if not self._panel_layout.is_panel_open("Motion Tools") and imgui.button(
@@ -475,7 +512,11 @@ class Editor(MotionTools, SceneEditor):
         elif self.active == "Edit":
             self.tools["Edit"].draw("Timeline")
         else:
-            timeline.panel._build_timeline()
+            imgui.begin_disabled(self._tool_owns_input())
+            try:
+                timeline.panel._build_timeline()
+            finally:
+                imgui.end_disabled()
             tool = self.tools.get(self.active)
             if isinstance(tool, EditorTool):
                 _call_tool(tool, "draw_timeline")

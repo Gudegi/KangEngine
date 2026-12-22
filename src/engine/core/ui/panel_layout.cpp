@@ -1,4 +1,5 @@
 #include "panel_layout.hpp"
+#include "editor_widgets.hpp"
 #include <IconsFontAwesome7.h>
 #include <imgui_internal.h>
 #include <algorithm>
@@ -12,6 +13,7 @@ namespace {
 constexpr float MinSidebarWidth = 280.0f;
 constexpr float MaxSidebarWidth = 480.0f;
 constexpr float MaxSidebarRatio = 0.5f;
+constexpr float ToolSidebarRatio = 0.20f;
 constexpr float InspectorHeightRatio = 0.58f;
 constexpr float CameraViewHeightRatio = 0.32f;
 constexpr float TimelineHeightRatio = 0.27f;
@@ -37,26 +39,10 @@ class ToolPanel final : public Panel {
                                           ImGuiWindowFlags_HorizontalScrollbar |
                                           ImGuiWindowFlags_NoFocusOnAppearing);
         struct WindowGuard {
-            bool spacious = false;
-            ~WindowGuard() {
-                if (spacious)
-                    ImGui::PopStyleVar(2);
-                ImGui::End();
-            }
+            ~WindowGuard() { ImGui::End(); }
         } window;
-        if (!visible)
-            return;
-
-        // Keep short panels such as the timeline and split sidebars compact.
-        constexpr int spaciousRows = 18;
-        window.spacious = ImGui::GetWindowHeight() >=
-                          spaciousRows * ImGui::GetFrameHeightWithSpacing();
-        if (window.spacious) {
-            const float em = ImGui::GetFontSize();
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {0.5f * em, 0.3f * em});
-            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0.5f * em, 0.45f * em});
-        }
-        _draw();
+        if (visible)
+            _draw();
     }
 
   private:
@@ -115,12 +101,15 @@ void PanelLayout::addToolPanel(std::string name, std::function<void()> draw) {
 
 void PanelLayout::addWorkspace(std::string name, std::vector<std::string> left,
                                std::string bottom, std::vector<std::string> preview,
-                               const std::vector<std::string>& hidden) {
+                               const std::vector<std::string>& hidden,
+                               std::vector<std::string> right, std::vector<std::string> inspector) {
     auto& workspace = _settings[name];
     workspace.name = std::move(name);
     workspace.bottom = std::move(bottom);
     workspace.left = std::move(left);
     workspace.preview = std::move(preview);
+    workspace.right = std::move(right);
+    workspace.inspector = std::move(inspector);
     workspace.mode = UILayoutMode::Editor;
     for (const auto& panel : _panels)
         if (panel->isOpen())
@@ -136,10 +125,9 @@ void PanelLayout::addWorkspace(std::string name, std::vector<std::string> left,
     };
     for (const auto& id : hidden)
         setDefault(id, false);
-    for (const auto& id : workspace.left)
-        setDefault(id, true);
-    for (const auto& id : workspace.preview)
-        setDefault(id, true);
+    for (auto* tabs : {&workspace.left, &workspace.preview, &workspace.right, &workspace.inspector})
+        for (const auto& id : *tabs)
+            setDefault(id, true);
     if (!workspace.bottom.empty())
         setDefault(workspace.bottom, true);
     _tabs.push_back(&workspace);
@@ -210,7 +198,7 @@ void PanelLayout::selectWorkspace(const std::string& name) {
         if (_tabs[i]->name == name) {
             // Restore after all panels register, before a tool explicitly opens
             // a panel during startup (e.g. the motion editor's timeline).
-            if (_requested < 0)
+            if (!hasWorkspace())
                 loadWorkspaceSettings();
             _requested = static_cast<int>(i);
             return;
@@ -233,11 +221,42 @@ void PanelLayout::applyWorkspace() {
         dock.id = ImGui::GetID(scope.c_str());
     const auto* node = dock.initialized ? ImGui::DockBuilderGetNode(dock.id) : nullptr;
     dock.initialized = node != nullptr;
+    // Leave three fifths for the viewport when both sides hold tools.
+    // A camera preview needs the wider split. Never resize a restored layout here.
+    if (!node && workspace.mode == UILayoutMode::Editor &&
+        !workspace.left.empty() && workspace.preview.empty())
+        dock.ratio = ToolSidebarRatio;
     // Only a viewport resize should clamp a manually adjusted sidebar.
     _lastWidth = node ? node->Size.x : 0;
     for (auto& panel : _panels) {
         panel->setWorkspace(scope);
         panel->setOpen(workspace.isOpen(panel->name()));
+    }
+
+    // Attach newly introduced tabs to the user's existing dock, leaving saved
+    // placements (including floating panels) untouched.
+    if (dock.initialized && workspace.mode == UILayoutMode::Editor) {
+        const auto attach = [&](const auto& tabs, const char* anchor) {
+            auto* host = findPanel(anchor);
+            if (!host || tabs.empty())
+                return;
+            const auto* saved = ImGui::FindWindowSettingsByID(ImHashStr(host->windowName()));
+            if (!saved || !saved->DockId)
+                return;
+            const auto id = saved->DockId;
+            for (const auto& tab : tabs) {
+                const auto* window = findPanel(tab.c_str())->windowName();
+                const auto windowId = ImHashStr(window);
+                if (!ImGui::FindWindowSettingsByID(windowId)) {
+                    ImGui::DockBuilderDockWindow(window, id);
+                    if (&tab == &tabs.front() && isPanelOpen(tab.c_str()))
+                        if (auto* node = ImGui::DockBuilderGetNode(id))
+                            node->SelectedTabId = ImHashStr("#TAB", 0, windowId);
+                }
+            }
+        };
+        attach(workspace.right, PANEL_SCENE);
+        attach(workspace.inspector, PANEL_INSPECTOR);
     }
 }
 
@@ -245,7 +264,9 @@ void PanelLayout::workspaceBar() {
     if (_active < 0)
         return;
     const float height = ImGui::GetFrameHeightWithSpacing();
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 2));
+    const auto& style = ImGui::GetStyle();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                        {style.WindowPadding.x, style.ItemSpacing.y * 0.5f});
     if (ImGui::BeginViewportSideBar("##Workspaces", ImGui::GetMainViewport(),
                                     ImGuiDir_Up, height, ImGuiWindowFlags_NoDecoration |
                                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove)) {
@@ -253,7 +274,7 @@ void PanelLayout::workspaceBar() {
             if (i)
                 ImGui::SameLine();
             const auto& label = _tabs[i]->name;
-            const float width = ImGui::CalcTextSize(label.c_str()).x + 24;
+            const float width = ImGui::CalcTextSize(label.c_str()).x + 3 * style.ItemSpacing.x;
             const float more = i + 1 < static_cast<int>(_tabs.size())
                                    ? ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x
                                    : 0.f;
@@ -273,9 +294,8 @@ void PanelLayout::workspaceBar() {
             }
             ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(
                 i == _active ? ImGuiCol_TabSelected : ImGuiCol_WindowBg));
-            const auto& colors = ImGui::GetStyle().Colors;
-            ImGui::PushStyleColor(ImGuiCol_Text, i == _active ? colors[ImGuiCol_Text] :
-                                  ImLerp(colors[ImGuiCol_WindowBg], colors[ImGuiCol_Text], 0.78f));
+            ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[
+                i == _active ? ImGuiCol_Text : ImGuiCol_TextDisabled]);
             if (ImGui::Button(label.c_str(), {width, 0}))
                 _requested = i;
             ImGui::PopStyleColor(2);
@@ -387,10 +407,13 @@ void PanelLayout::beginDockSpace(float scale) {
     // before layout, preserving the preferred ratio through width clamps.
     float sidebarWidth = 0.0f;
     if (!dock.initialized || resized) {
-        sidebarWidth =
-            std::min(width * MaxSidebarRatio,
-                     std::clamp(width * dock.ratio, MinSidebarWidth * scale,
-                                MaxSidebarWidth * scale));
+        // With tools on both sides, scaling the minimum must leave room
+        // for the viewport. Preserve a wider split chosen by the user.
+        const bool twoSides = getLayoutMode() == UILayoutMode::Editor && !current().left.empty();
+        const float minimum = twoSides ? std::min(width / 3, MinSidebarWidth * scale)
+                                       : MinSidebarWidth * scale;
+        sidebarWidth = std::min(width * MaxSidebarRatio,
+                                std::clamp(width * dock.ratio, minimum, MaxSidebarWidth * scale));
         _lastWidth = width;
         _lastScale = scale;
     }
@@ -437,25 +460,48 @@ void PanelLayout::initLayout(ImVec2 viewportSize, float sidebarWidth) {
     dock.sidebar = ImGui::DockBuilderSplitNode(mainDock, ImGuiDir_Right,
                                              sidebarWidth / viewportSize.x,
                                              nullptr, &mainDock);
-    const auto place = [this](const char* name, ImGuiID node, bool select = false) {
+    const auto place = [this](const char* name, ImGuiID node, bool select = false,
+                              bool beforeBuiltins = false) {
         if (!*name)
             return;
         const auto* panel = findPanel(name);
         const char* window = panel ? panel->windowName() : name;
         ImGui::DockBuilderDockWindow(window, node);
-        if (select)
-            ImGui::DockBuilderGetNode(node)->SelectedTabId =
-                ImHashStr("#TAB", 0, ImHashStr(window));
+        if (select) {
+            // Built-in panels are submitted first. Keep the primary tool ahead
+            // of those tabs on a fresh layout without sorting restored docks.
+            const auto id = ImHashStr(window);
+            if (beforeBuiltins) {
+                if (auto* live = ImGui::FindWindowByID(id))
+                    live->DockOrder = 0;
+                else if (auto* saved = ImGui::FindWindowSettingsByID(id))
+                    saved->DockOrder = 0;
+            }
+            ImGui::DockBuilderGetNode(node)->SelectedTabId = ImHashStr("#TAB", 0, id);
+        }
     };
     // Keep the scene hierarchy and selection properties in the same right column.
     const bool editor = getLayoutMode() == UILayoutMode::Editor;
     const Workspace* workspace = editor && _active >= 0 ? &current() : nullptr;
+    const auto dockTabs = [&](const auto& tabs, ImGuiID node, bool beforeBuiltins = false) {
+        bool selected = false;
+        for (const auto& tab : tabs) {
+            const bool active = !selected && isPanelOpen(tab.c_str());
+            place(tab.c_str(), node, active, beforeBuiltins);
+            selected |= active;
+        }
+        return selected;
+    };
     ImGuiID sceneDock;
+    const float lower = workspace && !workspace->right.empty()
+        ? 1.f - InspectorHeightRatio : InspectorHeightRatio;
     const auto inspectorDock = ImGui::DockBuilderSplitNode(
-        dock.sidebar, ImGuiDir_Down, InspectorHeightRatio, nullptr, &sceneDock);
-    place(PANEL_SCENE, sceneDock, workspace != nullptr);
+        dock.sidebar, ImGuiDir_Down, lower, nullptr, &sceneDock);
+    const bool hasRight = workspace && dockTabs(workspace->right, sceneDock, true);
+    const bool hasInspector = workspace && dockTabs(workspace->inspector, inspectorDock, true);
+    place(PANEL_SCENE, sceneDock, workspace && !hasRight);
     place(PANEL_PERFORMANCE, sceneDock);
-    place(PANEL_INSPECTOR, inspectorDock, workspace != nullptr);
+    place(PANEL_INSPECTOR, inspectorDock, workspace && !hasInspector);
     place(PANEL_RENDERER_DEBUG, inspectorDock);
 
     if (editor) {
@@ -475,15 +521,6 @@ void PanelLayout::initLayout(ImVec2 viewportSize, float sidebarWidth) {
         if (hasTimeline && !cameraSidebar)
             timeline();
         if (workspace && !workspace->left.empty()) {
-            const auto dockTabs = [&](const auto& tabs, ImGuiID node) {
-                bool select = true;
-                for (const auto& tab : tabs) {
-                    const bool active = select && isPanelOpen(tab.c_str());
-                    place(tab.c_str(), node, active);
-                    if (active)
-                        select = false;
-                }
-            };
             const float ratio = sidebarWidth / (viewportSize.x - sidebarWidth);
             auto left = ImGui::DockBuilderSplitNode(
                 mainDock, ImGuiDir_Left, std::min(0.40f, ratio), nullptr, &mainDock);
@@ -515,37 +552,6 @@ bool PanelLayout::canShow(const Panel& panel) const {
 }
 
 void PanelLayout::render() {
-    struct ColorGuard {
-        int count = 0;
-        void push(ImGuiCol color, const ImVec4& value) {
-            ImGui::PushStyleColor(color, value);
-            ++count;
-        }
-        ~ColorGuard() {
-            if (count)
-                ImGui::PopStyleColor(count);
-        }
-    } palette;
-
-    // Distinguish editable fields, buttons and headers even on the neutral theme.
-    if (_active >= 0) {
-        const auto* colors = ImGui::GetStyle().Colors;
-        const auto surface = colors[ImGuiCol_WindowBg];
-        const auto text = colors[ImGuiCol_Text];
-        const auto accent = colors[ImGuiCol_CheckMark];
-        palette.push(ImGuiCol_FrameBg, ImLerp(surface, text, 0.09f));
-        palette.push(ImGuiCol_FrameBgHovered, ImLerp(surface, accent, 0.26f));
-        palette.push(ImGuiCol_HeaderActive, ImLerp(surface, accent, 0.62f));
-        palette.push(ImGuiCol_HeaderHovered, ImLerp(surface, accent, 0.36f));
-        palette.push(ImGuiCol_TabSelected, ImLerp(surface, accent, 0.20f));
-        palette.push(ImGuiCol_Button, ImLerp(surface, text, 0.13f));
-        palette.push(ImGuiCol_ButtonHovered, ImLerp(surface, accent, 0.38f));
-        palette.push(ImGuiCol_ButtonActive, ImLerp(surface, accent, 0.52f));
-        palette.push(ImGuiCol_Header, ImLerp(surface, accent, 0.14f));
-        palette.push(ImGuiCol_TextDisabled, ImLerp(surface, text, 0.65f));
-        palette.push(ImGuiCol_Separator, ImLerp(surface, text, 0.24f));
-    }
-
     for (const auto& panel : _panels) {
         if (panel->isOpen() && canShow(*panel)) {
             panel->buildPanel();
@@ -607,6 +613,8 @@ bool PanelLayout::menuBarButton(const char* icon, const char* tooltip,
     ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(color));
     const bool pressed = ImGui::Button(icon, {menuButtonWidth(icon), 0.0f});
     ImGui::PopStyleColor();
+    if (selected)
+        EditorWidgets::markSelected();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
         ImGui::SetTooltip("%s", tooltip);
     return pressed;
@@ -621,7 +629,7 @@ void PanelLayout::layoutButtons(const std::function<void(float)>& center,
     const float textWidth = showFPS ? ImGui::CalcTextSize(fpsText).x : 0.0f;
     const float rightPadding = style.FramePadding.x;
     const float buttonSpacing = style.ItemSpacing.x;
-    const float fpsSpacing = showFPS ? style.ItemSpacing.x * 2.0f : 0.0f;
+    const float fpsSpacing = style.ItemSpacing.x * 2.0f;
     constexpr auto viewer = ICON_FA_EYE "  Viewer";
     constexpr auto editor = ICON_FA_PEN_TO_SQUARE "  Editor";
     constexpr auto overlay = ICON_FA_LAYER_GROUP "  Overlay";
@@ -629,10 +637,12 @@ void PanelLayout::layoutButtons(const std::function<void(float)>& center,
                             menuButtonWidth(overlay);
     // Leave the middle of the menu bar available for transport controls.
     const bool labeled = _active >= 0 && ImGui::GetWindowWidth() >= 5 * fullWidth;
-    const float controlsWidth = (labeled ? fullWidth : 3 * ImGui::GetFrameHeight()) +
-                                buttonSpacing * 2 + fpsSpacing + textWidth;
-    const float cursorX =
-        ImGui::GetWindowWidth() - controlsWidth - rightPadding;
+    const float buttons = (labeled ? fullWidth : 3 * ImGui::GetFrameHeight()) +
+                          buttonSpacing * 2;
+    float cursorX = ImGui::GetWindowWidth() - buttons - rightPadding;
+    showFPS = showFPS && cursorX - fpsSpacing - textWidth >= ImGui::GetCursorPosX();
+    if (showFPS)
+        cursorX -= fpsSpacing + textWidth;
 
     // ImGui clips the top border of the main menu but includes the bottom one.
     auto* draw = ImGui::GetWindowDrawList();

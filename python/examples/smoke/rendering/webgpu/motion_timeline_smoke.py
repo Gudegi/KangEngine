@@ -34,7 +34,7 @@ def check_timeline(directory):
     try:
         # Fixed viewport and default docks keep the ruler hit positions stable.
         app.initialize(
-            width=1280, height=900, headless=True, up_axis=ke.UpAxis.Y,
+            width=1920, height=1080, headless=True, up_axis=ke.UpAxis.Y,
             graphics_backend_type=ke.render.BackendType.WEBGPU,
         )
         app.setup()
@@ -55,32 +55,39 @@ def check_timeline(directory):
 
         # Anchor the native ruler and tracks to the docked timeline toolbar.
         _, toolbar_y = widget_position(app, "Undo")
-        ruler_y = toolbar_y + 59
-        pose_y = ruler_y + 30
-        path_y = pose_y + 22
+        ruler_y = toolbar_y + 64
+        pose_y = ruler_y + 34
+        path_y = pose_y + 26
+
+        # Fit clip spans the ruler between the legend and the right dock at FHD.
+        ruler_left, ruler_right = 118, 1516
+        frame_width = (ruler_right - ruler_left) / (edit.last_frame + 1)
+
+        def frame_x(frame):
+            return round(ruler_left + (frame + 0.5) * frame_width)
 
         # One drag moves the complete pose in one undo step.
         before = doc.edits
-        drag(app, 335, pose_y, 47)
+        drag(app, frame_x(24), pose_y, round(5 * frame_width))
         assert {key.frame for key in doc.edits.keys} == {29}
         click_button(app, "Undo")
         assert doc.edits == before
         click_button(app, "Redo")
         assert {key.frame for key in doc.edits.keys} == {29}
 
-        drag(app, 487, path_y, 57)
+        drag(app, frame_x(40), path_y, round(6 * frame_width))
         assert doc.edits.target(46, joint) is not None
-        drag(app, 735, path_y, 38)
+        drag(app, frame_x(66), path_y, round(4 * frame_width))
         moved = doc.edits.target(69, joint)
         assert (moved.start, moved.end) == (69, 77)
 
-        click(app, 443, toolbar_y + 34)  # Play
+        click(app, 510, toolbar_y + 36)  # Play
         assert not app.is_simulation_paused()
-        click(app, 335, ruler_y)
+        click(app, frame_x(24), ruler_y)
         assert edit.frame == 24 and app.is_simulation_paused()
-        click_button(app, "Add target")
+        click_button(app, "Add target", colored=True)
         assert doc.edits.target(24, joint) is not None
-        click_button(app, "Delete target")
+        click_button(app, "Delete target", colored=True)
         assert doc.edits.target(24, joint) is None
 
         saved = doc.edits
@@ -112,12 +119,19 @@ def check_timeline(directory):
         # Keep saving independent of Timeline visibility and the host file picker.
         path = directory / "timeline.npz"
         with (
-            patch.object(ke.imgui, "open_save_dialog"),
+            patch.object(ke.imgui, "open_save_dialog") as picker,
             patch.object(ke.imgui, "display_file_dialog", return_value=(False, None)) as dialog,
         ):
             app.update_and_draw()
             dialog.assert_not_called()
-            click_button(app, "Save project")
+            click_button(app, "Save project", colored=True)
+            with patch.object(doc, "save", side_effect=OSError("read-only")):
+                dialog.return_value = (True, str(path))
+                app.update_and_draw()
+            assert "read-only" in edit.status and "retry" in edit.status
+            dialog.return_value = (False, None)
+            click_button(app, "Save project", colored=True)
+            assert picker.call_args.args[-2:] == (str(directory.resolve()), path.name)
             app._panel_layout.set_panel_open("Timeline", False)
             dialog.reset_mock()
             dialog.return_value = (True, str(path))

@@ -90,7 +90,8 @@ class MotionSequencerPanel : public Panel {
   private:
     class MotionSequence;
 
-    float updateRowHeight();
+    float logicalPx(float value) const;
+    float trackHeight() const;
     std::pair<std::string, bool> drawTimeline(float rowHeight);
     void processPlaybackShortcuts(bool accelerate, bool togglePlayback);
     void emitPlayingChanged();

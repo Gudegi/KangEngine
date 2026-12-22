@@ -7,6 +7,7 @@
 
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
+#include "editor_theme.hpp"
 #include "panel_layout.hpp"
 #include "engine/graphics/backend/base/graphics_device.hpp"
 
@@ -15,6 +16,7 @@ class ImGuiRhiRenderer;
 
 class PanelManager : public PanelLayout {
   private:
+    EditorTheme _theme = editorThemes[0];
     float _fontSize;
     float _fontDensity = 1.0f;
     float _dpiScale = 1.0f;
@@ -51,7 +53,8 @@ class PanelManager : public PanelLayout {
     void applyAppearance(int theme, float scale, float fontSize);
     bool showTooltips = true;
 
-    float getFontSize() { return _fontSize; }
+    int defaultFontSize() const { return hasWorkspace() ? 16 : int(panelFontSize); }
+    float getFontSize() const { return _fontSize; }
 
     void setFontSize(float fontSize) { _fontSize = fontSize; }
 

@@ -21,6 +21,7 @@ namespace KE {
 class App;
 class Camera;
 struct RenderImage;
+struct RayPickResult;
 namespace Backend { class Texture; }
 namespace Scene { class Prim; }
 
@@ -105,6 +106,10 @@ class ViewportPanel : public Panel {
     bool _viewGuizmoCapturesMouse = false;
 
   public:
+    std::function<std::string(const RayPickResult&)> describeHover;
+    std::function<bool()> toolOwnsInput;
+    std::function<void()> drawHeader, drawOverlay;
+    std::string hoverLabel;
     explicit ViewportPanel(App* app, Camera* camera,
                            std::string name = PanelLayout::PANEL_VIEWPORT,
                            std::string cameraLabel = "Main Camera");

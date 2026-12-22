@@ -9,7 +9,7 @@
 #include "engine/graphics/material/phongMaterials.hpp"
 #include "engine/core/ui/file_dialog.hpp"
 #include "engine/core/ui/base_panel.hpp"
-#include "engine/core/ui/editor_widgets.hpp"
+#include "engine/core/ui/workflow_widgets.hpp"
 #include "engine/core/ui/preferences.hpp"
 #include "engine/core/ui/collider_lines.hpp"
 #include "engine/core/ui/renderer_widgets.hpp"
@@ -240,7 +240,7 @@ class SingleMotionSequence : public UI::SequenceInterface {
         if (type)
             *type = 0;
         if (color)
-            *color = IM_COL32(96, 180, 255, 255);
+            *color = editorTheme().trackColor(0);
     }
 
   private:
@@ -300,13 +300,83 @@ void bind_imgui(py::module& m) {
         if (hasImGuiFrame())
             EditorWidgets::section(label.c_str());
     });
-    imgui.def("_editor_button", [](const char* label, const char* tone, bool wide) {
-        return hasImGuiFrame() && EditorWidgets::button(label, tone, wide ? -1.f : 0.f);
-    }, py::arg("label"), py::arg("tone") = "neutral", py::kw_only(), py::arg("wide") = false);
+    imgui.def("_editor_button", [](const char* label, const char* tone, bool wide,
+                                   const char* tooltip) {
+        return hasImGuiFrame() && EditorWidgets::button(label, tone, wide ? -1.f : 0.f, tooltip);
+    }, py::arg("label"), py::arg("tone") = "neutral", py::kw_only(),
+       py::arg("wide") = false, py::arg("tooltip") = nullptr);
+    imgui.def("_editor_steps", [](const std::vector<std::string>& labels, size_t current) {
+        if (hasImGuiFrame())
+            EditorWidgets::steps(labels, current);
+    }, py::arg("labels"), py::arg("current"));
+    imgui.def("_editor_status", [](const char* text, std::string_view tone) {
+        if (hasImGuiFrame())
+            EditorWidgets::status(text, tone);
+    }, py::arg("text"), py::arg("tone") = "selected");
+    imgui.def("_editor_progress", [](float fraction) {
+        if (hasImGuiFrame())
+            EditorWidgets::progress(fraction);
+    }, py::arg("fraction") = -1.f);
+    imgui.def("_editor_mapping_row", [](const char* id, const char* source, const char* target,
+                                        bool selected, bool conflict) {
+        return hasImGuiFrame() && EditorWidgets::mappingRow(id, source, target, selected, conflict);
+    }, py::arg("id"), py::arg("source"), py::arg("target"), py::kw_only(),
+       py::arg("selected") = false, py::arg("conflict") = false);
+    // Measure rigid surfaces in their displayed pose, including mesh instances.
+    // A rotated link's bounding box can be lower than the actual sole.
+    imgui.def("_editor_mesh_floor", [](Scene::Prim& root, UpAxis up) -> std::optional<float> {
+        const int axis = up == UpAxis::Z ? 2 : 1;
+        std::optional<float> height;
+        const auto visit = [&](auto& self, Scene::Prim& prim) -> void {
+            if (const auto mesh = prim.resolveMeshData()) {
+                const auto world = prim.computeWorldMatrix();
+                const glm::vec3 row(world[0][axis], world[1][axis], world[2][axis]);
+                for (const auto& vertex : mesh->vertices) {
+                    const float y = glm::dot(row, vertex) + world[3][axis];
+                    if (!height || y < *height)
+                        height = y;
+                }
+            }
+            for (auto* child : prim.getChildren())
+                self(self, *child);
+        };
+        visit(visit, root);
+        return height;
+    });
+    imgui.def("_editor_viewport_pair", [](App& app, const char* source, const char* target,
+                                         const std::optional<glm::vec3>& a,
+                                         const std::optional<glm::vec3>& b) {
+        auto* viewport = dynamic_cast<ViewportPanel*>(
+            app.panelLayout().findPanel(PanelLayout::PANEL_VIEWPORT));
+        if (viewport && hasImGuiFrame())
+            EditorWidgets::viewportPair(viewport->imageMin(), viewport->imageSize(),
+                app.getProjectionMatrix() * app.getViewMatrix(), source, target, a, b);
+    }, py::arg("app"), py::arg("source"), py::arg("target"),
+       py::arg("source_point") = py::none(), py::arg("target_point") = py::none());
+    imgui.def("_editor_hint", [](const char* label) {
+        if (hasImGuiFrame())
+            EditorWidgets::hint(label);
+    });
+    imgui.def("_editor_color", [](std::string_view tone) {
+        if (!hasImGuiFrame())
+            throw std::runtime_error("Read editor colors inside a draw callback");
+        const auto& color = editorTheme().action(tone);
+        return glm::vec4(color.x, color.y, color.z, color.w);
+    });
     imgui.def("_property_row", [](const char* label, const char* value) {
         if (hasImGuiFrame())
             EditorWidgets::propertyRow(label, value);
     }, py::arg("label"), py::arg("value"));
+    imgui.def("_editor_rotation", [](const char* label, glm::quat rotation,
+                                     const std::optional<glm::quat>& relativeTo) {
+        if (!hasImGuiFrame())
+            return;
+        if (relativeTo)
+            rotation = glm::inverse(*relativeTo) * rotation;
+        auto degrees = EditorWidgets::rotationDegrees(rotation);
+        EditorWidgets::vector3(label, &degrees.x, 0, true);
+    }, py::arg("label"), py::arg("rotation"), py::kw_only(),
+       py::arg("relative_to") = py::none());
     imgui.def("_editor_vector3", [](const char* label, std::array<float, 3> values,
                                     float speed, bool readOnly) {
         const bool changed = hasImGuiFrame() &&
@@ -465,7 +535,7 @@ void bind_imgui(py::module& m) {
         if (!hasImGuiFrame())
             return;
         EditorWidgets::heading(text.c_str(), scale);
-    }, py::arg("text"), py::arg("scale") = 1.2f,
+    }, py::arg("text"), py::arg("scale") = EditorTheme::headingScale,
        "Draw a wrapped heading at a relative font size; restore the window font scale afterward.");
     imgui.def("separator", []() {
         if (hasImGuiFrame())
@@ -475,11 +545,14 @@ void bind_imgui(py::module& m) {
         if (hasImGuiFrame())
             ImGui::SameLine();
     });
-    imgui.def("_same_line_if_fits", [](const char* label, float extraWidth) {
-        if (hasImGuiFrame())
-            EditorWidgets::sameLineIfFits(ImGui::CalcTextSize(label).x +
-                                           2 * ImGui::GetStyle().FramePadding.x + extraWidth);
-    }, py::arg("label"), py::arg("extra_width") = 0.0f);
+    imgui.def("_same_line_if_fits", [](const char* label, float extraWidth, bool checkbox) {
+        if (hasImGuiFrame()) {
+            const float width = checkbox ? EditorWidgets::checkboxWidth(label)
+                                         : EditorWidgets::buttonWidth(label);
+            EditorWidgets::sameLineIfFits(width + extraWidth);
+        }
+    }, py::arg("label"), py::arg("extra_width") = 0.0f, py::kw_only(),
+       py::arg("checkbox") = false);
     imgui.def("cursor_screen_pos", []() {
         const ImVec2 pos =
             hasImGuiFrame() ? ImGui::GetCursorScreenPos() : ImVec2();
@@ -624,7 +697,7 @@ void bind_imgui(py::module& m) {
             const int frame = active ? hovered : std::clamp(currentFrame, frameMin, frameMax);
             ImDrawList* draw = ImGui::GetWindowDrawList();
             draw->AddRectFilled(origin, ImVec2(origin.x + trackWidth, origin.y + height),
-                                IM_COL32(38, 42, 49, 255), 3.0f);
+                                ImGui::GetColorU32(ImGuiCol_FrameBg), ImGui::GetStyle().FrameRounding);
             for (size_t idx = 0; idx < intervals.size(); ++idx) {
                 const auto& [start, end] = intervals[idx];
                 const auto& color = colors[idx];
@@ -633,7 +706,7 @@ void bind_imgui(py::module& m) {
             }
             const float cursor = row.xAt(frame + 0.5);
             draw->AddLine(ImVec2(cursor, origin.y), ImVec2(cursor, origin.y + height),
-                          IM_COL32(255, 255, 255, 255), 2.0f);
+                          ImGui::GetColorU32(ImGuiCol_Text), 2.0f);
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("Frame %d | click to seek, drag to select", hovered);
             }
@@ -739,9 +812,9 @@ void bind_imgui(py::module& m) {
         if (!hasImGuiFrame())
             return;
         const auto& style = ImGui::GetStyle();
-        const float width = ImGui::CalcTextSize(label, nullptr, true).x +
-                            2 * style.FramePadding.x;
-        ImGui::SetNextItemWidth(-width - style.ItemSpacing.x);
+        const float reserved = EditorWidgets::buttonWidth(label) + style.ItemSpacing.x;
+        const float room = ImGui::GetContentRegionAvail().x - reserved;
+        ImGui::SetNextItemWidth(room >= 4 * ImGui::GetFontSize() ? -reserved : -1.f);
     });
     imgui.def(
         "selectable",
@@ -1155,7 +1228,7 @@ void bind_viewer(py::module& m) {
         .def_readonly("distance", &RayPickResult::distance)
         .def_readonly("position", &RayPickResult::position);
 
-    using KeyTrackInput = std::tuple<std::string, glm::vec4,
+    using KeyTrackInput = std::tuple<std::string, std::optional<glm::vec4>,
                                      std::vector<std::array<int, 2>>>;
     py::class_<MotionSequencerPanel>(m, "MotionSequencerPanel")
         .def(py::init<>())
@@ -1164,8 +1237,10 @@ void bind_viewer(py::module& m) {
             std::vector<UI::KeyTrack> tracks;
             tracks.reserve(inputs.size());
             for (auto& [label, color, intervals] : inputs) {
-                const auto rgba = ImGui::ColorConvertFloat4ToU32(
-                    ImVec4(color.r, color.g, color.b, color.a));
+                std::optional<ImU32> rgba;
+                if (color)
+                    rgba = ImGui::ColorConvertFloat4ToU32(
+                        ImVec4(color->r, color->g, color->b, color->a));
                 tracks.push_back({std::move(label), rgba, std::move(intervals)});
             }
             panel.setKeyTracks(std::move(tracks));
@@ -1232,7 +1307,8 @@ void bind_viewer(py::module& m) {
         .def("add_tool_panel", &PanelLayout::addToolPanel)
         .def("add_workspace", &PanelLayout::addWorkspace, py::arg("name"),
              py::arg("left") = py::tuple(), py::arg("bottom") = "",
-             py::arg("preview") = py::tuple(), py::arg("hidden") = py::tuple())
+             py::arg("preview") = py::tuple(), py::arg("hidden") = py::tuple(),
+             py::arg("right") = py::tuple(), py::arg("inspector") = py::tuple())
         .def("select_workspace", &PanelLayout::selectWorkspace)
         .def_property_readonly("workspace", &PanelLayout::workspace)
         .def("has_panel", [](const PanelLayout& layout, const char* name) {
@@ -1347,15 +1423,24 @@ void bind_viewer(py::module& m) {
         .def("_set_playback_toggle_callback", &App::setPlaybackToggleCallback)
         .def("_enable_scene_authoring", &App::enableSceneAuthoring)
         .def("_set_editor_controls", [](App& app, std::function<void()> fileTools,
-                                        std::function<bool(Scene::Prim*)> inspect) {
+                                        std::function<bool(Scene::Prim*)> inspect,
+                                        std::function<std::string(const RayPickResult&)> describeHover,
+                                        std::function<bool()> toolOwnsInput,
+                                        std::function<void()> header, std::function<void()> overlay) {
             auto& layout = app.panelLayout();
             auto* menu = dynamic_cast<MenuBarPanel*>(layout.findPanel("Menu Bar"));
             auto* inspector = dynamic_cast<InspectorPanel*>(
                 layout.findPanel(PanelLayout::PANEL_INSPECTOR));
-            if (!menu || !inspector)
+            auto* viewport = dynamic_cast<ViewportPanel*>(
+                layout.findPanel(PanelLayout::PANEL_VIEWPORT));
+            if (!menu || !inspector || !viewport)
                 throw std::runtime_error("Initialize the editor UI before setting controls");
             menu->drawFileTools = std::move(fileTools);
             inspector->drawPreviewInspector = std::move(inspect);
+            viewport->describeHover = std::move(describeHover);
+            viewport->toolOwnsInput = std::move(toolOwnsInput);
+            viewport->drawHeader = std::move(header);
+            viewport->drawOverlay = std::move(overlay);
         })
         .def("_remember_editor_file", [](App& app, const std::string& path) {
             app.preferences().rememberFile(path);

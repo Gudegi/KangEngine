@@ -32,13 +32,15 @@ def test_builtin_panel_and_workspace_order():
     registrations = [(name, args[0], kw) for name, args, kw in calls if name != "has_panel"]
     panels = [
         "Motion Tools", "Timeline", "Physics Inspector", "Solver", "Retarget",
-        "Recording", "Render Result", "Render Settings", "Render Output", "Add-ons",
+        "Pair Inspector", "Motion Output", "Recording", "Render Result", "Render Settings", "Render Output", "Add-ons",
     ]
     assert registrations == [
         *(("add_tool_panel", name, {}) for name in panels),
         ("add_workspace", "Layout", {}),
         ("add_workspace", "Animation", dict(left=("Motion Tools",), bottom="Timeline")),
-        ("add_workspace", "Retarget", dict(left=("Retarget",), bottom="Timeline")),
+        ("add_workspace", "Retarget", dict(
+            left=("Retarget",), right=("Pair Inspector",), inspector=("Motion Output",), bottom="Timeline",
+        )),
         ("add_workspace", "Simulation", dict(left=("Physics Inspector",))),
         ("add_workspace", "Rendering", dict(
             left=("Render Output", "Render Settings"), bottom="Timeline",

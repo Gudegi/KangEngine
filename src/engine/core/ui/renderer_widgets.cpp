@@ -6,6 +6,7 @@
 #include <array>
 #define IMVIEWGUIZMO_IMPLEMENTATION
 #include "ImViewGuizmo.h"
+#include "editor_widgets.hpp"
 #include <cfloat>
 #include "camera_view_controls.hpp"
 #include "imgui_rhi_renderer.hpp"
@@ -62,7 +63,7 @@ Scene::Prim* SceneColliders::pickBody(Scene::Prim& root,
 }
 
 bool CameraViewControls::draw(bool pending) {
-    const float scale = ImGui::GetFontSize() / 14.0f;
+    const float scale = panelScale();
     const auto next = [scale](float width) {
         if (ImGui::GetItemRectMax().x + width * scale <
             ImGui::GetWindowPos().x + ImGui::GetWindowWidth())
@@ -182,30 +183,16 @@ bool viewGizmo(Camera& camera, ImVec2 imageMin, ImVec2 imageSize, float scale) {
                                   imageMin.y + guizmoExtent + guizmoMargin);
 
         const UpAxis upAxis = camera.getUpAxis();
-        if (upAxis == UpAxis::Z) {
-            // Gizmo X/Y/Z correspond to scene Y/Z/X after the cyclic
-            // conversion above. Remap labels and conventional axis colors
-            // so the widget still describes scene-space axes.
-            guizmoStyle.axisLabels[0] = "Y";
-            guizmoStyle.axisLabels[1] = "-Y";
-            guizmoStyle.axisLabels[2] = "Z";
-            guizmoStyle.axisLabels[3] = "-Z";
-            guizmoStyle.axisLabels[4] = "X";
-            guizmoStyle.axisLabels[5] = "-X";
-            guizmoStyle.axisColors[0] = IM_COL32(140, 206, 40, 255);
-            guizmoStyle.axisColors[1] = IM_COL32(49, 155, 249, 255);
-            guizmoStyle.axisColors[2] = IM_COL32(233, 62, 85, 255);
-        } else {
-            guizmoStyle.axisLabels[0] = "X";
-            guizmoStyle.axisLabels[1] = "-X";
-            guizmoStyle.axisLabels[2] = "Y";
-            guizmoStyle.axisLabels[3] = "-Y";
-            guizmoStyle.axisLabels[4] = "Z";
-            guizmoStyle.axisLabels[5] = "-Z";
-            guizmoStyle.axisColors[0] = IM_COL32(233, 62, 85, 255);
-            guizmoStyle.axisColors[1] = IM_COL32(140, 206, 40, 255);
-            guizmoStyle.axisColors[2] = IM_COL32(49, 155, 249, 255);
+        // The conversion to gizmo space maps Z-up scene axes to Y/Z/X.
+        const auto& theme = editorTheme();
+        for (int i = 0; i < 3; ++i) {
+            const int axis = upAxis == UpAxis::Z ? (i + 1) % 3 : i;
+            guizmoStyle.axisLabels[2 * i] = EditorTheme::axisLabels[2 * axis];
+            guizmoStyle.axisLabels[2 * i + 1] = EditorTheme::axisLabels[2 * axis + 1];
+            guizmoStyle.axisColors[i] = ImGui::GetColorU32(theme.axes[axis]);
         }
+        guizmoStyle.labelColor = ImGui::GetColorU32(theme.onColor);
+        guizmoStyle.highlightColor = ImGui::GetColorU32(theme.warning);
         glm::vec3 cameraPosition =
             toViewGuizmoSpace(camera.getCameraPos(), upAxis);
         const glm::vec3 pivot =
@@ -1100,6 +1087,8 @@ bool toolButton(const char* label, const char* tooltip, float side, bool active,
                                                       : ImGuiCol_ChildBg));
     const bool clicked = ImGui::Button(label, ImVec2(std::max(width, side), side));
     ImGui::PopStyleColor();
+    if (active)
+        EditorWidgets::markSelected();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
         ImGui::SetTooltip("%s", tooltip);
     ImGui::EndDisabled();
@@ -1200,10 +1189,17 @@ InteractionMode viewportToolbox(ImVec2 origin, ImVec2 size,
         ImGui::EndChild();
     }
     ImGui::PopStyleColor();
-    if (cameraLabel && labelX + ImGui::CalcTextSize(cameraLabel).x + margin <=
-                           origin.x + size.x) {
-        ImGui::SetCursorScreenPos(ImVec2(labelX, pos.y + style.FramePadding.y));
-        ImGui::TextDisabled("%s", cameraLabel);
+    if (cameraLabel && *cameraLabel) {
+        const ImVec2 text = ImGui::CalcTextSize(cameraLabel);
+        const ImVec2 pad = style.FramePadding;
+        const float right = labelX + text.x + 2 * pad.x;
+        if (right + margin <= origin.x + size.x) {
+            auto* draw = ImGui::GetWindowDrawList();
+            draw->AddRectFilled({labelX, pos.y}, {right, pos.y + ImGui::GetFrameHeight()},
+                                ImGui::GetColorU32(ImGuiCol_WindowBg), style.FrameRounding);
+            draw->AddText({labelX + pad.x, pos.y + pad.y},
+                          ImGui::GetColorU32(ImGuiCol_Text), cameraLabel);
+        }
     }
     return mode;
 }

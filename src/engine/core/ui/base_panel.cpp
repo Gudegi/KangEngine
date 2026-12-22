@@ -491,7 +491,7 @@ void drawTextureStatus(const char* label, const Backend::Texture* texture) {
     ImGui::TextDisabled("%s", label);
     ImGui::SameLine();
     if (texture)
-        ImGui::TextColored(ImVec4(0.45f, 0.82f, 0.52f, 1.0f), "Bound");
+        ImGui::TextColored(editorTheme().success, "Bound");
     else
         ImGui::TextDisabled("None");
 }
@@ -1256,7 +1256,7 @@ InspectorPanel::InspectorPanel(App* app)
 InspectorPanel::~InspectorPanel() {}
 
 void InspectorPanel::buildPanel() {
-    if (!ImGui::Begin(windowName(), openPtr())) {
+    if (!ImGui::Begin(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
         if (_app)
             _app->_colliders.clearInspection();
         ImGui::End();
@@ -1270,9 +1270,9 @@ void InspectorPanel::buildPanel() {
             EditorWidgets::section("Selection");
             ImGui::TextWrapped("Select an object in the viewport or Scene to edit its properties.");
             ImGui::Spacing();
-            ImGui::TextDisabled("Use Add to create an object.");
+            EditorWidgets::hint("Use Add to create an object.");
         } else {
-            ImGui::TextDisabled("No selection");
+            EditorWidgets::hint("No selection");
         }
         ImGui::End();
         return;
@@ -1289,7 +1289,7 @@ void InspectorPanel::buildPanel() {
     if (!prim) {
         _app->_colliders.clearInspection();
         ImGui::SeparatorText("Selection");
-        ImGui::TextColored(ImVec4(0.48f, 0.72f, 0.94f, 1.0f),
+        ImGui::TextColored(editorTheme().primary,
                            ICON_FA_LOCK "  ExternalBuffer");
         ImGui::Text("Handle: %u", static_cast<unsigned>(selection.handle));
         ImGui::Text("Instance: %d", selection.instanceIndex);
@@ -1318,10 +1318,10 @@ void InspectorPanel::buildPanel() {
     const auto transform = prim->getTransformComponent();
     const auto drawWorldTransform = [&] {
         if (external) {
-            ImGui::TextColored(ImVec4(0.48f, 0.72f, 0.94f, 1.0f),
+            ImGui::TextColored(editorTheme().primary,
                                ICON_FA_LOCK "  Owned by ExternalBuffer");
         } else if (!transform) {
-            ImGui::TextDisabled("No transform data");
+            EditorWidgets::hint("No transform data");
         } else {
             glm::vec3 translation(0.0f);
             glm::vec3 rotationDegrees(0.0f);
@@ -1339,7 +1339,7 @@ void InspectorPanel::buildPanel() {
                     ImGui::EndDisabled();
                 }
             } else {
-                ImGui::TextDisabled("Transform decomposition unavailable");
+                EditorWidgets::hint("Transform decomposition unavailable");
             }
         }
     };
@@ -1612,7 +1612,7 @@ void InspectorPanel::buildPanel() {
                         transform->isAttached() ? "true" : "false",
                         static_cast<unsigned long long>(transform->version()));
         } else {
-            ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1.0f),
+            ImGui::TextColored(editorTheme().danger,
                                "Missing TransformComponent");
         }
         drawWorldTransform();
@@ -1771,9 +1771,12 @@ void samplePreview(ImDrawList& draw, std::string_view id, ImVec2 center, float e
     };
     if (id == "physics") {
         line(point(-1.25f, 1), point(1.25f, 1), guide);
-        for (int i = 0; i < 3; ++i)
+        auto ball = editorTheme().warning;
+        for (int i = 0; i < 3; ++i) {
+            ball.w = 0.25f + 0.375f * i;
             draw.AddCircleFilled(point(-0.64f, i * 0.72f - 0.9f), 0.4f * em,
-                                 IM_COL32(255, 162, 65, 65 + 95 * i));
+                                 ImGui::GetColorU32(ball));
+        }
         draw.AddRectFilled(point(0, 0), point(1, 1), accent, 0.12f * em);
     } else if (id == "walk") {
         draw.AddCircleFilled(point(0.28f, -1.1f), 0.29f * em, accent);
@@ -1829,7 +1832,7 @@ std::pair<std::string, std::string> MenuBarPanel::welcome() {
             ImGui::SameLine();
         }
         ImGui::BeginGroup();
-        EditorWidgets::heading("KangEngine", 1.45f);
+        EditorWidgets::heading("KangEngine", EditorTheme::titleScale);
         ImGui::TextDisabled("Scene & Motion Editor");
         ImGui::EndGroup();
         ImGui::Spacing();
@@ -2087,6 +2090,8 @@ void ViewportPanel::buildPanel() {
     }
 
     _focused = ImGui::IsWindowFocused();
+    if (drawHeader)
+        drawHeader();
     RendererWidgets::viewport(_app ? _app->getPresentedTexture() : nullptr,
                               _app && _app->presentedImageTopDown(),
                               _contentMin, _contentSize, _imageMin, _imageSize);
@@ -2105,7 +2110,7 @@ void ViewportPanel::buildPanel() {
         _viewGuizmoCapturesMouse =
             _camera && _app->_preferences->showAxes() &&
             RendererWidgets::viewGizmo(*_camera, _imageMin, _imageSize,
-                                       _app->getUiScale().value());
+                                       panelScale());
     }
 
     const ImVec2 imageMax(_imageMin.x + _imageSize.x,
@@ -2115,6 +2120,14 @@ void ViewportPanel::buildPanel() {
     if (_app && _camera)
         _app->renderSelectionGizmo(*_camera, _imageMin, _imageSize,
                                    ImGui::GetWindowDrawList());
+    if (drawOverlay && _imageSize.x > 0 && _imageSize.y > 0)
+        drawOverlay();
+    if (_app && _hovered && !hoverLabel.empty() && !_viewGuizmoCapturesMouse &&
+        !ImGui::IsAnyMouseDown() && !_app->_gizmo.isOver()) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        if (_app->_panelManager.showTooltips)
+            ImGui::SetTooltip("%s", hoverLabel.c_str());
+    }
     const float em = ImGui::GetFontSize();
     if (_app && _app->_sceneAuthoring && _imageSize.x > 0 &&
         _contentMin.y + _contentSize.y - imageMax.y >= 2 * em) {
@@ -2129,8 +2142,10 @@ void ViewportPanel::buildPanel() {
         auto* draw = ImGui::GetWindowDrawList();
         draw->AddRectFilled({_imageMin.x, y}, {imageMax.x, y + 2 * em},
                             ImGui::GetColorU32(ImGuiCol_WindowBg, 0.88f));
-        draw->AddText({_imageMin.x + pad, y + pad}, ImGui::GetColorU32(ImGuiCol_Text), action);
-        if (right > _imageMin.x + 3 * pad + ImGui::CalcTextSize(action).x)
+        const float actionWidth = ImGui::CalcTextSize(action).x;
+        if (actionWidth + 2 * pad <= _imageSize.x)
+            draw->AddText({_imageMin.x + pad, y + pad}, ImGui::GetColorU32(ImGuiCol_Text), action);
+        if (right > _imageMin.x + 3 * pad + actionWidth)
             draw->AddText({right, y + pad}, ImGui::GetColorU32(ImGuiCol_TextDisabled), navigation);
     }
     ImGui::End();
@@ -2212,7 +2227,7 @@ void CameraViewPanel::drawFraming(Scene::Prim*& activeCamera) {
 }
 
 void CameraViewPanel::buildPanel() {
-    if (!ImGui::Begin(windowName(), openPtr())) {
+    if (!ImGui::Begin(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
         ImGui::End();
         return;
     }
@@ -2344,7 +2359,7 @@ ScenePanel::ScenePanel(App* app) : Panel(PanelLayout::PANEL_SCENE), _app(app) {}
 ScenePanel::~ScenePanel() {}
 
 void ScenePanel::buildPanel() {
-    if (!ImGui::Begin(windowName(), openPtr())) {
+    if (!ImGui::Begin(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
         ImGui::End();
         return;
     }

@@ -38,9 +38,11 @@ class PanelLayout {
     void addToolPanel(std::string name, std::function<void()> draw);
     void addWorkspace(std::string name, std::vector<std::string> left,
                       std::string bottom, std::vector<std::string> preview,
-                      const std::vector<std::string>& hidden);
+                      const std::vector<std::string>& hidden,
+                      std::vector<std::string> right, std::vector<std::string> inspector);
     void selectWorkspace(const std::string& name);
     std::string workspace() const;
+    bool hasWorkspace() const { return _requested >= 0; }
     void workspaceBar();
     UILayoutMode getLayoutMode() const { return current().mode; }
     void setLayoutMode(UILayoutMode mode);
@@ -72,7 +74,7 @@ class PanelLayout {
     };
     struct Workspace {
         std::string name, bottom;
-        std::vector<std::string> left, preview;
+        std::vector<std::string> left, preview, right, inspector;
         UILayoutMode mode = UILayoutMode::Viewer;
         std::array<Dock, 3> docks;
         std::set<std::string> defaults;

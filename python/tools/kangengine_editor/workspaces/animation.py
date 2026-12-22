@@ -104,9 +104,8 @@ def draw_tools(app):
                     app.open_motion()
                     return
 
-    if project:
-        label = "Editing" if app.active == "Edit" else "Paused"
-        ui.property_row(label, project.timeline.motion_name)
+    if project and app.active != "Edit":
+        ui.property_row("Paused", project.timeline.motion_name)
     if app.active not in ("Viewer", "Edit"):
         return
 
@@ -127,22 +126,24 @@ def draw_tools(app):
 
 
 def _draw_edit_controls(app):
-    ui.section("Pose")
     editor = app.tools["Edit"]
     editor.draw("Motion Tools")
+    if editor.pending is not None:
+        return
     if not app._panel_layout.is_panel_open("Solver") and imgui.collapsing_header(
         "Solver"
     ):
         editor.draw("Solver")
 
     ui.section("Project")
+    ui.property_row("Clip", editor.timeline.motion_name)
     timeline_open = app._panel_layout.is_panel_open("Timeline")
     if not timeline_open and imgui.button("Show Timeline"):
         app._panel_layout.set_panel_open("Timeline", True)
     if editor.status:
         imgui.text_wrapped(editor.status)
     else:
-        imgui.text_wrapped("Save or export from File or Timeline.")
+        ui.hint("Save or export from File or Timeline.")
     if imgui.button("Close Project..."):
         app._confirm_close = True
     if app._confirm_close:

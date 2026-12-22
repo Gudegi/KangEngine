@@ -14,13 +14,19 @@ from kangengine.sim.run_mode import SimulationRunConfig, SimulationRunMode
 
 
 @contextmanager
-def isolated_preferences():
+def isolated_preferences(*, font_size=None):
     """Share temporary settings across restarts without loading personal add-ons."""
     with (
         TemporaryDirectory() as folder,
         patch.dict(os.environ, XDG_CONFIG_HOME=folder, APPDATA=folder),
     ):
-        yield Path(folder)
+        folder = Path(folder)
+        if font_size is not None:
+            # Coordinate-based probes depend on the original widget metrics.
+            path = preferences_path(folder)
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(f"font_size: {font_size}\n")
+        yield folder
 
 
 def preferences_path(folder):
