@@ -38,6 +38,7 @@ constexpr const char* pages[] = {
     ICON_FA_PALETTE "   Interface", ICON_FA_COMPASS "   Navigation",
     ICON_FA_DESKTOP "   Display", ICON_FA_CUBE "   Viewport"};
 constexpr const char* themes[] = {"Dracula", "Dark", "Light"};
+constexpr const char* editorAddonsKey = "editor_addons";
 
 // Validate saved values against the bounds used by the controls.
 template <typename T> struct NumberSetting {
@@ -167,6 +168,30 @@ void Preferences::apply(bool reset) {
         for (int i = 0; i < 4; ++i)
             config->color[i] = rgba[i] >= 0 && rgba[i] <= 1 ? rgba[i] : c[i];
     }
+}
+
+std::vector<std::string> Preferences::editorAddons() const {
+    const auto ids = _values[editorAddonsKey];
+    std::vector<std::string> result;
+    if (ids && ids.IsSequence())
+        for (const auto& id : ids)
+            if (id.IsScalar())
+                result.push_back(id.Scalar());
+    return result;
+}
+
+bool Preferences::saveEditorAddons(const std::vector<std::string>& ids) {
+    // A failed opt-in must not be saved later by an unrelated settings edit.
+    auto next = YAML::Clone(_values);
+    if (ids.empty())
+        next.remove(editorAddonsKey);
+    else
+        next[editorAddonsKey] = ids;
+    if (!write(next))
+        return false;
+    _values.reset(next);
+    _dirty = _saveFailed = false;
+    return true;
 }
 
 void Preferences::save() {
@@ -444,7 +469,10 @@ void Preferences::draw() {
         ImGui::SetItemDefaultFocus();
         ImGui::SameLine();
         if (ImGui::Button("Restore Defaults")) {
+            const auto addons = editorAddons();
             _values = YAML::Node(YAML::NodeType::Map);
+            if (!addons.empty())
+                _values[editorAddonsKey] = addons;
             apply(true);
             _dirty = true;
             ImGui::CloseCurrentPopup();

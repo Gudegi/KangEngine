@@ -3,12 +3,47 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from importlib.metadata import EntryPoint, entry_points
+from pathlib import Path
+import re
+import runpy
+import sys
 from typing import TYPE_CHECKING, Callable
 import weakref
 
 if TYPE_CHECKING:
     from ..editor import Editor
     from ..tool import EditorTool
+
+ADDON_DIR = Path(__file__).resolve().parents[1] / "addons"
+
+
+@dataclass(frozen=True)
+class Source:
+    key: str
+    description: str
+    origin: Path | EntryPoint
+
+    def load(self):
+        if isinstance(self.origin, Path):
+            package = __package__.rpartition(".")[0]
+            return runpy.run_path(str(self.origin), run_name=f"{package}.addons.{self.key}")
+        return vars(self.origin.load())
+
+
+def _discover():
+    for path in ADDON_DIR.glob("*.py"):
+        if not path.name.startswith("_") and ":" not in path.stem and path.is_file() and not path.is_symlink():
+            yield path.stem, Source(path.stem, str(path), path)
+    for point in entry_points(group="kangengine.editor_addons"):
+        dist = point.dist
+        name = re.sub(r"[-_.]+", "-", dist.name).lower()
+        if re.fullmatch(r"[\w.-]+", point.name):
+            yield point.name, Source(
+                f"dist:{name}:{point.name}",
+                f"{dist.name} {dist.version} · {point.value} · {dist.locate_file('')}", point,
+            )
+
 
 class WorkspaceError(ValueError):
     """The requested tab is absent from this editor session."""
@@ -96,7 +131,13 @@ class Registry:
         self.workspaces = {}
         self.builtin_panels = ()
         self.tools = {}
+        self.addons = {}
+        self.addon_ids = ()
+        self.saved = set()
+        self.loaded = {}
+        self.errors = {}
         self.panel_errors = {}
+        self.save_error = ""
 
     def include(self, declarations):
         for kind, existing, new in (
@@ -114,14 +155,17 @@ class Registry:
     def require_workspace(self, start):
         if start not in self.workspaces:
             raise WorkspaceError(
-                f"Unknown or disabled workspace {start!r}. Available: {', '.join(self.workspaces)}"
+                f"Unknown or disabled workspace {start!r}. Enable its module with "
+                f"--enable-addon ID. Available: {', '.join(self.workspaces)}"
             )
 
-    def install(self, editor, builtins, start):
+    def install(self, editor, builtins, enabled, start):
         layout = editor._panel_layout
         self._validate(builtins, layout, ())
         self.include(builtins)
         self.builtin_panels = builtins.panels.keys()
+        self.saved = set(editor._editor_addons)
+        self._load_addons(layout, set(enabled))
         self.require_workspace(start)
 
         # The native panels live on the app, so callbacks must not own it.
@@ -147,6 +191,79 @@ class Registry:
                 if not (panel in declarations.panels or panel in shared or layout.has_panel(panel)):
                     raise ValueError(f"Unknown panel in {name}: {panel}")
 
+    def _load_addons(self, layout, enabled):
+        for addon_id, source in _discover():
+            self.addons.setdefault(addon_id, []).append(source)
+        self.addon_ids = sorted(self.addons.keys() | enabled | {key.split(":")[-1] for key in self.saved})
+        for addon_id in self.addon_ids:
+            sources = self.addons.get(addon_id, ())
+            try:
+                if not sources:
+                    raise FileNotFoundError(f"No such module in {ADDON_DIR} or installed packages")
+                if len(sources) != 1:
+                    raise ValueError("Multiple sources. Remove the duplicate before enabling.")
+                source = sources[0]
+                if addon_id not in enabled and source.key not in self.saved:
+                    continue
+                module = source.load()
+                if not callable(module.get("register")):
+                    raise TypeError("Expected register(editor)")
+                pending = Registration(addon_id)
+                module["register"](pending)
+                hooks = {}
+                for name in ("on_scene_replaced", "on_close"):
+                    if name in module:
+                        if not callable(module[name]):
+                            raise TypeError(f"Expected {name}(editor)")
+                        hooks[name] = module[name]
+                self._validate(pending, layout, self.builtin_panels)
+                self.include(pending)
+                self.loaded[addon_id] = hooks
+            except (Exception, SystemExit) as error:
+                self.errors[addon_id] = str(error) or type(error).__name__
+                print(f"Skipping add-on {addon_id}: {error}", file=sys.stderr)
+
+    def addon_status(self, addon_id):
+        if addon_id not in self.addons:
+            return "Missing"
+        if addon_id in self.errors:
+            return "Error"
+        return "Active" if addon_id in self.loaded else "Off"
+
+    def addon_errors(self, addon_id):
+        if addon_id in self.errors:
+            yield self.errors[addon_id]
+        for name, message in self.panel_errors.items():
+            if name not in self.builtin_panels and self.panels[name].owner == addon_id:
+                yield f"{name}: {message}"
+
     def clear_tool_errors(self):
         for name in self.builtin_panels:
             self.panel_errors.pop(name, None)
+
+    def set_enabled(self, editor, addon_id, enabled):
+        # Session-only flags never become preferences through an unrelated edit.
+        updated = {key for key in self.saved if key.split(":")[-1] != addon_id}
+        if enabled:
+            source, = self.addons[addon_id]
+            updated.add(source.key)
+        if editor._save_editor_addons(sorted(updated)):
+            self.saved = updated
+            self.save_error = ""
+        else:
+            self.save_error = f"Could not save preferences for {addon_id}. No change was saved."
+
+    def notify(self, editor, event):
+        if event == "on_scene_replaced":
+            self.panel_errors.clear()
+        for addon_id, hooks in self.loaded.items():
+            if event not in hooks:
+                continue
+            try:
+                hooks[event](editor)
+            except (Exception, SystemExit) as error:
+                self.errors[addon_id] = f"{event}: {error}"
+                print(f"Add-on {addon_id} failed in {event}: {error}", file=sys.stderr)
+            else:
+                if event == "on_scene_replaced":
+                    self.errors.pop(addon_id, None)

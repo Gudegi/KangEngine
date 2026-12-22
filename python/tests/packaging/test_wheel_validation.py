@@ -20,10 +20,12 @@ class WheelValidationTests(unittest.TestCase):
         icons = ("favicon-512.png", "KangEngine.desktop")
         with tempfile.TemporaryDirectory() as directory:
             wheel = Path(directory) / "kangengine-0.3.0-cp312-cp312-linux_x86_64.whl"
-            for missing in (None, *icons):
+            for missing in (None, *icons, "kangengine_editor/editor.py"):
                 with self.subTest(missing=missing):
                     with zipfile.ZipFile(wheel, "w") as archive:
                         archive.writestr("kangengine/_kangengine.so", b"native fixture")
+                        for name in validate_wheel.EDITOR_FILES - {missing}:
+                            archive.writestr(name, b"")
                         for name in icons:
                             if name != missing:
                                 archive.writestr(f"kangengine/assets/branding/{name}",
@@ -32,6 +34,10 @@ class WheelValidationTests(unittest.TestCase):
                                       return_value=set()):
                         if missing is None:
                             validate_wheel.inspect_wheel(wheel, expect_usd=False)
+                            with zipfile.ZipFile(wheel, "a") as archive:
+                                archive.writestr("kangengine_editor/addons/local.py", b"")
+                            with self.assertRaisesRegex(AssertionError, "local.py"):
+                                validate_wheel.inspect_wheel(wheel, expect_usd=False)
                         else:
                             with self.assertRaisesRegex(AssertionError, missing):
                                 validate_wheel.inspect_wheel(wheel, expect_usd=False)

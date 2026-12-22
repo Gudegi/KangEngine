@@ -1396,6 +1396,12 @@ void bind_viewer(py::module& m) {
                 throw std::runtime_error("Cannot write " + pngPath);
             return py::none();
         }, py::arg("png_path") = "", py::arg("transparent") = false)
+        .def_property_readonly("_editor_addons", [](App& app) {
+            return app.preferences().editorAddons();
+        })
+        .def("_save_editor_addons", [](App& app, const std::vector<std::string>& ids) {
+            return app.preferences().saveEditorAddons(ids);
+        })
         .def_property_readonly("_panel_layout", &App::panelLayout,
                                py::return_value_policy::reference_internal)
         .def_property_readonly("_physics_preview_active", &App::physicsPreviewActive)

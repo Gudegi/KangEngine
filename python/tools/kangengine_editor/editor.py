@@ -109,7 +109,7 @@ class Editor(MotionTools, SceneEditor):
 
         self.output = RenderOutput(self, self._video_capture)
         self.registry = Registry()
-        self.registry.install(self, BUILTINS, self.args.workspace)
+        self.registry.install(self, BUILTINS, self.args.enable_addon, self.args.workspace)
 
     def _scene_open_warning(self) -> str:
         edits = [
@@ -131,6 +131,8 @@ class Editor(MotionTools, SceneEditor):
         if self.output is not None:
             self._unlock_output_camera()
         self._clear_tools()
+        if self.registry is not None:
+            self.registry.notify(self, "on_scene_replaced")
 
     def _draw_inspector(self, prim):
         tool = self.tools.get(self.active)
@@ -150,6 +152,9 @@ class Editor(MotionTools, SceneEditor):
         self._confirm_close = False
 
     def cleanup(self):
+        if self.registry is not None:
+            self.registry.notify(self, "on_close")
+            self.registry = None
         if self.output is not None:
             self.output.reset(self)
         if "IK" in self.tools:
@@ -409,24 +414,37 @@ class Editor(MotionTools, SceneEditor):
     def _draw_panel(self, name):
         session = self.registry
         panel = session.panels[name]
-        if name not in ("Motion Tools", "Solver", "Retarget", "Timeline"):
-            return panel.draw(self)
-        if self._physics_preview_active:
-            imgui.text_wrapped(
-                "Live physics does not support seeking."
-                if name == "Timeline"
-                else "Stop scene physics to use motion tools."
-            )
-            return
-        if name == "Timeline":
-            return panel.draw(self)
-        self._show_panel_error(name)
-        handled = (OSError, ValueError, RuntimeError)
+        addon = name not in session.builtin_panels
+        if addon:
+            # A failed scene hook can leave every panel of this module with stale handles.
+            if panel.owner in session.errors:
+                imgui.text_wrapped(session.errors[panel.owner])
+                return
+            if name in session.panel_errors:
+                self._show_panel_error(name, retry=True)
+                return
+            handled = (Exception, SystemExit)
+        else:
+            if name not in ("Motion Tools", "Solver", "Retarget", "Timeline"):
+                return panel.draw(self)
+            if self._physics_preview_active:
+                imgui.text_wrapped(
+                    "Live physics does not support seeking."
+                    if name == "Timeline"
+                    else "Stop scene physics to use motion tools."
+                )
+                return
+            if name == "Timeline":
+                return panel.draw(self)
+            self._show_panel_error(name)
+            handled = (OSError, ValueError, RuntimeError)
 
         try:
             panel.draw(self)
         except handled as error:
             session.panel_errors[name] = str(error) or type(error).__name__
+            if addon:
+                self._show_panel_error(name, retry=True)
 
     def _show_panel_error(self, name, *, retry=False):
         errors = self.registry.panel_errors
@@ -467,7 +485,11 @@ def parse_args(argv=None):
     parser = render_example_parser(description=__doc__)
     parser.add_argument(
         "--workspace",
-        help=f"Starting tab: {', '.join(BUILTINS.workspaces)}",
+        help=f"Starting tab: {', '.join(BUILTINS.workspaces)} or an enabled add-on tab",
+    )
+    parser.add_argument(
+        "--enable-addon", action="append", default=[], metavar="ID",
+        help="Load a trusted installed or local add-on by ID for this session (repeatable)",
     )
     add_motion_arguments(parser)
     tool = parser.add_mutually_exclusive_group()
@@ -520,6 +542,8 @@ def parse_args(argv=None):
     args.y_up = args.path is None and (args.studio or editing or args.retarget == "angle")
     # UI sessions validate the tab after reading the user's enabled modules.
     if args.renderer != "native" or (args.headless and args.screenshot is not None):
+        if args.enable_addon:
+            parser.error("--enable-addon requires the integrated editor with UI")
         if args.workspace is not None:
             try:
                 BUILTINS.require_workspace(args.workspace)

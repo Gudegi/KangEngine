@@ -1,5 +1,8 @@
 # Scene Editor
 
+With an editor-enabled KangEngine wheel, run `python -m kangengine_editor`
+from any directory. The same options work with the source command below.
+
 From the repository root, start with an empty scene or pass a file to open.
 USD files require a build with USD support.
 
@@ -103,6 +106,118 @@ python python/tools/kangengine_editor --studio --motion walk.bvh --headless --sc
 
 The studio creates a new scene. To preview motion in an existing scene with
 its own up axis, use `python python/tools/kangengine_editor robot.kscene --workspace Animation`.
+
+### Install an add-on
+
+Use the same Python environment for KangEngine and the add-on. Install a
+trusted wheel with `python -m pip install path/to/addon.whl`. Inspect the
+distribution name, version and location in **View → Add-ons**. Enable it
+there and restart, or pass `--enable-addon ID` for a single session.
+Two sources with the same ID block each other. Remove the duplicate and
+explicitly enable a replacement from a different package.
+
+To develop a panel, put this `pyproject.toml` in an empty project folder.
+
+```toml
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "timeline-monitor"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["kangengine"]
+
+[project.entry-points."kangengine.editor_addons"]
+monitor = "monitor"
+```
+
+Create `src/monitor.py` in the same project.
+
+```python
+from kangengine import imgui
+from kangengine_editor import Editor, Registration
+
+
+def draw(editor: Editor):
+    frame = editor.timeline_frame()
+    imgui.text("No active motion" if frame is None else f"Frame {frame}")
+
+
+def register(editor: Registration):
+    editor.register_panel("Monitor", draw)
+    editor.register_workspace("Review", left=("Monitor",), bottom="Timeline")
+```
+
+From that folder, install the project and open **Review**.
+
+```bash
+python -m pip install -e .
+python -m kangengine_editor --enable-addon monitor --workspace Review
+```
+
+The monitor reads the shared, zero-based frame. Close its panel to suspend
+drawing. Restart to reload Python changes. Reinstall after changing entry
+points. Registration is atomic per add-on. A failed panel offers **Retry**.
+Optional module callbacks `on_scene_replaced(editor)` and `on_close(editor)`
+release references. The replacement scene is already live during the first
+callback, so never remove old paths there.
+
+### Connect a preview or an editing tool
+
+For a view-only clip, call
+`visual = editor.preview_motion(source, motion, create_visual, slot="articulation")`.
+Pass a source filename, a `SkeletonMotion` in the current scene coordinates
+and a callable taking a scene path. It creates a `SkeletalVisual`,
+`SkinnedSurface` or `ArticulatedSurface` at that path. Start in Motion
+Viewer with an empty `skeletal` or `articulation` slot. Use
+`editor.preview_frame(visual)` for the clip's local frame at its own FPS.
+It returns `None` when hidden, inactive or removed. Use
+`editor.has_preview(visual)` to check ownership and
+`editor.release_preview(visual)` to remove only that clip.
+
+For an editable document, derive from `kangengine_editor.EditorTool`.
+Declare `editor.register_tool("Review", ReviewTool)` in `register`.
+From a panel action call `editor.open_tool("Review", filename)`. The factory
+receives the current editor, an exclusive scene path and your arguments.
+Call `super().__init__(editor, path)`. Use `setup()` to create objects under
+`self.path` and configure `self.sequencer.set_motion(name, count, fps)`.
+The editor advances playback. Use `pre_render()` for poses,
+`draw_timeline()` for extra tracks, `on_ray_picked(result)` for picks and
+`draw_inspector(prim)` for properties. Keep workers in `poll()`, which runs
+even while another tool is active. Clear transient overlays in `clear_debug()`.
+
+Switch back with `editor.activate("Viewer")`. Calling
+`editor.open_tool("Review")` resumes the existing document. Report pending
+changes with `has_unsaved_edits()`. Call `editor.close_tool("Review")` to close
+it. Unsaved work raises `RuntimeError` unless you pass `discard=True` after
+confirmation. Stop physics and recording before changing documents.
+Release workers in `close()`, including on failed setup or scene replacement.
+The editor owns removal of the preview root.
+
+### Enable a local add-on
+
+Add-ons are disabled by default. Only enable trusted files because they run
+with the editor's permissions. In `python/tools/kangengine_editor/addons/`,
+save the example from `README.md` as `training.py`. Run it from the repository root.
+
+```bash
+python python/tools/kangengine_editor --enable-addon training --workspace Training
+```
+
+The **Training** tab opens with **Training Monitor** and the shared **Timeline**.
+Open the same panel from **View** in other workspaces. Use **More** to
+reach tabs that do not fit across the window.
+
+To keep the add-on enabled, open **View → Add-ons** and check **Enable on
+next start** for `training`. Restart the editor to apply changes. The panel
+shows the current status and any loading errors. Uncheck an entry to stop
+loading it. Use **Forget source** if its file has been removed.
+
+The editor saves these choices in your personal preferences. The
+`--enable-addon` flag adds a module for one session only. Repeat the flag
+with each additional file's name without `.py`.
 
 ## Frame and save a render
 

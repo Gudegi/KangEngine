@@ -20,6 +20,8 @@ class Preferences {
     void clearRecentFiles() { store("recent_files", std::vector<std::string>{}); }
     bool showFPS() const { return _showFPS; }
     bool showAxes() const { return _showAxes; }
+    std::vector<std::string> editorAddons() const;
+    bool saveEditorAddons(const std::vector<std::string>& ids);
 
   private:
     void apply(bool reset);

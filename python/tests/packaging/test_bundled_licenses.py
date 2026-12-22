@@ -30,6 +30,10 @@ class BundledLicenseTests(unittest.TestCase):
         for name in ("pyproject.toml", "setup.py", "MANIFEST.in", "README.md"):
             (self.source / name).write_text("source metadata")
         (self.source / "kangengine/__init__.py").write_text("")
+        editor = self.source / "tools/kangengine_editor"
+        (editor / "addons").mkdir(parents=True)
+        (editor / "addons/local.py").touch()
+        (editor / "editor.py").touch()
         (self.source / "kangengine/licenses/ufbx.txt").write_text("wrong build")
         (self.source / "kangengine/_build_config.json").write_text(
             '{"webgpu_backend": "vulkan"}'
@@ -60,6 +64,9 @@ class BundledLicenseTests(unittest.TestCase):
             stage_project(self.source, self.destination,
                           extension=self.compiled / "_kangengine.so")
         licenses = self.destination / "kangengine/licenses"
+        editor = self.destination / "tools/kangengine_editor"
+        self.assertTrue((editor / "editor.py").is_file())
+        self.assertFalse((editor / "addons").exists())
         self.assertEqual(
             json.loads((self.destination / "kangengine/_build_config.json").read_text()),
             {"webgpu_backend": ""},
