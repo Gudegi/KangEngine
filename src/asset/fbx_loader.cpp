@@ -1,4 +1,5 @@
 #include "asset/fbx_loader.hpp"
+#include "asset/loader_readers.hpp"
 #include "geometry/mesh_utils.hpp"
 
 #include <fmt/core.h>
@@ -12,12 +13,12 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <limits>
 #include <map>
 #include <memory>
@@ -31,6 +32,7 @@ namespace Asset {
 
 using Animation::SkeletonMotion;
 using Animation::SkeletonTree;
+using detail::LoadControl;
 
 namespace {
 
@@ -65,7 +67,8 @@ float importScale(const ufbx_scene& scene, std::optional<float> scale) {
 
 ScenePtr loadSceneOrThrow(const std::string& fbxPath, LoadContent content,
                           std::optional<UpAxis> upAxis,
-                          ImportDiagnostics* diagnostics = nullptr) {
+                          ImportDiagnostics* diagnostics = nullptr,
+                          const detail::LoadControl& control = {}) {
     ufbx_load_opts opts{};
     opts.file_format = UFBX_FILE_FORMAT_FBX;
     opts.ignore_geometry =
@@ -87,9 +90,17 @@ ScenePtr loadSceneOrThrow(const std::string& fbxPath, LoadContent content,
         opts.handedness_conversion_axis = UFBX_MIRROR_AXIS_X;
     }
 
+    // Signal cancellation through ufbx's C callback. Throw only after it returns.
+    auto cancel = [&control](const ufbx_progress*) {
+        return control.shouldCancel() ? UFBX_PROGRESS_CANCEL
+                                      : UFBX_PROGRESS_CONTINUE;
+    };
+    if (control.shouldCancel)
+        opts.progress_cb = &cancel;
     ufbx_error error{};
     ScenePtr scene(ufbx_load_file(fbxPath.c_str(), &opts, &error),
                    ufbx_free_scene);
+    control.check();
     if (!scene) {
         throw std::runtime_error(fmt::format("Failed to load FBX file '{}': {}",
                                              fbxPath, error.description.data));
@@ -313,8 +324,24 @@ std::string embeddedTextureCacheStem(const std::string& sourceName) {
     return stem;
 }
 
+// Only the writer which created the staging file may clean it up.
+struct PendingTexture {
+    std::filesystem::path path;
+    std::FILE* file = nullptr;
+
+    ~PendingTexture() {
+        if (file)
+            std::fclose(file);
+        if (!path.empty()) {
+            std::error_code ignored;
+            std::filesystem::remove(path, ignored);
+        }
+    }
+};
+
 std::string extractEmbeddedTexture(const ufbx_texture& texture,
-                                   const std::string& sourceName) {
+                                   const std::string& sourceName,
+                                   const LoadControl& control) {
     const auto* data = static_cast<const uint8_t*>(texture.content.data);
     const size_t byteCount = texture.content.size;
     if (!byteCount)
@@ -322,6 +349,8 @@ std::string extractEmbeddedTexture(const ufbx_texture& texture,
 
     uint64_t hash = 1469598103934665603ull;
     for (size_t i = 0; i < byteCount; ++i) {
+        if (i % (1024 * 1024) == 0)
+            control.check();
         hash ^= data[i];
         hash *= 1099511628211ull;
     }
@@ -350,25 +379,55 @@ std::string extractEmbeddedTexture(const ufbx_texture& texture,
         cacheDir / (embeddedTextureCacheStem(sourceName) + "_" +
                     fmt::format("{:016x}", hash) +
                     embeddedTextureExtension(data, byteCount, sourceName));
-    if (std::filesystem::is_regular_file(output, error) && !error &&
-        std::filesystem::file_size(output, error) == byteCount && !error)
+    const auto cached = [&] {
+        std::error_code ec;
+        return std::filesystem::is_regular_file(output, ec) &&
+               std::filesystem::file_size(output, ec) == byteCount && !ec;
+    };
+    if (cached())
         return output.string();
 
-    error.clear();
-    std::ofstream stream(output, std::ios::binary | std::ios::trunc);
-    if (!stream) {
-        fmt::print(stderr,
-                   "FBX warning: cannot write embedded texture cache '{}'.\n",
+    // Exclusive creation also handles simultaneous imports in other processes.
+    PendingTexture pending;
+    for (size_t attempt = 0;; ++attempt) {
+        control.check();
+        auto path = output;
+        path += ".tmp." + std::to_string(attempt);
+        pending.file = std::fopen(path.string().c_str(), "wbx");
+        if (pending.file) {
+            pending.path = std::move(path);
+            break;
+        }
+        if (errno != EEXIST) {
+            fmt::print(stderr, "FBX warning: cannot create '{}'.\n",
+                       path.string());
+            return {};
+        }
+    }
+
+    for (size_t offset = 0; offset < byteCount;) {
+        control.check();
+        const auto chunk = std::min<size_t>(1024 * 1024, byteCount - offset);
+        if (std::fwrite(data + offset, 1, chunk, pending.file) != chunk) {
+            fmt::print(stderr, "FBX warning: cannot write '{}'.\n",
+                       output.string());
+            return {};
+        }
+        offset += chunk;
+    }
+    if (std::fclose(std::exchange(pending.file, nullptr)) != 0) {
+        fmt::print(stderr, "FBX warning: cannot close '{}'.\n",
                    output.string());
         return {};
     }
-    stream.write(reinterpret_cast<const char*>(data),
-                 static_cast<std::streamsize>(byteCount));
-    stream.close();
-    if (!stream) {
-        fmt::print(stderr,
-                   "FBX warning: failed writing embedded texture cache '{}'.\n",
-                   output.string());
+
+    control.check();
+    std::filesystem::rename(pending.path, output, error);
+    if (!error)
+        pending.path.clear();
+    else if (!cached()) {
+        fmt::print(stderr, "FBX warning: cannot publish '{}': {}\n",
+                   output.string(), error.message());
         return {};
     }
     return output.string();
@@ -379,6 +438,7 @@ std::string extractEmbeddedTexture(const ufbx_texture& texture,
 struct TextureResolver {
     const std::string& fbxPath;
     ImportDiagnostics* diagnostics;
+    const LoadControl& control;
     std::unordered_map<const void*, std::string> embedded{};
     std::unordered_map<std::filesystem::path, bool> files{};
 
@@ -443,7 +503,7 @@ std::string TextureResolver::resolve(const ufbx_texture& texture) {
         auto [it, inserted] = embedded.try_emplace(texture.content.data);
         if (inserted)
             it->second = extractEmbeddedTexture(
-                texture, relative.empty() ? file : relative);
+                texture, relative.empty() ? file : relative, control);
         if (!it->second.empty())
             return it->second;
     }
@@ -466,16 +526,46 @@ FBXMaterialInfo materialInfoFromMaterial(TextureResolver& textures,
                              static_cast<float>(color.z * factor), 1.0f};
     }
 
-    if (const ufbx_texture* texture = maps.diffuse_color.texture) {
+    const auto& pbr = material.pbr;
+    const auto enabled = [](const ufbx_material_map& map) {
+        return map.texture_enabled && !map.feature_disabled ? map.texture : nullptr;
+    };
+    const auto resolve = [&](const ufbx_material_map& map) -> std::string {
+        const auto* texture = enabled(map);
+        return texture ? textures.resolve(*texture) : std::string{};
+    };
+    if (!maps.diffuse_color.has_value && pbr.base_color.has_value) {
+        const auto color = pbr.base_color.value_vec3;
+        info.diffuseColor = {float(color.x), float(color.y), float(color.z), 1.f};
+    }
+    const auto* base = enabled(pbr.base_color);
+    if (const auto* texture = base ? base : maps.diffuse_color.texture) {
         info.diffuseTexturePath = textures.resolve(*texture);
         info.hasDiffuseTexture = !info.diffuseTexturePath.empty();
         info.hasEmbeddedDiffuseTexture = texture->content.size > 0;
     }
 
-    if (const ufbx_texture* texture = maps.normal_map.texture) {
+    const auto* normal = enabled(pbr.normal_map);
+    if (const auto* texture = normal ? normal : maps.normal_map.texture) {
         info.normalTexturePath = textures.resolve(*texture);
         info.hasNormalTexture = !info.normalTexturePath.empty();
         info.hasEmbeddedNormalTexture = texture->content.size > 0;
+    }
+    info.metallicTexturePath = resolve(pbr.metalness);
+    info.roughnessTexturePath = resolve(pbr.roughness);
+    info.aoTexturePath = resolve(pbr.ambient_occlusion);
+    info.emissiveTexturePath = resolve(pbr.emission_color);
+    info.opacityTexturePath = resolve(pbr.opacity);
+    if (pbr.metalness.has_value)
+        info.metallic = float(pbr.metalness.value_real);
+    if (pbr.roughness.has_value)
+        info.roughness = float(pbr.roughness.value_real);
+    if (pbr.opacity.has_value)
+        info.diffuseColor[3] = float(pbr.opacity.value_real);
+    if (pbr.emission_color.has_value) {
+        const auto e = pbr.emission_color.value_vec3;
+        const auto gain = pbr.emission_factor.has_value ? pbr.emission_factor.value_real : 1.;
+        info.emissiveColor = {float(e.x * gain), float(e.y * gain), float(e.z * gain)};
     }
     return info;
 }
@@ -569,6 +659,7 @@ struct MeshVertexKeyHash {
 
 void triangulateMeshGeometry(
     const ufbx_mesh& mesh, float scale, Scene::MeshData& meshData,
+    const LoadControl& control,
     std::vector<uint32_t>* renderToControlPoint = nullptr,
     const ufbx_mesh_part* partition = nullptr) {
     const bool hasNormals = mesh.vertex_normal.exists;
@@ -686,6 +777,7 @@ void triangulateMeshGeometry(
     for (size_t partIdx = 0; partIdx < partCount; ++partIdx) {
         const auto& part = parts[partIdx];
         for (uint32_t faceIdx : part.face_indices) {
+            control.check();
             const auto face = mesh.faces[faceIdx];
             if (face.num_indices < 3)
                 continue;
@@ -703,6 +795,7 @@ void triangulateMeshGeometry(
 
     if (meshData.vertices.empty())
         return;
+    control.check();
     meshData.fillMissingAttributes();
     if (hasTangents)
         Geometry::orthonormalizeTangents(meshData);
@@ -713,7 +806,8 @@ void triangulateMeshGeometry(
 SkeletonMotion loadMotionFromScene(const std::string& fbxPath,
                                    const ufbx_scene& scene,
                                    const AnimationClips& clips, int clipIndex,
-                                   float fps, float scale) {
+                                   float fps, float scale,
+                                   const detail::LoadControl& control = {}) {
     clipIndex = resolveClipIndex(clips, clipIndex);
 
     const FBXAnimationClipInfo& clip = clips.infos[clipIndex];
@@ -747,6 +841,7 @@ SkeletonMotion loadMotionFromScene(const std::string& fbxPath,
     if (frameCount > std::vector<float>().max_size() / 4 / joints.nodes.size())
         throw std::runtime_error(
             "FBX motion exceeds the addressable buffer size");
+    control.progress("sampling", 0, frameCount);
     const size_t stride = joints.nodes.size() * 4;
     std::vector<float> rootTranslations(frameCount * 3);
     std::vector<float> localRotationsWxyz(stride * frameCount);
@@ -770,6 +865,7 @@ SkeletonMotion loadMotionFromScene(const std::string& fbxPath,
     constexpr uint32_t rotationOnly = UFBX_TRANSFORM_FLAG_EXPLICIT_INCLUDES |
                                       UFBX_TRANSFORM_FLAG_INCLUDE_ROTATION;
     for (size_t f = 1; f < frameCount; ++f) {
+        control.step("sampling", f, frameCount);
         const double time = start + static_cast<double>(f) / fps;
         float* rotations = localRotationsWxyz.data() + f * stride;
         std::copy_n(localRotationsWxyz.data(), stride, rotations);
@@ -784,6 +880,7 @@ SkeletonMotion loadMotionFromScene(const std::string& fbxPath,
         }
     }
 
+    control.progress("sampling", frameCount, frameCount);
     return SkeletonMotion(std::move(tree), fps, clip.name,
                           std::move(rootTranslations),
                           std::move(localRotationsWxyz));
@@ -891,92 +988,110 @@ void bakeBindMeshTransforms(std::vector<FBXSkinnedMeshInfo>& meshes) {
     }
 }
 
-std::vector<FBXSkinnedMeshInfo>
-loadSkinnedMeshesFromScene(const std::string& fbxPath, const ufbx_scene& scene,
-                           float scale, ImportDiagnostics* diagnostics = nullptr) {
-    TextureResolver textures{fbxPath, diagnostics};
+std::vector<FBXSkinnedMeshInfo> loadSkinnedMeshesFromScene(
+    const std::string& fbxPath, const ufbx_scene& scene, float scale,
+    ImportDiagnostics* diagnostics = nullptr, const LoadControl& control = {},
+    bool splitMaterials = false) {
+    TextureResolver textures{fbxPath, diagnostics, control};
     const auto joints = orderedImportNodes(scene);
     std::vector<int> jointIds(scene.nodes.count, -1);
     for (size_t i = 0; i < joints.nodes.size(); ++i)
         jointIds[joints.nodes[i]->typed_id] = static_cast<int>(i);
 
     std::vector<FBXSkinnedMeshInfo> result;
+    size_t visited = 0;
     for (const ufbx_node* node : scene.nodes) {
+        control.step("nodes", visited++, scene.nodes.count);
         if (!node->mesh)
             continue;
 
-        FBXSkinnedMeshInfo info;
-        info.metadata = meshMetadata(textures, *node);
-        auto& data = info.skinnedMeshData;
-        std::vector<uint32_t> renderToControlPoint;
-        triangulateMeshGeometry(*node->mesh, scale, data.mesh,
-                                &renderToControlPoint);
-        info.metadata.vertexCount = static_cast<int>(data.mesh.vertices.size());
-        info.metadata.indexCount = static_cast<int>(data.mesh.indices.size());
-        data.boneIndices.assign(data.mesh.vertices.size(), glm::ivec4(-1));
-        data.boneWeights.assign(data.mesh.vertices.size(), glm::vec4(0.0f));
+        const auto metadata = meshMetadata(textures, *node);
+        const bool split = splitMaterials && metadata.materialCount > 1 &&
+                           node->mesh->material_parts.count > 1;
+        const size_t parts = split ? node->mesh->material_parts.count : 1;
+        for (size_t part = 0; part < parts; ++part) {
+            FBXSkinnedMeshInfo info;
+            info.metadata = metadata;
+            if (split)
+                info.metadata.primaryMaterialIndex = static_cast<int>(part);
+            auto& data = info.skinnedMeshData;
+            std::vector<uint32_t> renderToControlPoint;
+            triangulateMeshGeometry(*node->mesh, scale, data.mesh, control,
+                                    &renderToControlPoint,
+                                    split ? &node->mesh->material_parts[part] : nullptr);
+            if (data.mesh.vertices.empty())
+                continue;
+            info.metadata.vertexCount = static_cast<int>(data.mesh.vertices.size());
+            info.metadata.indexCount = static_cast<int>(data.mesh.indices.size());
+            data.boneIndices.assign(data.mesh.vertices.size(), glm::ivec4(-1));
+            data.boneWeights.assign(data.mesh.vertices.size(), glm::vec4(0.0f));
 
-        const auto* skin = skinForMesh(*node->mesh);
-        if (!skin) {
-            bakeStaticTransform(data.mesh, *node, scale);
-            info.unweightedVertexCount = info.metadata.vertexCount;
-            result.push_back(std::move(info));
-            continue;
-        }
-        if (skin->clusters.count > Scene::MaxSkinningBones) {
-            throw std::runtime_error(
-                fmt::format("FBX mesh '{}' has {} skin bones, but GPU skinning "
-                            "supports at most {}",
-                            info.metadata.name, skin->clusters.count,
-                            Scene::MaxSkinningBones));
-        }
-
-        // Geometry-to-bone includes the mesh's non-inherited geometric
-        // transform.
-        info.boneNames = info.metadata.skinClusterNames;
-        for (const ufbx_skin_cluster* cluster : skin->clusters) {
-            data.boneNodeIndices.push_back(
-                jointIds[cluster->bone_node->typed_id]);
-            const auto bindMesh =
-                eigenMatrixFromFbx(cluster->geometry_to_bone, scale);
-            const auto bindBone =
-                eigenMatrixFromFbx(cluster->bind_to_world, scale);
-            info.bindMeshMatrices.push_back(rowMajorArrayFromEigen(bindMesh));
-            info.bindBoneMatrices.push_back(rowMajorArrayFromEigen(bindBone));
-            data.inverseBindMatrices.push_back(glmMat4FromRowMajorArray(
-                rowMajorArrayFromEigen(bindBone.inverse())));
-        }
-
-        // ufbx sorts each control point's influences by decreasing weight.
-        for (size_t i = 0; i < renderToControlPoint.size(); ++i) {
-            const auto vertex = skin->vertices[renderToControlPoint[i]];
-            if (vertex.num_weights > 4)
-                ++info.overweightVertexCount;
-            float sum = 0.0f;
-            const uint32_t count = std::min(vertex.num_weights, 4u);
-            for (uint32_t j = 0; j < count; ++j) {
-                const auto weight = skin->weights[vertex.weight_begin + j];
-                data.boneIndices[i][j] = static_cast<int>(weight.cluster_index);
-                data.boneWeights[i][j] = static_cast<float>(weight.weight);
-                sum += data.boneWeights[i][j];
+            const auto* skin = skinForMesh(*node->mesh);
+            if (!skin) {
+                bakeStaticTransform(data.mesh, *node, scale);
+                info.unweightedVertexCount = info.metadata.vertexCount;
+                result.push_back(std::move(info));
+                continue;
             }
-            if (sum > 1e-8f)
-                data.boneWeights[i] /= sum;
-            else
-                ++info.unweightedVertexCount;
+            if (skin->clusters.count > Scene::MaxSkinningBones) {
+                throw std::runtime_error(
+                    fmt::format("FBX mesh '{}' has {} skin bones, but GPU skinning "
+                                "supports at most {}",
+                                info.metadata.name, skin->clusters.count,
+                                Scene::MaxSkinningBones));
+            }
+
+            // Geometry-to-bone includes the mesh's non-inherited geometric
+            // transform.
+            info.boneNames = info.metadata.skinClusterNames;
+            for (const ufbx_skin_cluster* cluster : skin->clusters) {
+                data.boneNodeIndices.push_back(
+                    jointIds[cluster->bone_node->typed_id]);
+                const auto bindMesh =
+                    eigenMatrixFromFbx(cluster->geometry_to_bone, scale);
+                const auto bindBone =
+                    eigenMatrixFromFbx(cluster->bind_to_world, scale);
+                info.bindMeshMatrices.push_back(rowMajorArrayFromEigen(bindMesh));
+                info.bindBoneMatrices.push_back(rowMajorArrayFromEigen(bindBone));
+                data.inverseBindMatrices.push_back(glmMat4FromRowMajorArray(
+                    rowMajorArrayFromEigen(bindBone.inverse())));
+            }
+
+            // ufbx sorts each control point's influences by decreasing weight.
+            for (size_t i = 0; i < renderToControlPoint.size(); ++i) {
+                if (i % 1024 == 0)
+                    control.check();
+                const auto vertex = skin->vertices[renderToControlPoint[i]];
+                if (vertex.num_weights > 4)
+                    ++info.overweightVertexCount;
+                float sum = 0.0f;
+                const uint32_t count = std::min(vertex.num_weights, 4u);
+                for (uint32_t j = 0; j < count; ++j) {
+                    const auto weight = skin->weights[vertex.weight_begin + j];
+                    data.boneIndices[i][j] = static_cast<int>(weight.cluster_index);
+                    data.boneWeights[i][j] = static_cast<float>(weight.weight);
+                    sum += data.boneWeights[i][j];
+                }
+                if (sum > 1e-8f)
+                    data.boneWeights[i] /= sum;
+                else
+                    ++info.unweightedVertexCount;
+            }
+            if (diagnostics && info.overweightVertexCount)
+                diagnostics->warnings.push_back(fmt::format(
+                    "Mesh '{}': kept the four largest skin weights on {} vertices",
+                    info.metadata.name, info.overweightVertexCount));
+            if (diagnostics && info.unweightedVertexCount)
+                diagnostics->warnings.push_back(fmt::format(
+                    "Mesh '{}': {} vertices have no usable skin weights",
+                    info.metadata.name, info.unweightedVertexCount));
+            result.push_back(std::move(info));
         }
-        if (diagnostics && info.overweightVertexCount)
-            diagnostics->warnings.push_back(fmt::format(
-                "Mesh '{}': kept the four largest skin weights on {} vertices",
-                info.metadata.name, info.overweightVertexCount));
-        if (diagnostics && info.unweightedVertexCount)
-            diagnostics->warnings.push_back(fmt::format(
-                "Mesh '{}': {} vertices have no usable skin weights",
-                info.metadata.name, info.unweightedVertexCount));
-        result.push_back(std::move(info));
     }
 
+    control.check();
     bakeBindMeshTransforms(result);
+    control.progress("nodes", visited, visited);
     return result;
 }
 
@@ -985,33 +1100,66 @@ loadSkinnedMeshesFromScene(const std::string& fbxPath, const ufbx_scene& scene,
 SkeletonTree FBXLoader::loadSkeleton(const std::string& fbxPath,
                                      std::optional<float> scale,
                                      std::optional<UpAxis> upAxis) {
-    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Skeleton, upAxis);
+    return detail::readFbxSkeleton(fbxPath, scale, upAxis, {});
+}
+
+SkeletonTree detail::readFbxSkeleton(const std::string& fbxPath,
+                                     std::optional<float> scale,
+                                     std::optional<UpAxis> upAxis,
+                                     const LoadControl& control) {
+    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Skeleton, upAxis,
+                                  nullptr, control);
     auto joints = orderedImportNodes(*scene);
     return skeletonFromNodes(joints, fbxPath, importScale(*scene, scale));
 }
 
 std::vector<FBXAnimationClipInfo>
 FBXLoader::loadAnimationClipInfos(const std::string& fbxPath) {
-    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Motion, std::nullopt);
+    return detail::readFbxClips(fbxPath, {});
+}
+
+std::vector<FBXAnimationClipInfo>
+detail::readFbxClips(const std::string& fbxPath, const LoadControl& control) {
+    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Motion, std::nullopt,
+                                  nullptr, control);
     return clipsFromScene(*scene).infos;
 }
 
 SkeletonMotion FBXLoader::loadMotion(const std::string& fbxPath, int clipIndex,
                                      float fps, std::optional<float> scale,
                                      std::optional<UpAxis> upAxis) {
-    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Motion, upAxis);
+    return detail::readFbxMotion(fbxPath, clipIndex, fps, scale, upAxis, {});
+}
+
+SkeletonMotion detail::readFbxMotion(const std::string& fbxPath, int clipIndex,
+                                    float fps, std::optional<float> scale,
+                                    std::optional<UpAxis> upAxis,
+                                    const LoadControl& control) {
+    control.progress("reading");
+    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Motion, upAxis, nullptr,
+                                  control);
     return loadMotionFromScene(fbxPath, *scene, clipsFromScene(*scene),
-                               clipIndex, fps, importScale(*scene, scale));
+                               clipIndex, fps, importScale(*scene, scale), control);
 }
 
 std::vector<FBXStaticMeshInfo>
 FBXLoader::loadMeshes(const std::string& fbxPath, std::optional<float> scale,
                       std::optional<UpAxis> upAxis) {
-    auto scene = loadSceneOrThrow(fbxPath, LoadContent::StaticMeshes, upAxis);
+    return detail::readFbxMeshes(fbxPath, scale, upAxis, {});
+}
+
+std::vector<FBXStaticMeshInfo>
+detail::readFbxMeshes(const std::string& fbxPath, std::optional<float> scale,
+                      std::optional<UpAxis> upAxis, const LoadControl& control) {
+    control.progress("reading");
+    auto scene = loadSceneOrThrow(fbxPath, LoadContent::StaticMeshes, upAxis,
+                                  nullptr, control);
     const float factor = importScale(*scene, scale);
-    TextureResolver textures{fbxPath, nullptr};
+    TextureResolver textures{fbxPath, nullptr, control};
     std::vector<FBXStaticMeshInfo> result;
+    size_t visited = 0;
     for (const ufbx_node* node : scene->nodes) {
+        control.step("nodes", visited++, scene->nodes.count);
         if (!node->mesh)
             continue;
         const auto metadata = meshMetadata(textures, *node);
@@ -1030,9 +1178,9 @@ FBXLoader::loadMeshes(const std::string& fbxPath, std::optional<float> scale,
                                            "material_" + std::to_string(i));
                 info.metadata.primaryMaterialIndex = i;
             }
-            triangulateMeshGeometry(*node->mesh, factor, info.meshData, nullptr,
-                                    split ? &node->mesh->material_parts[i]
-                                          : nullptr);
+            triangulateMeshGeometry(
+                *node->mesh, factor, info.meshData, control, nullptr,
+                split ? &node->mesh->material_parts[i] : nullptr);
             if (info.meshData.vertices.empty())
                 continue;
             bakeStaticTransform(info.meshData, *node, factor);
@@ -1044,15 +1192,24 @@ FBXLoader::loadMeshes(const std::string& fbxPath, std::optional<float> scale,
         }
     }
 
+    control.progress("nodes", visited, visited);
     return result;
 }
 
 std::vector<FBXSkinnedMeshInfo> FBXLoader::loadSkinnedMeshes(
     const std::string& fbxPath, std::optional<float> scale,
     const SkeletonTree* skeletonTree, std::optional<UpAxis> upAxis) {
-    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Meshes, upAxis);
-    auto meshes =
-        loadSkinnedMeshesFromScene(fbxPath, *scene, importScale(*scene, scale));
+    return detail::readFbxSkins(fbxPath, scale, skeletonTree, upAxis, {});
+}
+
+std::vector<FBXSkinnedMeshInfo>
+detail::readFbxSkins(const std::string& fbxPath, std::optional<float> scale,
+                     const SkeletonTree* skeletonTree,
+                     std::optional<UpAxis> upAxis, const LoadControl& control) {
+    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Meshes, upAxis, nullptr,
+                                  control);
+    auto meshes = loadSkinnedMeshesFromScene(
+        fbxPath, *scene, importScale(*scene, scale), nullptr, control);
     if (skeletonTree)
         remapSkinnedMeshesByName(meshes, *skeletonTree);
     return meshes;
@@ -1061,18 +1218,7 @@ std::vector<FBXSkinnedMeshInfo> FBXLoader::loadSkinnedMeshes(
 FBXImportResult FBXLoader::parse(const std::string& fbxPath, int clipIndex,
                                  float fps, std::optional<float> scale,
                                  std::optional<UpAxis> upAxis) {
-    FBXImportResult result;
-    auto scene = loadSceneOrThrow(fbxPath, LoadContent::Character, upAxis,
-                                  &result.diagnostics);
-    const float factor = importScale(*scene, scale);
-    auto clips = clipsFromScene(*scene);
-    result.character.motion =
-        loadMotionFromScene(fbxPath, *scene, clips, clipIndex, fps, factor);
-    result.clips = std::move(clips.infos);
-    result.character.skinnedMeshes = loadSkinnedMeshesFromScene(
-        fbxPath, *scene, factor, &result.diagnostics);
-    result.diagnostics.printWarnings("FBXLoader " + fbxPath);
-    return result;
+    return detail::readFbx(fbxPath, fbxPath, clipIndex, fps, scale, upAxis, {});
 }
 
 FBXImportResult FBXLoader::parseWithBind(const std::string& motionFbxPath,
@@ -1080,24 +1226,41 @@ FBXImportResult FBXLoader::parseWithBind(const std::string& motionFbxPath,
                                          int clipIndex, float fps,
                                          std::optional<float> scale,
                                          std::optional<UpAxis> upAxis) {
-    if (motionFbxPath == bindFbxPath)
-        return parse(motionFbxPath, clipIndex, fps, scale, upAxis);
+    return detail::readFbx(motionFbxPath, bindFbxPath, clipIndex, fps, scale,
+                           upAxis, {});
+}
 
+FBXImportResult detail::readFbx(const std::string& motionFbxPath,
+                                const std::string& bindFbxPath, int clipIndex,
+                                float fps, std::optional<float> scale,
+                                std::optional<UpAxis> upAxis,
+                                const LoadControl& control, bool splitMaterials) {
     FBXImportResult result;
-    auto motionScene = loadSceneOrThrow(motionFbxPath, LoadContent::Motion,
-                                        upAxis, &result.diagnostics);
-    auto bindScene = loadSceneOrThrow(bindFbxPath, LoadContent::Meshes, upAxis,
-                                      &result.diagnostics);
-    auto clips = clipsFromScene(*motionScene);
+    const bool split = motionFbxPath != bindFbxPath;
+    control.progress("reading");
+    auto scene = loadSceneOrThrow(
+        motionFbxPath, split ? LoadContent::Motion : LoadContent::Character,
+        upAxis, &result.diagnostics, control);
+    auto clips = clipsFromScene(*scene);
     result.character.motion =
-        loadMotionFromScene(motionFbxPath, *motionScene, clips, clipIndex, fps,
-                            importScale(*motionScene, scale));
+        loadMotionFromScene(motionFbxPath, *scene, clips, clipIndex, fps,
+                            importScale(*scene, scale), control);
     result.clips = std::move(clips.infos);
+
+    // Reuse a combined file, or release the motion scene before loading skin.
+    if (split) {
+        scene.reset();
+        control.progress("reading_bind");
+        scene = loadSceneOrThrow(bindFbxPath, LoadContent::Meshes, upAxis,
+                                 &result.diagnostics, control);
+    }
     result.character.skinnedMeshes = loadSkinnedMeshesFromScene(
-        bindFbxPath, *bindScene, importScale(*bindScene, scale),
-        &result.diagnostics);
-    remapSkinnedMeshesByName(result.character.skinnedMeshes,
-                             result.character.motion.skeletonTree());
+        bindFbxPath, *scene, importScale(*scene, scale), &result.diagnostics,
+        control, splitMaterials);
+    if (split)
+        remapSkinnedMeshesByName(result.character.skinnedMeshes,
+                                 result.character.motion.skeletonTree());
+    control.check();
     result.diagnostics.printWarnings("FBXLoader " + motionFbxPath);
     return result;
 }

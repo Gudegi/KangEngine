@@ -2,6 +2,9 @@
 
 Application lifecycle, camera access, and viewport interaction.
 
+The App advances [asynchronous imports](asset.rst) as it draws frames
+and cancels unfinished jobs on close. Use textures only while the App is open.
+
 Use `app.debug.overlay`, `app.debug.geometry`, `app.debug.world_text`, and
 `app.debug.screen_text` for debug visualization. These reference existing
 helpers; only `geometry` creates SceneGraph objects.

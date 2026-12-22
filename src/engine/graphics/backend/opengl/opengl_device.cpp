@@ -21,17 +21,34 @@ namespace Backend {
 
 namespace {
 
+// File images use tightly packed client memory, even after a PBO upload.
+struct ImageUnpack {
+    GLint alignment, rowLength, buffer, skipRows, skipPixels;
+    ImageUnpack() {
+        glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &buffer);
+        glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
+        glGetIntegerv(GL_UNPACK_ROW_LENGTH, &rowLength);
+        glGetIntegerv(GL_UNPACK_SKIP_ROWS, &skipRows);
+        glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &skipPixels);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+        glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+    }
+    ~ImageUnpack() {
+        glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, rowLength);
+        glPixelStorei(GL_UNPACK_SKIP_ROWS, skipRows);
+        glPixelStorei(GL_UNPACK_SKIP_PIXELS, skipPixels);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer);
+    }
+};
+
 void uploadImageTexture(GLenum target, GLenum format, const TextureDesc& desc) {
-    // stb images are tightly packed, including RGB images with odd widths.
-    GLint alignment = 4, rowLength = 0;
-    glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
-    glGetIntegerv(GL_UNPACK_ROW_LENGTH, &rowLength);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    ImageUnpack unpack;
     glTexImage2D(target, 0, desc.srgb ? GL_SRGB8_ALPHA8 : format,
                 desc.width, desc.height, 0, format, GL_UNSIGNED_BYTE, desc.data);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, rowLength);
 }
 
 struct GLFramebufferColorFormat {
@@ -486,6 +503,8 @@ OpenGLTexture::OpenGLTexture(const TextureDesc& desc,
                                  : (desc.srgb ? TextureFormat::RGBA8UnormSrgb : TextureFormat::RGBA8Unorm)),
       _usage(TextureUsage::TextureBinding | TextureUsage::CopyDst) {
 
+    GLint previous;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
     glGenTextures(1, &_textureID);
     glBindTexture(_target, _textureID);
 
@@ -505,15 +524,28 @@ OpenGLTexture::OpenGLTexture(const TextureDesc& desc,
         format = GL_RGBA;
     }
 
-    uploadImageTexture(_target, format, desc);
-    glGenerateMipmap(_target);
+    // A staged image has no client pointer. Allocate its complete mip chain
+    // without uploading or generating undefined levels.
+    if (!desc.data && glTexStorage2D) {
+        int levels = 1;
+        for (int side = std::max(_width, _height); side > 1; side /= 2)
+            ++levels;
+        const GLenum storage = desc.srgb ? GL_SRGB8_ALPHA8
+                               : _channels == 1 ? GL_R8
+                               : _channels == 3 ? GL_RGB8 : GL_RGBA8;
+        glTexStorage2D(_target, levels, storage, _width, _height);
+    } else {
+        uploadImageTexture(_target, format, desc);
+        if (desc.data)
+            glGenerateMipmap(_target);
+    }
 
     setWrapParam(toGLTextureWrap(sampler.wrapU),
                  toGLTextureWrap(sampler.wrapV));
     setFilterParam(toGLTextureFilter(sampler.minFilter),
                    toGLTextureMagFilter(sampler.magFilter));
 
-    glBindTexture(_target, 0);
+    glBindTexture(_target, previous);
 }
 
 OpenGLTexture::OpenGLTexture(const TextureDesc& desc, float warpParam,
@@ -691,6 +723,39 @@ OpenGLTexture::OpenGLTexture(GLuint cubemapHandle, int faceWidth,
       _dimension(TextureDimension::D2), _portableResource(true) {
     if (!_textureID || faceWidth <= 0 || faceHeight <= 0)
         throw std::invalid_argument("invalid OpenGL cubemap texture");
+}
+
+void OpenGLDevice::uploadTextureRows(Texture* texture, const TextureDesc& image,
+                                     int first, int count) {
+    if (std::this_thread::get_id() != _renderThread)
+        throw std::runtime_error("Texture upload requires the render thread");
+    auto* target = dynamic_cast<OpenGLTexture*>(texture);
+    if (!target || target->_device != this ||
+        target->_target != GL_TEXTURE_2D || !image.data || first < 0 ||
+        count <= 0 || first > target->_height - count ||
+        image.width != target->_width || image.height != target->_height ||
+        image.channels != target->_channels ||
+        (image.channels != 1 && image.channels != 4))
+        throw std::invalid_argument("Invalid image rows for " + image.name);
+    auto profile = profileContext();
+    auto scope = profile->cpuScope("upload/texture");
+    const size_t stride = size_t(image.width) * image.channels;
+    const auto* pixels =
+        static_cast<const uint8_t*>(image.data) + first * stride;
+    const GLenum format = image.channels == 1 ? GL_RED : GL_RGBA;
+    ImageUnpack unpack;
+    GLint previous;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
+    glBindTexture(GL_TEXTURE_2D, target->_textureID);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, first, image.width, count, format,
+                    GL_UNSIGNED_BYTE, pixels);
+    if (first + count == image.height)
+        glGenerateMipmap(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, previous);
+    if (auto error = glGetError(); error != GL_NO_ERROR)
+        throw std::runtime_error("OpenGL upload error " + std::to_string(error) +
+                                 " for " + image.name);
+    profile->recordTextureUpload(stride * count);
 }
 
 OpenGLTexture::~OpenGLTexture() {
@@ -2987,7 +3052,7 @@ Texture* OpenGLFramebuffer::getDepthStencilTexture() { return nullptr; }
 //     row2,col1 = -Y
 //     row3,col1 = -Z
 GLuint OpenGLDevice::loadCubemapCross(const std::string& path) {
-    stbi_set_flip_vertically_on_load(false);
+    stbi_set_flip_vertically_on_load_thread(false);
     int w, h, ch;
     unsigned char* img = stbi_load(path.c_str(), &w, &h, &ch, 4);
     if (!img) {
@@ -3089,7 +3154,7 @@ GLuint OpenGLDevice::loadCubemap(const std::vector<std::string>& paths) {
     glGenTextures(1, &texID);
     glBindTexture(GL_TEXTURE_CUBE_MAP, texID);
 
-    stbi_set_flip_vertically_on_load(false);
+    stbi_set_flip_vertically_on_load_thread(false);
     for (int f = 0; f < 6; f++) {
         int w, h, ch;
         unsigned char* img = stbi_load(paths[f].c_str(), &w, &h, &ch, 4);

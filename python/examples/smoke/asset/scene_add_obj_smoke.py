@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from time import monotonic
+
+import numpy as np
+from PIL import Image
 
 import kangengine as ke
 
 
-def main():
+def main(*, graphics_backend_type=ke.render.BackendType.OPENGL):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         obj = root / "robot.obj"
         mtl = root / "robot.mtl"
+        Image.new("RGB", (5, 5), (255, 70, 24)).save(root / "paint.png")
+        Image.new("L", (5, 5), 255).save(root / "mask.png")
 
         mtl.write_text(
             "\n".join(
@@ -22,12 +28,15 @@ def main():
                     "Kd 0.7 0.7 0.7",
                     "Ks 0.1 0.1 0.1",
                     "Ns 8",
+                    "map_Kd paint.png",
+                    "map_d mask.png",
                     "",
                     "newmtl Foot",
                     "Ka 0.05 0.05 0.05",
                     "Kd 0.4 0.4 0.4",
                     "Ks 0.05 0.05 0.05",
                     "Ns 4",
+                    "d 0.75",
                     "",
                 ]
             ),
@@ -57,7 +66,10 @@ def main():
         )
 
         app = ke.App()
-        app.initialize(width=64, height=64, hide_ui=True, headless=True)
+        app.initialize(
+            width=64, height=64, hide_ui=True, headless=True,
+            graphics_backend_type=graphics_backend_type,
+        )
         result = app.scene.add_obj("/Robot", obj)
 
         if result.root.get_path() != "/Robot":
@@ -85,7 +97,40 @@ def main():
             if view.prim.get_material() is None:
                 raise AssertionError("subset prim missing auto material")
 
-    print("PASS: SceneContext.add_obj smoke completed")
+        for i, source in enumerate((
+            ke.render.TransformSource.SCENE_GRAPH, ke.render.TransformSource.EXTERNAL_BUFFER
+        )):
+            options = dict(obj_path=obj, transform_source=source, double_sided=bool(i))
+            direct = app.add_obj(f"/Direct{i}", **options)
+            job = app.scene.add_obj_async(f"/Async{i}", **options)
+            ready = []
+            job.on_ready(ready.append)
+            deadline = monotonic() + 10
+            while not job.done():
+                assert monotonic() < deadline
+                app.draw_frame()
+            loaded = job.result()
+            assert type(loaded) is type(direct) is ke.app.ObjImportView
+            assert ready == [loaded] and loaded is job.result()
+            assert loaded.root.get_path() == f"/Async{i}"
+            assert len(loaded) == len(direct) == loaded.info.subset_count == 2
+            np.testing.assert_array_equal(loaded.info.mesh_data.vertices, direct.info.mesh_data.vertices)
+            for actual, expected in zip(loaded, direct):
+                assert type(actual) is type(expected)
+                assert actual.prim.get_path().split("/")[-1] == expected.prim.get_path().split("/")[-1]
+                assert actual.component.transform_source == expected.component.transform_source == source
+                assert actual.component.double_sided == expected.component.double_sided == bool(i)
+                assert actual.component.alpha_mode == expected.component.alpha_mode
+                mesh = actual.prim.get_mesh_component()
+                assert app.resources.resource_prim(mesh.resource_handle) is not None
+                material = actual.prim.get_material()
+                other = expected.prim.get_material()
+                assert material.shininess == other.shininess
+                assert material.diffuse_map is other.diffuse_map
+                assert material.alpha_map is other.alpha_map
+        app.close()
+
+    print("PASS synchronous and asynchronous OBJ views, materials and transforms")
 
 
 if __name__ == "__main__":

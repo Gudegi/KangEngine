@@ -7,6 +7,7 @@
 #include "engine/scene/component/render_component.hpp"
 #include "engine/scene/component/scene_render_system.hpp"
 #include "engine/scene/component/selection_component.hpp"
+#include "engine/scene/component/transform_component.hpp"
 #include "engine/scene/native/prim.hpp"
 #include "engine/scene/prim_path.hpp"
 #include "engine/scene/scene_backend.hpp"
@@ -143,17 +144,6 @@ SkinVisualBridge SkinVisualBridge::fromFBXWithBind(
                 ? diffuseColorFromMaterial(imported.metadata, fallbackColor)
                 : fallbackColor;
 
-        MeshBinding binding;
-        binding.name = imported.metadata.name;
-        binding.boneNames = imported.boneNames;
-        binding.boneNodeIndices = imported.skinnedMeshData.boneNodeIndices;
-        binding.inverseBindMatrices =
-            imported.skinnedMeshData.inverseBindMatrices;
-        validateBoneSlots(binding, bridge._tree->numJoints());
-        binding.boneMatrices.assign(binding.inverseBindMatrices.size(),
-                                    glm::mat4(1.0f));
-        binding.baseColor = color;
-
         std::string texturePath =
             useMaterials ? diffuseTexturePathFromMaterial(imported.metadata)
                          : "";
@@ -242,14 +232,7 @@ SkinVisualBridge SkinVisualBridge::fromFBXWithBind(
             }
         }
 
-        App::MeshPrimResult result = app->addSkinnedMeshPrim(
-            partMaterial, path, std::move(imported.skinnedMeshData),
-            glm::vec3(0.0f), color, true);
-        binding.prim = result.prim;
-        binding.component =
-            binding.prim ? binding.prim->getRenderComponent() : nullptr;
-
-        bridge._meshes.push_back(std::move(binding));
+        bridge.attach(imported, *partMaterial, path, color);
     }
 
     if (bridge._motion.numFrames() > 0)
@@ -259,6 +242,37 @@ SkinVisualBridge SkinVisualBridge::fromFBXWithBind(
             bridge._tree, bridge._tree->localRotations(),
             bridge._tree->localTranslation(0)));
     return bridge;
+}
+
+void SkinVisualBridge::beginImport(App& app, const std::string& path,
+                                   Animation::SkeletonMotion motion) {
+    _app = &app;
+    _basePath = path;
+    _root = app.getScene()->getPrimAtPath(path)->getTransformComponent();
+    _motion = std::move(motion);
+    _tree = _motion.skeletonTreePtr();
+}
+
+void SkinVisualBridge::attach(Asset::FBXSkinnedMeshInfo& imported,
+                              Material& material, const std::string& path,
+                              glm::vec4 color) {
+    MeshBinding binding;
+    binding.name = imported.metadata.name;
+    binding.boneNames = std::move(imported.boneNames);
+    binding.boneNodeIndices = imported.skinnedMeshData.boneNodeIndices;
+    binding.inverseBindMatrices = imported.skinnedMeshData.inverseBindMatrices;
+    validateBoneSlots(binding, _tree->numJoints());
+    binding.boneMatrices.assign(binding.inverseBindMatrices.size(), glm::mat4(1.0f));
+    binding.baseColor = color;
+
+    const auto result = _app->addSkinnedMeshPrim(
+        &material, path, std::move(imported.skinnedMeshData), glm::vec3(0.0f),
+        color, true);
+    binding.prim = result.prim;
+    binding.component = result.prim ? result.prim->getRenderComponent() : nullptr;
+    if (!binding.component || (_root && result.handle == InvalidHandle))
+        throw std::runtime_error("Cannot register skin at " + path);
+    _meshes.push_back(std::move(binding));
 }
 
 const Animation::SkeletonMotion& SkinVisualBridge::motion() const {
@@ -300,6 +314,8 @@ Animation::SkeletonState
 SkinVisualBridge::applyState(const Animation::SkeletonState& state) {
     if (!_app)
         return state;
+    if (_root && !_root->isAttached())
+        throw std::runtime_error("The imported character is detached");
 
     if (!state.skeletonTreePtr() || state.rotations().size() !=
             static_cast<size_t>(_tree->numJoints()))
@@ -326,7 +342,7 @@ SkinVisualBridge::applyState(const Animation::SkeletonState& state) {
             mesh.boneNodeIndices, mesh.inverseBindMatrices, _globalMatrices,
             mesh.boneMatrices);
 
-        if (mesh.component)
+        if (mesh.component && mesh.component->isAttached())
             _app->getSceneRenderSystem().updateSkinning(*mesh.component,
                                                         mesh.boneMatrices);
     }
@@ -336,7 +352,7 @@ SkinVisualBridge::applyState(const Animation::SkeletonState& state) {
 
 void SkinVisualBridge::setVisible(bool visible) {
     for (MeshBinding& mesh : _meshes) {
-        if (!mesh.prim)
+        if (!mesh.component || !mesh.component->isAttached())
             continue;
         mesh.prim->setVisible(visible);
     }
@@ -344,7 +360,7 @@ void SkinVisualBridge::setVisible(bool visible) {
 
 void SkinVisualBridge::setPickable(bool pickable) {
     for (MeshBinding& mesh : _meshes) {
-        if (!mesh.prim)
+        if (!mesh.component || !mesh.component->isAttached())
             continue;
         auto selection = mesh.prim->getSelectionComponent();
         if (!selection)
@@ -356,14 +372,14 @@ void SkinVisualBridge::setPickable(bool pickable) {
 void SkinVisualBridge::setColor(const glm::vec4& color) {
     for (MeshBinding& mesh : _meshes) {
         mesh.baseColor = color;
-        if (mesh.prim)
+        if (mesh.component && mesh.component->isAttached())
             mesh.prim->setDisplayColorAlpha(color);
     }
 }
 
 void SkinVisualBridge::setCastsShadow(bool castsShadow) {
     for (const MeshBinding& mesh : _meshes) {
-        if (mesh.component)
+        if (mesh.component && mesh.component->isAttached())
             mesh.component->setCastsShadow(castsShadow);
     }
 }
@@ -371,7 +387,8 @@ void SkinVisualBridge::setCastsShadow(bool castsShadow) {
 bool SkinVisualBridge::remove() {
     if (!_app || _basePath.empty())
         return false;
-    const bool removed = _app->removePrim(_basePath);
+    const bool removed = _root ? _app->removePrim(_root->owner())
+                               : _app->removePrim(_basePath);
     _meshes.clear();
     _globalTransforms.clear();
     _globalMatrices.clear();

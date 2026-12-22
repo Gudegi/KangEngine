@@ -87,6 +87,8 @@ class WebGPUDevice : public GraphicsDevice {
                                          const void* data = nullptr) override;
     void bindUniformBuffer(Buffer* buffer, int slot) override;
     std::unique_ptr<Texture> createTexture(const TextureDesc& desc) override;
+    void uploadTextureRows(Texture* texture, const TextureDesc& image,
+                           int first, int count) override;
     std::unique_ptr<Texture> createTexture(const TextureDesc& desc,
                                            const SamplerDesc& sampler) override;
     std::unique_ptr<Texture>

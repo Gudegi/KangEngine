@@ -1,5 +1,6 @@
 #include "usd_loader.hpp"
 
+#include "asset/loader_readers.hpp"
 #include "asset/mesh_loader.hpp"
 #include "engine/graphics/material/material.hpp"
 #include "geometry/mesh_utils.hpp"
@@ -20,6 +21,7 @@
 #include <pxr/base/vt/array.h>
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/stage.h>
+#include <pxr/usd/usd/stageCacheContext.h>
 #include <pxr/usd/usdGeom/mesh.h>
 #include <pxr/usd/usdGeom/camera.h>
 #include <pxr/usd/usdLux/lightAPI.h>
@@ -200,11 +202,28 @@ void assignMaterial(USDMeshInfo& info, const pxr::UsdShadeMaterial& material,
     info.emissiveTexturePath = surface.emissiveMap.path;
     if (surface.opacityMap.channel != pxr::TfToken("a"))
         info.opacityTexturePath = surface.opacityMap.path;
+    else
+        info.useBaseColorAlpha = !surface.opacityMap.path.empty() &&
+                                 surface.opacityMap.path == surface.diffuseMap.path;
     info.diffuseTextureSrgb = surface.diffuseMap.colorSpace != pxr::TfToken("raw");
     info.emissiveTextureSrgb = surface.emissiveMap.colorSpace != pxr::TfToken("raw");
-    if (surface.packedMetallicRoughness)
-        info.metallicRoughnessTexturePath = surface.roughnessMap.path;
-    else {
+    const auto ao = USDReader::readPreviewTexture(
+        shader.GetInput(pxr::TfToken("occlusion")), usdPath, warn);
+    if (!ao.path.empty()) {
+        if ((ao.channel == pxr::TfToken("r") || ao.channel == pxr::TfToken("rgb")) &&
+            ao.scale[0] == 1.f && ao.bias[0] == 0.f)
+            info.aoTexturePath = ao.path;
+        else
+            warn("USD occlusion requires unscaled red");
+    }
+    if (surface.packedMetallicRoughness) {
+        if (info.aoTexturePath == surface.roughnessMap.path) {
+            info.ormTexturePath = surface.roughnessMap.path;
+            info.aoTexturePath.clear();
+        } else {
+            info.metallicRoughnessTexturePath = surface.roughnessMap.path;
+        }
+    } else {
         info.metallicTexturePath = surface.metallicMap.path;
         info.roughnessTexturePath = surface.roughnessMap.path;
     }
@@ -302,6 +321,11 @@ void readCamera(const pxr::UsdPrim& prim, float scale,
 } // namespace
 
 USDImportResult USDLoader::parse(const std::string& usdPath, float scale) {
+    return detail::readUsd(usdPath, scale, {});
+}
+
+USDImportResult detail::readUsd(const std::string& usdPath, float scale,
+                                const LoadControl& control) {
     USDImportResult result;
 
 #ifndef KANGENGINE_USE_USD
@@ -315,7 +339,13 @@ USDImportResult USDLoader::parse(const std::string& usdPath, float scale) {
         throw std::runtime_error("USD file does not exist: " + usdPath);
     }
 
+    // A worker must not borrow a live stage from an ambient stage cache.
+    control.progress("opening");
+    std::optional<pxr::UsdStageCacheContext> isolation;
+    if (control.shouldCancel)
+        isolation.emplace(pxr::UsdBlockStageCaches);
     pxr::UsdStageRefPtr stage = pxr::UsdStage::Open(usdPath);
+    control.check();
     if (!stage) {
         throw std::runtime_error("Failed to load USD scene: " + usdPath);
     }
@@ -324,7 +354,9 @@ USDImportResult USDLoader::parse(const std::string& usdPath, float scale) {
     result.metersPerUnit = pxr::UsdGeomGetStageMetersPerUnit(stage);
     std::unordered_set<std::string> inspectedMaterials;
     pxr::UsdGeomXformCache cache;
+    size_t visited = 0;
     for (const pxr::UsdPrim& prim : pxr::UsdPrimRange(stage->GetPseudoRoot(), pxr::UsdTraverseInstanceProxies())) {
+        control.step("prims", visited++, 0);
         if (prim.HasAPI<pxr::UsdLuxLightAPI>()) {
             readLight(prim, scale, usdPath, cache, result);
             continue;
@@ -355,7 +387,10 @@ USDImportResult USDLoader::parse(const std::string& usdPath, float scale) {
                               const std::string& meshName,
                               const pxr::UsdShadeMaterial& material,
                               const USDReader::FaceGroup* faces) {
-            auto triangles = source.triangulate(transform, faces);
+            control.check();
+            auto triangles = source.triangulate(transform, faces, [&] {
+                control.check();
+            });
             if (triangles.indices.empty())
                 return false;
 
@@ -363,8 +398,10 @@ USDImportResult USDLoader::parse(const std::string& usdPath, float scale) {
             info.primPath = owner.GetPath().GetString();
             info.name = meshName;
             info.doubleSided = doubleSided;
-            info.meshData = deduplicateMeshData(triangles);
+            info.meshData = detail::deduplicate(triangles, control);
+            control.check();
             Geometry::computeTangents(info.meshData);
+            control.check();
             applyScale(info.meshData, scale);
             assignMaterial(info, material, usdPath, result.diagnostics,
                            inspectedMaterials);
@@ -390,6 +427,7 @@ USDImportResult USDLoader::parse(const std::string& usdPath, float scale) {
         }
     }
 
+    control.progress("prims", visited, visited);
     result.diagnostics.printWarnings("USDLoader " + usdPath);
 
     return result;
@@ -406,10 +444,25 @@ std::vector<USDMeshInfo> USDLoader::loadMeshes(const std::string& usdPath,
 
 namespace KE {
 namespace Asset {
+ArticulationDesc USDLoader::loadArticulation(const std::string& usdPath,
+                                             const std::string& primPath,
+                                             const std::string& order) {
+    auto result = parseArticulation(usdPath, primPath, order);
+    result.diagnostics.printWarnings("USDLoader " + usdPath);
+    return std::move(result.articulation);
+}
+
 USDArticulationImportResult
 USDLoader::parseArticulation(const std::string& usdPath,
                              const std::string& primPath,
                              const std::string& order) {
+    return detail::readUsdArticulation(usdPath, primPath, order, {});
+}
+
+USDArticulationImportResult detail::readUsdArticulation(
+    const std::string& usdPath, const std::string& primPath,
+    const std::string& order, const LoadControl& control) {
+    control.progress("opening");
 #ifndef KANGENGINE_USE_USD
     throw std::runtime_error("USD support not compiled");
 #else
@@ -420,6 +473,7 @@ USDLoader::parseArticulation(const std::string& usdPath,
         throw std::runtime_error(
             "USD articulation currently supports DFS order only");
     auto stage = UsdStage::Open(usdPath);
+    control.progress("articulation");
     if (!stage)
         throw std::runtime_error("Cannot open USD articulation: " + usdPath);
     if (UsdGeomGetStageUpAxis(stage) != TfToken("Z") ||
@@ -464,12 +518,14 @@ USDLoader::parseArticulation(const std::string& usdPath,
     std::map<std::string, UsdPrim> bodies, inbound;
     std::map<std::string, std::vector<std::string>> children;
     for (auto p : UsdPrimRange(root, UsdTraverseInstanceProxies())) {
+        control.check();
         if (p.HasAPI<UsdPhysicsRigidBodyAPI>())
             bodies[p.GetPath().GetString()] = p;
     }
     // 3. Build the body0 -> body1 joint graph. Each child must have one parent;
     // unsupported joint types and connections outside the selection are rejected.
     for (auto p : UsdPrimRange(root, UsdTraverseInstanceProxies())) {
+        control.check();
         if (!p.IsA<UsdPhysicsJoint>())
             continue;
         auto type = p.GetTypeName().GetString();
@@ -588,6 +644,7 @@ USDLoader::parseArticulation(const std::string& usdPath,
         // auxiliary links have no geometry from which to derive a COM/frame.
         bool hasCollider = false;
         for (auto descendant : UsdPrimRange(p, UsdTraverseInstanceProxies())) {
+            control.check();
             auto owner = descendant;
             while (owner && !owner.HasAPI<UsdPhysicsRigidBodyAPI>())
                 owner = owner.GetParent();
@@ -639,6 +696,7 @@ USDLoader::parseArticulation(const std::string& usdPath,
     // 5. Attach mesh geometry to its nearest rigid-body ancestor. Geometry
     // outside a body is skipped; unsupported colliders fail explicitly.
     for (auto p : UsdPrimRange(root, UsdTraverseInstanceProxies())) {
+        control.check();
         auto owner = p;
         while (owner && !owner.HasAPI<UsdPhysicsRigidBodyAPI>())
             owner = owner.GetParent();
@@ -757,6 +815,8 @@ USDLoader::parseArticulation(const std::string& usdPath,
                     for (const auto& entry : {
                              std::make_pair("base_color_texture", info.diffuseTexturePath),
                              std::make_pair("normal_texture", info.normalTexturePath),
+                             std::make_pair("ao_texture", info.aoTexturePath),
+                             std::make_pair("orm_texture", info.ormTexturePath),
                              std::make_pair("metallic_roughness_texture", info.metallicRoughnessTexturePath),
                              std::make_pair("metallic_texture", info.metallicTexturePath),
                              std::make_pair("roughness_texture", info.roughnessTexturePath),

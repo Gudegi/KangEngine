@@ -3,11 +3,12 @@
 
 #include <Eigen/Geometry>
 #include <LBFGS.h>
+#include <oneapi/tbb/info.h>
+#include <oneapi/tbb/parallel_for.h>
+#include <oneapi/tbb/task_arena.h>
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <stdexcept>
-#include <thread>
 
 namespace KE::Animation {
 namespace {
@@ -112,12 +113,11 @@ double evaluate(const SkeletonTree& tree,
 
 } // namespace
 
-static FullBodyIKBatchResult
-solveFullBodyIKBatchImpl(const SkeletonMotion& motion,
-                         const std::vector<float>& targetPositions,
-                         const std::vector<IKEffector>& effectors,
-                         const std::vector<IKJointControl>& jointControls,
-                         const FullBodyIKConfig& config, bool parallel) {
+FullBodyIKBatchResult solveFullBodyIKBatch(
+    const SkeletonMotion& motion, const std::vector<float>& targetPositions,
+    const std::vector<IKEffector>& effectors,
+    const std::vector<IKJointControl>& jointControls,
+    const FullBodyIKConfig& config) {
     const auto& tree = motion.skeletonTree();
     const int frames = motion.numFrames();
     const int joints = motion.numJoints();
@@ -184,8 +184,8 @@ solveFullBodyIKBatchImpl(const SkeletonMotion& motion,
     result.bodyPositions.resize(static_cast<size_t>(frames) * joints * 3);
     result.finalErrors.resize(static_cast<size_t>(frames) * effectorCount);
     result.iterations.resize(static_cast<size_t>(frames));
-    std::atomic<int> nextFrame{0};
-    auto worker = [&]() {
+    // Each range owns its solver scratch space and disjoint output frames.
+    auto solveRange = [&](const oneapi::tbb::blocked_range<int>& range) {
         Workspace work{std::vector<Eigen::Matrix3d>(joints),
                        std::vector<Eigen::Matrix3d>(joints),
                        std::vector<Eigen::Vector3d>(joints),
@@ -193,10 +193,7 @@ solveFullBodyIKBatchImpl(const SkeletonMotion& motion,
         std::vector<Eigen::Matrix3d> baseLocal(joints);
         std::vector<Eigen::Vector3d> frameTargets(effectorCount);
         Eigen::VectorXd seedDofs(3 + static_cast<int>(controls.size()));
-        for (;;) {
-            const int frame = nextFrame.fetch_add(1, std::memory_order_relaxed);
-            if (frame >= frames)
-                break;
+        for (int frame = range.begin(); frame < range.end(); ++frame) {
             for (int joint = 0; joint < joints; ++joint) {
                 const size_t q =
                     (static_cast<size_t>(frame) * joints + joint) * 4;
@@ -345,20 +342,20 @@ solveFullBodyIKBatchImpl(const SkeletonMotion& motion,
                         (work.predicted[e] - frameTargets[e]).norm());
         }
     };
-    if (parallel) {
-        const unsigned available =
-            std::max(1u, std::thread::hardware_concurrency());
-        const int threadCount = std::min(
-            frames, static_cast<int>(std::min(
-                        available, static_cast<unsigned>(config.maxThreads))));
-        std::vector<std::thread> workers;
-        workers.reserve(static_cast<size_t>(threadCount));
-        for (int i = 0; i < threadCount; ++i)
-            workers.emplace_back(worker);
-        for (auto& thread : workers)
-            thread.join();
+    if (frames > 1 && config.maxThreads > 1) {
+        // The caller participates. Keep this synchronous solve independent of
+        // background file requests and leave other arenas' limits untouched.
+        const int workers = std::min({frames, config.maxThreads,
+                                      oneapi::tbb::info::default_concurrency()});
+        oneapi::tbb::task_arena arena(workers);
+        // Leave several ranges per worker for frames that converge slowly.
+        const int grain = std::max(1, frames / workers / 4);
+        arena.execute([&] {
+            oneapi::tbb::parallel_for(
+                oneapi::tbb::blocked_range<int>(0, frames, grain), solveRange);
+        });
     } else {
-        worker();
+        solveRange({0, frames});
     }
     result.motion = SkeletonMotion(motion.skeletonTreePtr(), motion.fps(),
                                    motion.motionName(), std::move(roots),
@@ -389,19 +386,10 @@ FullBodyIKResult solveFullBodyIK(
         targets.insert(targets.end(), {target.x(), target.y(), target.z()});
     SkeletonMotion motion(state.skeletonTreePtr(), 1.0f, "IK Frame",
                           std::move(roots), std::move(rotations));
-    FullBodyIKBatchResult solved = solveFullBodyIKBatchImpl(
-        motion, targets, effectors, controls, config, false);
+    FullBodyIKBatchResult solved = solveFullBodyIKBatch(
+        motion, targets, effectors, controls, config);
     return {solved.motion.frame(0), std::move(solved.bodyPositions),
             std::move(solved.finalErrors), solved.iterations[0]};
-}
-
-FullBodyIKBatchResult solveFullBodyIKBatch(
-    const SkeletonMotion& motion, const std::vector<float>& targetPositions,
-    const std::vector<IKEffector>& effectors,
-    const std::vector<IKJointControl>& controls,
-    const FullBodyIKConfig& config) {
-    return solveFullBodyIKBatchImpl(motion, targetPositions, effectors, controls,
-                                    config, true);
 }
 
 } // namespace KE::Animation

@@ -4,6 +4,7 @@
 #include "animation/skeleton_tree.hpp"
 #include "animation/skeleton_motion.hpp"
 #include "asset/import_diagnostics.hpp"
+#include "engine/core/tasks/task_types.hpp"
 #include "geometry/mesh_data.hpp"
 #include "utils/types.hpp"
 
@@ -30,6 +31,14 @@ struct FBXMaterialInfo {
     std::array<float, 4> diffuseColor = {1.0f, 1.0f, 1.0f, 1.0f};
     std::string diffuseTexturePath;
     std::string normalTexturePath;
+    std::string metallicTexturePath;
+    std::string roughnessTexturePath;
+    std::string emissiveTexturePath;
+    std::string aoTexturePath;
+    float metallic = 0.0f;
+    float roughness = 0.5f;
+    std::array<float, 3> emissiveColor{};
+    std::string opacityTexturePath;
     bool hasDiffuseTexture = false;
     bool hasEmbeddedDiffuseTexture = false;
     bool hasNormalTexture = false;
@@ -91,6 +100,37 @@ class FBXLoader {
   public:
     FBXLoader() = delete;
 
+    static std::unique_ptr<BackgroundTask<Animation::SkeletonTree>>
+    loadSkeletonAsync(BackgroundTasks& tasks, std::string fbxPath,
+                      std::optional<float> scale = std::nullopt,
+                      std::optional<UpAxis> upAxis = UpAxis::Y,
+                      TaskOptions options = {});
+
+    static std::unique_ptr<BackgroundTask<std::vector<FBXAnimationClipInfo>>>
+    loadAnimationClipInfosAsync(BackgroundTasks& tasks, std::string fbxPath,
+                                TaskOptions options = {});
+
+    static std::unique_ptr<BackgroundTask<std::vector<FBXSkinnedMeshInfo>>>
+    loadSkinnedMeshesAsync(
+        BackgroundTasks& tasks, std::string fbxPath,
+        std::optional<float> scale = std::nullopt,
+        const Animation::SkeletonTree* skeletonTree = nullptr,
+        std::optional<UpAxis> upAxis = UpAxis::Y, TaskOptions options = {});
+
+    static std::unique_ptr<BackgroundTask<FBXCharacterData>> loadCharacterAsync(
+        BackgroundTasks& tasks, std::string fbxPath, int clipIndex = -1,
+        float fps = -1.f, std::optional<float> scale = std::nullopt,
+        std::optional<UpAxis> upAxis = UpAxis::Y, TaskOptions options = {});
+
+    static std::unique_ptr<BackgroundTask<FBXCharacterData>>
+    loadCharacterWithBindAsync(BackgroundTasks& tasks,
+                               std::string motionFbxPath,
+                               std::string bindFbxPath, int clipIndex = -1,
+                               float fps = -1.f,
+                               std::optional<float> scale = std::nullopt,
+                               std::optional<UpAxis> upAxis = UpAxis::Y,
+                               TaskOptions options = {});
+
     static Animation::SkeletonTree
     loadSkeleton(const std::string& fbxPath,
                  std::optional<float> scale = std::nullopt,
@@ -104,10 +144,23 @@ class FBXLoader {
                float fps = -1.0f, std::optional<float> scale = std::nullopt,
                std::optional<UpAxis> upAxis = UpAxis::Y);
 
+    static std::unique_ptr<BackgroundTask<Animation::SkeletonMotion>>
+    loadMotionAsync(BackgroundTasks& tasks, std::string fbxPath,
+                    int clipIndex = -1, float fps = -1.0f,
+                    std::optional<float> scale = std::nullopt,
+                    std::optional<UpAxis> upAxis = UpAxis::Y,
+                    TaskOptions options = {});
+
     static std::vector<FBXStaticMeshInfo>
     loadMeshes(const std::string& fbxPath,
                std::optional<float> scale = std::nullopt,
                std::optional<UpAxis> upAxis = UpAxis::Y);
+
+    static std::unique_ptr<BackgroundTask<std::vector<FBXStaticMeshInfo>>>
+    loadMeshesAsync(BackgroundTasks& tasks, std::string fbxPath,
+                    std::optional<float> scale = std::nullopt,
+                    std::optional<UpAxis> upAxis = UpAxis::Y,
+                    TaskOptions options = {});
 
     static std::vector<FBXSkinnedMeshInfo>
     loadSkinnedMeshes(const std::string& fbxPath,
@@ -125,6 +178,18 @@ class FBXLoader {
                   const std::string& bindFbxPath, int clipIndex = -1,
                   float fps = -1.0f, std::optional<float> scale = std::nullopt,
                   std::optional<UpAxis> upAxis = UpAxis::Y);
+
+    static std::unique_ptr<BackgroundTask<FBXImportResult>>
+    parseAsync(BackgroundTasks& tasks, std::string fbxPath, int clipIndex = -1,
+               float fps = -1.0f, std::optional<float> scale = std::nullopt,
+               std::optional<UpAxis> upAxis = UpAxis::Y,
+               TaskOptions options = {});
+
+    static std::unique_ptr<BackgroundTask<FBXImportResult>> parseWithBindAsync(
+        BackgroundTasks& tasks, std::string motionFbxPath,
+        std::string bindFbxPath, int clipIndex = -1, float fps = -1.0f,
+        std::optional<float> scale = std::nullopt,
+        std::optional<UpAxis> upAxis = UpAxis::Y, TaskOptions options = {});
 
     static FBXCharacterData
     loadCharacter(const std::string& fbxPath, int clipIndex = -1,

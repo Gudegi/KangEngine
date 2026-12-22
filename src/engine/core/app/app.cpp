@@ -1,10 +1,12 @@
 #include "app.hpp"
+#include "asset/asset_manager.hpp"
 #include "asset/bvh_loader.hpp"
 #include "engine/graphics/backend/base/graphics_device.hpp"
 #include "engine/graphics/backend/opengl/opengl_image_presenter.hpp"
 #include "engine/graphics/renderer/rasterizer.hpp"
 #include "engine/graphics/renderer/render_backend/native/native_render_extension.hpp"
 #include "engine/scene/component/camera_component.hpp"
+#include "engine/scene/component/mesh_component.hpp"
 #include "engine/scene/component/light_component.hpp"
 #include "engine/scene/component/render_component.hpp"
 #include "engine/scene/component/scene_physics_system.hpp"
@@ -290,6 +292,15 @@ double App::currentTimeSeconds() const {
         .count();
 }
 
+Asset::AssetManager& App::assets() {
+    requireOwnerThread();
+    if (!_initialized || _closed)
+        throw std::runtime_error("Asset loading requires an open App");
+    if (!_assets)
+        _assets.reset(new Asset::AssetManager(*this));
+    return *_assets;
+}
+
 void App::close() {
     if (_closed)
         return;
@@ -298,6 +309,8 @@ void App::close() {
         throw std::runtime_error(
             "Cannot close App during a frame; use request_close instead");
     _closed = true;
+    // Roll back staged resources before invalidating the scene or GL context.
+    _assets.reset();
     _initialized = false;
     _automationRequested.store(false, std::memory_order_relaxed);
     _frameCaptureActive = false;
@@ -363,6 +376,12 @@ App::createSceneTexture(Scene::TextureSourceResource source) {
     const auto handle = registerAppTexture(_sceneResourceManager, texture.get(),
                                            std::move(source));
     return {std::move(texture), handle};
+}
+
+std::shared_ptr<Asset::AssetJobFor<Backend::Texture*>>
+App::loadTextureAsync(const std::string& path, bool flip, bool srgb,
+                      TaskPriority priority) {
+    return assets().loadTextureAsync(path, flip, srgb, priority);
 }
 
 Backend::Texture* App::loadTexture(const std::string& path, bool flip,
@@ -1082,6 +1101,12 @@ void App::executeFrame(bool update, bool displayPaced) {
             auto scope = profile.cpuScope("simulation/fixed_update");
             this->fixedUpdate(fixedDt);
         }
+    }
+    if (_assets) {
+        auto scope = profile.cpuScope("assets/update");
+        _assets->update();
+        if (shouldClose())
+            return;
     }
     if (profile.active())
         profile.setMetadata("fixed_update_count",
@@ -1986,7 +2011,7 @@ bool App::removePrim(const std::string& path) {
         return false;
 
     Scene::Prim* prim = _scene->getPrimAtPath(path);
-    if (!prim)
+    if (!prim || prim->containsStagedImport())
         return false;
 
     if (_sceneDocument && !_sceneDocument->editor.skins.empty()) {
@@ -1997,11 +2022,24 @@ bool App::removePrim(const std::string& path) {
             if (within(skin.skeleton) && !within(mesh))
                 throw std::invalid_argument("Skeleton still bound to " + mesh);
     }
+    // Removal also detaches inactive descendants. Only collect resources
+    // created by scene imports, never arbitrary user-owned catalog entries.
+    std::vector<Scene::ResourceHandle> imported;
+    const auto collect = [&](Scene::ResourceHandle handle) {
+        const auto* item = _sceneResourceManager.entry(handle);
+        if (item && item->imported)
+            imported.push_back(handle);
+    };
     std::vector<Scene::Prim*> subtree;
-    prim->traverse([&](Scene::Prim* child) {
-        if (child)
-            subtree.push_back(child);
-    });
+    const auto visit = [&](auto& self, Scene::Prim& child) -> void {
+        subtree.push_back(&child);
+        if (const auto mesh = child.getMeshComponent())
+            collect(mesh->resourceHandle());
+        if (const auto* material = child.getMaterial())
+            collect(_sceneResourceManager.materialHandle(material));
+        child.forEachChild([&](Scene::Prim& nested) { self(self, nested); });
+    };
+    visit(visit, *prim);
 
     const auto& selection = _interaction.selection();
     const bool removesSelection = selection.hit && std::any_of(
@@ -2042,6 +2080,10 @@ bool App::removePrim(const std::string& path) {
     const std::string removedPath = _editorAction && !isPreviewPrim(prim) ? path : "";
     const bool removed = _scene->removePrim(path);
     if (removed) {
+        if (!imported.empty()) {
+            getRenderer().releaseUnusedSceneBatches();
+            _sceneResourceManager.discardImport(imported);
+        }
         _sceneResourceManager.invalidateUsageCache();
         if (!removedPath.empty())
             _editorAction("removed", removedPath);

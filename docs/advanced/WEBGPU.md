@@ -27,6 +27,13 @@ app.start()
 Existing scene, material, animation, and debug APIs work with either graphics
 backend. Custom shaders use WGSL on WebGPU; GLSL is not translated automatically.
 
+[Asynchronous asset loading](../scene_rendering/LOAD_ASSETS.md#load-assets-while-drawing)
+uses the same API on both backends. Add `--webgpu` to the preview command.
+
+```bash
+python python/examples/asset/view_async_scene.py scene.fbx --webgpu
+```
+
 ## Render without a window
 
 Use `headless=True, hide_ui=True`. Linux windowless rendering requires Vulkan,

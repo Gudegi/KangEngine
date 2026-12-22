@@ -19,6 +19,7 @@
     "implot",
     "pybind11",
     "stb",
+    "tbb",
     "tinyobjloader",
     "tinyxml2",
     "yaml-cpp",

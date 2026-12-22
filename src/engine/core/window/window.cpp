@@ -134,7 +134,7 @@ void Window::initIcon() {
     GLFWimage icon{};
     int channels = 0;
     // GLFW expects rows starting at the top left, unlike flipped textures.
-    stbi_set_flip_vertically_on_load(false);
+    stbi_set_flip_vertically_on_load_thread(false);
     icon.pixels = stbi_load(path.c_str(), &icon.width, &icon.height, &channels,
                             STBI_rgb_alpha);
     if (!icon.pixels) {

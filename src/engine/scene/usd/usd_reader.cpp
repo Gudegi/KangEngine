@@ -186,7 +186,8 @@ void Mesh::triangulatePolygon(
 }
 
 MeshData Mesh::triangulate(const GfMatrix4d& transform,
-                           const FaceGroup* group) const {
+                           const FaceGroup* group,
+                           const std::function<void()>& checkpoint) const {
     const auto& counts = faceVertexCounts;
     const auto& ids = faceVertexIds;
     if (!valid())
@@ -206,6 +207,8 @@ MeshData Mesh::triangulate(const GfMatrix4d& transform,
         result.uvs.reserve(triangleCorners);
 
     forEachTriangle(group, [&](size_t face, size_t a, size_t b, size_t c) {
+        if (checkpoint && result.indices.size() % (3 * 1024) == 0)
+            checkpoint();
         for (size_t corner : {a, b, c}) {
             const size_t point = ids[corner];
             result.indices.push_back(result.vertices.size());

@@ -80,6 +80,36 @@ unchanged. Importing BVH into `SkeletonMotion` keeps only the root's animated
 translation. Other joints use their fixed offsets even if the file contains
 per-frame position channels. This applies to both original and mirrored output.
 
+## Load motion while drawing
+
+Use `BVHLoader.load_motion_async()` or `FBXLoader.load_motion_async()` with
+the same file options as `load_motion()`. Keep the task until it finishes
+and check it once per frame. The FBX motion loader skips meshes and textures.
+
+```python
+import kangengine as ke
+
+class Viewer(ke.App):
+    def setup(self):
+        self.tasks: ke.tasks.BackgroundTasks = ke.tasks.BackgroundTasks()
+        self.request: ke.asset.MotionLoadTask | None = (
+            ke.asset.BVHLoader.load_motion_async(tasks=self.tasks, bvh_path="walk.bvh")
+        )
+
+    def pre_render(self):
+        request = self.request
+        if request is not None and request.done():
+            self.request = None
+            self.motion: ke.animation.SkeletonMotion | None = request.result()
+
+    def cleanup(self):
+        self.tasks.close()
+```
+
+Call `self.request.cancel()` while the request is pending. Read `result()` once. It returns
+`None` on cancellation and raises on failure. See {doc}`Background tasks <../../api/tasks>`
+for priorities, dependencies and loading without a viewer.
+
 ## View BVH motion
 
 ```python

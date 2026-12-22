@@ -27,6 +27,7 @@
 #include <unordered_set>
 
 #include "engine/scene/types/camera.hpp"
+#include "engine/core/tasks/task_types.hpp"
 #include "engine/core/ui/panel_manager.hpp"
 #include "engine/core/ui/ui_scale.hpp"
 #include "utils/asset_path.hpp"
@@ -54,6 +55,11 @@ namespace KE {
 
 namespace Animation {
 class SkeletonMotion;
+}
+namespace Asset {
+class AssetManager;
+template <class Result> class AssetJobFor;
+class SceneImport;
 }
 namespace Bridge {
 struct SkeletalVisualConfig;
@@ -172,6 +178,10 @@ class App {
     Renderer _renderer;
     Scene::SceneRenderSystem _sceneRenderSystem;
     Scene::SceneResourceManager _sceneResourceManager;
+    friend class TextureBatch;
+    friend class Asset::SceneImport;
+    friend class Asset::AssetManager;
+    std::unique_ptr<Asset::AssetManager> _assets;
     std::map<std::tuple<std::string, bool, bool>,
              std::unique_ptr<Backend::Texture>> _textures;
     std::vector<std::unique_ptr<Material>> _materials;
@@ -293,6 +303,9 @@ class App {
     // Retain imported resources until close(), after renderer registrations end.
     Backend::Texture* loadTexture(const std::string& path, bool flip = true,
                                   bool srgb = false);
+    std::shared_ptr<Asset::AssetJobFor<Backend::Texture*>>
+    loadTextureAsync(const std::string& path, bool flip = true,
+                     bool srgb = false, TaskPriority priority = TaskPriority::Normal);
     Material* rememberMaterial(std::unique_ptr<Material> material);
     void setLight(const DirectionalLight& light) {
         getRenderer().setLight(light);
@@ -382,6 +395,7 @@ class App {
 
     //////
     void start(bool closeOnExit = true);
+    Asset::AssetManager& assets();
     void close();
     bool isInitialized() const { return _initialized; }
     bool isClosed() const { return _closed; }

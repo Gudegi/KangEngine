@@ -1,5 +1,6 @@
 #include "kangEngine.hpp"
 #include "bridge/skeletal_visual_bridge.hpp"
+#include "engine/core/tasks/background_tasks.hpp"
 
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
@@ -7,9 +8,16 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cfloat>
+#include <chrono>
 #include <filesystem>
 #include <iostream>
+#include <memory>
+#include <optional>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 
 using namespace KE;
 using namespace KE::Bridge;
@@ -32,6 +40,10 @@ class BvhCharacterCppApp : public App {
   public:
     std::string bvhPath = defaultBvhPath();
     float importScale = 1.0f;
+    std::optional<BackgroundTasks> tasks;
+    std::unique_ptr<BackgroundTask<Animation::SkeletonMotion>> loader;
+    std::chrono::steady_clock::time_point loadStart;
+    std::string loadError;
 
     VertexColorMaterial skeletonMaterial;
     VertexColorMaterial groundMaterial{VertexColorStyle::Checkerboard};
@@ -44,6 +56,13 @@ class BvhCharacterCppApp : public App {
     bool spaceWasDown = false;
     bool lWasDown = false;
     bool jWasDown = false;
+
+    ~BvhCharacterCppApp() override {
+        // Join before App::close() releases the scene and render resources.
+        loader.reset();
+        tasks.reset();
+        close();
+    }
 
     void setup() override {
         getCamera().setCameraPos(glm::vec3(0.0f, 1.2f, 3.0f));
@@ -64,31 +83,81 @@ class BvhCharacterCppApp : public App {
         ground.doubleSided = true;
         addMeshPrim(std::move(ground));
 
-        motion = loadBVHMotion(bvhPath, importScale, "/bvh_character");
+        if (tasks)
+            beginLoad();
+        else
+            attachMotion(loadBVHMotion(bvhPath, importScale, "/bvh_character"));
+    }
+
+    void beginLoad() {
+        if (loader)
+            return;
+        loadError.clear();
+        loadStart = std::chrono::steady_clock::now();
+        try {
+            loader = Asset::BVHLoader::loadMotionAsync(
+                *tasks, bvhPath, importScale, false, {TaskPriority::Interactive, {}});
+        } catch (const std::exception& error) {
+            loadError = error.what();
+        }
+    }
+
+    void pollLoad() {
+        if (!loader || !loader->done())
+            return;
+        auto completed = std::move(loader);
+        try {
+            auto loaded = completed->result();
+            if (!loaded)
+                return;
+
+            // Only roll back paths created by this request.
+            if (getScene()->getPrimAtPath("/bvh_character") ||
+                getScene()->getPrimAtPath("/bvh_skeleton"))
+                throw std::runtime_error("BVH scene paths are already in use");
+            try {
+                Scene::defineSkeletonTree(getScene(),
+                                          "/bvh_character/skeleton_tree",
+                                          loaded->skeletonTree());
+                attachMotion(std::move(*loaded));
+            } catch (...) {
+                removePrim("/bvh_skeleton");
+                removePrim("/bvh_character");
+                throw;
+            }
+        } catch (const std::exception& error) {
+            loadError = error.what();
+        }
+    }
+
+    void attachMotion(Animation::SkeletonMotion loaded) {
         const std::string motionName =
-            motion.motionName().empty()
+            loaded.motionName().empty()
                 ? std::filesystem::path(bvhPath).filename().string()
-                : std::filesystem::path(motion.motionName())
+                : std::filesystem::path(loaded.motionName())
                       .filename()
                       .string();
-
-        motionPanel.setMotion(motionName, motion.numFrames(), motion.fps());
-        motionPanel.setFrameChangedCallback([this](int) { applyPose(); });
 
         SkeletalVisualConfig visualConfig;
         visualConfig.boneRadius = 0.008f;
         visualConfig.jointRadius = 0.025f;
         visualConfig.visible = showSkeleton;
         visualConfig.showJoints = showJoints;
-        skeletonVisualBridge = SkeletalVisualBridge::define(
-            this, &skeletonMaterial, "/bvh_skeleton", motion, 0.0f, true,
-            visualConfig);
+        auto bridge = SkeletalVisualBridge::define(this, &skeletonMaterial,
+                                                   "/bvh_skeleton", loaded,
+                                                   0.0f, true, visualConfig);
+        if (getGraphicsDevice())
+            checkError();
+
+        motionPanel.setMotion(motionName, loaded.numFrames(), loaded.fps());
+        motionPanel.setFrameChangedCallback([this](int) { applyPose(); });
+        skeletonVisualBridge = std::move(bridge);
+        motion = std::move(loaded);
 
         std::cout << "BVH C++ character loaded: " << bvhPath << "\n";
         std::cout << "joints=" << motion.numJoints()
                   << " frames=" << motion.numFrames() << " fps=" << motion.fps()
                   << "\n";
-        checkError();
     }
 
     void updateSkeleton(const Animation::SkeletonState& state) {
@@ -102,20 +171,25 @@ class BvhCharacterCppApp : public App {
     }
 
     void preRender() override {
-        const bool spaceDown =
-            glfwGetKey(getWindow(), GLFW_KEY_SPACE) == GLFW_PRESS;
+        // Poll independently of UI visibility and present frame zero first.
+        if (motion.numFrames() == 0) {
+            pollLoad();
+            return;
+        }
+
+        const bool spaceDown = isKeyPressed(GLFW_KEY_SPACE);
         if (spaceDown && !spaceWasDown)
             motionPanel.setPlaying(!motionPanel.isPlaying());
         spaceWasDown = spaceDown;
 
-        const bool lDown = glfwGetKey(getWindow(), GLFW_KEY_L) == GLFW_PRESS;
+        const bool lDown = isKeyPressed(GLFW_KEY_L);
         if (lDown && !lWasDown) {
             showSkeleton = !showSkeleton;
             applyPose();
         }
         lWasDown = lDown;
 
-        const bool jDown = glfwGetKey(getWindow(), GLFW_KEY_J) == GLFW_PRESS;
+        const bool jDown = isKeyPressed(GLFW_KEY_J);
         if (jDown && !jWasDown) {
             showJoints = !showJoints;
             applyPose();
@@ -124,12 +198,55 @@ class BvhCharacterCppApp : public App {
 
         if (motionPanel.advance(getDeltaTime()))
             applyPose();
-        checkError();
+        if (getGraphicsDevice())
+            checkError();
+    }
+
+    void drawLoadStatus() {
+        if (loader) {
+            const std::chrono::duration<double> elapsed =
+                std::chrono::steady_clock::now() - loadStart;
+            const bool cancelling = loader->cancellationRequested();
+            const auto progress = loader->progress();
+            ImGui::Text("%s (%.1f s)",
+                        cancelling ? "Cancelling" : progress.stage.c_str(),
+                        elapsed.count());
+            const float fraction =
+                progress.total ? static_cast<float>(progress.completed) /
+                                     static_cast<float>(progress.total)
+                               : -static_cast<float>(ImGui::GetTime());
+            ImGui::ProgressBar(fraction, ImVec2(-1, 0));
+            if (!cancelling && ImGui::Button("Cancel"))
+                loader->cancel();
+            return;
+        }
+
+        if (loadError.empty())
+            ImGui::TextUnformatted("Loading cancelled");
+        else
+            ImGui::TextWrapped("BVH load failed: %s", loadError.c_str());
+        if (ImGui::Button("Retry"))
+            beginLoad();
     }
 
     void render() override {
+        if (_hideUI)
+            return;
+
+        // Leave room for the longest loading status even for short filenames.
+        if (tasks && motion.numFrames() == 0)
+            ImGui::SetNextWindowSizeConstraints(
+                ImVec2(14.0f * ImGui::GetFontSize(), 0), ImVec2(FLT_MAX, FLT_MAX));
+        else if (tasks)
+            ImGui::SetNextWindowSize(ImVec2(0, 0), ImGuiCond_Once);
         ImGui::Begin("BVH Character C++");
         ImGui::Text("%s", std::filesystem::path(bvhPath).filename().c_str());
+        if (motion.numFrames() == 0) {
+            if (tasks)
+                drawLoadStatus();
+            ImGui::End();
+            return;
+        }
         ImGui::Text("joints=%d frames=%d fps=%.2f", motion.numJoints(),
                     motion.numFrames(), motion.fps());
         ImGui::Text("Space: pause/resume    L: skeleton    J: joints");
@@ -150,13 +267,22 @@ class BvhCharacterCppApp : public App {
     }
 };
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     BvhCharacterCppApp app;
-    if (argc > 1)
-        app.bvhPath = argv[1];
-    if (argc > 2)
-        app.importScale = std::stof(argv[2]);
+    // Usage: view_bvh_character [--async] [file.bvh] [scale]
+    int arg = 1;
+    if (arg < argc && std::string_view(argv[arg]) == "--async") {
+        app.tasks.emplace();
+        ++arg;
+    }
+    if (arg < argc)
+        app.bvhPath = argv[arg++];
+    if (arg < argc)
+        app.importScale = std::stof(argv[arg]);
     app.initialize(1920, 1080, false, UpAxis::Y);
-    app.start();
+    app.start(false);
     return 0;
+} catch (const std::exception& error) {
+    std::cerr << "BVH viewer failed: " << error.what() << '\n';
+    return 1;
 }

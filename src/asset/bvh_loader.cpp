@@ -1,12 +1,16 @@
 #include "asset/bvh_loader.hpp"
+#include "asset/submit_load.hpp"
 
 #include <fmt/core.h>
 
 #include <Eigen/Geometry>
 
+#include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -23,6 +27,9 @@ namespace {
 
 constexpr float PI = 3.14159265358979323846f;
 constexpr float DEG_TO_RAD = PI / 180.0f;
+
+using detail::LoadCancelled;
+using detail::LoadControl;
 
 enum class BVHChannel {
     Xposition,
@@ -50,7 +57,8 @@ struct BVHParsedData {
 
 class TokenStream {
   public:
-    explicit TokenStream(std::string text) : _text(std::move(text)) {}
+    TokenStream(std::string text, const LoadControl& control)
+        : _text(std::move(text)), _control(control) {}
 
     bool empty() {
         skipWhitespace();
@@ -58,6 +66,7 @@ class TokenStream {
     }
 
     std::string next() {
+        _control.check();
         skipWhitespace();
         if (_pos >= _text.size())
             throw std::runtime_error("BVH: unexpected end of file");
@@ -103,11 +112,27 @@ class TokenStream {
         }
     }
 
-    float nextFloat(const std::string& label) {
+    float nextFloat(const char* label) {
+        skipWhitespace();
+        const char* begin = _text.data() + _pos;
+        const char* end = _text.data() + _text.size();
+        float value;
+        const auto parsed = std::from_chars(begin, end, value);
+        // Keep std::stof's range checks for values near underflow.
+        if (parsed.ec == std::errc{} &&
+            (value == 0.0f ||
+             std::abs(value) > std::numeric_limits<float>::min()) &&
+            (parsed.ptr == end || std::isspace(byte(*parsed.ptr)) ||
+             *parsed.ptr == '{' || *parsed.ptr == '}')) {
+            _pos = static_cast<size_t>(parsed.ptr - _text.data());
+            return value;
+        }
+
+        // Preserve std::stof syntax (leading '+', hexadecimal) and diagnostics.
         const std::string token = next();
         try {
             size_t used = 0;
-            float value = std::stof(token, &used);
+            value = std::stof(token, &used);
             if (used != token.size())
                 throw std::invalid_argument("trailing characters");
             return value;
@@ -126,11 +151,13 @@ class TokenStream {
     }
 
     std::string _text;
+    const LoadControl& _control;
     size_t _pos = 0;
 };
 
-std::string readTextFile(const std::string& path) {
-    std::ifstream file(path);
+std::string readTextFile(const std::string& path, const LoadControl& control) {
+    control.check();
+    std::ifstream file(path, std::ios::binary);
     if (!file)
         throw std::runtime_error(
             fmt::format("Failed to open BVH file: {}", path));
@@ -140,11 +167,22 @@ std::string readTextFile(const std::string& path) {
     if (size <= 0)
         throw std::runtime_error(fmt::format("BVH file is empty: {}", path));
 
-    std::string text(static_cast<size_t>(size), '\0');
+    // Keep buffer initialization interruptible, even for large files.
+    constexpr size_t chunkSize = 1024 * 1024;
+    const size_t bytes = static_cast<size_t>(size);
+    std::string text;
+    text.reserve(bytes);
     file.seekg(0, std::ios::beg);
-    if (!file.read(text.data(), size)) {
-        throw std::runtime_error(
-            fmt::format("Failed to read BVH file: {}", path));
+    while (text.size() < bytes) {
+        control.check();
+        const size_t offset = text.size();
+        const size_t count = std::min(chunkSize, bytes - offset);
+        text.resize(offset + count);
+        if (!file.read(text.data() + offset,
+                       static_cast<std::streamsize>(count)))
+            throw std::runtime_error(
+                fmt::format("Failed to read BVH file: {}", path));
+        control.progress("reading", text.size(), bytes);
     }
     return text;
 }
@@ -250,8 +288,9 @@ int totalChannelCount(const std::vector<BVHJoint>& joints) {
     return count;
 }
 
-BVHParsedData parseBVH(const std::string& path, float scale) {
-    TokenStream tokens(readTextFile(path));
+BVHParsedData parseBVH(const std::string& path, float scale,
+                       const LoadControl& control = {}) {
+    TokenStream tokens(readTextFile(path, control), control);
     BVHParsedData out;
 
     tokens.expect("HIERARCHY");
@@ -276,6 +315,7 @@ BVHParsedData parseBVH(const std::string& path, float scale) {
     out.frameValues.reserve(static_cast<size_t>(out.frameCount) *
                             static_cast<size_t>(channels));
     for (int f = 0; f < out.frameCount; ++f) {
+        control.step("parsing", f, out.frameCount);
         for (int c = 0; c < channels; ++c) {
             if (tokens.empty()) {
                 throw std::runtime_error(
@@ -285,6 +325,7 @@ BVHParsedData parseBVH(const std::string& path, float scale) {
         }
     }
 
+    control.step("parsing", out.frameCount, out.frameCount);
     if (!tokens.empty()) {
         out.diagnostics.warnings.push_back(
             "BVH has extra tokens after expected motion data");
@@ -343,7 +384,9 @@ SkeletonTree makeSkeletonTree(const BVHParsedData& data,
 }
 
 SkeletonMotion makeMotion(const std::string& path, BVHParsedData& data,
-                          float scale, bool hasArmatureJoint) {
+                          float scale, bool hasArmatureJoint,
+                          const LoadControl& control = {}) {
+    control.check();
     auto tree = std::make_shared<SkeletonTree>(
         makeSkeletonTree(data, hasArmatureJoint));
     const int sourceJoints = static_cast<int>(data.joints.size());
@@ -359,6 +402,7 @@ SkeletonMotion makeMotion(const std::string& path, BVHParsedData& data,
 
     size_t valueOffset = 0;
     for (int f = 0; f < data.frameCount; ++f) {
+        control.step("converting", f, data.frameCount);
         Eigen::Vector3f rootTranslation = Eigen::Vector3f::Zero();
         std::vector<Eigen::Quaternionf> frameRotations(
             static_cast<size_t>(joints), Eigen::Quaternionf::Identity());
@@ -443,10 +487,20 @@ SkeletonMotion makeMotion(const std::string& path, BVHParsedData& data,
         }
     }
 
+    control.step("converting", data.frameCount, data.frameCount);
     const std::string motionName = path;
     return SkeletonMotion(std::move(tree), fps, motionName,
                           std::move(rootTranslations),
                           std::move(localRotationsWxyz));
+}
+
+SkeletonMotion readMotion(const std::string& path, float scale,
+                          bool hasArmatureJoint, const LoadControl& control) {
+    BVHParsedData data = parseBVH(path, scale, control);
+    auto motion = makeMotion(path, data, scale, hasArmatureJoint, control);
+    control.check();
+    data.diagnostics.printWarnings("BVHLoader " + path);
+    return motion;
 }
 
 } // namespace
@@ -458,23 +512,74 @@ SkeletonTree BVHLoader::loadSkeleton(const std::string& bvhPath, float scale,
 
 SkeletonMotion BVHLoader::loadMotion(const std::string& bvhPath, float scale,
                                      bool hasArmatureJoint) {
-    BVHParsedData data = parseBVH(bvhPath, scale);
-    SkeletonMotion motion = makeMotion(bvhPath, data, scale, hasArmatureJoint);
-    data.diagnostics.printWarnings("BVHLoader " + bvhPath);
-    return motion;
+    return readMotion(bvhPath, scale, hasArmatureJoint, {});
 }
 
-BVHImportResult BVHLoader::parse(const std::string& bvhPath, float scale,
+std::unique_ptr<BackgroundTask<SkeletonMotion>>
+BVHLoader::loadMotionAsync(BackgroundTasks& tasks, std::string bvhPath,
+                           float scale, bool hasArmatureJoint,
+                           TaskOptions options) {
+    return detail::submitLoad(
+        tasks, std::move(options),
+        [path = std::move(bvhPath), scale, hasArmatureJoint](
+            const LoadControl& control) {
+            return readMotion(path, scale, hasArmatureJoint, control);
+        });
+}
+
+std::optional<SkeletonMotion>
+BVHLoader::loadMotionCancellable(const std::string& bvhPath, float scale,
+                                 const std::function<bool()>& shouldCancel,
                                  bool hasArmatureJoint) {
-    BVHParsedData data = parseBVH(bvhPath, scale);
+    try {
+        return readMotion(bvhPath, scale, hasArmatureJoint,
+                          {shouldCancel, {}});
+    } catch (const LoadCancelled&) {
+        return std::nullopt;
+    }
+}
+
+static BVHImportResult readBVH(const std::string& bvhPath, float scale,
+                               bool hasArmatureJoint,
+                               const detail::LoadControl& control) {
+    BVHParsedData data = parseBVH(bvhPath, scale, control);
     BVHImportResult result;
     result.frameCount = data.frameCount;
     result.frameTime = data.frameTime;
     result.frameRate = 1.0f / data.frameTime;
-    result.motion = makeMotion(bvhPath, data, scale, hasArmatureJoint);
+    result.motion = makeMotion(bvhPath, data, scale, hasArmatureJoint, control);
     result.diagnostics = std::move(data.diagnostics);
     result.diagnostics.printWarnings("BVHLoader " + bvhPath);
     return result;
+}
+
+BVHImportResult BVHLoader::parse(const std::string& bvhPath, float scale,
+                                 bool hasArmatureJoint) {
+    return readBVH(bvhPath, scale, hasArmatureJoint, {});
+}
+
+std::unique_ptr<BackgroundTask<Animation::SkeletonTree>>
+BVHLoader::loadSkeletonAsync(BackgroundTasks& tasks, std::string bvhPath,
+                             float scale, bool hasArmatureJoint,
+                             TaskOptions options) {
+    return detail::submitLoad(
+        tasks, std::move(options),
+        [bvhPath = std::move(bvhPath), scale,
+         hasArmatureJoint](const detail::LoadControl& control) {
+            return makeSkeletonTree(parseBVH(bvhPath, scale, control),
+                                    hasArmatureJoint);
+        });
+}
+
+std::unique_ptr<BackgroundTask<BVHImportResult>>
+BVHLoader::parseAsync(BackgroundTasks& tasks, std::string bvhPath, float scale,
+                      bool hasArmatureJoint, TaskOptions options) {
+    return detail::submitLoad(
+        tasks, std::move(options),
+        [bvhPath = std::move(bvhPath), scale,
+         hasArmatureJoint](const detail::LoadControl& control) {
+            return readBVH(bvhPath, scale, hasArmatureJoint, control);
+        });
 }
 
 } // namespace Asset

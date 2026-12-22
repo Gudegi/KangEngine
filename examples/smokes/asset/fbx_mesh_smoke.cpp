@@ -1,4 +1,5 @@
 #include "asset/fbx_loader.hpp"
+#include "engine/core/tasks/background_tasks.hpp"
 
 #include <chrono>
 #include <filesystem>
@@ -117,11 +118,18 @@ int main() {
     const auto path = std::filesystem::temp_directory_path() /
                       ("kang_fbx_mesh_" + std::to_string(stamp) + ".fbx");
     try {
+        KE::BackgroundTasks tasks(2);
         auto check = [&](const std::string& source, float firstSign) {
             std::ofstream(path) << source;
+            auto pending =
+                KE::Asset::FBXLoader::loadMeshesAsync(tasks, path.string());
             const auto meshes = KE::Asset::FBXLoader::loadMeshes(path.string());
             require(meshes.size() == 1, "Expected a single static mesh");
             checkMesh(meshes.front().meshData, firstSign);
+            pending->wait();
+            const auto loaded = pending->result();
+            require(loaded && loaded->size() == 1, "Missing async static mesh");
+            checkMesh(loaded->front().meshData, firstSign);
             const auto parts =
                 KE::Asset::FBXLoader::loadSkinnedMeshes(path.string());
             require(parts.size() == 1, "Expected one unskinned part");

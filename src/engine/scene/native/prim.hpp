@@ -26,6 +26,7 @@ namespace KE {
 class Material;
 namespace Asset {
 struct RigidDesc;
+class SceneImport;
 }
 
 namespace Scene {
@@ -69,6 +70,12 @@ class Prim {
   private:
     friend class TransformComponent;
     friend class ScenePhysicsSystem;
+    friend class Asset::SceneImport;
+    // Reserve the name while registration spans frames. Inactive authored
+    // prims remain visible to editors and serializers.
+    bool _staged = false;
+    size_t _stagedCount = 0;
+    void setStaged(bool staged);
 
     std::string _name; // "Cube"
     std::string _path; // "/World/Cube"
@@ -125,12 +132,15 @@ class Prim {
     bool reparent(Prim& parent);
     Prim* getChild(const std::string& name) const;
     Prim* getPrimAtPath(const std::string& path); // "/World/Cube" 경로로 탐색
-    bool hasChildren() const { return !_children.empty(); }
+    bool hasChildren() const;
+    bool containsStagedImport() const { return _stagedCount != 0; }
+    bool isStaged() const { return _staged; }
     std::vector<Prim*> getChildren() const;
     // Includes inactive children. The visitor must not change the hierarchy.
     template <typename Visitor> void forEachChild(Visitor&& visit) const {
         for (const auto& child : _children)
-            visit(*child);
+            if (!child->_staged)
+                visit(*child);
     }
 
     // Getters

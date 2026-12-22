@@ -230,6 +230,30 @@ def test_preview_surface_articulation_texture_slots(tmp_path, packed, color_spac
     assert material.metallic == pytest.approx(.6 if packed else .2)
 
 
+def test_async_articulation_matches_sync(tmp_path):
+    load(tmp_path)
+    options = dict(usd_path=str(tmp_path / "robot.usda"), prim_path="/Robot", order="DFS")
+    loader = asset.USDLoader
+    with asset.BackgroundTasks() as tasks:
+        parsed = loader.parse_articulation_async(tasks, **options)
+        loaded = loader.load_articulation_async(tasks, **options, after=[parsed])
+        invalid = loader.load_articulation_async(tasks, options["usd_path"], order="BFS")
+        invalid.wait()
+        loaded.wait()
+    for read in (invalid.result, lambda: loader.load_articulation(options["usd_path"], order="BFS")):
+        with pytest.raises(RuntimeError, match="DFS order only"):
+            read()
+    expected = loader.parse_articulation(**options)
+    result = parsed.result()
+    assert result.diagnostics.warnings == expected.diagnostics.warnings
+    for actual, reference in (
+        (result.articulation, expected.articulation),
+        (loaded.result(), loader.load_articulation(**options)),
+    ):
+        assert actual.skeleton_tree.node_names() == reference.skeleton_tree.node_names()
+        assert actual.joints[1][0].kp == reference.joints[1][0].kp
+
+
 def test_joint_frames_mass_units_and_instance_mesh(tmp_path):
     result = load(tmp_path)
     data = result.articulation

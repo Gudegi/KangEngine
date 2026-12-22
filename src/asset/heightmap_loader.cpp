@@ -1,9 +1,11 @@
 #include "asset/heightmap_loader.hpp"
+#include "asset/loader_readers.hpp"
 #include "geometry/mesh_data.hpp"
 #include "geometry/mesh_utils.hpp"
 #include "utils/types.hpp"
 #include <algorithm>
-#include <iostream>
+#include <memory>
+#include <stdexcept>
 #include <vector>
 #include <stb_image.h>
 
@@ -18,14 +20,15 @@ float readHeightValue(const unsigned char* texel, int channels,
     return (static_cast<float>(texel[0]) / 255.0f) * options.heightScale +
            options.heightOffset;
 }
-} // namespace
 
-Scene::MeshData heightFieldToMesh(const float* heights, int rows, int cols,
-                                  const HeightFieldMeshOptions& options) {
+Scene::MeshData buildMesh(const float* heights, int rows, int cols,
+                          const HeightFieldMeshOptions& options,
+                          const detail::LoadControl& control) {
     Scene::MeshData meshData;
     if (!heights || rows < 2 || cols < 2)
         return meshData;
 
+    control.check();
     meshData.vertices.reserve(static_cast<size_t>(rows) *
                               static_cast<size_t>(cols));
     meshData.uvs.reserve(static_cast<size_t>(rows) * static_cast<size_t>(cols));
@@ -38,6 +41,7 @@ Scene::MeshData heightFieldToMesh(const float* heights, int rows, int cols,
         options.center ? (static_cast<float>(rows - 1) * 0.5f) : 0.0f;
 
     for (int row = 0; row < rows; ++row) {
+        control.step("vertices", row, rows);
         for (int col = 0; col < cols; ++col) {
             const float height = heights[row * cols + col];
             const float x =
@@ -57,6 +61,7 @@ Scene::MeshData heightFieldToMesh(const float* heights, int rows, int cols,
     }
 
     for (int row = 0; row < rows - 1; ++row) {
+        control.step("triangles", row, rows - 1);
         for (int col = 0; col < cols - 1; ++col) {
             const unsigned int i0 = static_cast<unsigned int>(row * cols + col);
             const unsigned int i1 = i0 + 1;
@@ -65,41 +70,52 @@ Scene::MeshData heightFieldToMesh(const float* heights, int rows, int cols,
             const unsigned int i3 = i2 + 1;
 
             meshData.indices.emplace_back(i0);
-            meshData.indices.emplace_back(options.upAxis == UpAxis::Z ? i1 : i2);
-            meshData.indices.emplace_back(options.upAxis == UpAxis::Z ? i2 : i1);
+            meshData.indices.emplace_back(options.upAxis == UpAxis::Z ? i1
+                                                                      : i2);
+            meshData.indices.emplace_back(options.upAxis == UpAxis::Z ? i2
+                                                                      : i1);
 
             meshData.indices.emplace_back(i1);
-            meshData.indices.emplace_back(options.upAxis == UpAxis::Z ? i3 : i2);
-            meshData.indices.emplace_back(options.upAxis == UpAxis::Z ? i2 : i3);
+            meshData.indices.emplace_back(options.upAxis == UpAxis::Z ? i3
+                                                                      : i2);
+            meshData.indices.emplace_back(options.upAxis == UpAxis::Z ? i2
+                                                                      : i3);
         }
     }
 
+    control.progress("attributes");
     meshData.fillMissingAttributes();
+    control.check();
     Geometry::computeTangents(meshData);
     return meshData;
 }
 
-HeightFieldData HeightmapLoader::loadHeightField(
-    const std::string& path, HeightmapTerrainOptions options) {
+} // namespace
+
+Scene::MeshData heightFieldToMesh(const float* heights, int rows, int cols,
+                                  const HeightFieldMeshOptions& options) {
+    return buildMesh(heights, rows, cols, options, {});
+}
+
+HeightFieldData detail::readHeightField(const std::string& path,
+                                        HeightmapTerrainOptions options,
+                                        const LoadControl& control) {
     HeightFieldData field;
     options.sampleStride = std::max(1, options.sampleStride);
 
     int imageWidth = 0;
     int imageHeight = 0;
     int channels = 0;
-    unsigned char* data =
-        stbi_load(path.c_str(), &imageWidth, &imageHeight, &channels, 0);
-    if (!data) {
-        std::cerr << "Failed to load the Heightmap image '" << path
-                  << "': " << stbi_failure_reason() << std::endl;
-        return field;
-    }
-    if (imageWidth < 2 || imageHeight < 2) {
-        std::cerr << "Heightmap image must be at least 2x2: '" << path << "'"
-                  << std::endl;
-        stbi_image_free(data);
-        return field;
-    }
+    control.progress("decoding");
+    std::unique_ptr<unsigned char, decltype(&stbi_image_free)> data(
+        stbi_load(path.c_str(), &imageWidth, &imageHeight, &channels, 0),
+        stbi_image_free);
+    control.check();
+    if (!data)
+        throw std::runtime_error("Failed to decode heightmap '" + path +
+                                 "': " + stbi_failure_reason());
+    if (imageWidth < 2 || imageHeight < 2)
+        throw std::runtime_error("Heightmap must be at least 2x2: " + path);
 
     const int sampledWidth = (imageWidth - 2) / options.sampleStride + 2;
     const int sampledHeight = (imageHeight - 2) / options.sampleStride + 2;
@@ -114,35 +130,49 @@ HeightFieldData HeightmapLoader::loadHeightField(
     // collision both consume this exact sampled data, so their surfaces stay in
     // sync even when sampleStride includes the final source row/column.
     for (int sampleRow = 0; sampleRow < sampledHeight; sampleRow++) {
-        const int row =
-            std::min(sampleRow * options.sampleStride, imageHeight - 1);
+        control.step("sampling", sampleRow, sampledHeight);
+        const int row = sampleRow == sampledHeight - 1
+                            ? imageHeight - 1
+                            : sampleRow * options.sampleStride;
         for (int sampleCol = 0; sampleCol < sampledWidth; sampleCol++) {
             // imageWidth = 10, stride = 3 -> samples = 0, 3, 6, 9
-            const int col =
-                std::min(sampleCol * options.sampleStride, imageWidth - 1);
-            // retrieve texel memory address
-            unsigned char* texel = data + (row * imageWidth + col) * channels;
+            const int col = sampleCol == sampledWidth - 1
+                                ? imageWidth - 1
+                                : sampleCol * options.sampleStride;
+            const auto* texel =
+                data.get() +
+                (static_cast<size_t>(row) * imageWidth + col) * channels;
             float heightValue = readHeightValue(texel, channels, options);
             field.heights.push_back(heightValue);
         }
     }
-    stbi_image_free(data);
+    control.step("sampling", sampledHeight, sampledHeight);
     return field;
 }
 
-Scene::MeshData
-HeightmapLoader::loadHeightMapTerrain(const std::string& path,
-                                      HeightmapTerrainOptions options) {
-    const HeightFieldData field = loadHeightField(path, options);
-    if (field.heights.empty())
-        return {};
+Scene::MeshData detail::readHeightMapTerrain(const std::string& path,
+                                             HeightmapTerrainOptions options,
+                                             const LoadControl& control) {
+    const auto field = readHeightField(path, options, control);
 
     HeightFieldMeshOptions meshOptions;
     meshOptions.upAxis = options.upAxis;
     meshOptions.horizontalScale = field.horizontalScale;
     meshOptions.center = true;
-    return heightFieldToMesh(field.heights.data(), field.rows, field.cols,
-                             meshOptions);
+    return buildMesh(field.heights.data(), field.rows, field.cols, meshOptions,
+                     control);
+}
+
+HeightFieldData
+HeightmapLoader::loadHeightField(const std::string& path,
+                                 HeightmapTerrainOptions options) {
+    return detail::readHeightField(path, options, {});
+}
+
+Scene::MeshData
+HeightmapLoader::loadHeightMapTerrain(const std::string& path,
+                                      HeightmapTerrainOptions options) {
+    return detail::readHeightMapTerrain(path, options, {});
 }
 
 } // namespace Asset

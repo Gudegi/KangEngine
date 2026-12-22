@@ -76,7 +76,7 @@ WebGPUDevice::createCubemapTexture(const std::vector<std::string>& paths) {
 
 std::unique_ptr<Texture> WebGPUDevice::createTexture(const TextureDesc& input) {
     if (input.width <= 0 || input.height <= 0 || input.channels < 1 ||
-        input.channels > 4 || !input.data)
+        input.channels > 4)
         throw std::invalid_argument(
             "image upload requires positive dimensions and 1-4 channels");
     const auto count = size_t(input.width) * input.height;
@@ -88,9 +88,13 @@ std::unique_ptr<Texture> WebGPUDevice::createTexture(const TextureDesc& input) {
     for (int size = std::max(input.width, input.height); size > 1; size /= 2)
         ++desc.mipLevelCount;
     desc.label = input.name;
+    desc.format = input.channels == 1 ? TextureFormat::R8Unorm
+                  : input.srgb        ? TextureFormat::RGBA8UnormSrgb
+                                      : TextureFormat::RGBA8Unorm;
+    if (!input.data)
+        return createTexture(desc, nullptr);
     // Scalar data textures keep the existing R8 sampling contract: (r,0,0,1).
     if (input.channels == 1) {
-        desc.format = TextureFormat::R8Unorm;
         TextureInitialData data{input.data, count};
         auto texture = createTexture(desc, &data);
         generateMipmaps(texture.get());
@@ -113,8 +117,6 @@ std::unique_ptr<Texture> WebGPUDevice::createTexture(const TextureDesc& input) {
         }
         bytes = rgba.data();
     }
-    desc.format =
-        input.srgb ? TextureFormat::RGBA8UnormSrgb : TextureFormat::RGBA8Unorm;
     TextureInitialData data{bytes, count * 4};
     auto texture = createTexture(desc, &data);
     generateMipmaps(texture.get());

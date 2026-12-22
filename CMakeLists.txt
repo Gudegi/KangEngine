@@ -48,6 +48,8 @@ set(USD_DIR "$ENV{HOME}/usd_build" CACHE PATH "Local OpenUSD installation prefix
 
 
 ##### Link pre-compiled libs #####
+find_package(Threads REQUIRED)
+add_subdirectory(src/engine/core/tasks)
 add_library(pre_compiled_ext INTERFACE)
 
 if(USE_USD)
@@ -58,6 +60,10 @@ if(USE_USD)
         # pxrConfig.cmake may discover OpenSubdiv and other dependencies that
         # were installed alongside the local OpenUSD build.
         list(PREPEND CMAKE_PREFIX_PATH "${USD_DIR}")
+        # A local USD built with classic TBB expects its own <tbb/...> headers.
+        if(EXISTS "${USD_DIR}/include/tbb/tbb_stddef.h")
+            include_directories(BEFORE SYSTEM "${USD_DIR}/include")
+        endif()
         unset(pxr_DIR CACHE)
         find_package(pxr CONFIG REQUIRED PATHS "${USD_DIR}" NO_DEFAULT_PATH)
     elseif(KANGENGINE_USD_PROVIDER STREQUAL "vcpkg")
@@ -240,8 +246,7 @@ target_link_libraries(engine_core PUBLIC
     mikktspace::mikktspace
 )
 target_link_libraries(engine_core PUBLIC pre_compiled_ext)
-find_package(Threads REQUIRED)
-target_link_libraries(engine_core PRIVATE yaml-cpp::yaml-cpp Threads::Threads ${CMAKE_DL_LIBS})
+target_link_libraries(engine_core PRIVATE ke_onetbb yaml-cpp::yaml-cpp Threads::Threads ${CMAKE_DL_LIBS})
 if(APPLE)
     enable_language(OBJCXX)
     target_sources(engine_core PRIVATE
@@ -331,6 +336,18 @@ file(GLOB MAIN_FILE "${MAIN_DIR}/physics/physx_mjcf_articulation_gallery.cpp")
 add_executable(${PROJECT_NAME} ${MAIN_FILE})
 target_link_libraries(${PROJECT_NAME} PRIVATE engine_core)
 
+add_executable(bvh_load_benchmark EXCLUDE_FROM_ALL
+    examples/animation/bvh_load_benchmark.cpp)
+target_link_libraries(bvh_load_benchmark PRIVATE engine_core)
+
+add_executable(frame_work_benchmark EXCLUDE_FROM_ALL
+    examples/animation/frame_work_benchmark.cpp)
+target_link_libraries(frame_work_benchmark PRIVATE engine_core ke_onetbb)
+
+add_executable(pose_update_benchmark EXCLUDE_FROM_ALL
+    examples/animation/pose_update_benchmark.cpp)
+target_link_libraries(pose_update_benchmark PRIVATE engine_core)
+
 if(USE_WEBGPU)
     add_executable(webgpu_wave EXCLUDE_FROM_ALL examples/rendering/webgpu_wave.cpp)
     target_link_libraries(webgpu_wave PRIVATE engine_core)
@@ -373,6 +390,9 @@ if(IS_PYTHON_LIB)
     file(GLOB PYBIND_SOURCE_FILES
         "${BIND_DIR}/module.cpp"
         "${BIND_DIR}/bind_core.cpp"
+        "${BIND_DIR}/bind_tasks.cpp"
+        "${BIND_DIR}/bind_texture_batch.cpp"
+        "${BIND_DIR}/bind_scene_import.cpp"
         "${BIND_DIR}/bind_sim_buffer.cpp"
         "${BIND_DIR}/bind_render.cpp"
         "${BIND_DIR}/bind_material.cpp"
@@ -419,10 +439,10 @@ if(IS_PYTHON_LIB)
 
     set(KANGENGINE_LICENSE_PROJECTS
         glm fmt eigen3 tinyobjloader tinyxml2 yaml-cpp ufbx mikktspace
-        stb pybind11 glad glfw3 imgui imguizmo implot
+        stb tbb pybind11 glad glfw3 imgui imguizmo implot
         LBFGSpp IconFontCppHeaders ImGuiFileDialog ImViewGuizmo)
     if(USE_USD)
-        list(APPEND KANGENGINE_LICENSE_PROJECTS OpenUSD tbb zlib)
+        list(APPEND KANGENGINE_LICENSE_PROJECTS OpenUSD zlib)
     endif()
     if(USE_PHYSX)
         list(APPEND KANGENGINE_LICENSE_PROJECTS PhysX)

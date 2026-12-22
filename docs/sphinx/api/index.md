@@ -24,6 +24,7 @@ while specialized APIs are grouped by domain under modules such as `ke.scene`,
 python
 scene
 geometry
+tasks
 asset
 animation
 exports
@@ -100,6 +101,11 @@ utils
     SkinnedMeshData
     SceneBackend
 ```
+
+### Background tasks
+
+Use [ke.tasks](tasks.rst) to schedule native CPU work, track progress and
+cancel requests in a viewer or headless script.
 
 ### Assets
 

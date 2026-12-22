@@ -15,6 +15,10 @@
 namespace KE {
 
 class Material;
+class App;
+namespace Asset {
+class SceneImport;
+}
 
 namespace Backend {
 class Texture;
@@ -75,6 +79,8 @@ class SceneResourceManager {
         std::string name;
         std::string uri;
         Prim* prim = nullptr;
+        // Only imports opt into retirement after their last binding disappears.
+        bool imported = false;
 
         std::shared_ptr<MeshData> mesh;
         Material* material = nullptr;
@@ -133,6 +139,9 @@ class SceneResourceManager {
     void clear();
 
   private:
+    friend class Asset::SceneImport;
+    friend class KE::App;
+    void discardImport(const std::vector<ResourceHandle>& handles);
     ResourceHandle registerEntry(Entry entry);
     Prim* ensureResourcePrim(const Entry& entry);
     void rebuildUsageCache() const;
