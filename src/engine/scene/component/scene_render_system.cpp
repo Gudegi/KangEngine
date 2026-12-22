@@ -333,15 +333,9 @@ bool SceneRenderSystem::unregister(RenderComponent& component) {
 }
 
 void SceneRenderSystem::detachSubtree(Prim& root) {
-    std::vector<Prim*> subtree;
-    root.traverse([&subtree](Prim* prim) {
-        if (prim)
-            subtree.push_back(prim);
-    });
-    for (Prim* prim : subtree) {
-        if (prim->hasRenderComponent())
-            prim->removeRenderComponent();
-    }
+    root.forEachChild([this](Prim& child) { detachSubtree(child); });
+    if (root.hasRenderComponent())
+        root.removeRenderComponent();
 }
 
 void SceneRenderSystem::setDoubleSided(RenderComponent& component,
@@ -509,6 +503,10 @@ void SceneRenderSystem::validateSceneRegistrations(
     const SceneEditorState& editor) const {
     for (const auto& [component, registration] : _registrations) {
         if (registration.skinnedMesh) {
+            // A pending character has no authored skeleton until publication.
+            if (auto* parent = registration.prim->getParent();
+                parent && parent->isStaged())
+                continue;
             const auto it = editor.skins.find(registration.prim->getPath());
             if (it == editor.skins.end() ||
                 it->second.source != registration.skinnedMesh)

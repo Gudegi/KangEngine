@@ -359,6 +359,8 @@ class OpenGLDevice : public GraphicsDevice {
     std::unique_ptr<Buffer>
     createBuffer(const BufferDesc& desc, const void* data = nullptr) override;
     std::unique_ptr<Texture> createTexture(const TextureDesc& desc) override;
+    void uploadTextureRows(Texture* texture, const TextureDesc& image,
+                           int first, int count) override;
     std::unique_ptr<Texture> createTexture(const TextureDesc& desc,
                                            const SamplerDesc& sampler) override;
     std::unique_ptr<Texture>

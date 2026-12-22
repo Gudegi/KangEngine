@@ -369,3 +369,49 @@ def test_rect_component_preserves_local_authoring_and_rejects_invalid_values():
     light.width, light.intensity = 1, float("nan")
     with pytest.raises(ValueError, match="emission"):
         prim.set_rect_light(light)
+
+
+def test_async_render_snapshot_outlives_session(tmp_path):
+    body = f'''
+def Material "Paint" {{}}
+def Mesh "Triangle" (prepend apiSchemas = ["MaterialBindingAPI"]) {{
+    rel material:binding = </Paint>
+    {TRIANGLE}
+}}
+def Camera "View" {{
+    float focalLength = 35
+}}
+def RectLight "Key" {{}}
+'''
+    expected = parse(tmp_path, body, metadata='(upAxis = "Z"\n metersPerUnit = 1)', scale=2)
+    path = str(tmp_path / "scene.usda")
+    with ke.tasks.BackgroundTasks(workers=2) as session:
+        a = asset.USDLoader.parse_async(session, path, scale=2)
+        b = asset.USDLoader.parse_async(session, path, scale=3)
+        meshes = asset.USDLoader.load_meshes_async(session, path, scale=2, after=[a])
+        meshes.wait()
+        assert isinstance(a, asset.USDImportTask)
+        a.wait()
+        b.wait()
+
+    result = a.result()
+    assert result.up_axis == expected.up_axis == ke.UpAxis.Z
+    assert result.meters_per_unit == expected.meters_per_unit == 1
+    assert result.diagnostics.warnings == expected.diagnostics.warnings
+    assert result.cameras[0].prim_path == "/View"
+    assert result.lights[0].prim_path == "/Key"
+    mesh = result.meshes[0]
+    assert mesh.material_path == expected.meshes[0].material_path == "/Paint"
+    loaded = meshes.result()[0]
+    reference = asset.USDLoader.load_meshes(path, scale=2)[0]
+    assert loaded.material_path == reference.material_path
+    np.testing.assert_array_equal(xyz(loaded.bounds[1]), xyz(reference.bounds[1]))
+    np.testing.assert_allclose(xyz(mesh.bounds[1]), [2, 2, 0])
+    transferred = result.take_meshes()
+    assert not result.meshes and not result.take_meshes()
+    assert result.cameras[0].prim_path == "/View"
+    del result
+    np.testing.assert_allclose(xyz(transferred[0].mesh_data.vertices[1]), [2, 0, 0])
+    np.testing.assert_allclose(xyz(b.result().meshes[0].bounds[1]), [3, 3, 0])
+    stage, count, total = a.progress()
+    assert stage == "prims" and count == total > 0

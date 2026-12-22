@@ -199,7 +199,7 @@ SceneResourceManager::pipeline(ResourceHandle handle) const {
 
 Prim* SceneResourceManager::resourcePrim(ResourceHandle handle) const {
     const Entry* e = entry(handle);
-    return e ? e->prim : nullptr;
+    return e && e->prim && !e->prim->isStaged() ? e->prim : nullptr;
 }
 
 std::size_t SceneResourceManager::usageCount(ResourceHandle handle) const {
@@ -355,6 +355,43 @@ void SceneResourceManager::rebuildUsageCache() const {
     });
 
     _usageCacheDirty = false;
+}
+
+void SceneResourceManager::discardImport(
+    const std::vector<ResourceHandle>& handles) {
+    // An observer may have reused a staged binding. Include inactive prims,
+    // which are absent from the renderer's usage diagnostics.
+    std::unordered_set<ResourceHandle> retired(handles.begin(), handles.end());
+    const auto retain = [&](auto& visit, const Prim& prim) -> void {
+        retired.erase(materialHandle(prim.getMaterial()));
+        if (auto mesh = prim.getMeshComponent()) {
+            retired.erase(mesh->resourceHandle());
+            const auto it = _meshHandles.find(mesh->meshData().get());
+            if (it != _meshHandles.end())
+                retired.erase(it->second);
+        }
+        prim.forEachChild([&](const Prim& child) { visit(visit, child); });
+    };
+    if (_scene && _scene->getRootPrim())
+        retain(retain, *_scene->getRootPrim());
+
+    for (auto handle : retired) {
+        auto* item = entry(handle);
+        if (!item || _externalUsagePaths.count(handle))
+            continue;
+        if (item->mesh)
+            _meshHandles.erase(item->mesh.get());
+        else if (item->material)
+            _materialHandles.erase(item->material);
+        else
+            continue;
+        if (_scene && item->prim) {
+            const auto path = item->prim->getPath();
+            _scene->removePrim(path);
+        }
+        _entries.erase(handle);
+    }
+    invalidateUsageCache();
 }
 
 void SceneResourceManager::clear() {

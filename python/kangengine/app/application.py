@@ -11,12 +11,14 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from concurrent.futures import Future
+from functools import cached_property
 from pathlib import Path
 import threading
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from .._core import _ke
+from ..tasks import TaskPriority
 from .._public import unwrap_native
 from .. import geometry as geometry_api
 from .. import input as input_api
@@ -28,6 +30,8 @@ from .capture import CaptureResult
 from .playback_controller import PlaybackController
 
 if TYPE_CHECKING:
+    from ..asset import AssetJob, AssetManager
+    from ..visual import SkinVisual
     from .mcp.scenario import McpScenarioTarget
     from ..animation import SkeletonMotion
     from ..visual import SkeletalVisualConfig, SkinnedSurface
@@ -339,7 +343,7 @@ class DebugPrimitiveView(RenderablePrimView):
 
 
 class ObjImportView:
-    """Result returned by SceneContext.add_obj()."""
+    """OBJ root, renderable subset views and import metadata."""
 
     def __init__(self, root, views, info):
         self.root = root
@@ -852,6 +856,47 @@ class SceneContext:
             prim.set_display_color_alpha(color)
         return self.add_renderable(prim, material, transform_source)
 
+    def _obj_view(self, job, root) -> ObjImportView:
+        info, children = job.obj_parts()
+        views = [
+            RenderablePrimView(self._app, prim, prim.get_render_component())
+            for prim in children
+        ]
+        return ObjImportView(root, views, info)
+
+    def add_obj_async(
+        self, path: str, obj_path, *, transform_source=None, double_sided=False,
+        priority: TaskPriority = TaskPriority.NORMAL,
+    ) -> AssetJob[ObjImportView]:
+        """Add an OBJ with the same subset views and metadata as add_obj()."""
+        from ..asset import AssetJob
+
+        native = _ke.asset._add_obj(
+            self._app, path, obj_path, transform_source, double_sided, priority
+        )
+        return AssetJob(native, self._obj_view)
+
+    def add_fbx_character(
+        self, path: str, fbx_path, *, bind_fbx_path=None,
+        clip_index: int = -1, fps: float = -1.0, scale: float | None = None,
+    ) -> SkinVisual:
+        """Add an FBX character with its first pose applied."""
+        return self._app.assets.load_character(
+            path, fbx_path, bind_fbx_path=bind_fbx_path, clip_index=clip_index,
+            fps=fps, scale=scale,
+        )
+
+    def add_fbx_character_async(
+        self, path: str, fbx_path, *, bind_fbx_path=None,
+        clip_index: int = -1, fps: float = -1.0, scale: float | None = None,
+        priority: TaskPriority = TaskPriority.NORMAL,
+    ) -> AssetJob[SkinVisual]:
+        """Add a skinned character and deliver its controller on the App thread."""
+        return self._app.assets.load_character_async(
+            path, fbx_path, bind_fbx_path=bind_fbx_path, clip_index=clip_index,
+            fps=fps, scale=scale, priority=priority,
+        )
+
     def add_obj(
         self,
         path: str,
@@ -859,7 +904,7 @@ class SceneContext:
         *,
         transform_source=None,
         double_sided=False,
-    ):
+    ) -> ObjImportView:
         """Load an OBJ/MTL file and add material-subset mesh prims.
 
         Multi-material OBJ files become one Xform root with one renderable child
@@ -867,8 +912,18 @@ class SceneContext:
         path, which keeps resource registration and material creation
         consistent.
         """
+        if (
+            self._app.graphics_backend_type is not None
+            and self._app.scene_backend_type == scene.BackendType.NATIVE
+        ):
+            native = _ke.asset._add_obj(
+                self._app, path, obj_path, transform_source, double_sided, None
+            )
+            return self._obj_view(native, native.result())
+
+        # Other renderers create their own texture sources and materials.
         obj_path = Path(obj_path)
-        info = _ke.asset.load_obj_with_materials(str(obj_path))
+        info = _ke.asset.load_obj_with_materials(str(obj_path.absolute()))
         root = self.define_prim(path, scene.PrimType.XFORM)
 
         subsets = list(info.subsets)
@@ -1130,7 +1185,10 @@ class App(_NativeApp):
         # File -> Open and load_scene() both replace scene-local handles.
         self.up_axis = up_axis
         self._resource_handles_by_object_id.clear()
-        self._textures_by_uri.clear()
+        # Native file textures belong to the App. Rebind a cached texture
+        # to the new scene only when that scene first requests it.
+        if self.graphics_backend_type is None:
+            self._textures_by_uri.clear()
         self._scene_hook_resource_handles.clear()
         self._render_hook_resource_usage.clear()
         self.standard_materials = None
@@ -1243,6 +1301,13 @@ class App(_NativeApp):
         The first target adopts the App's current paused/running state.
         """
         self.playback_controller.add_target(target)
+
+    @cached_property
+    def assets(self) -> AssetManager:
+        """Submit scene imports that advance automatically before pre_render."""
+        from ..asset import AssetManager
+
+        return AssetManager(self)
 
     def package_asset_path(self, *parts: str) -> str:
         return str(Path(_ke.__file__).resolve().parent / "assets" / Path(*parts))
@@ -1406,6 +1471,13 @@ class App(_NativeApp):
                 self.textures.append(texture)
                 self._register_texture_resource(texture)
 
+    def _cached_texture(self, key):
+        texture = self._textures_by_uri.get(key)
+        if texture is not None and self._existing_resource_handle(texture) is None:
+            handle = _ke.tasks._register_texture_file(self, texture, *key)
+            self._remember_resource_handle(texture, handle)
+        return texture
+
     def load_texture(
         self, path, *, flip: bool = True, srgb: bool = False
     ) -> render_api.Texture | render_api.TextureSource:
@@ -1419,7 +1491,7 @@ class App(_NativeApp):
             raise RuntimeError("Initialize App before loading textures")
         texture_path = str(_texture_path_candidate(path).resolve())
         key = (texture_path, bool(flip), bool(srgb))
-        cached = self._textures_by_uri.get(key)
+        cached = self._cached_texture(key)
         if cached is not None:
             return cached
 
@@ -1427,6 +1499,17 @@ class App(_NativeApp):
         texture = self._remember_scene_texture(texture, handle, texture_path, srgb, flip)
         self._textures_by_uri[key] = texture
         return texture
+
+    def load_texture_async(
+        self, path, *, flip: bool = True, srgb: bool = False,
+        priority: TaskPriority = TaskPriority.NORMAL,
+    ) -> AssetJob[render_api.Texture]:
+        """Decode on a worker and upload within the native App's frame budget."""
+        from ..asset import AssetJob
+
+        file = str(_texture_path_candidate(path).resolve())
+        job = _ke.asset._load_texture_async(self, file, flip, srgb, priority)
+        return AssetJob(job, read=job.texture_result)
 
     def load_ui_texture(self, path, *, flip: bool = True) -> render_api.Texture:
         """Load and retain an ImGui texture; requires a window graphics device."""
@@ -1698,8 +1781,12 @@ class App(_NativeApp):
             raise ValueError("add_mesh requires a material")
         return self.scene.add_mesh(path, mesh_data, material, color=color, uri=uri)
 
-    def add_obj(self, path: str, obj_path, **kwargs):
+    def add_obj(self, path: str, obj_path, **kwargs) -> ObjImportView:
         return self.scene.add_obj(path, obj_path, **kwargs)
+
+    def add_obj_async(self, path: str, obj_path, **kwargs) -> AssetJob[ObjImportView]:
+        """Submit the same OBJ options as add_obj() and deliver an ObjImportView."""
+        return self.scene.add_obj_async(path, obj_path, **kwargs)
 
     def add_skinned_mesh(
         self,

@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 import numpy.typing as npt
+from os import PathLike
+from ..app import App
+from ..visual.skin import SkinVisual
+from ..tasks import TaskStatus
 from types import ModuleType
-from typing import Literal, Sequence, overload
+from typing import Callable, Literal, Sequence, overload
 
 from .. import UpAxis, Vec3, Mat4
 from ..animation import SkeletonMotion, SkeletonTree
+from ..tasks import BackgroundTasks as BackgroundTasks, TaskPriority as TaskPriority, TaskHandle
 from ..utils import CoordinateSystem
 from ..scene import MeshData, SkinnedMeshData, LightType, RectLight, DomeLight
 from ..material import Material, NativeMaterial
 from ..physics import PhysicsMaterialDesc
 from . import amass as amass, smpl as smpl
+from .manager import AssetJob as AssetJob, AssetManager as AssetManager
 from .amass import AMASSInfo as AMASSInfo, AMASSLoader as AMASSLoader
 from .rigid_asset import load_obj_rigid as load_obj_rigid, rigid_from_terrain_mesh as rigid_from_terrain_mesh
 from .smpl import (
@@ -23,6 +29,27 @@ from .smpl import (
     SMPLXBody as SMPLXBody,
     SMPLXModel as SMPLXModel,
 )
+
+class SceneImport:
+    """Import geometry under an unused path with native OpenGL or WebGPU."""
+
+    def __init__(
+        self, app: App, tasks: BackgroundTasks, path: str, source: str | PathLike[str],
+        *, scale: float | None = None, priority: TaskPriority = TaskPriority.NORMAL,
+        after: Sequence[TaskHandle] = (),
+    ) -> None: ...
+    @staticmethod
+    def from_fbx_character(
+        app: App, tasks: BackgroundTasks, path: str, fbx_path: str | PathLike[str],
+        *, bind_fbx_path: str | PathLike[str] | None = None, clip_index: int = -1,
+        fps: float = -1.0, scale: float | None = None,
+        priority: TaskPriority = TaskPriority.NORMAL, after: Sequence[TaskHandle] = (),
+    ) -> SceneImport: ...
+    def take_character(self) -> SkinVisual: ...
+    def advance(self) -> bool: ...
+    def cancel(self) -> None: ...
+    def status(self) -> TaskStatus: ...
+    def progress(self) -> tuple[str, int, int]: ...
 
 class ImportDiagnostics:
     """Warnings collected while importing an asset."""
@@ -192,8 +219,52 @@ class BVHImportResult:
     frame_time: float
     frame_rate: float
 
+class MotionLoadTask(TaskHandle):
+    """An asynchronous BVH or FBX motion request."""
+
+    def on_ready(self, callback: Callable[[SkeletonMotion], None]) -> None: ...
+    def result(self) -> SkeletonMotion | None:
+        """Take the motion once or return None if cancelled.
+
+        Raises:
+            RuntimeError: The load failed, is pending or was already consumed.
+        """
+        ...
+
+class SkeletonLoadTask(TaskHandle):
+    """Pending SkeletonTree result."""
+    def on_ready(self, callback: Callable[[SkeletonTree], None]) -> None: ...
+    def result(self) -> SkeletonTree | None: ...
+
+class BVHImportTask(TaskHandle):
+    """Pending BVHImportResult result."""
+    def on_ready(self, callback: Callable[[BVHImportResult], None]) -> None: ...
+    def result(self) -> BVHImportResult | None: ...
+
 class BVHLoader:
     """Load a BVH hierarchy or sampled skeleton motion."""
+
+    @staticmethod
+    def load_skeleton_async(
+        tasks: BackgroundTasks,
+        bvh_path: str,
+        scale: float = 1.0,
+        has_armature_joint: bool = False,
+        *,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        after: Sequence[TaskHandle] = (),
+    ) -> SkeletonLoadTask: ...
+
+    @staticmethod
+    def parse_async(
+        tasks: BackgroundTasks,
+        bvh_path: str,
+        scale: float = 1.0,
+        has_armature_joint: bool = False,
+        *,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        after: Sequence[TaskHandle] = (),
+    ) -> BVHImportTask: ...
 
     @staticmethod
     def load_skeleton(
@@ -211,6 +282,23 @@ class BVHLoader:
         has_armature_joint: bool = False,
     ) -> SkeletonMotion:
         """Load the hierarchy and animation frames as a ``SkeletonMotion``."""
+        ...
+
+    @staticmethod
+    def load_motion_async(
+        tasks: BackgroundTasks,
+        bvh_path: str,
+        scale: float = 1.0,
+        has_armature_joint: bool = False,
+        *,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        after: Sequence[TaskHandle] = (),
+    ) -> MotionLoadTask:
+        """Run after the supplied tasks succeed. Keep all handles alive.
+
+        A failed or cancelled prerequisite cancels its dependents. Priority
+        selects among ready jobs and cannot interrupt a running job.
+        """
         ...
 
     @staticmethod
@@ -232,6 +320,15 @@ class FBXAnimationClipInfo:
 
 class FBXMaterialInfo:
     """Material metadata imported from an FBX file."""
+
+    metallic: float
+    roughness: float
+    emissive_color: list[float]
+    metallic_texture_path: str
+    roughness_texture_path: str
+    ao_texture_path: str
+    emissive_texture_path: str
+    opacity_texture_path: str
 
     name: str
     diffuse_color: tuple[float, float, float, float]
@@ -325,11 +422,97 @@ class FBXImportResult:
     clips: list[FBXAnimationClipInfo]
     diagnostics: ImportDiagnostics
 
+class FBXImportTask(TaskHandle):
+    """A pending character, clips and diagnostics."""
+
+    def on_ready(self, callback: Callable[[FBXImportResult], None]) -> None: ...
+    def result(self) -> FBXImportResult | None: ...
+
+class FBXMeshLoadTask(TaskHandle):
+    """A pending list of static FBX meshes."""
+
+    def on_ready(self, callback: Callable[[list[FBXMeshInfo]], None]) -> None: ...
+    def result(self) -> list[FBXMeshInfo] | None: ...
+
+class FBXClipLoadTask(TaskHandle):
+    """Pending list[FBXAnimationClipInfo] result."""
+    def on_ready(self, callback: Callable[[list[FBXAnimationClipInfo]], None]) -> None: ...
+    def result(self) -> list[FBXAnimationClipInfo] | None: ...
+
+class FBXSkinLoadTask(TaskHandle):
+    """Pending list[FBXSkinnedMeshInfo] result."""
+    def on_ready(self, callback: Callable[[list[FBXSkinnedMeshInfo]], None]) -> None: ...
+    def result(self) -> list[FBXSkinnedMeshInfo] | None: ...
+
+class FBXCharacterLoadTask(TaskHandle):
+    """Pending FBXCharacterData result."""
+    def on_ready(self, callback: Callable[[FBXCharacterData], None]) -> None: ...
+    def result(self) -> FBXCharacterData | None: ...
+
 class FBXLoader:
     """Import in meters and right-handed Y-up by default.
 
     A numeric scale replaces unit conversion. Pass up_axis=None to keep source axes.
     """
+
+    @staticmethod
+    def load_skeleton_async(
+        tasks: BackgroundTasks,
+        fbx_path: str,
+        scale: float | None = None,
+        *,
+        up_axis: UpAxis | None = UpAxis.Y,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        after: Sequence[TaskHandle] = (),
+    ) -> SkeletonLoadTask: ...
+
+    @staticmethod
+    def load_animation_clip_infos_async(
+        tasks: BackgroundTasks,
+        fbx_path: str,
+        *,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        after: Sequence[TaskHandle] = (),
+    ) -> FBXClipLoadTask: ...
+
+    @staticmethod
+    def load_skinned_meshes_async(
+        tasks: BackgroundTasks,
+        fbx_path: str,
+        scale: float | None = None,
+        *,
+        skeleton_tree: SkeletonTree | None = None,
+        up_axis: UpAxis | None = UpAxis.Y,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        after: Sequence[TaskHandle] = (),
+    ) -> FBXSkinLoadTask: ...
+
+    @staticmethod
+    def load_character_async(
+        tasks: BackgroundTasks,
+        fbx_path: str,
+        clip_index: int = -1,
+        fps: float = -1.0,
+        scale: float | None = None,
+        *,
+        up_axis: UpAxis | None = UpAxis.Y,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        after: Sequence[TaskHandle] = (),
+    ) -> FBXCharacterLoadTask: ...
+
+    @staticmethod
+    def load_character_with_bind_async(
+        tasks: BackgroundTasks,
+        motion_fbx_path: str,
+        bind_fbx_path: str,
+        clip_index: int = -1,
+        fps: float = -1.0,
+        scale: float | None = None,
+        *,
+        up_axis: UpAxis | None = UpAxis.Y,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        after: Sequence[TaskHandle] = (),
+    ) -> FBXCharacterLoadTask: ...
 
     @staticmethod
     def load_skeleton(
@@ -353,6 +536,65 @@ class FBXLoader:
         up_axis: UpAxis | None = UpAxis.Y,
     ) -> SkeletonMotion:
         """Load one FBX animation clip as a ``SkeletonMotion``."""
+        ...
+
+    @staticmethod
+    def load_motion_async(
+        tasks: BackgroundTasks,
+        fbx_path: str,
+        clip_index: int = -1,
+        fps: float = -1.0,
+        scale: float | None = None,
+        *,
+        up_axis: UpAxis | None = UpAxis.Y,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        after: Sequence[TaskHandle] = (),
+    ) -> MotionLoadTask:
+        """Load a motion clip without importing meshes or textures."""
+        ...
+
+    @staticmethod
+    def load_meshes_async(
+        tasks: BackgroundTasks,
+        fbx_path: str,
+        scale: float | None = None,
+        *,
+        up_axis: UpAxis | None = UpAxis.Y,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        after: Sequence[TaskHandle] = (),
+    ) -> FBXMeshLoadTask:
+        """Load static meshes without animation data."""
+        ...
+
+    @staticmethod
+    def parse_async(
+        tasks: BackgroundTasks,
+        fbx_path: str,
+        clip_index: int = -1,
+        fps: float = -1.0,
+        scale: float | None = None,
+        *,
+        up_axis: UpAxis | None = UpAxis.Y,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        after: Sequence[TaskHandle] = (),
+    ) -> FBXImportTask:
+        """Load FBX character data together with clip metadata and diagnostics."""
+        ...
+
+    @staticmethod
+    def parse_with_bind_async(
+        tasks: BackgroundTasks,
+        motion_fbx_path: str,
+        bind_fbx_path: str,
+        clip_index: int = -1,
+        fps: float = -1.0,
+        scale: float | None = None,
+        *,
+        up_axis: UpAxis | None = UpAxis.Y,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        after: Sequence[TaskHandle] = (),
+    ) -> FBXImportTask:
+        """Parse animation using a separate FBX file for the bind pose."""
         ...
 
     @staticmethod
@@ -425,6 +667,10 @@ class FBXLoader:
 
 class USDMeshInfo:
     """Visible render mesh with world-baked geometry and Preview Surface factors."""
+
+    ao_texture_path: str
+    orm_texture_path: str
+    use_base_color_alpha: bool
     prim_path: str
     name: str
     material_path: str
@@ -482,12 +728,69 @@ class USDImportResult:
     meters_per_unit: float
     diagnostics: ImportDiagnostics
 
+    def take_meshes(self) -> list[USDMeshInfo]:
+        """Move mesh records out of this snapshot, leaving its meshes empty."""
+        ...
+
 class USDArticulationImportResult:
     articulation: ArticulationDesc
     diagnostics: ImportDiagnostics
 
+class USDImportTask(TaskHandle):
+    """A pending USD render snapshot."""
+
+    def on_ready(self, callback: Callable[[USDImportResult], None]) -> None: ...
+    def result(self) -> USDImportResult | None: ...
+
+class USDMeshLoadTask(TaskHandle):
+    """Pending list[USDMeshInfo] result."""
+    def on_ready(self, callback: Callable[[list[USDMeshInfo]], None]) -> None: ...
+    def result(self) -> list[USDMeshInfo] | None: ...
+
+class USDArticulationImportTask(TaskHandle):
+    """Pending USDArticulationImportResult result."""
+    def on_ready(self, callback: Callable[[USDArticulationImportResult], None]) -> None: ...
+    def result(self) -> USDArticulationImportResult | None: ...
+
+class USDArticulationLoadTask(TaskHandle):
+    """Pending ArticulationDesc result."""
+    def on_ready(self, callback: Callable[[ArticulationDesc], None]) -> None: ...
+    def result(self) -> ArticulationDesc | None: ...
+
 class USDLoader:
     """Load USD meshes or a supported free-base articulation."""
+
+    @staticmethod
+    def load_meshes_async(
+        tasks: BackgroundTasks,
+        usd_path: str,
+        scale: float = 1.0,
+        *,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        after: Sequence[TaskHandle] = (),
+    ) -> USDMeshLoadTask: ...
+
+    @staticmethod
+    def parse_articulation_async(
+        tasks: BackgroundTasks,
+        usd_path: str,
+        prim_path: str = "",
+        order: str = "DFS",
+        *,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        after: Sequence[TaskHandle] = (),
+    ) -> USDArticulationImportTask: ...
+
+    @staticmethod
+    def load_articulation_async(
+        tasks: BackgroundTasks,
+        usd_path: str,
+        prim_path: str = "",
+        order: str = "DFS",
+        *,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        after: Sequence[TaskHandle] = (),
+    ) -> USDArticulationLoadTask: ...
 
     @staticmethod
     def parse_articulation(usd_path: str, prim_path: str = "", order: str = "DFS") -> USDArticulationImportResult: ...
@@ -497,9 +800,27 @@ class USDLoader:
     @staticmethod
     def parse(usd_path: str, scale: float = 1.0) -> USDImportResult: ...
     @staticmethod
+    def parse_async(
+        tasks: BackgroundTasks,
+        usd_path: str,
+        scale: float = 1.0,
+        *,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        after: Sequence[TaskHandle] = (),
+    ) -> USDImportTask:
+        """Read meshes, materials, cameras and lights from a USD file."""
+        ...
+    @staticmethod
     def load_meshes(usd_path: str, scale: float = 1.0) -> list[USDMeshInfo]: ...
 
 class ObjMaterialInfo:
+    metallic: float
+    roughness: float
+    emissive_color: list[float]
+    metallic_texture_path: str
+    roughness_texture_path: str
+    ao_texture_path: str
+    emissive_texture_path: str
     name: str
     ambient_color: tuple[float, float, float, float]
     diffuse_color: tuple[float, float, float, float]
@@ -527,6 +848,48 @@ class ObjMeshInfo:
     material_count: int
     subset_count: int
 
+class MeshLoadTask(TaskHandle):
+    """An asynchronous OBJ, STL, PLY or heightmap terrain mesh request."""
+
+    def on_ready(self, callback: Callable[[MeshData], None]) -> None: ...
+    def result(self) -> MeshData | None: ...
+
+class ObjLoadTask(TaskHandle):
+    """An asynchronous OBJ request including material metadata."""
+
+    def on_ready(self, callback: Callable[[ObjMeshInfo], None]) -> None: ...
+    def result(self) -> ObjMeshInfo | None: ...
+
+def load_obj_async(
+    tasks: BackgroundTasks,
+    path: str,
+    *,
+    priority: TaskPriority = TaskPriority.NORMAL,
+    after: Sequence[TaskHandle] = (),
+) -> MeshLoadTask: ...
+def load_obj_with_materials_async(
+    tasks: BackgroundTasks,
+    path: str,
+    *,
+    priority: TaskPriority = TaskPriority.NORMAL,
+    after: Sequence[TaskHandle] = (),
+) -> ObjLoadTask: ...
+def load_stl_async(
+    tasks: BackgroundTasks,
+    path: str,
+    *,
+    priority: TaskPriority = TaskPriority.NORMAL,
+    after: Sequence[TaskHandle] = (),
+) -> MeshLoadTask: ...
+def load_ply_async(
+    tasks: BackgroundTasks,
+    path: str,
+    *,
+    colors_srgb: bool = False,
+    priority: TaskPriority = TaskPriority.NORMAL,
+    after: Sequence[TaskHandle] = (),
+) -> MeshLoadTask: ...
+
 def load_obj(path: str) -> MeshData: ...
 def load_obj_with_materials(path: str) -> ObjMeshInfo: ...
 def load_stl(path: str) -> MeshData: ...
@@ -541,6 +904,18 @@ def load_heightmap_terrain(
     height_offset: float = -16.0,
     sample_stride: int = 1,
 ) -> MeshData: ...
+def load_heightmap_terrain_async(
+    tasks: BackgroundTasks,
+    path: str,
+    up_axis: UpAxis = UpAxis.Y,
+    horizontal_scale: float = 1.0,
+    height_scale: float = 64.0,
+    height_offset: float = -16.0,
+    sample_stride: int = 1,
+    *,
+    priority: TaskPriority = TaskPriority.NORMAL,
+    after: Sequence[TaskHandle] = (),
+) -> MeshLoadTask: ...
 def height_field_to_mesh(
     heights: npt.ArrayLike,
     up_axis: UpAxis = UpAxis.Y,

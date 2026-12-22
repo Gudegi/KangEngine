@@ -28,7 +28,7 @@ _LAZY_IMPORTS = {
 _LAZY_MODULES = {name: f".{name}" for name in (
     "adapters", "animation", "asset", "geometry", "input", "material", "physics",
     "recording", "render", "scene", "terrain", "utils", "visual", "exports",
-    "motion_module", "sim", "app",
+    "motion_module", "sim", "app", "tasks",
 )}
 for _name in (
     "App", "DebugGeometry", "DebugOverlay", "ObjImportView", "RenderablePrimView",
@@ -45,6 +45,7 @@ if _TYPE_CHECKING:
     from . import exports as exports
     from . import motion_module as motion_module
     from . import sim as sim
+    from . import tasks as tasks
     from .app import App as App
     from .sim.run_mode import SimulationPacer, SimulationRunConfig, SimulationRunMode
     from .sim.timing import SimulationTimingConfig
@@ -141,6 +142,7 @@ __all__ = [
     "translate",
     "scale",
     "scene",
+    "tasks",
     "asset",
     "animation",
     "exports",

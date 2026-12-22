@@ -31,7 +31,7 @@ struct FullBodyIKConfig {
     double relativeTolerance = 1e-9;
     /// Quadratic penalty that keeps the solution near the source pose.
     double poseDamping = 0.01;
-    /// Maximum worker count used by the motion batch solver.
+    /// Concurrency limit including the calling thread. One keeps IK serial.
     int maxThreads = 16;
     /// Keep each input root position fixed while optimizing local rotations.
     bool lockRootTranslation = false;

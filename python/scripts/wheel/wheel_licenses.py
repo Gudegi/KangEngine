@@ -15,7 +15,7 @@ BUNDLE = "THIRD-PARTY-LICENSES.zip"
 LIBRARY_PROJECTS = {
     "_kangengine.so": {
         "glm", "fmt", "eigen3", "tinyobjloader", "tinyxml2", "yaml-cpp", "ufbx",
-        "mikktspace", "stb", "pybind11", "glad", "glfw3",
+        "mikktspace", "stb", "tbb", "pybind11", "glad", "glfw3",
         "imgui", "imguizmo", "implot", "LBFGSpp", "IconFontCppHeaders",
         "ImGuiFileDialog", "ImViewGuizmo",
     },

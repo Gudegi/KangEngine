@@ -153,6 +153,10 @@ void WebGPUDevice::bindUniformBuffer(Buffer*, int) {
     throwBackendUnavailable("bindUniformBuffer");
 }
 
+void WebGPUDevice::uploadTextureRows(Texture*, const TextureDesc&, int, int) {
+    throwBackendUnavailable("uploadTextureRows");
+}
+
 std::unique_ptr<Texture> WebGPUDevice::createTexture(const TextureDesc&) {
     throwBackendUnavailable("createTexture");
 }

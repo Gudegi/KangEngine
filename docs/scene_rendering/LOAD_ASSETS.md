@@ -33,6 +33,34 @@ app.save_scene(path="lab.usdc")
 - Keep the original USD for other physics schemas, blend shapes, layers,
   references and variants.
 
+## Load assets while drawing
+
+In a Native OpenGL or WebGPU App, use `add_obj_async()` in `setup()`
+to keep drawing while an OBJ loads. Its callback receives the same
+`ObjImportView` as `add_obj()`.
+
+```python
+import kangengine as ke
+
+self.job: ke.asset.AssetJob[ke.app.ObjImportView] = self.scene.add_obj_async(
+    path="/Robot", obj_path="robot.obj"
+)
+self.job.on_ready(lambda model: print(model.root.get_path()))
+self.job.on_error(print)
+```
+
+Use `self.job.progress()` to check progress or `self.job.cancel()` to cancel. The model
+appears only after the import succeeds. Submit a new request to retry.
+See the {doc}`Asset API <../../api/asset>` for other formats and result types.
+
+To try **Cancel** and **Retry** with your own Y-up assets, run either preview.
+For a separate skin, add `--bind-fbx-path body.fbx` to the character command.
+
+```bash
+python python/examples/asset/view_async_scene.py scene.fbx
+python python/examples/asset/view_async_scene.py actor.fbx --character
+```
+
 ## OBJ with materials
 
 The OBJ and FBX snippets run inside `App.setup()`, with

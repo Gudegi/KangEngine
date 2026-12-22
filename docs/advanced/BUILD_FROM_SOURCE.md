@@ -20,6 +20,11 @@ See [WebGPU](WEBGPU.md) for runtime requirements and usage.
 ## vcpkg
 
 KangEngine uses vcpkg manifest mode for most third-party C++ dependencies.
+The manifest installs oneTBB (`tbb`). Reconfigure existing builds after
+updating the manifest. For a separate oneTBB installation (2021 or later),
+set `TBB_DIR` to the directory containing `TBBConfig.cmake`. Keep any
+classic TBB runtime required by OpenUSD in a separate installation prefix.
+
 ImGui, ImGuizmo, and ImPlot are installed through this manifest and linked as
 CMake package targets. ImPlot powers the Performance panel's frame timing graph;
 its context is created and destroyed alongside ImGui in `PanelManager`.
