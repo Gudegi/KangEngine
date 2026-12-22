@@ -75,6 +75,8 @@ class InspectorPanel : public Panel {
 class MenuBarPanel : public Panel {
   private:
     App* _app;
+    std::unique_ptr<Backend::Texture> _logo;
+    std::vector<std::string> _recentFiles;
     std::string _sceneDialog;
     std::string _sceneToOpen;
     void openSceneDialog();
@@ -83,6 +85,7 @@ class MenuBarPanel : public Panel {
   public:
     MenuBarPanel(App* app);
     std::function<void()> drawFileTools;
+    std::pair<std::string, std::string> welcome();
     static std::string addScenePrim(App& app, const std::string& kind);
     ~MenuBarPanel();
     virtual void buildPanel();

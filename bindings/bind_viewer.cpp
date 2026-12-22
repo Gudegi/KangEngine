@@ -1318,6 +1318,15 @@ void bind_viewer(py::module& m) {
             menu->drawFileTools = std::move(fileTools);
             inspector->drawPreviewInspector = std::move(inspect);
         })
+        .def("_remember_editor_file", [](App& app, const std::string& path) {
+            app.preferences().rememberFile(path);
+        })
+        .def("_editor_welcome", [](App& app) {
+            auto* menu = dynamic_cast<MenuBarPanel*>(app.panelLayout().findPanel("Menu Bar"));
+            if (!menu || !hasImGuiFrame())
+                throw std::runtime_error("Welcome requires an active editor UI frame");
+            return menu->welcome();
+        })
         .def_property_readonly("_panel_layout", &App::panelLayout,
                                py::return_value_policy::reference_internal)
         .def_property_readonly("_physics_preview_active", &App::physicsPreviewActive)

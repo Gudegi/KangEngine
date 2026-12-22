@@ -93,6 +93,29 @@ Preferences::Preferences(App& app) : _app(app), _path(preferencesPath()) {
     beforeFrame();
 }
 
+std::vector<std::string> Preferences::recentFiles() const {
+    return _values["recent_files"].as<std::vector<std::string>>(std::vector<std::string>{});
+}
+
+void Preferences::rememberFile(const std::string& path) {
+    if (!_app.getWindow())
+        return;
+    std::error_code error;
+    const auto file = fs::absolute(path, error).lexically_normal().string();
+    if (error)
+        return;
+
+    constexpr size_t limit = 4;
+    auto files = recentFiles();
+    if (!files.empty() && files.front() == file)
+        return;
+    files.erase(std::remove(files.begin(), files.end(), file), files.end());
+    files.insert(files.begin(), file);
+    if (files.size() > limit)
+        files.resize(limit);
+    store("recent_files", files);
+}
+
 Preferences::~Preferences() {
     if (_dirty)
         save();

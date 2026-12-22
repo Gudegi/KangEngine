@@ -15,6 +15,9 @@ class Preferences {
     void beforeFrame();
     void menu();
     void draw();
+    std::vector<std::string> recentFiles() const;
+    void rememberFile(const std::string& path);
+    void clearRecentFiles() { store("recent_files", std::vector<std::string>{}); }
     bool showFPS() const { return _showFPS; }
     bool showAxes() const { return _showAxes; }
 

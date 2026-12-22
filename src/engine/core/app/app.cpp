@@ -2522,6 +2522,10 @@ void App::renderExitConfirmation() {
         const bool escape =
             !opening && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
         if (yes || enter || no || escape) {
+            // Remote input runs after the modal. Consume its cancel key before
+            // processInput() can treat it as a new exit request.
+            if (escape)
+                _io->isEscKeyPressed = true;
             ImGui::CloseCurrentPopup();
             _showExitConfirmation = false;
             if (yes || enter)

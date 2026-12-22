@@ -1757,6 +1757,167 @@ void MenuBarPanel::openSceneDialog() {
         std::filesystem::path(_app->_scenePath).parent_path().string());
 }
 
+namespace {
+
+// Small vector previews stay sharp at the editor's current DPI.
+void samplePreview(ImDrawList& draw, std::string_view id, ImVec2 center, float em) {
+    const auto point = [&](float x, float y) {
+        return ImVec2(center.x + x * em, center.y + y * em);
+    };
+    const auto accent = ImGui::GetColorU32(ImGuiCol_CheckMark);
+    const auto guide = ImGui::GetColorU32(ImGuiCol_Text, 0.45f);
+    const auto line = [&](ImVec2 a, ImVec2 b, ImU32 color) {
+        draw.AddLine(a, b, color, 0.12f * em);
+    };
+    if (id == "physics") {
+        line(point(-1.25f, 1), point(1.25f, 1), guide);
+        for (int i = 0; i < 3; ++i)
+            draw.AddCircleFilled(point(-0.64f, i * 0.72f - 0.9f), 0.4f * em,
+                                 IM_COL32(255, 162, 65, 65 + 95 * i));
+        draw.AddRectFilled(point(0, 0), point(1, 1), accent, 0.12f * em);
+    } else if (id == "walk") {
+        draw.AddCircleFilled(point(0.28f, -1.1f), 0.29f * em, accent);
+        const auto hip = point(-0.14f, 0.14f);
+        const auto chest = point(0.12f, -0.65f);
+        line(chest, hip, accent);
+        line(chest, point(-0.87f, 0), guide);
+        line(chest, point(0.87f, -0.23f), accent);
+        line(hip, point(-0.97f, 1.05f), guide);
+        line(hip, point(0.58f, 0.38f), accent);
+        line(point(0.58f, 0.38f), point(0.83f, 1.05f), accent);
+    } else {
+        for (int side : {-1, 1}) {
+            const auto color = side < 0 ? guide : accent;
+            const float x = side * 0.82f;
+            const auto joint = point(x * 0.65f, 0);
+            line(point(x, -1), joint, color);
+            line(joint, point(x, 1), color);
+            for (auto p : {point(x, -1), joint, point(x, 1)})
+                draw.AddCircleFilled(p, 0.22f * em, color);
+        }
+    }
+}
+
+} // namespace
+
+std::pair<std::string, std::string> MenuBarPanel::welcome() {
+    constexpr auto title = "Welcome to KangEngine";
+    const auto* viewport = ImGui::GetMainViewport();
+    const float em = ImGui::GetFontSize();
+    const float width = std::min(52 * em, viewport->WorkSize.x * 0.94f);
+    const bool compact = width < 42 * em;
+    std::string motion;
+    if (!ImGui::IsPopupOpen(title)) {
+        _recentFiles = _app->preferences().recentFiles();
+        constexpr auto logo = "branding/favicon-512.png";
+        if (!_logo && assetExists(logo))
+            _logo = _app->getGraphicsDevice()->createTexture(getAssetPath(logo));
+        ImGui::OpenPopup(title);
+    }
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
+    ImGui::SetNextWindowSize({width, 0});
+    ImGui::SetNextWindowSizeConstraints({0, 0}, {width, viewport->WorkSize.y * 0.94f});
+    ImGui::SetNextWindowBgAlpha(1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                        {std::floor(1.4f * em), std::floor(1.2f * em)});
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, em * 0.7f);
+    std::string action;
+    if (ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_NoTitleBar |
+                               ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (_logo) {
+            ImGui::Image(_app->uiTextureId(_logo.get()), {3 * em, 3 * em});
+            ImGui::SameLine();
+        }
+        ImGui::BeginGroup();
+        EditorWidgets::heading("KangEngine", 1.45f);
+        ImGui::TextDisabled("Scene & Motion Editor");
+        ImGui::EndGroup();
+        ImGui::Spacing();
+
+        // Each row is one hit target, including its format or task hint.
+        const auto row = [&](const char* id, const char* icon, const char* label,
+                             const char* hint) {
+            const auto pos = ImGui::GetCursorScreenPos();
+            const float w = ImGui::GetContentRegionAvail().x;
+            const float h = 4.2f * em;
+            if (ImGui::InvisibleButton(id, {w, h}, ImGuiButtonFlags_EnableNav))
+                action = id;
+            auto* draw = ImGui::GetWindowDrawList();
+            const bool hovered = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+            const auto bg = ImGui::IsItemActive() ? ImGuiCol_ButtonActive :
+                            hovered ? ImGuiCol_ButtonHovered : ImGuiCol_FrameBg;
+            const ImVec2 end{pos.x + w, pos.y + h};
+            draw->AddRectFilled(pos, end, ImGui::GetColorU32(bg), em * 0.45f);
+            const auto accent = ImGui::GetColorU32(ImGuiCol_CheckMark);
+            draw->AddRect(pos, end, hovered ? accent : ImGui::GetColorU32(ImGuiCol_Border),
+                          em * 0.45f);
+            if (icon)
+                draw->AddText({pos.x + em, pos.y + (h - em) / 2}, accent, icon);
+            else
+                samplePreview(*draw, id, {pos.x + 2.1f * em, pos.y + h / 2}, em);
+            const float x = pos.x + (icon ? 2.65f : 4.2f) * em;
+            draw->PushClipRect(pos, end, true);
+            draw->AddText({x, pos.y + 0.92f * em}, ImGui::GetColorU32(ImGuiCol_Text), label);
+            draw->AddText({x, pos.y + 2.26f * em}, ImGui::GetColorU32(ImGuiCol_Text, 0.68f), hint);
+            draw->PopClipRect();
+        };
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {em, std::floor(em * 0.55f)});
+        if (ImGui::BeginTable("Start", compact ? 1 : 2, ImGuiTableFlags_SizingStretchSame)) {
+            ImGui::TableNextColumn();
+            EditorWidgets::section("Start");
+            row("empty", ICON_FA_CUBE, "New Scene", "Empty 3D workspace");
+            row("scene", ICON_FA_FOLDER_OPEN, "Open Scene", "Browse scene files");
+            row("edit", ICON_FA_FILE, "Open Motion or Project", "BVH, FBX or NPZ");
+            ImGui::TableNextColumn();
+            EditorWidgets::section("Explore");
+            row("walk", nullptr, "Edit a Walk", "Pose a character with IK");
+            row("physics", nullptr, "Ball Drop", "Simulate rigid bodies");
+            row("retarget", nullptr, "Retarget Motion", "Character or robot");
+            ImGui::EndTable();
+        }
+        if (!_recentFiles.empty()) {
+            EditorWidgets::section("Recent files");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Clear")) {
+                _app->preferences().clearRecentFiles();
+                _recentFiles.clear();
+            }
+            for (const auto& file : _recentFiles) {
+                const std::filesystem::path path(file);
+                ImGui::PushID(file.c_str());
+                if (ImGui::Selectable(path.filename().string().c_str())) {
+                    const auto ext = path.extension();
+                    if (ext == ".kscene" || ext == ".usd" || ext == ".usda" || ext == ".usdc") {
+                        _sceneToOpen = file;
+                        action = "open";
+                    } else {
+                        motion = file;
+                        action = "motion";
+                    }
+                }
+                ImGui::SetItemTooltip("%s", file.c_str());
+                ImGui::PopID();
+            }
+        }
+        ImGui::Spacing();
+        ImGui::TextDisabled("Esc   Start empty");
+        if (!compact)
+            ImGui::SameLine();
+        ImGui::TextDisabled("?   Keyboard and mouse help");
+        ImGui::PopStyleVar();
+        // Keep the modal open on key-down so the same Escape cannot request exit.
+        if (ImGui::IsKeyReleased(ImGuiKey_Escape))
+            action = "empty";
+        if (!action.empty())
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar(2);
+    if (action == "scene")
+        openSceneDialog();
+    return {action, motion};
+}
+
 void MenuBarPanel::buildPanel() {
     auto& dialog = FileDialogService::instance();
     if (ImGui::BeginMainMenuBar()) {
