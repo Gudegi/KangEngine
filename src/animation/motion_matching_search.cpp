@@ -1,4 +1,5 @@
 #include "motion_matching_search.hpp"
+#include "frame_time.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -63,14 +64,8 @@ MotionMatchingSearch::search(const std::vector<double>& query,
             throw std::invalid_argument(
                 "current_motion_index is outside the database");
         const auto& clip = _clips[motion];
-        const double time = *options.currentTime;
-        const double lastFrame = static_cast<double>(clip.frameCount - 1);
-        if (!std::isfinite(time) || time < 0 ||
-            time > lastFrame / clip.fps + 1e-7)
-            throw std::invalid_argument(
-                "current_time is outside the sampled clip interval");
         const double frame =
-            std::floor(std::min(time * clip.fps, lastFrame) + 0.5 + 1e-7);
+            matchingFrame(*options.currentTime, clip.fps, clip.frameCount, true);
         if (frame < static_cast<double>(clip.candidateCount))
             continuationRow =
                 _rowOffsets[motion] + static_cast<std::size_t>(frame);

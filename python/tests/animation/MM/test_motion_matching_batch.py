@@ -212,6 +212,20 @@ def test_future_targets_equal_advance_and_snapshots_are_independent(playback):
     assert root_fields(batch.sample_robot_state()[0])[0].abs().sum() > 0
 
 
+def test_future_frame_uses_the_same_clock_as_advance(tmp_path, device):
+    batch = make_playback(tmp_path, device)
+    # Adding float32 seconds directly rounds frame 31 + one frame below 32.
+    batch.reset(times=31 / 30)
+    selected = torch.tensor([2, 0], device=device)
+    offsets = batch.times.new_tensor([0, 1 / 30])
+    future, bodies = batch.sample_robot_state(selected, future_offsets=offsets)
+    batch.advance(1 / 30)
+    actual, current = batch.sample_robot_state(selected)
+    assert torch.equal(future.root_pos[:, 1], actual.root_pos)
+    assert torch.equal(future.joint_pos[:, 1], actual.joint_pos)
+    assert torch.equal(bodies.body_pos_w[:, 1], current.body_pos_w)
+
+
 def test_subset_reset_placement_and_raw_velocity(playback):
     batch = playback
     batch.advance(0.25)
@@ -258,6 +272,43 @@ def test_selection_continuation_empty_filter_and_end(playback):
     assert batch.finished.all()
     batch.select(query)
     assert not batch.finished.any()
+
+
+@pytest.mark.parametrize("motion_id", [0, 1])
+def test_incremental_playback_matches_every_source_frame(tmp_path, device, motion_id):
+    batch = make_playback(tmp_path, device)
+    batch.reset(motion_ids=motion_id)
+    clip = batch.search.database.motions[motion_id]
+    dt = 1 / clip.fps()
+    player = ke.animation.SkeletonMotionPlayer([clip])
+    editor = ke.motion_module.MotionPlayer.from_motion(clip)
+    editor.loop = False
+    times = []
+    for frame in range(1, clip.num_frames()):
+        player.advance(dt=dt)
+        editor.update(dt)
+        batch.advance(dt)
+        times.append(batch.times[0].clone())
+        assert editor.frame_index == frame
+        assert player.time == pytest.approx(editor.time)
+    sample = batch._motion_lib.sample_skel_state(motion_id, torch.stack(times), loop=False)
+    expected = torch.arange(1, clip.num_frames(), device=device)
+    torch.testing.assert_close(sample.frame_indices, expected)
+    assert batch.finished.all() and not editor.playing
+    state, _ = batch.sample_robot_state()
+    np.testing.assert_allclose(root_fields(state)[0][0].cpu(), player.root_position, atol=2e-5)
+
+    # A rounded seek must not bias the next step, including after a clip switch.
+    for start, seek in ((17, batch.reset), (31, batch.transition)):
+        time = float(np.float32(start / clip.fps()))
+        seek(motion_ids=motion_id, times=time)
+        player.reset(time=time)
+        player.advance(dt=dt)
+        batch.advance(dt)
+        sample = batch._motion_lib.sample_skel_state(motion_id, batch.times, loop=False)
+        assert player.time == (start + 1) / clip.fps()
+        assert (sample.frame_indices == start + 1).all()
+        assert (sample.blend == 0).all()
 
 
 def test_raw_placement_matches_native_player(playback):

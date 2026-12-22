@@ -549,15 +549,8 @@ class MotionMatchingDatabase:
         return self._clips[motion_index]
 
     @staticmethod
-    def _frame_at_time(clip: _ClipFeatures, time: float) -> float:
-        time = float(time)
-        if (
-            not np.isfinite(time)
-            or time < 0
-            or time > (len(clip.roots) - 1) / clip.fps + 1e-7
-        ):
-            raise ValueError("time must be within the sampled clip interval (seconds)")
-        return min(time * clip.fps, len(clip.roots) - 1)
+    def _frame_at_time(clip: _ClipFeatures, time: float, *, nearest=False) -> float:
+        return _ke.animation._matching_frame(float(time), clip.fps, len(clip.roots), nearest)
 
     def reference_quats_wxyz(self, motion_index: int) -> np.ndarray:
         """Builder-defined reference-to-source rotations [frames,4] in WXYZ."""
@@ -699,12 +692,10 @@ class MotionMatchingDatabase:
                 )
             for motion_index in allowed:
                 self._clip(motion_index)
-        if current_motion_index is not None:
-            clip = self._clip(current_motion_index)
         continuation_row = -1
         if current_motion_index is not None:
-            # Stable half-frame ties despite accumulated playback-clock roundoff.
-            frame = int(np.floor(self._frame_at_time(clip, current_time) + 0.5 + 1e-7))
+            clip = self._clip(current_motion_index)
+            frame = int(self._frame_at_time(clip, current_time, nearest=True))
             if frame < clip.candidate_count:
                 continuation_row = (
                     sum(

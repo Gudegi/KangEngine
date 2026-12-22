@@ -31,16 +31,18 @@ def _unit_quaternions(value: npt.ArrayLike, name: str) -> np.ndarray:
     return result / _validate_quaternions(result, name)
 
 
-def _interpolate(values: np.ndarray, frame: npt.ArrayLike) -> np.ndarray:
-    frame = np.clip(np.asarray(frame, dtype=np.float64), 0, len(values) - 1)
+def _frame_interval(frame: npt.ArrayLike, count: int):
+    frame = np.clip(np.asarray(frame, dtype=np.float64), 0, count - 1)
     before = np.floor(frame).astype(np.int64)
-    after = np.minimum(before + 1, len(values) - 1)
-    blend = (frame - before).reshape(frame.shape + (1,) * (values.ndim - 1))
+    return before, np.minimum(before + 1, count - 1), frame - before
+
+
+def _interpolate(values: np.ndarray, frame: npt.ArrayLike) -> np.ndarray:
+    before, after, blend = _frame_interval(frame, len(values))
+    blend = blend.reshape(blend.shape + (1,) * (values.ndim - 1))
     return values[before] * (1.0 - blend) + values[after] * blend
 
 
 def _interpolate_rotation(values: np.ndarray, frame: npt.ArrayLike) -> np.ndarray:
-    frame = np.clip(np.asarray(frame, dtype=np.float64), 0, len(values) - 1)
-    before = np.floor(frame).astype(np.int64)
-    after = np.minimum(before + 1, len(values) - 1)
-    return quat_wxyz_slerp_numpy(values[before], values[after], frame - before)
+    before, after, blend = _frame_interval(frame, len(values))
+    return quat_wxyz_slerp_numpy(values[before], values[after], blend)

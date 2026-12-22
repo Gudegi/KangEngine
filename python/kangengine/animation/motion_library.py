@@ -30,6 +30,43 @@ BackendSample = TypeVar("BackendSample")
 # MuJoCo adapter -> MuJoCoMotionState
 
 
+def _clock_dtype(device: torch.device):
+    return torch.float32 if device.type == "mps" else torch.float64
+
+
+def _frame_position(
+    times: torch.Tensor, fps: torch.Tensor, *,
+    loop: tuple[torch.Tensor, torch.Tensor] | None = None,
+) -> torch.Tensor:
+    # Keep the product precise until after floor: float32 can round the preceding
+    # representable time up to an integer frame (e.g. frame 47 at 30 Hz).
+    raw = times.to(_clock_dtype(times.device)) * fps
+    nearest = raw.round()
+    nominal = (nearest / fps).float()
+    exact = times == nominal
+    if times.dtype == torch.float64:
+        # Same accumulated-clock tolerance as Animation::snapFrame.
+        exact |= (raw - nearest).abs() <= (nearest.abs() * 1e-12).clamp_max(1e-7)
+    elif times.is_cuda:
+        # CUDA scalar division may round away from zero via a reciprocal.
+        # Never promote a preceding time to the next frame (e.g. at 25 Hz).
+        reciprocal_time = nearest.float() * fps.float().reciprocal()
+        exact |= (times == reciprocal_time) & (times.abs() > nominal.abs())
+    corrected = torch.where(exact, nearest, raw)
+    if loop is not None:
+        period, duration = loop
+        # Products of the stored duration in Python and float32 can both
+        # differ from lap * period / fps. Match those products without
+        # widening the tolerance for adjacent subframes.
+        boundary = (raw / period).round() * duration
+        on_boundary = (times == boundary) | (times == boundary.float())
+        corrected = torch.where(on_boundary, 0.0, torch.remainder(corrected, period))
+    if times.requires_grad:
+        # Snapping corrects roundoff without flattening the time derivative.
+        return corrected.detach() + (raw - raw.detach())
+    return corrected
+
+
 class MotionAdapter(Protocol[BackendSample]):
     """Simulator adapter consumed by :class:`MotionLibrary`."""
 
@@ -160,7 +197,12 @@ class MotionLibrary(Generic[BackendSample]):
 
     Body tracks use adapter-converted poses when an adapter is present; source
     skeleton tracks remain unchanged. Disable precompute_kinematics to store
-    local body poses and run FK when queried instead of caching world tracks."""
+    local body poses and run FK when queried instead of caching world tracks.
+
+    Looping time queries wrap at the last sample time. Exact multiples of
+    the stored float32 duration select the first pose. Integer queries wrap
+    at the frame count so they can address the last frame directly.
+    """
 
     def __init__(
         self,
@@ -900,20 +942,22 @@ class MotionLibrary(Generic[BackendSample]):
             # Sharing the index tensor marks exact queries for the samplers.
             return ids, resolved, resolved, torch.zeros_like(ids, dtype=torch.float32)
 
-        values = torch.as_tensor(times, dtype=torch.float32, device=self._device)
+        dtype = _clock_dtype(self._device)
+        if isinstance(times, torch.Tensor) and self._device.type != "mps":
+            dtype = times.dtype
+        values = torch.as_tensor(times, dtype=dtype, device=self._device)
         ids, values = torch.broadcast_tensors(ids, values)
         counts = self._frame_counts[ids]
-        durations = self._durations[ids]
+        last = (counts - 1).float()
+        bounds = (last.clamp_min(1), self._durations[ids]) if loop else None
+        position = _frame_position(values, self._fps[ids], loop=bounds)
         if loop:
-            duration = durations.clamp_min(torch.finfo(torch.float32).eps)
-            position = torch.remainder(values, duration) * self._fps[ids]
-            position = torch.where(counts > 1, position, torch.zeros_like(position))
+            position = torch.where(counts > 1, position, 0.0)
         else:
-            position = (values * self._fps[ids]).clamp_min(0.0)
-            position = torch.minimum(position, (counts - 1).float())
+            position = torch.minimum(position.clamp_min(0.0), last)
         first = torch.floor(position).long()
         following = torch.minimum(first + 1, counts - 1)
-        blend = position - first.float()
+        blend = (position - first).float()
         if not interpolate:
             following = first
             blend = torch.zeros_like(blend)
