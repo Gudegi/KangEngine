@@ -2,6 +2,7 @@
 
 import runpy
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -110,12 +111,32 @@ def check_headless_rendering():
         app.close()
 
 
+def check_retained_texture():
+    # Present before closing. A headless device has no swapchain to drain.
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "paint.ppm"
+        path.write_bytes(b"P6\n1 1\n255\nRGB")
+        app = ke.App()
+        app.initialize(width=160, height=120, hide_ui=True,
+                       graphics_backend_type=ke.render.BackendType.WEBGPU)
+        try:
+            app.draw_frame()
+            texture = app.load_texture(path)
+            app.draw_frame()
+        finally:
+            app.close()
+        # Python can release the last texture reference after the display.
+        del texture
+        print("PASS: WebGPU texture lifetime after window close")
+
+
 def main(*, headless_only=False):
     print(f"Extension: {_ke.__file__}")
     check_frame_retry(ke.render.BackendType.WEBGPU, hide_ui=True)
     check_headless_rendering()
     if headless_only:
         return
+    check_retained_texture()
     check_frame_retry(ke.render.BackendType.WEBGPU)
     check_frame_retry(ke.render.BackendType.OPENGL)
 

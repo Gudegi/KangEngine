@@ -3,10 +3,20 @@
 <details open>
 <summary><strong>Unreleased</strong></summary>
 
+**Added**
+
+- Support rotational D6 joints and capsule colliders in USD articulations.
+
+</details>
+
+<details>
+<summary><strong>0.4.0</strong></summary>
+
 **WebGPU**
 
 - Add an optional Native graphics backend using Dawn: Vulkan on Linux and Metal on macOS.
 - Support scene rendering, editor panels, picking, debug drawing, and offscreen capture.
+- Support windowless rendering and asynchronous image readback.
 - Add compute pipelines and a CPU/GPU mesh deformation example.
 
 **Web Viewer**
@@ -48,13 +58,22 @@
   and skinned meshes with `.usd`, `.usda`, and `.usdc` in USD-enabled builds.
 - Save rigid bodies, joints, and initial velocities in `.kscene` and USD files.
   Preview the scene with PhysX or Newton in the desktop Scene Editor.
+- Add `app.bake_motion()` to save skeletal motion with a scene.
+- Add a Motion Editor with temporal IK and a Motion Viewer for skeletal
+  and articulation motion.
+- Add `pose_damping` to batched full-body IK.
+- Support XY, XZ, and YZ axis pairs for 6D rotation conversions.
+- Add `SignedDistanceMesh` for signed distance queries on closed meshes.
+- Add `query_collisions()` to check link poses without stepping the simulation.
+  Use `include_contacts=True` to get contact positions and normals.
+- Embed Newton simulations in an existing App with `NewtonVisualizer`.
 - Add `set_velocity_limits()` to set joint speed limits for an entire
   articulation or individual DOFs, including spherical joint axes.
-- Support rotational D6 joints and capsule colliders in USD articulations.
 - Add viewport physics inspection for CPU/GPU colliders, contacts, centers of mass,
   and coordinate axes, with body/shape selection on Native and OVRTX.
 - Add viewport RGB, depth, world-normal, and instance-color inspection views.
 - Add `App.load_ui_texture()` for ImGui images with either scene renderer.
+- Support `DomeLight` on Native and OVRTX.
 - Add `set_exposure()` for Native and ovrtx.
 - Add base-color and normal textures to `ColorMaterial`.
 - Add `Material.clone()` to copy parameters while sharing textures.
@@ -62,10 +81,15 @@
 - Add optional normals and linear RGB vertex colors to `MeshData.from_arrays()`,
   with vertex colors supported on static and skinned meshes.
 - Add `unlit` rendering to ColorMaterial, PhongMaterial, and PBRMaterial.
+- Add `newton` and `remote-viewer` installation extras.
 
 **Changed**
 
+- Switch from OpenFBX to ufbx. FBX imports now default to meters and
+  right-handed Y-up axes. Use `scale=0.01, up_axis=None` for the previous defaults.
 - Apply imported FBX textures to material copies, preserving the supplied material.
+- Unify playback controls and support looping over a timeline range.
+- Speed up skeletal forward kinematics.
 - Rename `set_texture()` to `set_batch_texture()` to clarify its batch-wide scope;
   keep the previous name as an alias.
 - Change object selection from Shift + left click to left click. Clicking empty
@@ -83,6 +107,10 @@
 
 **Fixed**
 
+- Fix a WebGPU shutdown crash when Python still holds a texture after
+  the App window closes.
+- Release retained OpenGL textures safely at device shutdown.
+- Apply parent, node, and geometric transforms when loading FBX meshes.
 - Reduce redundant bounds calculations and GPU uploads for unchanged SceneGraph
   instances in the Native renderer.
 - Refresh world bounds after mesh deformation with unchanged, versioned CPU

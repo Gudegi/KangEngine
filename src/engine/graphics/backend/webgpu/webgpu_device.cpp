@@ -56,9 +56,13 @@ struct WebGPUContext {
     wgpu::Device device;
     wgpu::Queue queue;
 
-    ~WebGPUContext() {
-        if (device)
+    ~WebGPUContext() { destroyDevice(); }
+
+    void destroyDevice() {
+        if (device) {
             device.Destroy();
+            device = nullptr;
+        }
     }
 
     void check() {
@@ -1211,7 +1215,12 @@ void WebGPUDevice::shutdown() {
     _impl->currentSurfaceTexture.reset();
     if (_impl->surface && _impl->config.width)
         _impl->surface.Unconfigure();
+    // Dawn's surface destructor can enqueue swapchain releases even after
+    // Unconfigure. Drain them before GLFW closes the display, even when a
+    // texture wrapper still holds the context.
+    auto context = std::move(_impl->context);
     _impl.reset();
+    context->destroyDevice();
     std::cout << "WebGPU Device shutdown" << std::endl;
 }
 
