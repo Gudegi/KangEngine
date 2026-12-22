@@ -6,18 +6,17 @@ writes only the pair configuration.
 
 Example::
 
-    PYTHONPATH=python python/.venv/bin/python \
-        python/tools/animation/ik_retarget_editor.py \
+    python python/tools/kangengine_editor --retarget ik \
         --config assets/retarget/ik/pairs/mixamo_to_g1_ik_retarget.json \
-        --input source.fbx --output tuned_mixamo_to_g1_ik_retarget.json
+        --motion source.fbx --output tuned_mixamo_to_g1_ik_retarget.json
 """
 
 from __future__ import annotations
 
-import argparse
 import gc
 import os
 from dataclasses import replace
+from operator import attrgetter
 from pathlib import Path
 
 # The editor repeatedly recompiles differently shaped preview problems. Let
@@ -27,9 +26,16 @@ os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 import numpy as np
 
 import kangengine as ke
-from kangengine.animation.retarget import build_ik_target_motion
+from kangengine.animation.retarget.ik import (
+    _MissingSourceJoint,
+    _source_joints,
+    _target_position_key,
+    build_ik_target_motion,
+)
 from kangengine import imgui
-from retarget_editor_common import (
+
+from .preview_stage import PreviewStage
+from .retarget_editor_common import (
     RetargetFileDialogs,
     RetargetMotionPreview,
     RetargetSourceLoader,
@@ -44,55 +50,63 @@ from retarget_editor_common import (
 )
 
 
-class IKRetargetConfigEditor(ke.App):
+_TARGET_COORDINATES = ke.animation.CoordinateSystem.Z_UP_X_FORWARD
+_PREVIEW_OFFSET = 1.25
+_CONFIG_FIELDS = (
+    "region_scales", "root_height_offset", "source_root_joint", "target_root_link",
+    "link_mappings", "auxiliary_points", "local_alignment_pairs", "foot_shape_pairs",
+    "contact_links",
+)
+_config_values = attrgetter("config", "source_scale", "root_scale", *_CONFIG_FIELDS)
+_TARGET_COLOR = np.asarray([[0.1, 0.85, 1.0, 1.0]], dtype=np.float32)
+
+
+def _edited(item, **values):
+    if all(getattr(item, name) == value for name, value in values.items()):
+        return item
+    return replace(item, **values)
+
+
+def _weight_slider(label, value):
+    # ImGui returns a float32 even when the original weight was untouched.
+    changed, weight = imgui.slider_float(label, value, 0.0, 10.0)
+    return weight if changed else value
+
+
+class IKRetargetConfigEditor:
     """Side-by-side source scale and target articulation preview."""
 
     def __init__(
         self,
+        app,
         source_path: Path | None = None,
         output_path: Path | None = None,
         config_path: Path | None = None,
-        *,
-        max_frames: int = 0,
     ) -> None:
-        super().__init__()
-        self.source_path = source_path
+        self.app = app
+        self.source_path = None
         source_path_text = "" if source_path is None else str(source_path)
         self.output_path_text = (
             "tuned_ik_retarget.json" if output_path is None else str(output_path)
         )
         self.config_path_text = "" if config_path is None else str(config_path)
         self.config = None
+        self._saved_config = None
         self.target_profile_path_text = ""
         self.target_profile = None
-        self.mjcf_path = None
         self.source_motion = None
         self.source_visual = None
+        self._scaled_motion = None
+        self._scaled_key = None
         self.view_mode = RetargetViewMode.EDIT_MAPPING
         self.dialogs = RetargetFileDialogs()
-        self.world = None
-        self.robot = None
-        self.sim_visual = None
         self.target_visual = None
-        source_settings = RetargetSourceSettings(
-            coordinate_system=ke.animation.CoordinateSystem.Y_UP_Z_FORWARD,
-            translation_unit_scale=(
-                RetargetSourceSettings.default_scale(source_path)
-                if source_path is not None
-                else 1.0
-            ),
-        )
         self.source_panel = RetargetSourcePanel(
             path_text=source_path_text,
-            settings=source_settings,
             dialog_key="ik_source_motion",
         )
-        self.target_coordinates = ke.animation.CoordinateSystem.Z_UP_X_FORWARD
-        self.max_frames = int(max_frames)
-        self.rendered_frames = 0
-        self.frame = 0
-        self.default_source_scale = 1.0
-        self.source_scale = self.default_source_scale
+        self._target_path = None
+        self.source_scale = 1.0
         self.default_region_scales = {}
         self.region_scales = dict(self.default_region_scales)
         self.default_root_scale = None
@@ -116,24 +130,35 @@ class IKRetargetConfigEditor(ke.App):
         self.new_pair_second = ""
         self.new_region_name = ""
         self.target_link_names = ()
-        self.target_visual_link_names = ()
-        self.solve_result = None
-        self.solve_config = None
-        self.solve_buffers = None
-        self.solve_frame_start = 0
         self.pyroki_model = None
         self._solver_topology_key = None
-        self._solved_request_key = None
         self.motion_output_path_text = "ik_retargeted_motion.npz"
         self.confirm_clear_all = False
         self.overlap_preview = False
-        self._target_preview_key = None
+        self._config_inputs = None
+        self._cached_config = None
+        self._config_error = ""
+        self._preview_config = None
+        self._preview_key = None
+        self._preview_error = ""
         self._target_preview_positions = None
+        self._displayed_points = None
+        self._tracked_solution = None
         self.sequencer = ke.MotionSequencerPanel()
-        self.sequencer.set_overlay(True)
-        self.sequencer.set_overlay_width_ratio(1.0)
+        self._clear_solution()
         self.sequencer.set_playing(False)
         self.status = "Load an IK pair config, then choose a source motion."
+
+    @property
+    def frame(self) -> int:
+        return self.sequencer.current_frame()
+
+    def _clear_solution(self) -> None:
+        self.solve_result = None
+        self.solved_q = None
+        self._solved_request_key = None
+        self._displayed_target = None
+        self._sync_solution()
 
     @property
     def source_path_text(self) -> str:
@@ -149,23 +174,29 @@ class IKRetargetConfigEditor(ke.App):
         return self.source_panel.settings
 
     def setup(self) -> None:
-        self.set_ui_layout_mode(ke.UILayoutMode.EDITOR)
-        self.set_camera_view([5.0, -8.0, 3.0], [0.0, 0.0, 1.0])
-        materials = self.create_standard_materials()
-        self.scene.add_ground(scale=20.0, material=materials.ground)
-
+        self.stage = PreviewStage(self.app, "IK", ke.UpAxis.Z)
+        self.stage.set_camera([5.0, -8.0, 3.0], [0.0, 0.0, 1.0])
+        self.app.create_standard_materials()
         if self.config_path_text:
             self._try_load_config()
+        elif self.source_path_text:
+            self._try_load_source_motion()
 
-    def _create_source_visual(self) -> None:
-        if self.source_motion is None:
-            return
-        self.source_visual = RetargetMotionPreview(
-            self,
-            self.standard_materials.pbr,
-            "/IKCalibration/Source/Skeleton",
-            self.source_motion,
-            offset=(-1.25, 0.0, 0.0),
+    def _sync_source_visual(self) -> None:
+        source = self._scaled_source()
+        self.source_visual.offset = (self._source_x(), 0.0, 0.0)
+        if self.source_visual.motion is source:
+            self.source_visual.apply_frame(self.frame)
+        else:
+            self.source_visual.set_motion(source, frame=self.frame)
+
+    def _build_source_visual(self, path, motion):
+        return RetargetMotionPreview(
+            self.stage,
+            self.app.standard_materials.pbr,
+            path,
+            motion,
+            offset=(self._source_x(), 0.0, 0.0),
             config=ke.visual.SkeletalVisualConfig(
                 bone_color=ke.Vec4(0.25, 0.65, 1.0, 1.0),
                 joint_color=ke.Vec4(1.0, 0.82, 0.2, 1.0),
@@ -174,114 +205,165 @@ class IKRetargetConfigEditor(ke.App):
             ),
             joint_pickable=True,
         )
-        self._apply_view_mode()
 
-    def _apply_view_mode(self) -> None:
-        editing = self.view_mode is RetargetViewMode.EDIT_MAPPING
-        if self.source_visual is not None:
-            self.source_visual.set_visible(True)
-            self.source_visual.set_joint_pickable(editing)
-        if self.target_visual is not None:
-            self.target_visual.set_visible(
-                editing or self.view_mode is RetargetViewMode.PREVIEW_RESULT
-            )
+    def _apply_view_mode(self, mode: RetargetViewMode) -> None:
+        if mode is self.view_mode:
+            return
+        transition = (self.view_mode, mode)
+        if self.source_visual is not None and RetargetViewMode.EDIT_MAPPING in transition:
+            self.source_visual.set_joint_pickable(mode is RetargetViewMode.EDIT_MAPPING)
+        if self.target_visual is not None and RetargetViewMode.PREVIEW_SOURCE in transition:
+            self.target_visual.set_visible(mode is not RetargetViewMode.PREVIEW_SOURCE)
+        self.view_mode = mode
 
     def _set_view_mode(self, mode: RetargetViewMode) -> None:
-        if mode is RetargetViewMode.PREVIEW_RESULT and self.solve_result is None:
+        if mode is RetargetViewMode.PREVIEW_RESULT and self._sync_solution() is None:
             return
-        self.view_mode = mode
-        self._apply_view_mode()
+        self._apply_view_mode(mode)
 
-    def _create_target(self) -> None:
-        if self.target_profile is None or self.mjcf_path is None:
-            return
-        self.world = ke.sim.KangSimWorld(
-            num_envs=1, sim_dt=1.0 / 60.0, add_ground=False
+    def _preview_path(self, name, current):
+        path = f"{self.stage.path}/{name}"
+        if current and (current == path or current.startswith(path + "/")):
+            path += "_1"
+        if self.app.scene.native.get_prim_at_path(path) is not None:
+            raise ValueError(f"Preview path is already in use: {path}")
+        return path
+
+    def _stage_source(self, motion, multiplier) -> RetargetMotionPreview:
+        current = self.source_visual.path if self.source_visual is not None else None
+        path = self._preview_path("Source", current)
+        scaled = ke.animation.scale_skeleton_motion(motion, multiplier)
+        try:
+            return self._build_source_visual(f"{path}/Skeleton", scaled)
+        except Exception:
+            self.app.remove_prim(path)
+            raise
+
+    def _create_target(
+        self, profile, profile_path, *, pair=None, source=None
+    ) -> RetargetMotionPreview | None:
+        from kangengine.adapters.pyroki import load_urdf_model
+
+        visual = profile.visual_skeleton
+        if visual is None:
+            raise ValueError("IK target profile requires visual_skeleton")
+        if not visual.is_file():
+            raise FileNotFoundError(visual)
+        if ke.animation.CoordinateSystem(profile.coordinate_system) != _TARGET_COORDINATES:
+            raise ValueError("IK editor targets must use z_up_x_forward coordinates")
+
+        # Validate current edits, but keep the original mapping defaults for Reset.
+        defaults = candidate = pair
+        if pair is None and self.config is not None:
+            target = dict(target_profile=profile, target_profile_path=profile_path)
+            defaults = replace(self.config, **target)
+            candidate = replace(self._working_config(), **target)
+        model = load_urdf_model(candidate if candidate is not None else profile)
+
+        # Retargeting only displays joint coordinates. Leave PhysX available
+        # for the scene's live preview in the same process.
+        asset, data = ke.visual.ArticulatedSurfaceAsset._load_mjcf(
+            visual,
+            scale=1.0,
+            order="DFS",
+            target_coordinate_system=_TARGET_COORDINATES,
         )
-        data = self.world.load_mjcf(str(self.mjcf_path), order="DFS")
-        self.layout = ke.animation.ArticulationCoordinateLayout.from_data(
+        layout = ke.animation.ArticulationCoordinateLayout.from_data(
             data=data, free_root=True
         )
-        if self.pyroki_model is None:
-            raise RuntimeError("load the PyRoki target model before its visual")
-        # IK mappings target URDF/PyRoki link frames. The MJCF visual can omit
-        # kinematic-only markers such as left_foot_link/right_foot_link.
-        self.target_link_names = self.pyroki_model.link_names
-        self.target_visual_link_names = tuple(data.skeleton_tree.node_names())
-        robot = self.world.add_articulation(
-            data,
-            env_id=0,
-            obj_id=0,
-            name="ik_retarget_target",
-            config=ke.physics.ArticulationConfig.free_base(),
-        )
-        self.robot = robot
-        self.target_dof_names = tuple(self.world.state.get_obj_dof_names(0))
-        missing = sorted(
-            set(self.target_profile.joint_order) - set(self.target_dof_names)
-        )
+        joint_order = profile.joint_order
+        offsets = {
+            block.joint_name: block.q_offset
+            for block in layout.blocks
+            if block.q_size == 1
+        }
+        missing = sorted(set(joint_order) - offsets.keys())
         if missing:
             raise ValueError("target MJCF is missing joints: " + ", ".join(missing))
-        canonical_rest = dict(
-            zip(
-                self.target_profile.joint_order,
-                self.target_profile.rest_configuration
-                or (0.0,) * len(self.target_profile.joint_order),
-            )
-        )
-        self.target_q = np.asarray(
-            [canonical_rest.get(name, 0.0) for name in self.target_dof_names],
-            dtype=np.float32,
-        )
-        self.sim_visual = ke.visual.sim.SimWorldVisualizer(self, self.world)
-        self.target_visual = self.sim_visual.add_articulation_scene_graph(
-            0,
-            0,
-            str(self.mjcf_path),
-            path="/IKCalibration/Target",
-            order="DFS",
-            material=self.standard_materials.pbr,
-        )
-        self._apply_target_pose()
-        self._apply_view_mode()
 
-    def _source_loader(self) -> RetargetSourceLoader:
-        source_path = Path(self.source_path_text).expanduser()
-        profile_name = None if self.config is None else self.config.source_profile.name
-        profile = self.source_settings.profile(source_path, name=profile_name)
-        if self.config is None:
-            return RetargetSourceLoader(
-                profile,
-                self.target_coordinates,
+        mapper = ke.animation.ArticulationMotionMapper(layout)
+        rest_q = np.zeros(layout.nq, dtype=np.float32)
+        # Free root starts 0.8 m above ground with an identity wxyz rotation.
+        rest_q[2] = 0.8
+        rest_q[3] = 1.0
+        for name, value in zip(joint_order, profile.rest_configuration or ()):
+            rest_q[offsets[name]] = value
+
+        # Stage both visuals under unused preview paths before releasing live assets.
+        path = self._preview_path("Target", self._target_path)
+        x = self._target_x()
+        try:
+            target = asset.create(
+                app=self.app, path=path, material=self.app.standard_materials.pbr
             )
-        required = [self.config.source_root_joint]
-        required.extend(mapping.source_joint for mapping in self.config.link_mappings)
-        required.extend(point.source_joint for point in self.config.auxiliary_points)
+            self._show_target_pose(target, mapper, rest_q, x)
+            if pair is None and self.view_mode is RetargetViewMode.PREVIEW_SOURCE:
+                target.set_visible(False)
+            if self.pyroki_model is not None:
+                import jax
+
+                jax.clear_caches()
+                gc.collect()
+            preview = self._stage_source(source, 1.0) if source is not None else None
+        except Exception:
+            self.app.remove_prim(path)
+            raise
+
+        if pair is not None:
+            self._release_loaded_assets()
+        else:
+            self._release_target()
+
+        self.config = defaults
+        self.target_profile = profile
+        self.target_profile_path_text = str(profile_path)
+        self.pyroki_model = model
+        self._solver_topology_key = None
+        self.layout = layout
+        self.mapper = mapper
+        self.target_link_names = model.link_names
+        self.rest_q = rest_q
+        self.target_visual = target
+        self._target_path = path
+        self._displayed_target = (None, x)
+        return preview
+
+    def _source_loader(self, source_path, config, settings) -> RetargetSourceLoader:
+        name = None if config is None else config.source_profile.name
+        profile = settings.profile(source_path, name=name)
+        if config is None:
+            return RetargetSourceLoader(profile, _TARGET_COORDINATES)
         return RetargetSourceLoader(
-            profile,
-            self.target_coordinates,
-            pair_scale=self.config.translation_scale,
-            required_joints=tuple(required),
+            profile, _TARGET_COORDINATES,
+            pair_scale=config.translation_scale,
+            required_joints=_source_joints(config),
         )
 
     def _load_source_motion(self, path: str | Path) -> None:
         source_path = Path(path).expanduser().resolve()
-        motion = self._source_loader().load(source_path)
+        loader = self._source_loader(source_path, self.config, self.source_settings)
+        motion = loader.load(source_path)
         if self.source_motion is not None:
             validate_same_skeleton(self.source_motion, motion)
+        preview = self._stage_source(motion, self._source_multiplier)
+        self._install_source(source_path, motion, preview)
+
+    def _install_source(self, source_path, motion, preview):
+        if self.source_motion is not None:
+            self._release_source()
+            self._clear_solution()
+        # New previews already start visible and pickable in mapping mode.
+        self._apply_view_mode(RetargetViewMode.EDIT_MAPPING)
         self.source_path = source_path
         self.source_path_text = str(source_path)
         self.source_motion = motion
-        self.frame = 0
-        self.sequencer.set_motions(["Source"], [motion.num_frames()], [motion.fps()])
-        self.sequencer.set_current_time(0.0)
+        self.source_visual = preview
+        self._scaled_key = (motion, self._source_multiplier)
+        self._scaled_motion = preview.motion
+        self.app.playback_controller.add_target(self.sequencer)
+        self.sequencer.set_motion("Source", motion.num_frames(), motion.fps())
         self.sequencer.set_playing(False)
-        self._target_preview_key = None
-        if self.source_visual is None:
-            self._create_source_visual()
-        else:
-            self.source_visual.set_motion(motion)
-        self._set_view_mode(RetargetViewMode.EDIT_MAPPING)
+        self._preview_config = self._preview_key = None
         self.status = f"Loaded source motion: {source_path.name}"
 
     def _try_load_source_motion(self) -> None:
@@ -291,56 +373,37 @@ class IKRetargetConfigEditor(ke.App):
             self.status = f"Source load failed: {error}"
 
     def _release_loaded_assets(self) -> None:
-        self.clear_debug_points("/IKCalibration/scaled_targets")
+        self.sequencer.clear_motions()
+        self.app.playback_controller.remove_target(self.sequencer)
+        self.clear_debug()
+        self._config_inputs = self._cached_config = None
+        self._preview_config = None
+        self._preview_key = self._target_preview_positions = None
+        self._preview_error = ""
+        self._release_source()
+        self._release_target()
+        self.view_mode = RetargetViewMode.EDIT_MAPPING
+
+    def _release_source(self) -> None:
+        self._scaled_key = self._scaled_motion = None
         if self.source_visual is not None:
             self.source_visual.remove()
+            self.app.remove_prim(self.source_visual.path.rsplit("/", 1)[0])
         self.source_visual = None
         self.source_motion = None
-        self.remove_prim("/IKCalibration/Source")
-        self._release_target()
+        self.source_path = None
 
     def _release_target(self) -> None:
-        if self.sim_visual is not None:
-            self.sim_visual.release()
-        self.sim_visual = None
-        self.target_visual = None
-        if self.world is not None:
-            self.world.release()
-        self.world = None
-        self.robot = None
-        self.remove_prim("/IKCalibration/Target")
+        self._clear_solution()
+        if self.target_visual is not None:
+            self.target_visual.remove()
+            self.target_visual = None
+            self._target_path = None
 
     def _load_target_profile(self, path: str | Path) -> None:
         profile_path = Path(path).expanduser().resolve()
         profile = ke.animation.IKTargetProfile.load(profile_path)
-        visual = profile.visual_skeleton
-        if visual is None:
-            raise ValueError("IK target profile requires visual_skeleton")
-        for required in (profile.skeleton, visual):
-            if not required.is_file():
-                raise FileNotFoundError(required)
-
-        if self.pyroki_model is not None:
-            import jax
-
-            jax.clear_caches()
-            gc.collect()
-        self._release_target()
-        from kangengine.adapters.pyroki import load_urdf_model
-
-        self.target_profile_path_text = str(profile_path)
-        self.target_profile = profile
-        self.pyroki_model = load_urdf_model(profile)
-        self.mjcf_path = visual
-        self.target_coordinates = ke.animation.CoordinateSystem(
-            profile.coordinate_system
-        )
-        self._solver_topology_key = None
-        self._solved_request_key = None
-        self.solve_result = None
-        self.solve_config = None
-        self.solve_buffers = None
-        self._create_target()
+        self._create_target(profile, profile_path)
         self.status = f"Loaded target profile: {profile.name}"
 
     def _try_load_target_profile(self) -> None:
@@ -352,62 +415,29 @@ class IKRetargetConfigEditor(ke.App):
     def _load_config(self, path: str | Path) -> None:
         config_path = Path(path).expanduser().resolve()
         config = ke.animation.IKRetargetConfig.load(config_path)
-        mjcf = config.target_profile.visual_skeleton
-        if mjcf is None:
-            raise ValueError("IK target profile requires visual_skeleton")
-        for required in (config.urdf_path, mjcf):
-            if not required.is_file():
-                raise FileNotFoundError(required)
-
-        if self.pyroki_model is not None:
-            import jax
-
-            jax.clear_caches()
-            gc.collect()
-
-        self._release_loaded_assets()
-        self.config_path_text = str(config_path)
-        self.config = config
-        self.target_profile = config.target_profile
-        self.target_profile_path_text = str(config.target_profile_path or "")
-        from kangengine.adapters.pyroki import load_urdf_model
-
-        self.pyroki_model = load_urdf_model(config)
-        self._solver_topology_key = None
-        self._solved_request_key = None
-        self.mjcf_path = mjcf
-        self.source_settings.apply_profile(config.source_profile)
-        self.target_coordinates = ke.animation.CoordinateSystem(
-            config.target_profile.coordinate_system
+        settings = RetargetSourceSettings()
+        settings.apply_profile(config.source_profile)
+        source = None
+        if self.source_path_text:
+            source_path = Path(self.source_path_text).expanduser().resolve()
+            source = self._source_loader(source_path, config, settings).load(source_path)
+        preview = self._create_target(
+            config.target_profile, config.target_profile_path, pair=config, source=source
         )
-        self.default_source_scale = float(config.translation_scale)
-        self.source_scale = self.default_source_scale
+        self._saved_config = config
+        self.config_path_text = str(config_path)
+        self.source_panel.settings = settings
         self.default_region_scales = {
             name: tuple(values) for name, values in config.region_scales.items()
         }
-        self.region_scales = dict(self.default_region_scales)
         self.default_root_scale = config.root_position_scale
-        self.root_scale = config.root_position_scale
-        self.root_height_offset = float(config.root_height_offset)
-        self.source_root_joint = config.source_root_joint
-        self.target_root_link = config.target_root_link
-        self.link_mappings = list(config.link_mappings)
-        self.auxiliary_points = list(config.auxiliary_points)
-        self.local_alignment_pairs = list(config.local_alignment_pairs)
-        self.foot_shape_pairs = list(config.foot_shape_pairs)
-        self.contact_links = list(config.contact_links)
+        self._reset_all()
         self.selected_mapping = -1
         self.selected_source_joint_name = None
         self.selected_target_link_name = None
         self.selected_auxiliary = -1
-        self.solve_result = None
-        self.solve_config = None
-        self.solve_buffers = None
-        self._target_preview_key = None
-        self._target_preview_positions = None
-        self._create_target()
-        if self.source_path_text:
-            self._load_source_motion(self.source_path_text)
+        if source is not None:
+            self._install_source(source_path, source, preview)
         else:
             self.status = f"Loaded config: {config_path.name}; choose a source motion."
 
@@ -423,25 +453,23 @@ class IKRetargetConfigEditor(ke.App):
         except Exception as error:
             self.status = f"Config save failed: {error}"
 
-    def _apply_target_pose(self) -> None:
-        if self.robot is None or self.world is None or self.sim_visual is None:
+    @staticmethod
+    def _show_target_pose(visual, mapper, q, x):
+        pose = q.copy()
+        pose[0] += x
+        visual.apply_state(mapper.to_skeleton_state(pose))
+
+    def _apply_target_pose(self, q=None) -> None:
+        if self.target_visual is None:
             return
-        self.robot.set_root_state(
-            None,
-            [self._target_x(), 0.0, 0.8],
-            [0.0, 0.0, 0.0, 1.0],
-            [0.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0],
-            immediate=True,
+        x = self._target_x()
+        key = (None if q is None else self.frame, x)
+        if key == self._displayed_target:
+            return
+        self._show_target_pose(
+            self.target_visual, self.mapper, self.rest_q if q is None else q, x
         )
-        self.robot.set_dof_state(
-            None,
-            self.target_q,
-            np.zeros_like(self.target_q),
-            immediate=True,
-        )
-        self.world.step(substeps=0, apply_commands=False)
-        self.sim_visual.sync()
+        self._displayed_target = key
 
     def _save(self) -> None:
         if self.config is None:
@@ -453,22 +481,33 @@ class IKRetargetConfigEditor(ke.App):
         config = self._working_config()
         output_path = Path(self.output_path_text).expanduser().resolve()
         config.save(output_path)
+        self._saved_config = config
         self.output_path_text = str(output_path)
         self.status = f"Saved {output_path}"
         print(self.status)
 
     def _reset_source(self) -> None:
-        self.frame = 0
-        self.source_scale = self.default_source_scale
+        self.sequencer.set_current_frame(0)
+        self._source_multiplier = 1.0
         self.status = "Source frame and scale reset to config defaults."
 
+    @property
+    def default_source_scale(self) -> float:
+        return float(self.config.translation_scale) if self.config is not None else 1.0
+
+    @property
+    def _source_multiplier(self):
+        return self.source_scale / self.default_source_scale
+
+    @_source_multiplier.setter
+    def _source_multiplier(self, value):
+        self.source_scale = self.default_source_scale * float(value)
+
     def _multiply_source_scale(self, factor: float) -> None:
-        self.source_scale *= float(factor)
-        self._target_preview_key = None
-        self._solved_request_key = None
+        self._source_multiplier *= factor
         self.status = (
             f"Scaled source by {factor:g}; current multiplier is "
-            f"{self.source_scale / self.default_source_scale:g}."
+            f"{self._source_multiplier:g}."
         )
 
     def _reset_all(self) -> None:
@@ -485,23 +524,40 @@ class IKRetargetConfigEditor(ke.App):
         self.contact_links = list(self.config.contact_links)
         self.status = "All scale values reset to config defaults."
 
+    def _current_config(self):
+        # Compare live lists before packing the immutable solver input.
+        values = _config_values(self)
+        if self._config_inputs != values:
+            self._config_inputs = tuple(
+                value.copy() if isinstance(value, (dict, list)) else value
+                for value in values
+            )
+            base, scale, root_scale, *fields = values
+            try:
+                self._cached_config = replace(
+                    base,
+                    translation_scale=scale,
+                    root_position_scale=root_scale,
+                    **{
+                        name: tuple(value) if isinstance(value, list) else value
+                        for name, value in zip(_CONFIG_FIELDS, fields)
+                    },
+                )
+            except ValueError as error:
+                self._cached_config = None
+                self._config_error = str(error)
+        return self._cached_config
+
+    def has_unsaved_edits(self) -> bool:
+        return self.config is not None and self._current_config() != self._saved_config
+
     def _working_config(self):
         if self.config is None:
             raise RuntimeError("load an IK retarget config first")
-        return replace(
-            self.config,
-            translation_scale=self.source_scale,
-            region_scales=self.region_scales,
-            root_position_scale=self.root_scale,
-            root_height_offset=self.root_height_offset,
-            source_root_joint=self.source_root_joint,
-            target_root_link=self.target_root_link,
-            link_mappings=tuple(self.link_mappings),
-            auxiliary_points=tuple(self.auxiliary_points),
-            local_alignment_pairs=tuple(self.local_alignment_pairs),
-            foot_shape_pairs=tuple(self.foot_shape_pairs),
-            contact_links=tuple(self.contact_links),
-        )
+        config = self._current_config()
+        if config is None:
+            raise ValueError(self._config_error)
+        return config
 
     def _scale3_controls(
         self, label: str, value: tuple[float, float, float]
@@ -536,59 +592,72 @@ class IKRetargetConfigEditor(ke.App):
             )
             if changed:
                 result[index] = float(component)
+        if tuple(result) == value:
+            return value
         norm = float(np.linalg.norm(result))
         if norm <= 1.0e-8:
             return (1.0, 0.0, 0.0, 0.0)
         return tuple(float(component) / norm for component in result)
 
     def _source_x(self) -> float:
-        return 0.0 if self.overlap_preview else -1.25
+        return 0.0 if self.overlap_preview else -_PREVIEW_OFFSET
 
     def _target_x(self) -> float:
-        return 0.0 if self.overlap_preview else 1.25
+        return 0.0 if self.overlap_preview else _PREVIEW_OFFSET
 
-    def _update_target_preview(self, frame: int | None = None) -> None:
-        key = (
-            tuple(sorted(self.region_scales.items())),
-            self.root_scale,
-            self.source_scale,
-            tuple(self.link_mappings),
-            tuple(self.auxiliary_points),
-        )
-        if key != self._target_preview_key:
-            preview_config = self._working_config()
-            scale_ratio = self.source_scale / self.default_source_scale
-            preview_motion = ke.animation.scale_skeleton_motion(
-                self.source_motion, scale_ratio
+    def _scaled_source(self):
+        ratio = self._source_multiplier
+        key = (self.source_motion, ratio)
+        if key != self._scaled_key:
+            self._scaled_motion = ke.animation.scale_skeleton_motion(
+                self.source_motion, ratio
             )
-            targets = build_ik_target_motion(preview_motion, preview_config)
-            self._target_preview_positions = np.asarray(
-                targets.positions, dtype=np.float32
-            )
-            self._target_preview_key = key
-        preview_frame = self.frame if frame is None else int(frame)
-        points = self._target_preview_positions[preview_frame]
-        points = points + np.asarray([self._source_x(), 0.0, 0.0], dtype=np.float32)
-        colors = np.tile(
-            np.asarray([[0.1, 0.85, 1.0, 1.0]], dtype=np.float32),
-            (len(points), 1),
-        )
-        self.log_debug_points("/IKCalibration/scaled_targets", points, colors, 11.0)
+            self._scaled_key = key
+        return self._scaled_motion
 
-    def _source_slice(self, start: int, count: int | None):
-        end = (
-            self.source_motion.num_frames()
-            if count is None
-            else min(start + count, self.source_motion.num_frames())
+    def _update_target_preview(self) -> None:
+        config = self._current_config()
+        if config is None:
+            self.clear_debug()
+            self._preview_key = None
+            self._preview_error = f"Target preview unavailable: {self._config_error}"
+            return
+        if config is not self._preview_config:
+            source = self._scaled_source()
+            key = (source, _target_position_key(config))
+            if key != self._preview_key:
+                try:
+                    targets = build_ik_target_motion(source, config)
+                except _MissingSourceJoint as error:
+                    self.clear_debug()
+                    self._target_preview_positions = None
+                    self._preview_error = f"Target preview unavailable: {error}"
+                else:
+                    self._target_preview_positions = np.asarray(
+                        targets.positions, dtype=np.float32
+                    )
+                    self._displayed_points = None
+                self._preview_key = key
+            self._preview_config = config
+
+        if self._target_preview_positions is None:
+            return
+        self._preview_error = ""
+        key = (self.frame, self._source_x())
+        if key == self._displayed_points:
+            return
+        frame, x = key
+        points = self._target_preview_positions[frame].copy()
+        points[:, 0] += x
+        self.app.log_debug_points(
+            f"{self.stage.path}/scaled_targets", self.stage.points(points), _TARGET_COLOR, 11.0
         )
-        scale_ratio = self.source_scale / self.default_source_scale
-        source = ke.animation.scale_skeleton_motion(self.source_motion, scale_ratio)
-        return ke.animation.SkeletonMotion.from_arrays(
-            skeleton_tree=source.skeleton_tree,
-            root_translations=source.root_translations()[start:end],
-            local_rotations_wxyz=source.local_rotations_wxyz()[start:end],
-            fps=source.fps(),
-            motion_name=f"{source.motion_name()}_{start:06d}_{end:06d}",
+        self._displayed_points = key
+
+    def _source_slice(self, start: int, end: int):
+        source = self._scaled_source()
+        return source._slice(
+            start, end, motion_name=f"{source.motion_name()}_{start:06d}_{end:06d}",
         )
 
     def _solve(self, *, start: int, count: int | None) -> None:
@@ -596,7 +665,6 @@ class IKRetargetConfigEditor(ke.App):
             self.status = "Load a config and source motion before solving."
             return
         try:
-            from kangengine.adapters.physx import PhysXMotionAdapter
             from kangengine.adapters.pyroki import (
                 PyrokiTrajectoryIKConfig,
                 retarget_motion_offline,
@@ -604,12 +672,19 @@ class IKRetargetConfigEditor(ke.App):
             )
 
             config = self._working_config()
-            source = self._source_slice(start, count)
+            end = self.source_motion.num_frames()
+            if count is not None:
+                end = min(end, start + count)
+            request_key = (config, start, end, self.detect_contacts)
+            if request_key == self._solved_request_key:
+                self._preview_solution(start)
+                self.status = f"Reused solved {end - start} frame(s)."
+                return
             if self.pyroki_model is None:
                 raise RuntimeError("load an IK retarget config before solving")
             validate_profile(config, self.pyroki_model)
             topology_key = (
-                source.num_frames(),
+                end - start,
                 tuple(mapping.target_link for mapping in config.link_mappings),
                 tuple(point.target_link for point in config.auxiliary_points),
                 tuple(config.local_alignment_pairs),
@@ -617,33 +692,17 @@ class IKRetargetConfigEditor(ke.App):
                 tuple(config.contact_links) if self.detect_contacts else (),
                 any(mapping.rotation_weight > 0.0 for mapping in config.link_mappings),
             )
-            request_key = (
-                config,
-                start,
-                source.num_frames(),
-                self.detect_contacts,
-            )
-            if (
-                request_key == self._solved_request_key
-                and self.solve_result is not None
-            ):
-                self.status = (
-                    f"Reused solved {self.solve_result.motion.num_frames()} frame(s)."
-                )
-                return
             if (
                 self._solver_topology_key is not None
                 and topology_key != self._solver_topology_key
             ):
                 import jax
 
-                self.solve_result = None
-                self.solve_config = None
-                self.solve_buffers = None
-                self._solved_request_key = None
+                self._clear_solution()
                 jax.clear_caches()
                 gc.collect()
             self._solver_topology_key = topology_key
+            source = self._source_slice(start, end)
             self.status = f"Solving {source.num_frames()} frame(s)..."
             result = retarget_motion_offline(
                 source,
@@ -657,19 +716,11 @@ class IKRetargetConfigEditor(ke.App):
                     window_overlap=32,
                 ),
             )
-            adapter = PhysXMotionAdapter(self.layout)
-            adapter.validate_articulation(self.robot.articulation)
             self.solve_result = result
-            self.solve_config = config
-            self.solve_buffers = adapter.pack(result.motion)
+            self.solved_q = result.motion.q
             self._solved_request_key = request_key
-            self.solve_frame_start = start
-            self._set_view_mode(RetargetViewMode.PREVIEW_RESULT)
-            self.sequencer.set_motions(
-                ["Source", "IK Result"],
-                [self.source_motion.num_frames(), result.motion.num_frames()],
-                [self.source_motion.fps(), result.motion.fps()],
-            )
+            self._displayed_target = None
+            self._preview_solution(start)
             solve = result.solve
             self.status = (
                 f"Solved {result.motion.num_frames()} frame(s): "
@@ -680,8 +731,43 @@ class IKRetargetConfigEditor(ke.App):
         except Exception as error:
             self.status = f"IK solve failed: {error}"
 
+    def _sync_solution(self) -> range | None:
+        solved = self._solution_range()
+        if solved is None and self.view_mode is RetargetViewMode.PREVIEW_RESULT:
+            self._apply_view_mode(RetargetViewMode.EDIT_MAPPING)
+        if solved != self._tracked_solution:
+            self._set_solution_tracks(solved)
+            self._tracked_solution = solved
+        return solved
+
+    def _set_solution_tracks(self, solved: range | None) -> None:
+        if solved is None:
+            self.sequencer._set_key_tracks([])
+            return
+
+        # An IK sample corresponds to exactly one source frame. Keep the
+        # original clock and loop bounds when solving only a subrange.
+        self.sequencer._set_key_tracks(
+            [
+                (
+                    "Source",
+                    ke.Vec4(*ke.preset_rgba(ke.ColorType.PASTEL_SKY)),
+                    [(0, self.source_motion.num_frames() - 1)],
+                ),
+                (
+                    "IK Result",
+                    ke.Vec4(*ke.preset_rgba(ke.ColorType.PASTEL_GREEN)),
+                    [(solved[0], solved[-1])],
+                ),
+            ]
+        )
+
+    def _preview_solution(self, start: int) -> None:
+        self.sequencer.set_current_frame(start)
+        self._set_view_mode(RetargetViewMode.PREVIEW_RESULT)
+
     def _save_solved_motion(self) -> None:
-        if self.solve_result is None:
+        if self._solution_range() is None:
             self.status = "Solve an IK motion before saving it."
             return
         try:
@@ -694,72 +780,54 @@ class IKRetargetConfigEditor(ke.App):
         except Exception as error:
             self.status = f"IK motion save failed: {error}"
 
-    def _apply_solved_pose(self) -> bool:
-        if self.solve_buffers is None:
-            return False
-        try:
-            if self.solve_config != self._working_config():
-                return False
-        except (TypeError, ValueError):
-            return False
-        local_frame = self.frame - self.solve_frame_start
-        frame_count = len(self.solve_buffers.joint_pos)
-        if not 0 <= local_frame < frame_count:
-            return False
-        buffers = self.solve_buffers
-        root_position = np.asarray(buffers.root_pos[local_frame]).copy()
-        root_position[0] += self._target_x()
-        self.robot.set_root_state(
-            None,
-            root_position,
-            buffers.root_quat_xyzw[local_frame],
-            buffers.root_vel[local_frame],
-            buffers.root_ang_vel[local_frame],
-            immediate=True,
-        )
-        self.robot.set_dof_state(
-            None,
-            buffers.joint_pos[local_frame],
-            buffers.joint_vel[local_frame],
-            immediate=True,
-        )
-        self.world.step(substeps=0, apply_commands=False)
-        self.sim_visual.sync()
-        return True
+    def _solution_range(self):
+        if self._solved_request_key is None:
+            return None
+        config, start, end, contacts = self._solved_request_key
+        if contacts != self.detect_contacts:
+            return None
+        if config != self._current_config():
+            return None
+        return range(start, end)
+
+    def check_output_range(self, frames: range) -> None:
+        if self.view_mode is not RetargetViewMode.PREVIEW_RESULT:
+            return
+        solved = self._solution_range()
+        if not solved:
+            raise ValueError("Solve the current IK settings before exporting the result.")
+        if frames[0] not in solved or frames[-1] not in solved:
+            raise ValueError(
+                f"Choose frames within the IK result ({solved[0]} to {solved[-1]})."
+            )
+
+    def clear_debug(self):
+        if self._displayed_points is not None:
+            self.app.clear_debug_points(f"{self.stage.path}/scaled_targets")
+            self._displayed_points = None
 
     def pre_render(self) -> None:
         if self.source_motion is None:
             self._apply_target_pose()
             return
-        scale_ratio = self.source_scale / self.default_source_scale
-        if self.sequencer.is_playing():
-            self.sequencer.set_current_time(
-                self.sequencer.current_time()
-                + self.get_delta_time() * self.sequencer.time_scale()
-            )
-        frame = int(self.sequencer.current_time() * self.source_motion.fps())
-        if self.sequencer.loop():
-            frame %= self.source_motion.num_frames()
-        self.frame = max(0, min(frame, self.source_motion.num_frames() - 1))
+        self.sequencer._advance(self.app.get_delta_time())
+        solved = self._sync_solution()
         if self.source_visual is not None:
-            self.source_visual.set_scale(scale_ratio)
-            self.source_visual.offset = (self._source_x(), 0.0, 0.0)
-            self.source_visual.apply_frame(self.frame)
+            self._sync_source_visual()
         try:
             if (
                 self.config is None
                 or self.view_mode is not RetargetViewMode.EDIT_MAPPING
             ):
-                self.clear_debug_points("/IKCalibration/scaled_targets")
+                self.clear_debug()
             else:
-                self._update_target_preview(self.frame)
+                self._update_target_preview()
         except Exception as error:
-            self.clear_debug_points("/IKCalibration/scaled_targets")
-            self.status = f"Target preview unavailable: {error}"
-        if (
-            self.view_mode is not RetargetViewMode.PREVIEW_RESULT
-            or not self._apply_solved_pose()
-        ):
+            self.clear_debug()
+            self._preview_error = f"Target preview unavailable: {error}"
+        if self.view_mode is RetargetViewMode.PREVIEW_RESULT and self.frame in solved:
+            self._apply_target_pose(self.solved_q[self.frame - solved.start])
+        else:
             self._apply_target_pose()
 
     def on_ray_picked(self, result) -> None:
@@ -777,33 +845,30 @@ class IKRetargetConfigEditor(ke.App):
                 return
         if (
             self.view_mode is RetargetViewMode.EDIT_MAPPING
-            and self.sim_visual is not None
+            and result.hit
+            and result.prim
         ):
-            picked = self.sim_visual.pick_body(result)
-            if picked is not None and 0 <= picked.body_id < len(
-                self.target_visual_link_names
+            binding = result.prim.get_articulation_binding_component()
+            if (
+                binding
+                and binding.articulation_root_path == self._target_path
+                and binding.body_name in self.target_link_names
             ):
-                name = self.target_visual_link_names[picked.body_id]
-                if name in self.target_link_names:
-                    self.selected_target_link_name = name
-                    self.new_target_link = name
-                    self.status = f"Selected target link: {name}"
+                self.selected_target_link_name = self.new_target_link = (
+                    binding.body_name
+                )
+                self.status = f"Selected target link: {binding.body_name}"
 
     def _clear_all(self) -> None:
         self._release_loaded_assets()
-        self.config = None
+        self.config = self._saved_config = None
+        self._reset_source()
         self.target_profile = None
         self.target_profile_path_text = ""
-        self.mjcf_path = None
         self.config_path_text = ""
-        self.source_path = None
-        self.source_path_text = ""
-        self.solve_result = None
-        self.solve_config = None
-        self.solve_buffers = None
+        self.source_panel.clear()
         self.pyroki_model = None
         self._solver_topology_key = None
-        self._solved_request_key = None
         self.link_mappings = []
         self.selected_source_joint_name = None
         self.selected_target_link_name = None
@@ -811,8 +876,6 @@ class IKRetargetConfigEditor(ke.App):
         self.local_alignment_pairs = []
         self.foot_shape_pairs = []
         self.contact_links = []
-        self.sequencer.clear_motions()
-        self.view_mode = RetargetViewMode.EDIT_MAPPING
         self.confirm_clear_all = False
         self.status = "Editor cleared. Load an IK pair config to begin."
 
@@ -829,16 +892,12 @@ class IKRetargetConfigEditor(ke.App):
             float(max(0, self.source_motion.num_frames() - 1)),
         )
         if changed:
-            self.frame = int(round(frame))
-            self.sequencer.set_current_time(
-                self.frame / max(float(self.source_motion.fps()), 1.0e-6)
-            )
-        scale_multiplier = self.source_scale / self.default_source_scale
+            self.sequencer.set_current_frame(round(frame))
         changed, scale_multiplier = imgui.slider_float(
-            "source scale multiplier", scale_multiplier, 0.01, 100.0
+            "source scale multiplier", self._source_multiplier, 0.01, 100.0
         )
         if changed:
-            self.source_scale = self.default_source_scale * float(scale_multiplier)
+            self._source_multiplier = scale_multiplier
         changed, root_height = imgui.slider_float(
             "root height offset", self.root_height_offset, -0.5, 0.5
         )
@@ -937,7 +996,6 @@ class IKRetargetConfigEditor(ke.App):
                 )
                 self.link_mappings = retained
                 self.selected_mapping = len(retained) - 1
-                self._target_preview_key = None
                 self.status = f"Mapped {source_name} -> {target_name}"
         imgui.begin_child("ik_link_mappings", 0.0, 190.0, True)
         for index, mapping in enumerate(self.link_mappings):
@@ -949,19 +1007,15 @@ class IKRetargetConfigEditor(ke.App):
         imgui.end_child()
         if 0 <= self.selected_mapping < len(self.link_mappings):
             mapping = self.link_mappings[self.selected_mapping]
-            changed_source, source_joint = imgui.input_text(
+            _, source_joint = imgui.input_text(
                 "source joint##mapping", mapping.source_joint
             )
-            changed_target, target_link = imgui.input_text(
+            _, target_link = imgui.input_text(
                 "target link##mapping", mapping.target_link
             )
             _, region = imgui.input_text("region##mapping", mapping.region or "")
-            _, position_weight = imgui.slider_float(
-                "position weight", mapping.position_weight, 0.0, 10.0
-            )
-            _, rotation_weight = imgui.slider_float(
-                "rotation weight", mapping.rotation_weight, 0.0, 10.0
-            )
+            position_weight = _weight_slider("position weight", mapping.position_weight)
+            rotation_weight = _weight_slider("rotation weight", mapping.rotation_weight)
             position_offset = self._vec3_controls(
                 "position offset",
                 mapping.position_offset,
@@ -969,7 +1023,7 @@ class IKRetargetConfigEditor(ke.App):
                 maximum=1.0,
             )
             use_position_scale = mapping.position_scale is not None
-            changed_scale, use_position_scale = imgui.checkbox(
+            _, use_position_scale = imgui.checkbox(
                 "custom position scale", use_position_scale
             )
             position_scale = (
@@ -984,38 +1038,23 @@ class IKRetargetConfigEditor(ke.App):
             rotation_offset = self._quat_controls(
                 "rotation offset", mapping.rotation_offset_wxyz
             )
-            if (
-                changed_source
-                or changed_target
-                or region != (mapping.region or "")
-                or (
-                    position_weight != mapping.position_weight
-                    or rotation_weight != mapping.rotation_weight
-                    or position_offset != mapping.position_offset
-                    or changed_scale
-                    or position_scale != mapping.position_scale
-                    or rotation_offset != mapping.rotation_offset_wxyz
+            try:
+                self.link_mappings[self.selected_mapping] = _edited(
+                    mapping,
+                    source_joint=source_joint,
+                    target_link=target_link,
+                    region=region or None,
+                    position_weight=position_weight,
+                    rotation_weight=rotation_weight,
+                    position_scale=position_scale,
+                    position_offset=position_offset,
+                    rotation_offset_wxyz=rotation_offset,
                 )
-            ):
-                try:
-                    self.link_mappings[self.selected_mapping] = replace(
-                        mapping,
-                        source_joint=source_joint,
-                        target_link=target_link,
-                        region=region or None,
-                        position_weight=float(position_weight),
-                        rotation_weight=float(rotation_weight),
-                        position_scale=position_scale,
-                        position_offset=position_offset,
-                        rotation_offset_wxyz=rotation_offset,
-                    )
-                    self._target_preview_key = None
-                except ValueError as error:
-                    self.status = f"Mapping edit rejected: {error}"
+            except ValueError as error:
+                self.status = f"Mapping edit rejected: {error}"
             if retarget_button("Remove selected mapping", "danger"):
                 self.link_mappings.pop(self.selected_mapping)
                 self.selected_mapping = -1
-                self._target_preview_key = None
         _, self.new_source_joint = imgui.input_text(
             "new source joint", self.new_source_joint
         )
@@ -1030,7 +1069,6 @@ class IKRetargetConfigEditor(ke.App):
                     )
                 )
                 self.selected_mapping = len(self.link_mappings) - 1
-                self._target_preview_key = None
             except Exception as error:
                 self.status = f"Mapping add failed: {error}"
 
@@ -1082,9 +1120,9 @@ class IKRetargetConfigEditor(ke.App):
             target_offset = self._vec3_controls(
                 "target offset", point.target_offset, minimum=-1.0, maximum=1.0
             )
-            _, weight = imgui.slider_float("weight##aux", point.weight, 0.0, 10.0)
+            weight = _weight_slider("weight##aux", point.weight)
             try:
-                self.auxiliary_points[self.selected_auxiliary] = replace(
+                self.auxiliary_points[self.selected_auxiliary] = _edited(
                     point,
                     name=name,
                     source_joint=source_joint,
@@ -1092,7 +1130,7 @@ class IKRetargetConfigEditor(ke.App):
                     region=region or None,
                     source_offset=source_offset,
                     target_offset=target_offset,
-                    weight=float(weight),
+                    weight=weight,
                 )
             except ValueError as error:
                 self.status = f"Auxiliary edit rejected: {error}"
@@ -1167,12 +1205,12 @@ class IKRetargetConfigEditor(ke.App):
         imgui.same_line()
         if retarget_button("Solve 100 Frames", "primary"):
             self._solve(start=self.frame, count=100)
-        imgui.same_line()
         if retarget_button("Solve Full Motion", "success"):
             self._solve(start=0, count=None)
-        if self.solve_result is not None:
+        solved = self._sync_solution()
+        if solved is not None:
             solve = self.solve_result.solve
-            imgui.text(
+            imgui.text_wrapped(
                 f"RMSE {solve.initial_position_rmse:.4f} -> "
                 f"{solve.position_rmse:.4f} m | iterations {solve.iterations} | "
                 f"converged {solve.converged}"
@@ -1195,8 +1233,7 @@ class IKRetargetConfigEditor(ke.App):
             if retarget_button("Save Solved Motion", "success"):
                 self._save_solved_motion()
 
-    def render(self) -> None:
-        imgui.begin("IK Retarget Config")
+    def draw(self) -> None:
         if retarget_button("Clear All", "danger"):
             self.confirm_clear_all = True
         if self.confirm_clear_all:
@@ -1216,7 +1253,7 @@ class IKRetargetConfigEditor(ke.App):
             current_scale=(
                 None
                 if self.source_motion is None
-                else self.source_scale / self.default_source_scale
+                else self._source_multiplier
             ),
             filters="Motion files{.bvh,.fbx}",
             use_file_scale_on_select=self.config is None,
@@ -1249,8 +1286,8 @@ class IKRetargetConfigEditor(ke.App):
             self.status = "Target profile selected. Load it when ready."
         if self.target_profile is not None:
             imgui.text(f"Robot: {self.target_profile.name}")
-            imgui.text_disabled(f"Kinematics (URDF): {self.target_profile.skeleton}")
-            imgui.text_disabled(
+            imgui.text_wrapped(f"Kinematics (URDF): {self.target_profile.skeleton}")
+            imgui.text_wrapped(
                 f"Visual/articulation: {self.target_profile.visual_skeleton}"
             )
         imgui.separator()
@@ -1278,18 +1315,14 @@ class IKRetargetConfigEditor(ke.App):
         selected_mode = retarget_view_mode_buttons(
             self.view_mode,
             source_available=self.source_motion is not None,
-            result_available=self.solve_result is not None,
+            result_available=self._solution_range() is not None,
         )
         if selected_mode is not self.view_mode:
             self._set_view_mode(selected_mode)
         imgui.text_disabled("Edit Mapping enables picking; previews are read-only.")
 
         if self.config is None:
-            imgui.text(self.status)
-            imgui.end()
-            if self.source_motion is not None:
-                self.sequencer.build_panel()
-            self._finish_frame()
+            imgui.text_wrapped(self.status)
             return
 
         imgui.text(
@@ -1297,9 +1330,7 @@ class IKRetargetConfigEditor(ke.App):
             f"({self.config.source_profile.coordinate_system})"
         )
         if self.source_motion is None:
-            imgui.text(self.status)
-            imgui.end()
-            self._finish_frame()
+            imgui.text_wrapped(self.status)
             return
 
         self._render_alignment_panel()
@@ -1332,51 +1363,6 @@ class IKRetargetConfigEditor(ke.App):
         if retarget_button("Save IK retarget config", "success"):
             self._try_save()
         imgui.separator()
-        imgui.text(self.status)
-        imgui.end()
-
-        self.sequencer.build_panel()
-
-        self._finish_frame()
-
-    def _finish_frame(self) -> None:
-        self.rendered_frames += 1
-        if self.max_frames > 0 and self.rendered_frames >= self.max_frames:
-            self.request_close()
-
-    def cleanup(self) -> None:
-        self._release_loaded_assets()
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path)
-    parser.add_argument("--input", type=Path)
-    parser.add_argument("--output", type=Path)
-    parser.add_argument("--width", type=int, default=1440)
-    parser.add_argument("--height", type=int, default=900)
-    parser.add_argument("--headless", action="store_true")
-    parser.add_argument(
-        "--frames",
-        type=int,
-        default=0,
-        help="Close after this many rendered frames; useful for smoke checks.",
-    )
-    args = parser.parse_args()
-
-    app = IKRetargetConfigEditor(
-        source_path=(None if args.input is None else args.input.expanduser().resolve()),
-        output_path=(
-            None if args.output is None else args.output.expanduser().resolve()
-        ),
-        config_path=(
-            None if args.config is None else args.config.expanduser().resolve()
-        ),
-        max_frames=args.frames,
-    )
-    app.initialize(args.width, args.height, False, ke.UpAxis.Z, headless=args.headless)
-    app.start()
-
-
-if __name__ == "__main__":
-    main()
+        if self._preview_error and self.view_mode is RetargetViewMode.EDIT_MAPPING:
+            imgui.text_wrapped(self._preview_error)
+        imgui.text_wrapped(self.status)

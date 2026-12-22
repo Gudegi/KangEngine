@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import argparse
+from copy import copy
 from dataclasses import replace
 from enum import Enum, auto
 from pathlib import Path
@@ -19,8 +19,11 @@ from kangengine.utils.batched_rotations import (
     quat_wxyz_from_angle_axis,
     quat_wxyz_multiply,
 )
-from retarget_editor_common import (
+
+from .preview_stage import PreviewStage
+from .retarget_editor_common import (
     RetargetFileDialogs,
+    coordinates,
     RetargetMotionPreview,
     RetargetSourceLoader,
     RetargetSourcePanel,
@@ -114,7 +117,7 @@ class EditableSkeleton:
 
     def __init__(
         self,
-        app: RetargetEditor,
+        editor: RetargetEditor,
         label: str,
         tree: animation.SkeletonTree,
         asset_path: Path,
@@ -124,13 +127,13 @@ class EditableSkeleton:
         joint_color: tuple[float, float, float, float],
         initial_local_rotations: np.ndarray | None = None,
     ) -> None:
-        self.app = app
+        self.app = app = editor.app
         self.label = label
         self.tree = tree
         self.bind_root = bind_root
         self.color = np.asarray(color, dtype=np.float32)
         self.joint_color = np.asarray(joint_color, dtype=np.float32)
-        self.root_path = f"/Retarget/{label}"
+        self.root_path = f"{editor.stage.path}/Calibration/{label}"
         self.root_prim = scene.Prim.define_manipulation_group(
             app.scene.native, self.root_path
         )
@@ -163,7 +166,9 @@ class EditableSkeleton:
             translation = bind_root if joint == 0 else tree.local_translation(joint)
             prim.set_local_translation(translation)
             prim.set_local_quat_wxyz(ke.Quat(*self.default_local_rotations[joint]))
-            handle = app.scene.add_mesh(f"{path}/handle", sphere, app.materials.common)
+            handle = app.scene.add_mesh(
+                f"{path}/handle", sphere, editor.materials.common
+            )
             handle.set_base_color(joint_color)
             self.joint_prims.append(prim)
             self.joint_paths[path] = joint
@@ -173,7 +178,7 @@ class EditableSkeleton:
             try:
                 self.skin = visual.SkinVisual.from_fbx(
                     app=app,
-                    material=app.materials.common,
+                    material=editor.materials.common,
                     fbx_path=str(asset_path),
                     path=f"{self.root_path}/skin",
                     scale=_default_scale(asset_path),
@@ -184,14 +189,14 @@ class EditableSkeleton:
                 self.skin.set_pickable(False)
                 self.sync_skin()
             except Exception as error:
-                app.status = f"Skeleton loaded; skinned mesh unavailable: {error}"
+                editor.status = f"Skeleton loaded; skinned mesh unavailable: {error}"
         elif asset_path.suffix.lower() == ".xml":
             try:
                 self.surface = visual.ArticulatedSurface.create_from_mjcf(
                     app=app,
                     path=f"{self.root_path}/surface",
                     mjcf_path=asset_path,
-                    material=app.materials.common,
+                    material=editor.materials.common,
                     color=(*color[:3], 0.18),
                     scale=_default_scale(asset_path),
                     order="DFS",
@@ -201,7 +206,7 @@ class EditableSkeleton:
                 self.surface.set_pickable(False)
                 self.sync_skin()
             except Exception as error:
-                app.status = f"Skeleton loaded; MJCF surface unavailable: {error}"
+                editor.status = f"Skeleton loaded; MJCF surface unavailable: {error}"
         elif asset_path.suffix.lower() == ".bvh":
             try:
                 config = visual.SkeletalVisualConfig(
@@ -216,14 +221,14 @@ class EditableSkeleton:
                 state = self._world_position_state()
                 self.bvh_overlay = visual.SkeletalVisual.define(
                     app=app,
-                    material=app.materials.common,
+                    material=editor.materials.common,
                     path=f"{self.root_path}/bvh_overlay",
                     state=state,
                     config=config,
                 )
                 self.bvh_overlay.set_pickable(False)
             except Exception as error:
-                app.status = f"Skeleton loaded; BVH surface unavailable: {error}"
+                editor.status = f"Skeleton loaded; BVH surface unavailable: {error}"
 
     def joint_from_prim(self, prim) -> int | None:
         if prim is None:
@@ -307,9 +312,12 @@ class EditableSkeleton:
         if self.bvh_overlay is not None:
             self.bvh_overlay.set_visible(visible)
         if not visible:
-            self.app.clear_debug_lines(f"{self.root_path}/bones")
-            for joint in range(self.tree.num_joints()):
-                self.app.clear_debug_lines(f"{self.root_path}/axis/{joint}")
+            self.clear_debug()
+
+    def clear_debug(self):
+        self.app.clear_debug_lines(f"{self.root_path}/bones")
+        for joint in range(self.tree.num_joints()):
+            self.app.clear_debug_lines(f"{self.root_path}/axis/{joint}")
 
     def sync_handle_scale(self) -> None:
         # Handles are editor affordances, not skeleton geometry. Cancel the
@@ -370,19 +378,21 @@ class EditableSkeleton:
         return value
 
 
-class RetargetEditor(ke.App):
+class RetargetEditor:
     def __init__(
         self,
+        app,
         source_path: Path | None = None,
         target_path: Path | None = None,
         config_path: Path | None = None,
         *,
+        output_path: Path | None = None,
         ascend_person: str = "second_person",
         ascend_pose_key: str = "opt_pose",
         ascend_translation_key: str = "opt_trans",
         ascend_fps: float = 30.0,
     ) -> None:
-        super().__init__()
+        self.app = app
         source_path_text = "" if source_path is None else str(source_path)
         self.target_path_text = "" if target_path is None else str(target_path)
         self.config_path_text = (
@@ -390,18 +400,11 @@ class RetargetEditor(ke.App):
             if config_path is None
             else str(config_path)
         )
-        self.motion_path_text = "retargeted_motion.bvh"
-        source_settings = RetargetSourceSettings(
-            coordinate_system=ke.animation.CoordinateSystem.Y_UP_Z_FORWARD,
-            translation_unit_scale=(
-                RetargetSourceSettings.default_scale(source_path)
-                if source_path is not None
-                else 1.0
-            ),
+        self.motion_path_text = (
+            str(output_path) if output_path else "retargeted_motion.bvh"
         )
         self.source_panel = RetargetSourcePanel(
             path_text=source_path_text,
-            settings=source_settings,
             dialog_key="angle_source_motion",
         )
         self.target_coordinates = ke.utils.CoordinateSystem.Y_UP_Z_FORWARD
@@ -410,20 +413,18 @@ class RetargetEditor(ke.App):
         self.ascend_pose_key = ascend_pose_key
         self.ascend_translation_key = ascend_translation_key
         self.ascend_fps = ascend_fps
+        self.config: animation.AngleRetargetConfig | None = None
+        self._saved_config = None
 
     def setup(self) -> None:
-        self.set_ui_layout_mode(ke.UILayoutMode.EDITOR)
-        self.materials = self.create_standard_materials()
-        self.scene.add_ground(
-            path="/ground", scale=20.0, material=self.materials.ground
-        )
-        self.set_camera_view(position=(0.0, 1.8, 6.0), target=(0.0, 1.0, 0.0))
-        self.set_interaction_mode(ke.InteractionMode.INSPECT)
+        self.stage = PreviewStage(self.app, "Angle", ke.UpAxis.Y)
+        self.materials = self.app.create_standard_materials()
+        self.stage.set_camera(position=(0.0, 1.8, 6.0), target=(0.0, 1.0, 0.0))
+        self.app.set_interaction_mode(ke.InteractionMode.INSPECT)
         self.edit_mode = EditMode.INSPECT
         self.source_motion: animation.SkeletonMotion | None = None
         self.source_edit: EditableSkeleton | None = None
         self.target_edit: EditableSkeleton | None = None
-        self.config: animation.AngleRetargetConfig | None = None
         self.selected_source_joint: int | None = None
         self.selected_target_joint: int | None = None
         self.selected_side: str | None = None
@@ -431,21 +432,10 @@ class RetargetEditor(ke.App):
         self.retarget_source_motion: animation.SkeletonMotion | None = None
         self.source_preview: RetargetMotionPreview | None = None
         self.target_preview: RetargetMotionPreview | None = None
-        self.source_preview_skin: visual.SkinVisual | None = None
-        self.target_preview_skin: visual.SkinVisual | None = None
-        self.target_preview_surface: visual.ArticulatedSurface | None = None
-        self.preview_source_motion: animation.SkeletonMotion | None = None
-        self.preview_target_motion: animation.SkeletonMotion | None = None
-        self.preview_source_rotations: np.ndarray | None = None
-        self.preview_target_rotations: np.ndarray | None = None
         self.sequencer = ke.MotionSequencerPanel()
-        self.sequencer.set_overlay(True)
-        self.sequencer.set_overlay_width_ratio(1.0)
         self.sequencer.set_playing(False)
         self.dialogs = RetargetFileDialogs()
-        self.showing_result = False
-        self.preview_source_only = False
-        self.active_preview: str | None = None
+        self.view_mode = RetargetViewMode.EDIT_MAPPING
         self.preview_needs_rebuild = True
         self.confirm_clear_all = False
         self.scale_side = "B"
@@ -507,32 +497,14 @@ class RetargetEditor(ke.App):
 
     def _render_coordinate_selector(self, label: str, attribute: str) -> None:
         current = getattr(self, attribute)
-        imgui.text(label)
-        imgui.same_line()
-        for index, (value, text) in enumerate(
-            (
-                (ke.utils.CoordinateSystem.Y_UP_Z_FORWARD, "Y-up Z-fwd"),
-                (
-                    ke.utils.CoordinateSystem.Y_UP_NEG_Z_FORWARD,
-                    "Y-up -Z-fwd",
-                ),
-                (ke.utils.CoordinateSystem.Z_UP_X_FORWARD, "Z-up X-fwd"),
+        selected = coordinates(label, current)
+        if selected != current:
+            setattr(self, attribute, selected)
+            self.status = (
+                "Output axes apply when saving."
+                if attribute == "output_coordinates"
+                else "Reload the asset to apply the new axes."
             )
-        ):
-            active = current == value
-            if _button(
-                f"{'* ' if active else ''}{text}##{attribute}",
-                "primary" if active else "neutral",
-            ):
-                setattr(self, attribute, value)
-                suffix = (
-                    " It will be applied when saving."
-                    if attribute == "output_coordinates"
-                    else " Reload its asset to apply."
-                )
-                self.status = f"{label} set to {text}.{suffix}"
-            if index != 2:
-                imgui.same_line()
 
     def _load_source(self) -> None:
         try:
@@ -570,9 +542,7 @@ class RetargetEditor(ke.App):
                 self.source_motion = load_retarget_dataset_motion(
                     path,
                     dataset_skeleton,
-                    target_coordinate_system=(
-                        ke.utils.CoordinateSystem.Y_UP_Z_FORWARD
-                    ),
+                    target_coordinate_system=(ke.utils.CoordinateSystem.Y_UP_Z_FORWARD),
                     root_translation_offset=dataset_bind_root,
                     ascend_person=self.ascend_person,
                     ascend_pose_key=self.ascend_pose_key,
@@ -664,12 +634,13 @@ class RetargetEditor(ke.App):
             ),
         )
         self._set_edit_mode(EditMode.INSPECT)
+        self._saved_config = self._working_config()
         self.status = "A and B are ready. Choose any edit mode."
 
     def _show_calibration(self) -> None:
-        self.showing_result = False
-        self.preview_source_only = False
-        self.active_preview = None
+        self.sequencer.set_playing(False)
+        self.app.playback_controller.remove_target(self.sequencer)
+        self.view_mode = RetargetViewMode.EDIT_MAPPING
         self.preview_needs_rebuild = True
         if self.source_edit is not None:
             self.source_edit.set_visible(True)
@@ -679,91 +650,75 @@ class RetargetEditor(ke.App):
             self.source_preview.set_visible(False)
         if self.target_preview is not None:
             self.target_preview.set_visible(False)
-        if self.source_preview_skin is not None:
-            self.source_preview_skin.set_visible(False)
-        if self.target_preview_skin is not None:
-            self.target_preview_skin.set_visible(False)
-        if self.target_preview_surface is not None:
-            self.target_preview_surface.set_visible(False)
 
     def _clear_preview(self) -> None:
-        self.sequencer.set_playing(False)
         self._show_calibration()
-        self.clear_selection()
+        self.app.clear_selection()
         self._remove_preview_visuals()
         self.result_motion = None
         self.retarget_source_motion = None
-        self.preview_source_motion = None
-        self.preview_target_motion = None
-        self.preview_source_rotations = None
-        self.preview_target_rotations = None
         self.sequencer.set_current_time(0.0)
         self.status = "Preview and computed retarget motion cleared."
 
     def _remove_preview_visuals(self) -> None:
         # Bridges retain render-component and texture state in addition to
         # their scene prims. Release those owners before the parent fallback.
-        for preview in (self.source_preview_skin, self.target_preview_skin):
-            if preview is not None:
-                preview.remove()
-        if self.target_preview_surface is not None:
-            self.target_preview_surface.remove()
         for preview in (self.source_preview, self.target_preview):
             if preview is not None:
                 preview.remove()
-        self.remove_prim("/RetargetPreview")
+        self.app.remove_prim(f"{self.stage.path}/Preview")
         self.source_preview = None
         self.target_preview = None
-        self.source_preview_skin = None
-        self.target_preview_skin = None
-        self.target_preview_surface = None
-        self.active_preview = None
+        self.view_mode = RetargetViewMode.EDIT_MAPPING
         self.preview_needs_rebuild = False
 
     def _clear_all(self) -> None:
         self._clear_preview()
-        self.clear_selection()
-        self.clear_debug_lines("/Retarget/A/bones")
-        self.clear_debug_lines("/Retarget/B/bones")
-        self.clear_debug_points("/Retarget/selection/A")
-        self.clear_debug_points("/Retarget/selection/B")
-        self.remove_prim("/Retarget")
+        self.app.clear_selection()
+        self.clear_debug()
+        self.app.remove_prim(f"{self.stage.path}/Calibration")
         self.source_motion = None
         self.source_edit = None
         self.target_edit = None
-        self.config = None
+        self.config = self._saved_config = None
         self.selected_source_joint = None
         self.selected_target_joint = None
         self.selected_side = None
         self.overlapped = False
         self.target_position_before_overlap = None
-        self.source_path_text = ""
+        self.source_panel.clear()
         self.target_path_text = ""
         self.config_path_text = ""
         self.motion_path_text = ""
         self.edit_mode = EditMode.INSPECT
         self.scale_side = "B"
-        self.set_interaction_mode(ke.InteractionMode.INSPECT)
+        self.app.set_interaction_mode(ke.InteractionMode.INSPECT)
         self.confirm_clear_all = False
         self.status = "Editor cleared. Load source A and target B to begin."
 
     def _set_edit_mode(self, mode: EditMode) -> None:
         self.edit_mode = mode
         self._show_calibration()
-        self.clear_selection()
+        self.app.clear_selection()
+        self.resume()
+
+    def resume(self):
+        if self.showing_result:
+            return
+        mode = self.edit_mode
         if mode in (EditMode.INSPECT, EditMode.MAPPING):
-            self.set_interaction_mode(ke.InteractionMode.INSPECT)
+            self.app.set_interaction_mode(ke.InteractionMode.INSPECT)
         else:
-            self.set_interaction_mode(ke.InteractionMode.EDIT)
+            self.app.set_interaction_mode(ke.InteractionMode.EDIT)
         if mode == EditMode.FACING and self.target_edit is not None:
-            self.set_gizmo_operation(ke.GizmoOperation.ROTATE)
-            self.set_gizmo_space(ke.GizmoSpace.WORLD)
-            self.select_prim(self.target_edit.root_prim)
+            self.app.set_gizmo_operation(ke.GizmoOperation.ROTATE)
+            self.app.set_gizmo_space(ke.GizmoSpace.WORLD)
+            self.app.select_prim(self.target_edit.root_prim)
         elif mode == EditMode.SCALE and self.target_edit is not None:
             self._select_scale_root(self.scale_side)
         elif mode == EditMode.BIND_POSE:
-            self.set_gizmo_operation(ke.GizmoOperation.ROTATE)
-            self.set_gizmo_space(ke.GizmoSpace.LOCAL)
+            self.app.set_gizmo_operation(ke.GizmoOperation.ROTATE)
+            self.app.set_gizmo_space(ke.GizmoSpace.LOCAL)
             self.status = "Click any A/B joint handle and rotate it in local space."
         elif mode == EditMode.MAPPING:
             self.status = "Select one A joint and one B joint, then map the pair."
@@ -773,9 +728,9 @@ class RetargetEditor(ke.App):
         if editable is None:
             return
         self.scale_side = side
-        self.set_gizmo_operation(ke.GizmoOperation.SCALE)
-        self.set_gizmo_space(ke.GizmoSpace.LOCAL)
-        self.select_prim(editable.root_prim)
+        self.app.set_gizmo_operation(ke.GizmoOperation.SCALE)
+        self.app.set_gizmo_space(ke.GizmoSpace.LOCAL)
+        self.app.select_prim(editable.root_prim)
         self.status = f"Scaling {side}; uniform scale is enforced."
 
     def _toggle_overlap(self) -> None:
@@ -858,9 +813,19 @@ class RetargetEditor(ke.App):
         self.preview_needs_rebuild = True
         self.status = f"Matched target B bind-root height to A: Y={target[1]:g}."
 
-    def _sync_config(self) -> animation.AngleRetargetConfig:
+    def has_unsaved_edits(self) -> bool:
+        return self.config is not None and self._working_config() != self._saved_config
+
+    def _copy_config(self) -> animation.AngleRetargetConfig:
+        # The mapping is edited in place. Keep snapshots independent of the UI.
+        config = copy(self.config)
+        config.joint_map = self.config.joint_map.copy()
+        return config
+
+    def _working_config(self) -> animation.AngleRetargetConfig:
         if self.source_edit is None or self.target_edit is None or self.config is None:
             raise RuntimeError("source and target are not ready")
+        config = self._copy_config()
         source_rotations = self.source_edit.local_rotations()
         target_rotations = self.target_edit.local_rotations()
         facing = torch.tensor(
@@ -870,11 +835,11 @@ class RetargetEditor(ke.App):
         target_rotations[0] = quat_wxyz_multiply(
             facing, torch.from_numpy(target_rotations[0])
         ).numpy()
-        self.config.source_bind_local_wxyz = {
+        config.source_bind_local_wxyz = {
             name: tuple(float(v) for v in source_rotations[i])
             for i, name in enumerate(self.source_edit.tree.node_names())
         }
-        self.config.target_bind_local_wxyz = {
+        config.target_bind_local_wxyz = {
             name: tuple(float(v) for v in target_rotations[i])
             for i, name in enumerate(self.target_edit.tree.node_names())
         }
@@ -883,25 +848,25 @@ class RetargetEditor(ke.App):
         # The gizmo scales are the factors needed to display A and B at the
         # same size: source_scale * A == target_scale * B. Therefore B/A,
         # which scales source root motion into target units, is A-scale/B-scale.
-        self.config.translation_scale = source_scale / target_scale
+        config.translation_scale = source_scale / target_scale
         # Bind roots belong to the motion/skeleton coordinate systems. The
         # editor's side-by-side and overlap transforms are viewport-only.
-        self.config.source_bind_root = self.source_edit.bind_root
-        self.config.target_bind_root = self.target_edit.bind_root
-        if self.config.source_profile is None or self.config.target_profile is None:
+        config.source_bind_root = self.source_edit.bind_root
+        config.target_bind_root = self.target_edit.bind_root
+        if config.source_profile is None or config.target_profile is None:
             raise RuntimeError("retarget profiles are not initialized")
-        self.config.source_profile = replace(
-            self.config.source_profile,
+        config.source_profile = replace(
+            config.source_profile,
             coordinate_system=self.source_coordinates.value,
             translation_unit_scale=self.source_translation_unit_scale,
             has_armature_joint=self.source_has_armature_joint,
         )
-        self.config.target_profile = replace(
-            self.config.target_profile,
+        config.target_profile = replace(
+            config.target_profile,
             coordinate_system=self.target_coordinates.value,
         )
-        self.config.output_coordinate_system = self.output_coordinates.value
-        return self.config
+        config.output_coordinate_system = self.output_coordinates.value
+        return config
 
     def _load_config(self) -> None:
         try:
@@ -928,12 +893,12 @@ class RetargetEditor(ke.App):
                 raise FileNotFoundError(f"target skeleton not found: {target_path}")
 
             self._clear_preview()
-            self.clear_selection()
-            self.remove_prim("/Retarget")
+            self.app.clear_selection()
+            self.app.remove_prim(f"{self.stage.path}/Calibration")
             self.source_motion = None
             self.source_edit = None
             self.target_edit = None
-            self.config = None
+            self.config = self._saved_config = None
             self.selected_source_joint = None
             self.selected_target_joint = None
             self.selected_side = None
@@ -974,6 +939,7 @@ class RetargetEditor(ke.App):
             self.source_edit.root_prim.set_local_scale(ke.Vec3(scale, scale, scale))
             self.target_edit.root_prim.set_local_scale(ke.Vec3(1.0, 1.0, 1.0))
             self._set_edit_mode(EditMode.INSPECT)
+            self._saved_config = self._working_config()
             self.status = (
                 f"Config loaded with source "
                 f"{Path(self.source_path_text).name} "
@@ -991,7 +957,10 @@ class RetargetEditor(ke.App):
                 self._path(self.config_path_text)
             )
             self.config_path_text = str(output_path)
-            path = self._sync_config().save(output_path)
+            config = self._working_config()
+            path = config.save(output_path)
+            self.config = config
+            self._saved_config = self._copy_config()
             self.status = f"Config saved: {path}"
         except Exception as error:
             self.status = f"Config save failed: {error}"
@@ -1077,13 +1046,13 @@ class RetargetEditor(ke.App):
     def _sync_selection_markers(self) -> None:
         selections = (
             (
-                "/Retarget/selection/A",
+                f"{self.stage.path}/Calibration/selection/A",
                 self.source_edit,
                 self.selected_source_joint,
                 (0.2, 0.7, 1.0, 1.0),
             ),
             (
-                "/Retarget/selection/B",
+                f"{self.stage.path}/Calibration/selection/B",
                 self.target_edit,
                 self.selected_target_joint,
                 (1.0, 0.45, 0.1, 1.0),
@@ -1091,10 +1060,10 @@ class RetargetEditor(ke.App):
         )
         for path, editable, joint, color in selections:
             if editable is None or joint is None:
-                self.clear_debug_points(path)
+                self.app.clear_debug_points(path)
                 continue
             position = _vec3_tuple(editable.joint_prims[joint].get_world_translation())
-            self.log_debug_points(
+            self.app.log_debug_points(
                 path,
                 np.asarray([position], dtype=np.float32),
                 np.asarray([color], dtype=np.float32),
@@ -1105,7 +1074,7 @@ class RetargetEditor(ke.App):
         if self.source_motion is None or self.target_edit is None:
             return
         try:
-            config = self._sync_config()
+            config = self._working_config()
             source = (
                 self.source_motion
                 if frame_limit is None
@@ -1126,215 +1095,127 @@ class RetargetEditor(ke.App):
         if self.result_motion is None or self.retarget_source_motion is None:
             self.status = "Compute a retarget result before previewing it."
             return
-        if not force_rebuild and self.active_preview == "retarget":
+        self._start_preview(
+            RetargetViewMode.PREVIEW_RESULT, force_rebuild=force_rebuild
+        )
+
+    @property
+    def showing_result(self) -> bool:
+        return self.view_mode is not RetargetViewMode.EDIT_MAPPING
+
+    def _preview_source(self) -> None:
+        if self.source_motion is not None and self.source_edit is not None:
+            self._start_preview(RetargetViewMode.PREVIEW_SOURCE)
+
+    def _start_preview(
+        self, mode: RetargetViewMode, *, force_rebuild: bool = False
+    ) -> None:
+        paired = mode is RetargetViewMode.PREVIEW_RESULT
+        if not force_rebuild and self.view_mode is mode:
             self.sequencer.set_current_time(0.0)
             self.sequencer.set_playing(False)
             self._apply_preview_time(0.0)
-            self.status = "Retarget preview reset to its first frame."
+            label = "Retarget" if paired else "Source"
+            self.status = f"{label} preview reset to its first frame."
             return
         if force_rebuild or self.preview_needs_rebuild:
             self._remove_preview_visuals()
-        source = self.retarget_source_motion
-        self.preview_source_only = False
-        self._ensure_preview_visuals(source)
-        self.sequencer.set_motions(
-            ["Source", "Retargeted"],
-            [source.num_frames(), self.result_motion.num_frames()],
-            [source.fps(), self.result_motion.fps()],
-        )
-        self.sequencer.set_current_time(0.0)
-        self.sequencer.set_playing(False)
-        self.active_preview = "retarget"
-        self.preview_needs_rebuild = False
-        self.status = "Previewing source and retargeted result."
+        for rig in (self.source_edit, self.target_edit):
+            if rig is not None:
+                rig.set_visible(False)
+        self.clear_debug()
 
-    def _preview_source(self) -> None:
-        if self.source_motion is None or self.source_edit is None:
-            return
-        if self.active_preview == "source":
-            self.sequencer.set_current_time(0.0)
-            self.sequencer.set_playing(False)
-            self._apply_preview_time(0.0)
-            self.status = "Source preview reset to its first frame."
-            return
-        source = self.source_motion
-        if self.preview_needs_rebuild:
-            self._remove_preview_visuals()
-        self.source_edit.set_visible(False)
-        if self.target_edit is not None:
-            self.target_edit.set_visible(False)
-        self.showing_result = True
-        self.preview_source_only = True
-        source = animation.scale_skeleton_motion(
-            source, self.source_edit.uniform_root_scale()
+        source = self.retarget_source_motion if paired else self.source_motion
+        self.source_preview = self._prepare_preview(
+            self.source_preview,
+            source,
+            self.source_edit,
+            self._path(self.source_path_text),
+            x=-1.5 if paired else 0.0,
         )
-        self._ensure_source_preview_visual(source)
-        if self.target_preview is not None:
+        if paired:
+            self.target_preview = self._prepare_preview(
+                self.target_preview,
+                self.result_motion,
+                self.target_edit,
+                self._path(self.target_path_text),
+                x=1.5,
+            )
+        elif self.target_preview is not None:
             self.target_preview.set_visible(False)
-        if self.target_preview_skin is not None:
-            self.target_preview_skin.set_visible(False)
-        if self.target_preview_surface is not None:
-            self.target_preview_surface.set_visible(False)
-        self.preview_source_motion = source
-        self.preview_source_rotations = source.local_rotations_wxyz()
-        self.sequencer.set_motions(["Source"], [source.num_frames()], [source.fps()])
-        self.sequencer.set_current_time(0.0)
+
+        self.app.playback_controller.add_target(self.sequencer)
+        if paired:
+            self.sequencer.set_motions(
+                ["Source", "Retargeted"],
+                [source.num_frames(), self.result_motion.num_frames()],
+                [source.fps(), self.result_motion.fps()],
+            )
+            self.status = "Previewing source and retargeted result."
+        else:
+            self.sequencer.set_motion("Source", source.num_frames(), source.fps())
+            self.status = f"Previewing source motion: {source.num_frames()} frames."
         self.sequencer.set_playing(False)
-        self.active_preview = "source"
+        self.view_mode = mode
         self.preview_needs_rebuild = False
-        self._apply_preview_time(0.0)
-        self.status = f"Previewing source motion: {source.num_frames()} frames."
 
-    def _ensure_source_preview_visual(self, source: animation.SkeletonMotion) -> None:
-        if self.source_preview is None:
-            self.source_preview = RetargetMotionPreview(
-                self,
-                self.materials.common,
-                "/RetargetPreview/A",
-                source,
-                config=visual.SkeletalVisualConfig(
-                    bone_color=ke.Vec4(0.25, 0.65, 1.0, 1.0), show_joints=True
-                ),
-            )
-        else:
-            self.source_preview.set_motion(source)
-        source_path = self._path(self.source_path_text)
-        if self.source_preview_skin is None and source_path.suffix.lower() == ".fbx":
-            self.source_preview_skin = visual.SkinVisual.from_fbx(
-                app=self,
+    def _prepare_preview(
+        self, preview, motion, rig, asset_path: Path, *, x: float
+    ) -> RetargetMotionPreview:
+        scale = rig.uniform_root_scale()
+        motion = animation.scale_skeleton_motion(motion, scale)
+        offset = (x, 0.0, 0.0)
+        if preview is not None:
+            preview.offset = offset
+            preview.set_motion(motion)
+            preview.set_visible(True)
+            return preview
+
+        target = rig is self.target_edit
+        side = "B" if target else "A"
+        color = (1.0, 0.55, 0.2) if target else (0.25, 0.65, 1.0)
+        preview = RetargetMotionPreview(
+            self.stage,
+            self.materials.common,
+            f"{self.stage.path}/Preview/{side}",
+            motion,
+            offset=offset,
+            config=visual.SkeletalVisualConfig(
+                bone_color=ke.Vec4(*color, 1.0), show_joints=True
+            ),
+        )
+        if asset_path.suffix.lower() == ".fbx":
+            preview.skin = visual.SkinVisual.from_fbx(
+                app=self.app,
                 material=self.materials.common,
-                fbx_path=str(source_path),
-                path="/RetargetPreview/A/skin",
-                scale=(
-                    _default_scale(source_path) * self.source_edit.uniform_root_scale()
-                ),
+                fbx_path=str(asset_path),
+                path=f"{preview.path}/skin",
+                scale=_default_scale(asset_path) * scale,
                 use_materials=True,
             )
-            self.source_preview_skin.set_pickable(False)
-        self.source_preview.set_visible(True)
-        if self.source_preview_skin is not None:
-            self.source_preview_skin.set_visible(True)
-
-    def _ensure_preview_visuals(self, source: animation.SkeletonMotion) -> None:
-        if (
-            self.source_edit is None
-            or self.target_edit is None
-            or self.result_motion is None
-        ):
-            return
-        self.source_edit.set_visible(False)
-        self.target_edit.set_visible(False)
-        self.showing_result = True
-        source = animation.scale_skeleton_motion(
-            source, self.source_edit.uniform_root_scale()
-        )
-        self.preview_target_motion = animation.scale_skeleton_motion(
-            self.result_motion, self.target_edit.uniform_root_scale()
-        )
-        self._ensure_source_preview_visual(source)
-        if self.target_preview is None:
-            self.target_preview = RetargetMotionPreview(
-                self,
-                self.materials.common,
-                "/RetargetPreview/B",
-                self.preview_target_motion,
-                config=visual.SkeletalVisualConfig(
-                    bone_color=ke.Vec4(1.0, 0.55, 0.2, 1.0), show_joints=True
-                ),
-            )
-        else:
-            self.target_preview.set_motion(self.preview_target_motion)
-        target_path = self._path(self.target_path_text)
-        if self.target_preview_skin is None and target_path.suffix.lower() == ".fbx":
-            self.target_preview_skin = visual.SkinVisual.from_fbx(
-                app=self,
+            preview.skin.set_pickable(False)
+        elif target and asset_path.suffix.lower() == ".xml":
+            preview.surface = visual.ArticulatedSurface.create_from_mjcf(
+                app=self.app,
+                path=f"{preview.path}/surface",
+                mjcf_path=asset_path,
                 material=self.materials.common,
-                fbx_path=str(target_path),
-                path="/RetargetPreview/B/skin",
-                scale=(
-                    _default_scale(target_path) * self.target_edit.uniform_root_scale()
-                ),
-                use_materials=True,
-            )
-            self.target_preview_skin.set_pickable(False)
-        if self.target_preview_surface is None and target_path.suffix.lower() == ".xml":
-            self.target_preview_surface = visual.ArticulatedSurface.create_from_mjcf(
-                app=self,
-                path="/RetargetPreview/B/surface",
-                mjcf_path=target_path,
-                material=self.materials.common,
-                color=(1.0, 0.55, 0.2, 0.35),
-                scale=_default_scale(target_path),
+                color=(*color, 0.35),
+                scale=_default_scale(asset_path),
                 order="DFS",
                 target_coordinate_system=ke.utils.CoordinateSystem.Y_UP_Z_FORWARD,
             )
-            self.target_preview_surface.set_casts_shadow(False)
-            self.target_preview_surface.set_pickable(False)
-        self.source_preview.set_visible(True)
-        self.target_preview.set_visible(True)
-        if self.source_preview_skin is not None:
-            self.source_preview_skin.set_visible(True)
-        if self.target_preview_skin is not None:
-            self.target_preview_skin.set_visible(True)
-        if self.target_preview_surface is not None:
-            self.target_preview_surface.set_visible(True)
-        self.preview_source_motion = source
-        self.preview_source_rotations = source.local_rotations_wxyz()
-        self.preview_target_rotations = (
-            self.preview_target_motion.local_rotations_wxyz()
-        )
-        self._apply_preview_time(0.0)
+            preview.surface.set_casts_shadow(False)
+            preview.surface.set_pickable(False)
+        if preview.skin is not None or preview.surface is not None:
+            preview.apply_frame(0)
+        return preview
 
     def _apply_preview_time(self, time: float) -> None:
-        if self.source_preview is None or self.preview_source_motion is None:
-            return
-        source_frame = int(time * self.preview_source_motion.fps())
-        if self.sequencer.loop():
-            source_frame %= self.preview_source_motion.num_frames()
-        else:
-            source_frame = min(
-                source_frame, self.preview_source_motion.num_frames() - 1
-            )
-        source_state = self.preview_source_motion.frame(source_frame)
-        source_root = source_state.root_translation()
-        source_x_offset = 0.0 if self.preview_source_only else -1.5
-        source_state.set_root_translation(
-            (source_root.x + source_x_offset, source_root.y, source_root.z)
-        )
-        self.source_preview.offset = (source_x_offset, 0.0, 0.0)
-        self.source_preview.apply_frame(source_frame)
-        if self.source_preview_skin is not None:
-            assert self.preview_source_rotations is not None
-            self.source_preview_skin.apply_pose(
-                _vec3_tuple(source_state.root_translation()),
-                self.preview_source_rotations[source_frame],
-            )
-        if (
-            self.preview_source_only
-            or self.preview_target_motion is None
-            or self.target_preview is None
-        ):
-            return
-        frame = int(time * self.preview_target_motion.fps())
-        if self.sequencer.loop():
-            frame %= self.preview_target_motion.num_frames()
-        else:
-            frame = min(frame, self.preview_target_motion.num_frames() - 1)
-        target_state = self.preview_target_motion.frame(frame)
-        target_root = target_state.root_translation()
-        target_state.set_root_translation(
-            (target_root.x + 1.5, target_root.y, target_root.z)
-        )
-        self.target_preview.offset = (1.5, 0.0, 0.0)
-        self.target_preview.apply_frame(frame)
-        if self.target_preview_skin is not None:
-            assert self.preview_target_rotations is not None
-            self.target_preview_skin.apply_pose(
-                _vec3_tuple(target_state.root_translation()),
-                self.preview_target_rotations[frame],
-            )
-        if self.target_preview_surface is not None:
-            self.target_preview_surface.apply_state(target_state)
+        loop = self.sequencer.loop()
+        self.source_preview.apply_time(time, loop=loop)
+        if self.view_mode is RetargetViewMode.PREVIEW_RESULT:
+            self.target_preview.apply_time(time, loop=loop)
 
     def _save_motion(self) -> None:
         if self.result_motion is None:
@@ -1369,13 +1250,13 @@ class RetargetEditor(ke.App):
                 manipulation_target is None
                 or manipulation_target.get_path() != editable.root_prim.get_path()
             ):
-                self.select_prim(editable.root_prim)
+                self.app.select_prim(editable.root_prim)
             return
         if self.source_edit is not None and not self.showing_result:
             joint = self.source_edit.joint_from_prim(result.prim)
             if joint is not None:
-                self.set_gizmo_operation(ke.GizmoOperation.ROTATE)
-                self.set_gizmo_space(ke.GizmoSpace.LOCAL)
+                self.app.set_gizmo_operation(ke.GizmoOperation.ROTATE)
+                self.app.set_gizmo_space(ke.GizmoSpace.LOCAL)
                 self.selected_source_joint = joint
                 self.selected_side = "A"
                 self.status = f"Selected A: {self.source_edit.tree.node_name(joint)}"
@@ -1383,43 +1264,39 @@ class RetargetEditor(ke.App):
         if self.target_edit is not None and not self.showing_result:
             joint = self.target_edit.joint_from_prim(result.prim)
             if joint is not None:
-                self.set_gizmo_operation(ke.GizmoOperation.ROTATE)
-                self.set_gizmo_space(ke.GizmoSpace.LOCAL)
+                self.app.set_gizmo_operation(ke.GizmoOperation.ROTATE)
+                self.app.set_gizmo_space(ke.GizmoSpace.LOCAL)
                 self.selected_target_joint = joint
                 self.selected_side = "B"
                 self.status = f"Selected B: {self.target_edit.tree.node_name(joint)}"
 
+    def clear_debug(self):
+        for rig in (self.source_edit, self.target_edit):
+            if rig is not None:
+                rig.clear_debug()
+        for side in ("A", "B"):
+            self.app.clear_debug_points(
+                f"{self.stage.path}/Calibration/selection/{side}"
+            )
+
     def pre_render(self) -> None:
-        if self.edit_mode == EditMode.BIND_POSE:
-            # Root alignment modes use translate/scale operations. Do not let
-            # those modes leak into joint editing on a later frame or pick.
-            self.set_gizmo_operation(ke.GizmoOperation.ROTATE)
-            self.set_gizmo_space(ke.GizmoSpace.LOCAL)
-        if self.edit_mode == EditMode.SCALE:
-            if self.source_edit is not None:
-                self.source_edit.force_uniform_root_scale()
-            if self.target_edit is not None:
-                self.target_edit.force_uniform_root_scale()
-        if self.source_edit is not None:
-            self.source_edit.sync_handle_scale()
-            self.source_edit.sync_skin()
-            self.source_edit.sync_debug(self.edit_mode == EditMode.BIND_POSE)
-        if self.target_edit is not None:
-            self.target_edit.sync_handle_scale()
-            self.target_edit.sync_skin()
-            self.target_edit.sync_debug(self.edit_mode == EditMode.BIND_POSE)
         if self.showing_result:
-            self.clear_debug_points("/Retarget/selection/A")
-            self.clear_debug_points("/Retarget/selection/B")
-        else:
-            self._sync_selection_markers()
-        if self.showing_result:
-            if self.sequencer.is_playing():
-                self.sequencer.set_current_time(
-                    self.sequencer.current_time()
-                    + self.get_delta_time() * self.sequencer.time_scale()
-                )
+            self.sequencer._advance(self.app.get_delta_time())
             self._apply_preview_time(self.sequencer.current_time())
+            return
+
+        if self.edit_mode == EditMode.BIND_POSE:
+            self.app.set_gizmo_operation(ke.GizmoOperation.ROTATE)
+            self.app.set_gizmo_space(ke.GizmoSpace.LOCAL)
+        for rig in (self.source_edit, self.target_edit):
+            if rig is None:
+                continue
+            if self.edit_mode == EditMode.SCALE:
+                rig.force_uniform_root_scale()
+            rig.sync_handle_scale()
+            rig.sync_skin()
+            rig.sync_debug(self.edit_mode == EditMode.BIND_POSE)
+        self._sync_selection_markers()
 
     def _render_load(self) -> None:
         source_action = self.source_panel.render(
@@ -1469,7 +1346,6 @@ class RetargetEditor(ke.App):
         imgui.same_line()
         if _button("Load##retarget_config", "primary"):
             self._load_config()
-        imgui.same_line()
         if _button("Save As...", "success"):
             self.dialogs.open_save(
                 "save_retarget_config",
@@ -1576,20 +1452,12 @@ class RetargetEditor(ke.App):
         imgui.end_child()
 
     def _render_workflow(self) -> None:
-        if self.showing_result:
-            view_mode = (
-                RetargetViewMode.PREVIEW_SOURCE
-                if self.preview_source_only
-                else RetargetViewMode.PREVIEW_RESULT
-            )
-        else:
-            view_mode = RetargetViewMode.EDIT_MAPPING
         selected_mode = retarget_view_mode_buttons(
-            view_mode,
+            self.view_mode,
             source_available=self.source_motion is not None,
             result_available=self.result_motion is not None,
         )
-        if selected_mode is not view_mode:
+        if selected_mode is not self.view_mode:
             if selected_mode is RetargetViewMode.EDIT_MAPPING:
                 self._set_edit_mode(EditMode.MAPPING)
             elif selected_mode is RetargetViewMode.PREVIEW_SOURCE:
@@ -1599,7 +1467,7 @@ class RetargetEditor(ke.App):
         if self.source_edit is None or self.target_edit is None:
             return
 
-        imgui.text_disabled(
+        imgui.text_wrapped(
             "Suggested workflow: Facing -> Scale -> Bind Pose -> Edit Mapping -> "
             "Preview Source/Result -> Export"
         )
@@ -1616,18 +1484,16 @@ class RetargetEditor(ke.App):
                 "primary" if active else "neutral",
             ):
                 self._set_edit_mode(mode)
-            if mode != EditMode.MAPPING:
+            if mode not in (EditMode.BIND_POSE, EditMode.MAPPING):
                 imgui.same_line()
 
         overlap_label = "Separate A/B" if self.overlapped else "Overlap A/B"
         if _button(overlap_label, "primary"):
             self._toggle_overlap()
-        imgui.same_line()
-        imgui.text_disabled("Moves B root to A root; click again to restore.")
+        imgui.text_wrapped("Moves B root to A root; click again to restore.")
         if _button("Match B Root Height to A", "primary"):
             self._match_target_root_height()
-        imgui.same_line()
-        imgui.text_disabled("Updates retarget bind height; not a viewport offset.")
+        imgui.text_wrapped("Updates retarget bind height; not a viewport offset.")
 
         if self.edit_mode == EditMode.BIND_POSE and not self.showing_result:
             if _button("Reset Selected Joint", "warning"):
@@ -1691,15 +1557,17 @@ class RetargetEditor(ke.App):
         imgui.separator()
         if _button("Export Config", "success"):
             self._export_config()
-        imgui.same_line()
-        if _button("Compute + Preview 100 Frames", "primary"):
+        if _button("Preview 100 frames", "primary"):
             self._compute_retarget(100)
         imgui.same_line()
         if _button("Compute + Preview Full Motion", "primary"):
             self._compute_retarget(None)
 
     def _render_result_controls(self) -> None:
-        if self.result_motion is None or self.preview_source_only:
+        if (
+            self.result_motion is None
+            or self.view_mode is RetargetViewMode.PREVIEW_SOURCE
+        ):
             return
         imgui.separator()
         imgui.text(
@@ -1722,8 +1590,7 @@ class RetargetEditor(ke.App):
         if _button("Save Motion", "success"):
             self._save_motion()
 
-    def render(self) -> None:
-        imgui.begin("Retarget Editor")
+    def draw(self) -> None:
         if _button("Clear All", "danger"):
             self.confirm_clear_all = True
         if self.confirm_clear_all:
@@ -1738,7 +1605,7 @@ class RetargetEditor(ke.App):
         if self.showing_result:
             view = (
                 "SOURCE-ONLY PREVIEW"
-                if self.preview_source_only
+                if self.view_mode is RetargetViewMode.PREVIEW_SOURCE
                 else "RETARGET PREVIEW"
             )
         else:
@@ -1750,41 +1617,5 @@ class RetargetEditor(ke.App):
         self._render_result_controls()
         if self.config is not None:
             imgui.text(f"Mapped joints: {len(self.config.joint_map)}")
-        imgui.text(self.status)
-        imgui.end()
-        if self.showing_result:
-            self.sequencer.build_panel()
+        imgui.text_wrapped(self.status)
         self._render_file_dialogs()
-
-
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source_motion", type=Path, nargs="?")
-    parser.add_argument("target_skeleton", type=Path, nargs="?")
-    parser.add_argument("--config", type=Path)
-    parser.add_argument("--ascend-person", default="second_person")
-    parser.add_argument("--ascend-pose-key", default="opt_pose")
-    parser.add_argument("--ascend-translation-key", default="opt_trans")
-    parser.add_argument("--ascend-fps", type=float, default=30.0)
-    parser.add_argument("--width", type=int, default=1920)
-    parser.add_argument("--height", type=int, default=1080)
-    return parser.parse_args()
-
-
-def main() -> None:
-    args = parse_args()
-    app = RetargetEditor(
-        args.source_motion,
-        args.target_skeleton,
-        args.config,
-        ascend_person=args.ascend_person,
-        ascend_pose_key=args.ascend_pose_key,
-        ascend_translation_key=args.ascend_translation_key,
-        ascend_fps=args.ascend_fps,
-    )
-    app.initialize(width=args.width, height=args.height, hide_ui=False)
-    app.start()
-
-
-if __name__ == "__main__":
-    main()

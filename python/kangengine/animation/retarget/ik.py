@@ -111,6 +111,40 @@ class IKTargetMotion:
         return len(self.target_link_names)
 
 
+class _MissingSourceJoint(ValueError):
+    """A mapping error that persists until the source or its joint names change."""
+
+
+def _source_joints(profile: IKRetargetConfig):
+    return (
+        profile.source_root_joint,
+        *(mapping.source_joint for mapping in profile.link_mappings),
+        *(point.source_joint for point in profile.auxiliary_points),
+    )
+
+
+def _position_scale(profile, point):
+    if isinstance(point, IKEffectorMapping) and point.position_scale is not None:
+        return point.position_scale
+    return profile.region_scales.get(point.region) if point.region else None
+
+
+def _target_position_key(profile: IKRetargetConfig):
+    # Weights, contacts and robot-side offsets do not move the source points.
+    return (
+        profile.source_root_joint,
+        profile.root_position_scale,
+        tuple(
+            (m.source_joint, _position_scale(profile, m), m.rotation_offset_wxyz, m.position_offset)
+            for m in profile.link_mappings
+        ),
+        tuple(
+            (p.source_joint, _position_scale(profile, p), p.source_offset)
+            for p in profile.auxiliary_points
+        ),
+    )
+
+
 def build_ik_target_motion(
     motion: SkeletonMotion,
     profile: IKRetargetConfig,
@@ -126,12 +160,9 @@ def build_ik_target_motion(
 
     source_names = tuple(motion.node_names())
     source_indices = {name: index for index, name in enumerate(source_names)}
-    requested_names = [profile.source_root_joint]
-    requested_names.extend(mapping.source_joint for mapping in profile.link_mappings)
-    requested_names.extend(point.source_joint for point in profile.auxiliary_points)
-    missing_names = sorted(set(requested_names) - set(source_indices))
+    missing_names = sorted(set(_source_joints(profile)) - source_indices.keys())
     if missing_names:
-        raise ValueError(
+        raise _MissingSourceJoint(
             "retarget profile references joints absent from source motion: "
             + ", ".join(missing_names)
         )
@@ -154,47 +185,30 @@ def build_ik_target_motion(
         )
     target_positions = []
     target_rotations = []
-    for mapping in profile.link_mappings:
-        source_index = source_indices[mapping.source_joint]
-        position = global_positions[:, source_index : source_index + 1, :]
-        scale = mapping.position_scale
-        if scale is None and mapping.region is not None:
-            scale = profile.region_scales.get(mapping.region)
-        if scale is not None:
-            scale_tensor = torch.tensor(scale, dtype=position.dtype)
-            position = (
-                scaled_root_positions + (position - root_positions) * scale_tensor
-            )
-        elif profile.root_position_scale is not None:
-            position = scaled_root_positions + (position - root_positions)
-        source_rotation = global_rotations[:, source_index : source_index + 1, :]
-        rotation_offset = torch.tensor(
-            mapping.rotation_offset_wxyz, dtype=source_rotation.dtype
-        )
-        calibrated_rotation = quat_wxyz_normalize(
-            quat_wxyz_multiply(source_rotation, rotation_offset)
-        )
-        offset = torch.tensor(mapping.position_offset, dtype=position.dtype)
-        target_positions.append(
-            position + quat_wxyz_rotate(calibrated_rotation, offset)
-        )
-        target_rotations.append(calibrated_rotation)
-
-    for point in profile.auxiliary_points:
+    for point in (*profile.link_mappings, *profile.auxiliary_points):
         source_index = source_indices[point.source_joint]
-        source_rotation = global_rotations[:, source_index : source_index + 1, :]
         position = global_positions[:, source_index : source_index + 1, :]
-        scale = profile.region_scales.get(point.region) if point.region else None
-        if scale is not None:
-            position = scaled_root_positions + (
-                position - root_positions
-            ) * torch.tensor(scale, dtype=position.dtype)
-        position = position + quat_wxyz_rotate(
-            source_rotation,
-            torch.tensor(point.source_offset, dtype=position.dtype),
+        rotation = global_rotations[:, source_index : source_index + 1, :]
+
+        # Both kinds of points follow the same scaled root before joint offsets.
+        scale = _position_scale(profile, point)
+        if scale is not None or profile.root_position_scale is not None:
+            relative = position - root_positions
+            if scale is not None:
+                relative = relative * position.new_tensor(scale)
+            position = scaled_root_positions + relative
+
+        if isinstance(point, IKEffectorMapping):
+            rotation = quat_wxyz_normalize(
+                quat_wxyz_multiply(rotation, rotation.new_tensor(point.rotation_offset_wxyz))
+            )
+            offset = point.position_offset
+        else:
+            offset = point.source_offset
+        target_positions.append(
+            position + quat_wxyz_rotate(rotation, position.new_tensor(offset))
         )
-        target_positions.append(position)
-        target_rotations.append(source_rotation)
+        target_rotations.append(rotation)
 
     positions = torch.cat(target_positions, dim=1)
     rotations = torch.cat(target_rotations, dim=1)
