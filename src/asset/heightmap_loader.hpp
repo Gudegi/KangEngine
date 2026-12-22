@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "geometry/mesh_data.hpp"
+#include "engine/core/tasks/task_types.hpp"
 #include "utils/types.hpp"
 
 namespace KE {
@@ -39,6 +40,15 @@ struct HeightFieldData {
 class HeightmapLoader {
   public:
     HeightmapLoader() = delete;
+
+    static std::unique_ptr<BackgroundTask<HeightFieldData>>
+    loadHeightFieldAsync(BackgroundTasks& tasks, std::string path,
+                         HeightmapTerrainOptions options = {},
+                         TaskOptions taskOptions = {});
+    static std::unique_ptr<BackgroundTask<Scene::MeshData>>
+    loadHeightMapTerrainAsync(BackgroundTasks& tasks, std::string path,
+                              HeightmapTerrainOptions options = {},
+                              TaskOptions taskOptions = {});
 
     static HeightFieldData
     loadHeightField(const std::string& path,

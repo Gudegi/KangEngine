@@ -18,9 +18,14 @@ namespace KE {
 
 class App;
 class Material;
+namespace Asset {
+class SceneImport;
+struct FBXSkinnedMeshInfo;
+}
 
 namespace Scene {
 class RenderComponent;
+class TransformComponent;
 }
 
 namespace Bridge {
@@ -81,6 +86,12 @@ class SkinVisualBridge {
     std::vector<MeshBinding>& meshes() { return _meshes; }
 
   private:
+    friend class Asset::SceneImport;
+    void beginImport(App& app, const std::string& path,
+                     Animation::SkeletonMotion motion);
+    void attach(Asset::FBXSkinnedMeshInfo& mesh, Material& material,
+                const std::string& path, glm::vec4 color);
+    std::shared_ptr<Scene::TransformComponent> _root;
     App* _app = nullptr;
     std::string _basePath;
     Animation::SkeletonMotion _motion;

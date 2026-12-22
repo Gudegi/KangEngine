@@ -302,6 +302,11 @@ class GraphicsDevice {
     createBuffer(const BufferDesc& desc, const void* data = nullptr) = 0;
     virtual void bindUniformBuffer(Buffer* buffer, int slot) = 0;
     virtual std::unique_ptr<Texture> createTexture(const TextureDesc& desc) = 0;
+    // Reserve image storage with createTexture(desc, sampler) and null data.
+    // Upload contiguous R8 or RGBA8 rows in order from the full decoded
+    // image. The final strip generates mipmaps before publication.
+    virtual void uploadTextureRows(Texture* texture, const TextureDesc& image,
+                                   int first, int count) = 0;
     virtual std::unique_ptr<Texture> createTexture(const TextureDesc& desc,
                                                    const SamplerDesc&) {
         return createTexture(desc);

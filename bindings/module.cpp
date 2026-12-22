@@ -4,6 +4,9 @@
 namespace py = pybind11;
 
 void bind_core(py::module&);
+void bind_tasks(py::module&);
+void bind_texture_batch(py::module&);
+void bind_scene_import(py::module&);
 void bind_sim_buffer(py::module&);
 void bind_render(py::module&);
 void bind_material(py::module&);
@@ -35,6 +38,7 @@ PYBIND11_MODULE(_kangengine, m) {
 
     // Render descriptors require buffer views; materials require Texture.
     bind_core(m);
+    bind_tasks(m);
     bind_sim_buffer(m);
     bind_render(m);
     bind_material(m);
@@ -56,6 +60,8 @@ PYBIND11_MODULE(_kangengine, m) {
     bind_imgui(m);
     bind_keys(m);
     bind_viewer(m);
+    bind_texture_batch(m);
+    bind_scene_import(m);
     // Simulation visuals require physics and articulation visual types.
     bind_sim_visual(m);
 }

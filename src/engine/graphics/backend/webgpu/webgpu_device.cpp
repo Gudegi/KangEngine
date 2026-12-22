@@ -1432,6 +1432,41 @@ WebGPUDevice::createTextureView(Texture* texture, const TextureViewDesc& desc) {
         requireWebGPUObject<WebGPUTexture>(texture, _impl->context), desc);
 }
 
+void WebGPUDevice::uploadTextureRows(Texture* texture, const TextureDesc& image,
+                                     int first, int count) {
+    checkError();
+    auto& target = requireWebGPUObject<WebGPUTexture>(texture, _impl->context);
+    const auto format = image.channels == 1 ? TextureFormat::R8Unorm
+                        : image.srgb        ? TextureFormat::RGBA8UnormSrgb
+                                            : TextureFormat::RGBA8Unorm;
+    if (!image.data || first < 0 || count <= 0 ||
+        first > target.getHeight() - count ||
+        image.width != target.getWidth() ||
+        image.height != target.getHeight() ||
+        (image.channels != 1 && image.channels != 4) ||
+        target.getFormat() != format ||
+        !hasFlag(target.getUsage(), TextureUsage::CopyDst))
+        throw std::invalid_argument("Invalid image rows for " + image.name);
+
+    auto scope = profileContext()->cpuScope("upload/texture");
+    const auto stride = uint32_t(image.width) * image.channels;
+    const size_t bytes = size_t(stride) * count;
+    const auto* pixels =
+        static_cast<const uint8_t*>(image.data) + size_t(first) * stride;
+    wgpu::TexelCopyTextureInfo dest;
+    dest.texture = target.handle;
+    dest.origin.y = static_cast<uint32_t>(first);
+    wgpu::TexelCopyBufferLayout layout;
+    layout.bytesPerRow = stride;
+    layout.rowsPerImage = static_cast<uint32_t>(count);
+    const wgpu::Extent3D size{target.desc.extent.width, layout.rowsPerImage, 1};
+    _impl->context->queue.WriteTexture(&dest, pixels, bytes, &layout, &size);
+    checkError();
+    profileContext()->recordTextureUpload(bytes);
+    if (first + count == image.height)
+        generateMipmaps(texture);
+}
+
 void WebGPUDevice::generateMipmaps(Texture* texture) {
     auto& image = requireWebGPUObject<WebGPUTexture>(texture, _impl->context);
     if (image.desc.mipLevelCount == 1)

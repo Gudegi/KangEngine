@@ -1,9 +1,12 @@
 """Bind-space conversion shared by FBX characters and deformable surfaces."""
 
+import base64
+from pathlib import Path
+
 import numpy as np
 import pytest
 
-from kangengine import UpAxis, animation, asset, visual
+from kangengine import UpAxis, animation, asset, tasks, visual
 
 
 def _write_skin(path, *, inconsistent=False, unit_cm=1, front_sign=1):
@@ -199,3 +202,130 @@ def test_inconsistent_cluster_bind_transforms_are_rejected(tmp_path):
     _write_skin(path, inconsistent=True)
     with pytest.raises(RuntimeError, match="inconsistent bind transforms"):
         asset.FBXLoader.load_skinned_meshes(str(path), scale=1)
+
+
+def test_async_character_and_bind_keep_units_and_skin(tmp_path):
+    motion, bind = tmp_path / "motion.fbx", tmp_path / "bind.fbx"
+    _write_skin(motion)
+    _write_skin(bind, unit_cm=100)
+    options = dict(clip_index=0, fps=12, up_axis=UpAxis.Z)
+    with tasks.BackgroundTasks(workers=2) as session:
+        single = asset.FBXLoader.parse_async(session, str(motion), **options)
+        split = asset.FBXLoader.parse_with_bind_async(
+            session, str(motion), str(bind), after=[single], **options
+        )
+        split.wait()
+        assert isinstance(single, asset.FBXImportTask)
+        assert split.status() == tasks.TaskStatus.SUCCEEDED
+
+    expected = asset.FBXLoader.parse(str(motion), **options)
+    expected_split = asset.FBXLoader.parse_with_bind(str(motion), str(bind), **options)
+    for request, reference in ((single, expected), (split, expected_split)):
+        result = request.result()
+        assert [c.name for c in result.clips] == [c.name for c in reference.clips]
+        assert result.diagnostics.warnings == reference.diagnostics.warnings
+        assert result.character.motion.fps() == 12
+        np.testing.assert_array_equal(
+            result.motion.root_translations(), reference.motion.root_translations()
+        )
+        mesh, source = result.skinned_meshes[0], reference.skinned_meshes[0]
+        assert mesh.bone_node_indices == source.bone_node_indices
+        np.testing.assert_array_equal(mesh.vertices, source.vertices)
+        np.testing.assert_array_equal(mesh.bone_weights, source.bone_weights)
+        np.testing.assert_array_equal(mesh.inverse_bind_matrices, source.inverse_bind_matrices)
+
+
+def test_async_fbx_values_match_sync(tmp_path):
+    motion, bind = tmp_path / "motion.fbx", tmp_path / "bind.fbx"
+    _write_skin(motion)
+    _write_skin(bind, unit_cm=100)
+    loader = asset.FBXLoader
+    path = str(motion)
+    options = dict(scale=0.25, up_axis=UpAxis.Z)
+    tree = loader.load_skeleton(path, **options)
+    expected = loader.load_skinned_meshes(path, skeleton_tree=tree, **options)
+    with tasks.BackgroundTasks(workers=2) as session:
+        skeleton = loader.load_skeleton_async(session, path, **options)
+        clips = loader.load_animation_clip_infos_async(session, path)
+        skins = loader.load_skinned_meshes_async(
+            session, path, skeleton_tree=tree, after=[skeleton], **options
+        )
+        del tree
+        single = loader.load_character_async(session, path, 0, 12, **options)
+        split = loader.load_character_with_bind_async(
+            session, path, str(bind), 0, 12, after=[single, clips, skins], **options
+        )
+        split.wait()
+
+    assert skeleton.result().node_names() == loader.load_skeleton(path, **options).node_names()
+    assert [c.name for c in clips.result()] == [
+        c.name for c in loader.load_animation_clip_infos(path)
+    ]
+    np.testing.assert_array_equal(skins.result()[0].vertices, expected[0].vertices)
+    for result, reference in (
+        (single.result(), loader.load_character(path, 0, 12, **options)),
+        (split.result(), loader.load_character_with_bind(path, str(bind), 0, 12, **options)),
+    ):
+        assert type(result) is type(reference)
+        assert result.motion.fps() == reference.motion.fps() == 12
+        np.testing.assert_array_equal(
+            result.skinned_meshes[0].vertices, reference.skinned_meshes[0].vertices
+        )
+
+
+def test_concurrent_embedded_texture_publication(tmp_path, monkeypatch):
+    for variable in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.setenv(variable, str(tmp_path))
+    path = tmp_path / "model.fbx"
+    _write_skin(path)
+    name = "body.png"
+    data = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4096
+    objects = f"""
+ Material: 50, "Material::Paint", "" {{
+  Version: 102
+  ShadingModel: "phong"
+ }}
+ Texture: 51, "Texture::Albedo", "" {{
+  Type: "TextureVideoClip"
+  FileName: "{name}"
+  RelativeFilename: "{name}"
+ }}
+ Video: 52, "Video::Body", "Clip" {{
+  Type: "Clip"
+  FileName: "{name}"
+  RelativeFilename: "{name}"
+  Content: , "{base64.b64encode(data).decode()}"
+ }}
+"""
+    links = """
+ C: "OO",50,2
+ C: "OP",51,50,"DiffuseColor"
+ C: "OO",52,51
+"""
+    source = path.read_text().replace("Objects: {", "Objects: {" + objects)
+    path.write_text(source.replace("Connections: {", "Connections: {" + links))
+    with tasks.BackgroundTasks(workers=4) as session:
+        characters = [asset.FBXLoader.parse_async(session, str(path)) for _ in range(2)]
+        meshes = [asset.FBXLoader.load_meshes_async(session, str(path)) for _ in range(2)]
+        for request in characters + meshes:
+            request.wait()
+        imports = [request.result().skinned_meshes[0] for request in characters]
+        imports.extend(request.result()[0] for request in meshes)
+
+    cache = tmp_path / "kangengine" / "fbx_embedded_textures"
+    published, = cache.iterdir()
+    assert published.read_bytes() == data
+    for mesh in imports:
+        material = mesh.materials[0]
+        assert material.has_embedded_diffuse_texture
+        assert Path(material.diffuse_texture_path) == published
+    assert len(imports[-1].mesh_data.vertices) == 3
+
+    # A blocked destination must leave no staging file behind.
+    published.unlink()
+    published.mkdir()
+    asset.FBXLoader.load_meshes(str(path))
+    assert list(cache.iterdir()) == [published]
+    published.rmdir()
+    asset.FBXLoader.load_meshes(str(path))
+    assert published.read_bytes() == data

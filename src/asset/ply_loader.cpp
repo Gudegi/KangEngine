@@ -1,4 +1,5 @@
 #include "asset/mesh_loader.hpp"
+#include "asset/loader_readers.hpp"
 
 #include <algorithm>
 #include <array>
@@ -69,8 +70,9 @@ struct TextureFace {
 
 class PlyReader {
   public:
-    explicit PlyReader(const std::string& path)
-        : _input(path, std::ios::binary), _context("PLY '" + path + "': ") {
+    PlyReader(const std::string& path, const detail::LoadControl& control)
+        : _control(control), _input(path, std::ios::binary),
+          _context("PLY '" + path + "': ") {
         if (!_input)
             fail("cannot open file");
         _input.imbue(std::locale::classic());
@@ -80,6 +82,7 @@ class PlyReader {
     }
 
     Scene::MeshData load(bool colorsSrgb) {
+        _control.progress("header");
         const auto elements = readHeader();
         size_t vertexCount = 0;
         bool hasVertices = false;
@@ -178,7 +181,10 @@ class PlyReader {
             textureFaceData.reserve(textureFaces->count);
 
         for (const auto& element : elements) {
+            const char* stage = element.name == "vertex" ? "vertices" :
+                                element.name == "face" ? "faces" : "elements";
             for (size_t row = 0; row < element.count; ++row) {
+                _control.step(stage, row, element.count);
                 TextureFace textureFace;
                 textureFace.begin = textureCornerIds.size();
                 if (textureFaces && element.name == "face")
@@ -195,6 +201,8 @@ class PlyReader {
                             fail("faces must have at least three vertices");
                         unsigned int first = 0, previous = 0;
                         for (size_t i = 0; i < count; ++i) {
+                            if (i && i % 1024 == 0)
+                                _control.check();
                             const double value = readScalar(property.type);
                             if (!isFace)
                                 continue;
@@ -266,9 +274,11 @@ class PlyReader {
         if (textureFaces && faceCount)
             mesh = applyTextureUvs(mesh, textureUvs, textureIds, textureFaceData,
                                    textureCornerIds, faceOffsets);
+        _control.progress("finalizing");
         // Points have no surface normals to generate.
         if (!mesh.indices.empty())
             mesh.fillMissingAttributes();
+        _control.progress("finalizing", 1, 1);
         return mesh;
     }
 
@@ -290,6 +300,7 @@ class PlyReader {
         vertices.reserve(source.vertices.size());
 
         for (const auto& face : faces) {
+            _control.check();
             if (face.face >= faces.size() || seenFaces[face.face])
                 fail("tn must identify each source face exactly once");
             seenFaces[face.face] = true;
@@ -353,6 +364,7 @@ class PlyReader {
         std::vector<Element> elements;
         bool hasFormat = false;
         while (std::getline(_input, line)) {
+            _control.check();
             std::istringstream words(line);
             std::string keyword;
             words >> keyword;
@@ -469,6 +481,7 @@ class PlyReader {
         fail("unsupported scalar type");
     }
 
+    const detail::LoadControl& _control;
     std::ifstream _input;
     std::string _context;
     std::string _token;
@@ -480,7 +493,12 @@ class PlyReader {
 } // namespace
 
 Scene::MeshData loadPly(const std::string& path, bool colorsSrgb) {
-    return PlyReader(path).load(colorsSrgb);
+    return detail::readPly(path, colorsSrgb, {});
+}
+
+Scene::MeshData detail::readPly(const std::string& path, bool colorsSrgb,
+                                const LoadControl& control) {
+    return PlyReader(path, control).load(colorsSrgb);
 }
 
 } // namespace KE::Asset

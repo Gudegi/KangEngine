@@ -1,5 +1,6 @@
 #define TINYOBJLOADER_IMPLEMENTATION
 #include "mesh_loader.hpp"
+#include "loader_readers.hpp"
 #include "geometry/mesh_file_source.hpp"
 #include "geometry/mesh_utils.hpp"
 #include <algorithm>
@@ -16,9 +17,9 @@
 namespace KE {
 namespace Asset {
 
-Scene::MeshData deduplicateMeshData(const Scene::MeshData& meshData);
-
 namespace {
+
+using detail::LoadControl;
 
 std::string parentDirectory(const std::string& path) {
     std::filesystem::path p(path);
@@ -55,6 +56,14 @@ makeObjMaterials(const std::string& objPath,
         dst.specularColor = {src.specular[0], src.specular[1], src.specular[2],
                              1.0f};
         dst.shininess = src.shininess;
+        dst.metallicTexturePath = resolveObjTexturePath(objPath, src.metallic_texname);
+        dst.roughnessTexturePath = resolveObjTexturePath(objPath, src.roughness_texname);
+        dst.emissiveTexturePath = resolveObjTexturePath(objPath, src.emissive_texname);
+        if (auto it = src.unknown_parameter.find("map_AO"); it != src.unknown_parameter.end())
+            dst.aoTexturePath = resolveObjTexturePath(objPath, it->second);
+        dst.metallic = src.metallic;
+        dst.roughness = src.roughness;
+        dst.emissiveColor = {src.emission[0], src.emission[1], src.emission[2]};
         dst.diffuseTexturePath =
             resolveObjTexturePath(objPath, src.diffuse_texname);
         dst.specularTexturePath =
@@ -107,9 +116,12 @@ void appendObjCorner(Scene::MeshData& mesh, const tinyobj::attrib_t& attrib,
     mesh.indices.push_back(static_cast<unsigned int>(mesh.vertices.size() - 1));
 }
 
-Scene::MeshData finalizeObjMesh(Scene::MeshData mesh) {
+Scene::MeshData finalizeMesh(Scene::MeshData mesh, const LoadControl& control) {
+    control.check();
     mesh.fillMissingAttributes();
-    Scene::MeshData deduped = deduplicateMeshData(mesh);
+    control.check();
+    Scene::MeshData deduped = detail::deduplicate(mesh, control);
+    control.check();
     Geometry::computeTangents(deduped);
     return deduped;
 }
@@ -202,7 +214,7 @@ bool isBinaryStl(const std::string& path) {
     return fileSize == expectedSize;
 }
 
-Scene::MeshData loadBinaryStl(const std::string& path) {
+Scene::MeshData loadBinaryStl(const std::string& path, const LoadControl& control) {
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) {
         std::cerr << "Failed to open STL file: " << path << std::endl;
@@ -225,6 +237,7 @@ Scene::MeshData loadBinaryStl(const std::string& path) {
     indices.reserve(triCount * 3);
 
     for (uint32_t i = 0; i < triCount; i++) {
+        control.step("triangles", i, triCount);
         float normal[3];
         float v1[3], v2[3], v3[3];
         uint16_t attrByteCount;
@@ -238,7 +251,7 @@ Scene::MeshData loadBinaryStl(const std::string& path) {
 
         if (!file.good()) {
             std::cerr << "STL read error at triangle " << i << std::endl;
-            break;
+            return {};
         }
 
         glm::vec3 n(normal[0], normal[1], normal[2]);
@@ -263,13 +276,11 @@ Scene::MeshData loadBinaryStl(const std::string& path) {
     meshData.normals = std::move(normals);
     meshData.uvs = std::move(uvs);
     meshData.indices = std::move(indices);
-    meshData.fillMissingAttributes();
-    Scene::MeshData deduped = deduplicateMeshData(meshData);
-    Geometry::computeTangents(deduped);
-    return deduped;
+    control.progress("finalizing");
+    return finalizeMesh(std::move(meshData), control);
 }
 
-Scene::MeshData loadAsciiStl(const std::string& path) {
+Scene::MeshData loadAsciiStl(const std::string& path, const LoadControl& control) {
     std::ifstream file(path);
     if (!file.is_open()) {
         std::cerr << "Failed to open STL file: " << path << std::endl;
@@ -284,7 +295,9 @@ Scene::MeshData loadAsciiStl(const std::string& path) {
     std::string line;
     glm::vec3 currentNormal(0.0f, 1.0f, 0.0f);
 
+    size_t lines = 0;
     while (std::getline(file, line)) {
+        control.step("lines", lines++, 0);
         std::istringstream iss(line);
         std::string keyword;
         iss >> keyword;
@@ -293,11 +306,13 @@ Scene::MeshData loadAsciiStl(const std::string& path) {
             std::string normalStr;
             iss >> normalStr; // "normal"
             float nx, ny, nz;
-            iss >> nx >> ny >> nz;
+            if (!(iss >> nx >> ny >> nz))
+                return {};
             currentNormal = glm::vec3(nx, ny, nz);
         } else if (keyword == "vertex") {
             float vx, vy, vz;
-            iss >> vx >> vy >> vz;
+            if (!(iss >> vx >> vy >> vz))
+                return {};
 
             unsigned int idx = static_cast<unsigned int>(positions.size());
             positions.emplace_back(vx, vy, vz);
@@ -311,15 +326,14 @@ Scene::MeshData loadAsciiStl(const std::string& path) {
     meshData.normals = std::move(normals);
     meshData.uvs = std::move(uvs);
     meshData.indices = std::move(indices);
-    meshData.fillMissingAttributes();
-    Scene::MeshData deduped = deduplicateMeshData(meshData);
-    Geometry::computeTangents(deduped);
-    return deduped;
+    control.progress("finalizing");
+    return finalizeMesh(std::move(meshData), control);
 }
 
 } // anonymous namespace
 
-Scene::MeshData deduplicateMeshData(const Scene::MeshData& src) {
+Scene::MeshData detail::deduplicate(const Scene::MeshData& src,
+                                    const LoadControl& control) {
     if (src.vertices.empty() || src.indices.empty())
         return src;
     if (src.normals.size() != src.vertices.size() ||
@@ -339,6 +353,8 @@ Scene::MeshData deduplicateMeshData(const Scene::MeshData& src) {
     seen.reserve(src.vertices.size());
 
     for (unsigned int srcIndex : src.indices) {
+        if (dst.indices.size() % 1024 == 0)
+            control.check();
         if (srcIndex >= src.vertices.size())
             return src;
 
@@ -363,11 +379,23 @@ Scene::MeshData deduplicateMeshData(const Scene::MeshData& src) {
     return dst;
 }
 
+Scene::MeshData deduplicateMeshData(const Scene::MeshData& src) {
+    return detail::deduplicate(src, {});
+}
+
 Scene::MeshData loadStl(const std::string& path) {
-    if (isBinaryStl(path)) {
-        return loadBinaryStl(path);
-    }
-    return loadAsciiStl(path);
+    return detail::readStl(path, {});
+}
+
+Scene::MeshData detail::readStl(const std::string& path,
+                                const LoadControl& control) {
+    control.progress("reading");
+    auto mesh = isBinaryStl(path) ? loadBinaryStl(path, control)
+                                  : loadAsciiStl(path, control);
+    if (mesh.indices.empty() || mesh.indices.size() % 3 != 0)
+        throw std::runtime_error("No complete STL mesh in '" + path + "'");
+    control.progress("finalizing", 1, 1);
+    return mesh;
 }
 
 Scene::MeshData loadObj(std::string path,
@@ -379,12 +407,17 @@ Scene::MeshData loadObj(std::string path,
 ObjMeshInfo
 loadObjWithMaterials(std::string path,
                      std::optional<tinyobj::ObjReaderConfig> render_config) {
+    return detail::readObj(path, {}, render_config ? &*render_config : nullptr);
+}
 
+ObjMeshInfo detail::readObj(const std::string& path, const LoadControl& control,
+                            const tinyobj::ObjReaderConfig* render_config) {
+    control.progress("parsing");
     tinyobj::ObjReader reader;
     tinyobj::ObjReaderConfig config;
 
-    if (render_config.has_value()) {
-        config = render_config.value();
+    if (render_config) {
+        config = *render_config;
     } else {
         config.mtl_search_path = parentDirectory(path);
     }
@@ -396,6 +429,7 @@ loadObjWithMaterials(std::string path,
                                  "': " + error);
     }
 
+    control.check();
     if (!reader.Warning().empty()) {
         std::cout << "TinyObjReader: " << reader.Warning();
     }
@@ -410,9 +444,12 @@ loadObjWithMaterials(std::string path,
 
     // Loop over shapes
     for (size_t s = 0; s < shapes.size(); s++) {
+        control.step("shapes", s, shapes.size());
         // Loop over faces(polygon)
         size_t index_offset = 0;
         for (size_t f = 0; f < shapes[s].mesh.num_face_vertices.size(); f++) {
+            if (f % 256 == 0)
+                control.check();
             size_t fv = size_t(shapes[s].mesh.num_face_vertices[f]);
             int materialId = -1;
             if (f < shapes[s].mesh.material_ids.size()) {
@@ -433,7 +470,8 @@ loadObjWithMaterials(std::string path,
     }
 
     ObjMeshInfo result;
-    result.meshData = finalizeObjMesh(std::move(combined));
+    control.progress("finalizing");
+    result.meshData = finalizeMesh(std::move(combined), control);
     result.materials = makeObjMaterials(path, materials);
     if (!materialUseCounts.empty()) {
         auto best = std::max_element(materialUseCounts.begin(),
@@ -460,7 +498,7 @@ loadObjWithMaterials(std::string path,
         else
             subset.name = "default";
         subset.meshData =
-            finalizeObjMesh(std::move(subsetsByMaterial[materialId]));
+            finalizeMesh(std::move(subsetsByMaterial[materialId]), control);
         result.subsets.push_back(std::move(subset));
     }
 
@@ -479,6 +517,7 @@ loadObjWithMaterials(std::string path,
                         subset.meshData, source, subset.name);
         }
     }
+    control.progress("finalizing", 1, 1);
     return result;
 }
 

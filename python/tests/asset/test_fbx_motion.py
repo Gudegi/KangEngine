@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from kangengine import UpAxis, asset
+from kangengine import UpAxis, asset, tasks
 
 
 @pytest.fixture
@@ -98,6 +98,29 @@ def test_layered_motion_and_empty_take(layered_motion):
     assert empty.motion_name() == "Empty"
     with pytest.raises(RuntimeError, match="out of range"):
         asset.FBXLoader.load_motion(str(path), clip_index=2)
+
+
+def test_async_motion_options_and_mesh_dependency(layered_motion):
+    path = str(layered_motion)
+    obj = layered_motion.with_suffix(".obj")
+    obj.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    options = dict(clip_index=0, fps=12, scale=0.5, up_axis=None)
+    expected = asset.FBXLoader.load_motion(path, **options)
+    with tasks.BackgroundTasks() as session:
+        mesh = asset.load_obj_async(session, str(obj))
+        failed = asset.FBXLoader.load_motion_async(session, path, clip_index=2)
+        failed.wait()
+        with pytest.raises(RuntimeError, match="out of range"):
+            failed.result()
+        request = asset.FBXLoader.load_motion_async(session, path, after=[mesh], **options)
+        request.wait()
+        assert request.progress() == ("sampling", expected.num_frames(), expected.num_frames())
+        assert mesh.result() is not None
+        actual = request.result()
+    assert actual.motion_name() == expected.motion_name()
+    assert actual.fps() == expected.fps()
+    np.testing.assert_array_equal(actual.root_translations(), expected.root_translations())
+    np.testing.assert_array_equal(actual.local_rotations_wxyz(), expected.local_rotations_wxyz())
 
 
 def test_animated_z_up_translation_uses_target_axis_and_units(layered_motion):

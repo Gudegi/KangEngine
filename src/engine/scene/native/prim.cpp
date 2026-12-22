@@ -103,7 +103,23 @@ Prim::~Prim() {
         _collisionShapeComponent->detach();
 }
 
+void Prim::setStaged(bool staged) {
+    if (_staged == staged)
+        return;
+    _staged = staged;
+    for (auto* p = this; p; p = p->_parent) {
+        if (staged)
+            ++p->_stagedCount;
+        else
+            --p->_stagedCount;
+    }
+    if (_parent)
+        _parent->markStructureChanged();
+}
+
 Prim* Prim::addChild(const std::string& name, PrimType type) {
+    if (_childrenMap.count(name))
+        throw std::invalid_argument("Child name is occupied or reserved: " + name);
     auto child = std::make_unique<Prim>(name, type, this);
     Prim* childPtr = child.get();
 
@@ -120,6 +136,8 @@ bool Prim::removeChild(const std::string& name) {
         return false;
 
     Prim* target = mapIt->second;
+    if (target->containsStagedImport())
+        return false;
     _childrenMap.erase(mapIt);
     _children.erase(std::remove_if(_children.begin(), _children.end(),
                                    [target](const auto& child) {
@@ -138,7 +156,7 @@ bool Prim::reparent(Prim& parent) {
          parent.hasArticulationComponent()))
         return false;
     if (!_parent || !_transformComponent || !parent._transformComponent ||
-        parent.getChild(_name))
+        containsStagedImport() || parent._childrenMap.count(_name))
         return false;
 
     Prim* root = this;
@@ -188,7 +206,7 @@ void Prim::markStructureChanged() {
 
 Prim* Prim::getChild(const std::string& name) const {
     auto it = _childrenMap.find(name);
-    if (it != _childrenMap.end()) {
+    if (it != _childrenMap.end() && !it->second->_staged) {
         return it->second;
     }
     return nullptr;
@@ -230,11 +248,21 @@ Prim* Prim::getPrimAtPath(const std::string& path) {
     return current;
 }
 
+bool Prim::hasChildren() const {
+    if (!_stagedCount)
+        return !_children.empty();
+    for (const auto& child : _children)
+        if (!child->_staged)
+            return true;
+    return false;
+}
+
 std::vector<Prim*> Prim::getChildren() const {
     std::vector<Prim*> result;
     result.reserve(_children.size());
     for (const auto& child : _children) {
-        result.emplace_back(child.get());
+        if (!child->_staged)
+            result.emplace_back(child.get());
     }
     return result;
 }
@@ -799,7 +827,7 @@ MeshData Prim::createConeData(float radius, float height, UpAxis upAxis,
 }
 
 void Prim::traverse(std::function<void(Prim*)> func) {
-    if (!isActiveInHierarchy())
+    if (_staged || !isActiveInHierarchy())
         return;
     func(this);
     for (auto& child : _children) {

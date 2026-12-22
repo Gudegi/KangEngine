@@ -3,6 +3,7 @@
 
 #include "asset/import_diagnostics.hpp"
 #include "asset/articulation_desc.hpp"
+#include "engine/core/tasks/task_types.hpp"
 #include "geometry/mesh_data.hpp"
 #include "engine/scene/types/light.hpp"
 #include "utils/types.hpp"
@@ -20,6 +21,9 @@ struct USDMeshInfo {
     std::string diffuseTexturePath;
     std::string normalTexturePath;
     std::string metallicRoughnessTexturePath;
+    std::string aoTexturePath;
+    std::string ormTexturePath;
+    bool useBaseColorAlpha = false;
     std::string metallicTexturePath;
     std::string roughnessTexturePath;
     std::string emissiveTexturePath;
@@ -82,11 +86,33 @@ class USDLoader {
   public:
     USDLoader() = delete;
 
+    static ArticulationDesc loadArticulation(const std::string& usdPath,
+                                             const std::string& primPath = "",
+                                             const std::string& order = "DFS");
+
+    static std::unique_ptr<BackgroundTask<std::vector<USDMeshInfo>>>
+    loadMeshesAsync(BackgroundTasks& tasks, std::string usdPath,
+                    float scale = 1.0f, TaskOptions options = {});
+
+    static std::unique_ptr<BackgroundTask<USDArticulationImportResult>>
+    parseArticulationAsync(BackgroundTasks& tasks, std::string usdPath,
+                           std::string primPath = "", std::string order = "DFS",
+                           TaskOptions options = {});
+
+    static std::unique_ptr<BackgroundTask<ArticulationDesc>>
+    loadArticulationAsync(BackgroundTasks& tasks, std::string usdPath,
+                          std::string primPath = "", std::string order = "DFS",
+                          TaskOptions options = {});
+
     static USDArticulationImportResult parseArticulation(const std::string& usdPath,
         const std::string& primPath = "", const std::string& order = "DFS");
 
     static USDImportResult parse(const std::string& usdPath,
                                  float scale = 1.0f);
+
+    static std::unique_ptr<BackgroundTask<USDImportResult>>
+    parseAsync(BackgroundTasks& tasks, std::string usdPath, float scale = 1.0f,
+               TaskOptions options = {});
 
     static std::vector<USDMeshInfo> loadMeshes(const std::string& usdPath,
                                                float scale = 1.0f);

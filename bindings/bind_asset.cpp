@@ -5,9 +5,11 @@
 
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
+#include <utility>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include "py_array_view.hpp"
+#include "task_bindings.hpp"
 
 #include "asset/articulation_desc.hpp"
 #include "asset/bvh_loader.hpp"
@@ -29,6 +31,14 @@ using namespace KE::Asset;
 using namespace KE::Animation;
 
 namespace {
+
+template <class... Args, class Submit> auto loaderTask(Submit submit) {
+    return [submit](BackgroundTasks& tasks, Args... args, TaskPriority priority,
+                    const py::sequence& after) {
+        return submit(tasks, std::move(args)...,
+                      Bindings::taskOptions(priority, after));
+    };
+}
 
 Eigen::Vector3f eigenVec3FromArray(const FloatArray& array, const char* name) {
     auto view = vec3ArrayView(array, name);
@@ -285,6 +295,13 @@ void bind_asset(py::module& m) {
         .def_readonly("diffuse_color", &ObjMaterialInfo::diffuseColor)
         .def_readonly("specular_color", &ObjMaterialInfo::specularColor)
         .def_readonly("shininess", &ObjMaterialInfo::shininess)
+        .def_readonly("metallic", &ObjMaterialInfo::metallic)
+        .def_readonly("roughness", &ObjMaterialInfo::roughness)
+        .def_readonly("emissive_color", &ObjMaterialInfo::emissiveColor)
+        .def_readonly("metallic_texture_path", &ObjMaterialInfo::metallicTexturePath)
+        .def_readonly("roughness_texture_path", &ObjMaterialInfo::roughnessTexturePath)
+        .def_readonly("ao_texture_path", &ObjMaterialInfo::aoTexturePath)
+        .def_readonly("emissive_texture_path", &ObjMaterialInfo::emissiveTexturePath)
         .def_readonly("diffuse_texture_path",
                       &ObjMaterialInfo::diffuseTexturePath)
         .def_readonly("specular_texture_path",
@@ -311,7 +328,7 @@ void bind_asset(py::module& m) {
             },
             "Static mesh payload for this material subset.");
 
-    py::class_<ObjMeshInfo>(
+    py::class_<ObjMeshInfo, std::shared_ptr<ObjMeshInfo>>(
         asset, "ObjMeshInfo",
         "OBJ mesh payload plus material metadata imported from MTL.")
         .def_property_readonly(
@@ -368,6 +385,38 @@ void bind_asset(py::module& m) {
         "colors_srgb decodes vertex colors to linear RGB. "
         "Single-texture UVs supported; load images separately.");
 
+    Bindings::bindTaskResult<Scene::MeshData>(
+        asset, "MeshLoadTask", "An OBJ, STL, PLY or terrain mesh request.");
+    Bindings::bindTaskResult<ObjMeshInfo>(
+        asset, "ObjLoadTask", "An OBJ mesh and material metadata request.");
+
+    auto bindObj = [&](const char* name, auto load, const char* doc) {
+        asset.def(
+            name,
+            [load](BackgroundTasks& tasks, std::string path,
+                   TaskPriority priority, const py::sequence& after) {
+                return load(tasks, std::move(path), std::nullopt,
+                            Bindings::taskOptions(priority, after));
+            },
+            py::arg("tasks"), py::arg("path"), py::kw_only(),
+            py::arg("priority") = TaskPriority::Normal,
+            py::arg("after") = py::tuple(), doc);
+    };
+    bindObj("load_obj_async", &loadObjAsync, "Submit an OBJ mesh load.");
+    bindObj("load_obj_with_materials_async", &loadObjWithMaterialsAsync,
+            "Submit an OBJ load with subsets and material metadata.");
+    asset.def(
+        "load_stl_async", loaderTask<std::string>(&loadStlAsync),
+        py::arg("tasks"), py::arg("path"), py::kw_only(),
+        py::arg("priority") = TaskPriority::Normal,
+        py::arg("after") = py::tuple(), "Submit an STL mesh load.");
+    asset.def(
+        "load_ply_async", loaderTask<std::string, bool>(&loadPlyAsync),
+        py::arg("tasks"), py::arg("path"), py::kw_only(),
+        py::arg("colors_srgb") = false,
+        py::arg("priority") = TaskPriority::Normal,
+        py::arg("after") = py::tuple(), "Submit a PLY mesh or point cloud load.");
+
     asset.def(
         "load_heightmap_terrain",
         [](const std::string& path, KE::UpAxis upAxis, float horizontalScale,
@@ -386,6 +435,24 @@ void bind_asset(py::module& m) {
         py::arg("horizontal_scale") = 1.0f, py::arg("height_scale") = 64.0f,
         py::arg("height_offset") = -16.0f, py::arg("sample_stride") = 1,
         "Load a grayscale/RGB heightmap image and build a terrain MeshData.");
+
+    asset.def(
+        "load_heightmap_terrain_async",
+        [](BackgroundTasks& tasks, std::string path, UpAxis upAxis,
+           float horizontalScale, float heightScale, float heightOffset,
+           int sampleStride, TaskPriority priority, const py::sequence& after) {
+            return HeightmapLoader::loadHeightMapTerrainAsync(
+                tasks, std::move(path),
+                {upAxis, horizontalScale, heightScale, heightOffset,
+                 sampleStride},
+                Bindings::taskOptions(priority, after));
+        },
+        py::arg("tasks"), py::arg("path"), py::arg("up_axis") = UpAxis::Y,
+        py::arg("horizontal_scale") = 1.0f, py::arg("height_scale") = 64.0f,
+        py::arg("height_offset") = -16.0f, py::arg("sample_stride") = 1,
+        py::kw_only(), py::arg("priority") = TaskPriority::Normal,
+        py::arg("after") = py::tuple(),
+        "Build a terrain mesh on the task queue.");
 
     asset.def(
         "height_field_to_mesh",
@@ -502,8 +569,30 @@ void bind_asset(py::module& m) {
         .def_readonly("frame_rate", &BVHImportResult::frameRate,
                       "Source frame rate in Hz.");
 
+    Bindings::bindTaskResult<SkeletonMotion>(
+        asset, "MotionLoadTask", "A native BVH or FBX motion request.");
+
+    Bindings::bindTaskResult<Animation::SkeletonTree>(
+        asset, "SkeletonLoadTask", "Pending SkeletonTree result.");
+    Bindings::bindTaskResult<BVHImportResult>(
+        asset, "BVHImportTask", "Pending BVHImportResult result.");
     py::class_<BVHLoader>(asset, "BVHLoader",
                           "Loader for BVH skeleton and motion files.")
+        .def_static(
+            "load_skeleton_async",
+            loaderTask<std::string, float, bool>(&BVHLoader::loadSkeletonAsync),
+            py::arg("tasks"), py::arg("bvh_path"), py::arg("scale") = 1.0f,
+            py::arg("has_armature_joint") = false, py::kw_only(),
+            py::arg("priority") = TaskPriority::Normal,
+            py::arg("after") = py::tuple(),
+            "Run load_skeleton on the task queue.")
+        .def_static(
+            "parse_async",
+            loaderTask<std::string, float, bool>(&BVHLoader::parseAsync),
+            py::arg("tasks"), py::arg("bvh_path"), py::arg("scale") = 1.0f,
+            py::arg("has_armature_joint") = false, py::kw_only(),
+            py::arg("priority") = TaskPriority::Normal,
+            py::arg("after") = py::tuple(), "Run parse on the task queue.")
         .def_static("load_skeleton", &BVHLoader::loadSkeleton,
                     py::arg("bvh_path"), py::arg("scale") = 1.0f,
                     py::arg("has_armature_joint") = false,
@@ -512,6 +601,20 @@ void bind_asset(py::module& m) {
                     py::arg("scale") = 1.0f,
                     py::arg("has_armature_joint") = false,
                     "Load skeleton motion from a BVH file.")
+        .def_static(
+            "load_motion_async",
+            [](BackgroundTasks& tasks, std::string path, float scale,
+               bool armature, TaskPriority priority,
+               const py::sequence& after) {
+                return BVHLoader::loadMotionAsync(
+                    tasks, std::move(path), scale, armature,
+                    Bindings::taskOptions(priority, after));
+            },
+            py::arg("tasks"), py::arg("bvh_path"), py::arg("scale") = 1.0f,
+            py::arg("has_armature_joint") = false, py::kw_only(),
+            py::arg("priority") = TaskPriority::Normal,
+            py::arg("after") = py::tuple(),
+            "Load BVH after all prerequisites in this session succeed.")
         .def_static("parse", &BVHLoader::parse, py::arg("bvh_path"),
                     py::arg("scale") = 1.0f,
                     py::arg("has_armature_joint") = false,
@@ -539,6 +642,14 @@ void bind_asset(py::module& m) {
                     self.diffuseColor[2], self.diffuseColor[3]);
             },
             "Diffuse color as RGBA.")
+        .def_readonly("metallic", &FBXMaterialInfo::metallic)
+        .def_readonly("roughness", &FBXMaterialInfo::roughness)
+        .def_readonly("emissive_color", &FBXMaterialInfo::emissiveColor)
+        .def_readonly("metallic_texture_path", &FBXMaterialInfo::metallicTexturePath)
+        .def_readonly("roughness_texture_path", &FBXMaterialInfo::roughnessTexturePath)
+        .def_readonly("ao_texture_path", &FBXMaterialInfo::aoTexturePath)
+        .def_readonly("emissive_texture_path", &FBXMaterialInfo::emissiveTexturePath)
+        .def_readonly("opacity_texture_path", &FBXMaterialInfo::opacityTexturePath)
         .def_readonly("diffuse_texture_path",
                       &FBXMaterialInfo::diffuseTexturePath,
                       "Resolved diffuse texture path.")
@@ -787,8 +898,67 @@ void bind_asset(py::module& m) {
         .def_readonly("diagnostics", &FBXImportResult::diagnostics,
                       "Importer diagnostics.");
 
+    Bindings::bindTaskResult<FBXImportResult>(
+        asset, "FBXImportTask", "A pending character, clips and diagnostics.");
+    Bindings::bindTaskResult<std::vector<FBXStaticMeshInfo>>(
+        asset, "FBXMeshLoadTask", "A pending list of static FBX meshes.");
+    Bindings::bindTaskResult<std::vector<FBXAnimationClipInfo>>(
+        asset, "FBXClipLoadTask", "Pending list[FBXAnimationClipInfo] result.");
+    Bindings::bindTaskResult<std::vector<FBXSkinnedMeshInfo>>(
+        asset, "FBXSkinLoadTask", "Pending list[FBXSkinnedMeshInfo] result.");
+    Bindings::bindTaskResult<FBXCharacterData>(
+        asset, "FBXCharacterLoadTask", "Pending FBXCharacterData result.");
     py::class_<FBXLoader>(asset, "FBXLoader",
                           "Loader for FBX skeletons, motions, and meshes.")
+        .def_static(
+            "load_skeleton_async",
+            loaderTask<std::string, std::optional<float>,
+                       std::optional<UpAxis>>(&FBXLoader::loadSkeletonAsync),
+            py::arg("tasks"), py::arg("fbx_path"),
+            py::arg("scale") = py::none(), py::kw_only(),
+            py::arg("up_axis") = UpAxis::Y,
+            py::arg("priority") = TaskPriority::Normal,
+            py::arg("after") = py::tuple(),
+            "Run load_skeleton on the task queue.")
+        .def_static(
+            "load_animation_clip_infos_async",
+            loaderTask<std::string>(&FBXLoader::loadAnimationClipInfosAsync),
+            py::arg("tasks"), py::arg("fbx_path"), py::kw_only(),
+            py::arg("priority") = TaskPriority::Normal,
+            py::arg("after") = py::tuple(),
+            "Run load_animation_clip_infos on the task queue.")
+        .def_static(
+            "load_skinned_meshes_async",
+            loaderTask<std::string, std::optional<float>,
+                       const Animation::SkeletonTree*, std::optional<UpAxis>>(
+                &FBXLoader::loadSkinnedMeshesAsync),
+            py::arg("tasks"), py::arg("fbx_path"),
+            py::arg("scale") = py::none(), py::kw_only(),
+            py::arg("skeleton_tree") = nullptr, py::arg("up_axis") = UpAxis::Y,
+            py::arg("priority") = TaskPriority::Normal,
+            py::arg("after") = py::tuple(),
+            "Run load_skinned_meshes on the task queue.")
+        .def_static(
+            "load_character_async",
+            loaderTask<std::string, int, float, std::optional<float>,
+                       std::optional<UpAxis>>(&FBXLoader::loadCharacterAsync),
+            py::arg("tasks"), py::arg("fbx_path"), py::arg("clip_index") = -1,
+            py::arg("fps") = -1.f, py::arg("scale") = py::none(), py::kw_only(),
+            py::arg("up_axis") = UpAxis::Y,
+            py::arg("priority") = TaskPriority::Normal,
+            py::arg("after") = py::tuple(),
+            "Run load_character on the task queue.")
+        .def_static("load_character_with_bind_async",
+                    loaderTask<std::string, std::string, int, float,
+                               std::optional<float>, std::optional<UpAxis>>(
+                        &FBXLoader::loadCharacterWithBindAsync),
+                    py::arg("tasks"), py::arg("motion_fbx_path"),
+                    py::arg("bind_fbx_path"), py::arg("clip_index") = -1,
+                    py::arg("fps") = -1.f, py::arg("scale") = py::none(),
+                    py::kw_only(), py::arg("up_axis") = UpAxis::Y,
+                    py::arg("priority") = TaskPriority::Normal,
+                    py::arg("after") = py::tuple(),
+                    "Run load_character_with_bind on the task queue.")
         .def_static("load_skeleton", &FBXLoader::loadSkeleton,
                     py::arg("fbx_path"), py::arg("scale") = py::none(),
                     py::kw_only(), py::arg("up_axis") = UpAxis::Y,
@@ -801,6 +971,70 @@ void bind_asset(py::module& m) {
                     py::arg("scale") = py::none(), py::kw_only(),
                     py::arg("up_axis") = UpAxis::Y,
                     "Load skeleton motion from an FBX file.")
+        .def_static(
+            "load_motion_async",
+            [](BackgroundTasks& tasks, std::string path, int clipIndex,
+               float fps, std::optional<float> scale,
+               std::optional<UpAxis> upAxis, TaskPriority priority,
+               const py::sequence& after) {
+                return FBXLoader::loadMotionAsync(
+                    tasks, std::move(path), clipIndex, fps, scale, upAxis,
+                    Bindings::taskOptions(priority, after));
+            },
+            py::arg("tasks"), py::arg("fbx_path"), py::arg("clip_index") = -1,
+            py::arg("fps") = -1.0f, py::arg("scale") = py::none(),
+            py::kw_only(), py::arg("up_axis") = UpAxis::Y,
+            py::arg("priority") = TaskPriority::Normal,
+            py::arg("after") = py::tuple(),
+            "Load only FBX motion. No meshes or textures are imported.")
+        .def_static(
+            "parse_async",
+            [](BackgroundTasks& tasks, std::string path, int clipIndex,
+               float fps, std::optional<float> scale,
+               std::optional<UpAxis> upAxis, TaskPriority priority,
+               const py::sequence& after) {
+                return FBXLoader::parseAsync(
+                    tasks, std::move(path), clipIndex, fps, scale, upAxis,
+                    Bindings::taskOptions(priority, after));
+            },
+            py::arg("tasks"), py::arg("fbx_path"), py::arg("clip_index") = -1,
+            py::arg("fps") = -1.0f, py::arg("scale") = py::none(),
+            py::kw_only(), py::arg("up_axis") = UpAxis::Y,
+            py::arg("priority") = TaskPriority::Normal,
+            py::arg("after") = py::tuple(),
+            "Import an FBX character, clips and diagnostics in the background.")
+        .def_static(
+            "parse_with_bind_async",
+            [](BackgroundTasks& tasks, std::string motion, std::string bind,
+               int clipIndex, float fps, std::optional<float> scale,
+               std::optional<UpAxis> upAxis, TaskPriority priority,
+               const py::sequence& after) {
+                return FBXLoader::parseWithBindAsync(
+                    tasks, std::move(motion), std::move(bind), clipIndex, fps,
+                    scale, upAxis, Bindings::taskOptions(priority, after));
+            },
+            py::arg("tasks"), py::arg("motion_fbx_path"),
+            py::arg("bind_fbx_path"), py::arg("clip_index") = -1,
+            py::arg("fps") = -1.0f, py::arg("scale") = py::none(),
+            py::kw_only(), py::arg("up_axis") = UpAxis::Y,
+            py::arg("priority") = TaskPriority::Normal,
+            py::arg("after") = py::tuple(),
+            "Import an FBX character using a separate bind file.")
+        .def_static(
+            "load_meshes_async",
+            [](BackgroundTasks& tasks, std::string path,
+               std::optional<float> scale, std::optional<UpAxis> upAxis,
+               TaskPriority priority, const py::sequence& after) {
+                return FBXLoader::loadMeshesAsync(
+                    tasks, std::move(path), scale, upAxis,
+                    Bindings::taskOptions(priority, after));
+            },
+            py::arg("tasks"), py::arg("fbx_path"),
+            py::arg("scale") = py::none(), py::kw_only(),
+            py::arg("up_axis") = UpAxis::Y,
+            py::arg("priority") = TaskPriority::Normal,
+            py::arg("after") = py::tuple(),
+            "Load static FBX meshes without animation in the background.")
         .def_static(
             "load_meshes",
             [](const std::string& fbxPath, std::optional<float> scale,
@@ -875,6 +1109,9 @@ void bind_asset(py::module& m) {
                       "Resolved diffuse texture path.")
         .def_readonly("normal_texture_path", &USDMeshInfo::normalTexturePath,
                       "Resolved normal texture path.")
+        .def_readonly("ao_texture_path", &USDMeshInfo::aoTexturePath)
+        .def_readonly("orm_texture_path", &USDMeshInfo::ormTexturePath)
+        .def_readonly("use_base_color_alpha", &USDMeshInfo::useBaseColorAlpha)
         .def_readonly("metallic_roughness_texture_path",
                       &USDMeshInfo::metallicRoughnessTexturePath)
         .def_readonly("metallic_texture_path",
@@ -957,6 +1194,9 @@ void bind_asset(py::module& m) {
                 return result;
             },
             "Meshes imported from the USD scene.")
+        .def("take_meshes", [](USDImportResult& self) {
+            return std::exchange(self.meshes, std::vector<USDMeshInfo>{});
+        }, "Move the mesh records out of this snapshot without copying geometry.")
         .def_readonly("cameras", &USDImportResult::cameras)
         .def_readonly("lights", &USDImportResult::lights)
         .def_readonly("up_axis", &USDImportResult::upAxis)
@@ -967,17 +1207,61 @@ void bind_asset(py::module& m) {
     py::class_<USDArticulationImportResult>(asset, "USDArticulationImportResult")
         .def_readonly("articulation", &USDArticulationImportResult::articulation)
         .def_readonly("diagnostics", &USDArticulationImportResult::diagnostics);
-    py::class_<USDLoader>(asset, "USDLoader", "Loader for USD scenes and articulations.")
+    Bindings::bindTaskResult<USDImportResult>(
+        asset, "USDImportTask", "A pending USD render snapshot.");
+    Bindings::bindTaskResult<std::vector<USDMeshInfo>>(
+        asset, "USDMeshLoadTask", "Pending list[USDMeshInfo] result.");
+    Bindings::bindTaskResult<USDArticulationImportResult>(
+        asset, "USDArticulationImportTask",
+        "Pending USDArticulationImportResult result.");
+    Bindings::bindTaskResult<ArticulationDesc>(
+        asset, "USDArticulationLoadTask", "Pending ArticulationDesc result.");
+    py::class_<USDLoader>(asset, "USDLoader",
+                          "Loader for USD scenes and articulations.")
+        .def_static("load_meshes_async",
+                    loaderTask<std::string, float>(&USDLoader::loadMeshesAsync),
+                    py::arg("tasks"), py::arg("usd_path"),
+                    py::arg("scale") = 1.0f, py::kw_only(),
+                    py::arg("priority") = TaskPriority::Normal,
+                    py::arg("after") = py::tuple(),
+                    "Run load_meshes on the task queue.")
+        .def_static("parse_articulation_async",
+                    loaderTask<std::string, std::string, std::string>(
+                        &USDLoader::parseArticulationAsync),
+                    py::arg("tasks"), py::arg("usd_path"),
+                    py::arg("prim_path") = "", py::arg("order") = "DFS",
+                    py::kw_only(), py::arg("priority") = TaskPriority::Normal,
+                    py::arg("after") = py::tuple(),
+                    "Run parse_articulation on the task queue.")
+        .def_static("load_articulation_async",
+                    loaderTask<std::string, std::string, std::string>(
+                        &USDLoader::loadArticulationAsync),
+                    py::arg("tasks"), py::arg("usd_path"),
+                    py::arg("prim_path") = "", py::arg("order") = "DFS",
+                    py::kw_only(), py::arg("priority") = TaskPriority::Normal,
+                    py::arg("after") = py::tuple(),
+                    "Run load_articulation on the task queue.")
         .def_static("parse_articulation", &USDLoader::parseArticulation,
-                    py::arg("usd_path"), py::arg("prim_path") = "", py::arg("order") = "DFS")
-        .def_static("load_articulation", [](const std::string& path, const std::string& prim, const std::string& order) {
-            auto result = USDLoader::parseArticulation(path, prim, order);
-            result.diagnostics.printWarnings("USDLoader " + path);
-            return result.articulation;
-        }, py::arg("usd_path"), py::arg("prim_path") = "", py::arg("order") = "DFS")
+                    py::arg("usd_path"), py::arg("prim_path") = "",
+                    py::arg("order") = "DFS")
+        .def_static("load_articulation", &USDLoader::loadArticulation,
+                    py::arg("usd_path"), py::arg("prim_path") = "",
+                    py::arg("order") = "DFS")
         .def_static("parse", &USDLoader::parse, py::arg("usd_path"),
                     py::arg("scale") = 1.0f,
                     "Parse USD and return meshes plus diagnostics.")
+        .def_static(
+            "parse_async",
+            [](BackgroundTasks& tasks, std::string path, float scale,
+               TaskPriority priority, const py::sequence& after) {
+                return USDLoader::parseAsync(
+                    tasks, std::move(path), scale,
+                    Bindings::taskOptions(priority, after));
+            },
+            py::arg("tasks"), py::arg("usd_path"), py::arg("scale") = 1.0f,
+            py::kw_only(), py::arg("priority") = TaskPriority::Normal,
+            py::arg("after") = py::tuple(),
+            "Read a USD render snapshot without retaining an open stage.")
         .def_static(
             "load_meshes",
             [](const std::string& usdPath, float scale) {

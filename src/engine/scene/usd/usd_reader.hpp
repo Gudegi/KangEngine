@@ -149,7 +149,8 @@ struct Mesh {
 
     // Display paths expand each triangle corner before optional deduplication.
     MeshData triangulate(const pxr::GfMatrix4d& transform,
-                         const FaceGroup* group = nullptr) const;
+                         const FaceGroup* group = nullptr,
+                         const std::function<void()>& checkpoint = {}) const;
 
   private:
     bool triangles = false;
