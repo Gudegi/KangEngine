@@ -42,6 +42,7 @@ from .retarget import (
     retarget_angle_motion,
     scale_skeleton_motion,
 )
+from .mirror import mirror_joint_pairs, mirror_motion
 from .transform import transform_motion
 
 __all__ = export_public_module(_ke.animation, globals())
@@ -84,6 +85,8 @@ __all__ += [
     "FootContactDetector",
     "FootContactModule",
     "load_articulation_motion_npz",
+    "mirror_joint_pairs",
+    "mirror_motion",
     "retarget_angle_motion",
     "save_articulation_motion_npz",
     "scale_skeleton_motion",

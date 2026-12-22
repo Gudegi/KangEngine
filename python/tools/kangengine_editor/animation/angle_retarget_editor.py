@@ -1381,19 +1381,21 @@ class RetargetEditor:
             self.frame_requested = False
 
     def _render_inputs(self):
+        row = ui.ButtonRow(("Open source...", "Open target..."))
         if self.source_panel.choose(
             self.dialogs,
+            row=row,
             loaded=self.source_motion is not None,
             use_defaults=self.config is None,
         ):
             self._load_source()
-        ui.same_line_if_fits("Open target...")
         target = self.dialogs.choose(
             "target_skeleton",
             "Open target",
             "Skeleton files{.bvh,.fbx,.xml}",
             self.target_path_text,
             primary=self.source_edit is not None and self.target_edit is None,
+            row=row,
         )
         if target:
             self.target_path_text = target
@@ -1477,7 +1479,7 @@ class RetargetEditor:
             "Inspect": EditMode.INSPECT,
         }
         current = next(label for label, mode in modes.items() if self.edit_mode == mode)
-        selected = ui.choice("calibration", modes, current)
+        selected = ui.choice("calibration", modes, current, stretch=True)
         if selected != current:
             if self.edit_mode in (EditMode.SCALE, EditMode.BIND_POSE, EditMode.FACING):
                 self.source_edit.align_floor()
@@ -1488,7 +1490,7 @@ class RetargetEditor:
             self._set_edit_mode(modes[selected])
         if self.edit_mode == EditMode.MAPPING:
             return
-        if _button("Match B Root Height to A", "primary"):
+        if _button("Match B Root Height to A", "primary", wide=True):
             self._match_target_root_height()
         imgui.text_wrapped("Updates retarget bind height; not a viewport offset.")
 
@@ -1505,21 +1507,18 @@ class RetargetEditor:
                 self.target_edit.reset_all()
                 self._calibration_changed()
         elif self.edit_mode == EditMode.FACING:
-            if _button("Rotate Y -90 deg"):
+            action = ui.actions("Rotate Y -90 deg", "Rotate Y +90 deg")
+            if action == "Rotate Y -90 deg":
                 self._rotate_target_facing_y(-90.0)
-            ui.same_line_if_fits("Rotate Y +90 deg")
-            if _button("Rotate Y +90 deg"):
+            elif action == "Rotate Y +90 deg":
                 self._rotate_target_facing_y(90.0)
         elif self.edit_mode == EditMode.SCALE:
-            side = ui.choice("Scale rig", ("A", "B"), self.scale_side)
+            side = ui.choice("Scale rig", ("A", "B"), self.scale_side, caption="Rig")
             if side != self.scale_side:
                 self._select_scale_root(side)
             source_scale = self.source_edit.uniform_root_scale()
             target_scale = self.target_edit.uniform_root_scale()
-            imgui.text_wrapped(
-                f"A: {source_scale:.4f}  B: {target_scale:.4f}  "
-                f"translation scale A/B: {source_scale / target_scale:.4f}"
-            )
+            ui.property_row("Translation A/B", f"{source_scale / target_scale:.4f}")
             for side, value in (("A", source_scale), ("B", target_scale)):
                 factor = quick_scale(side, value)
                 if factor is not None:
@@ -1545,16 +1544,14 @@ class RetargetEditor:
                 )
                 ui.progress(frames / total)
             if frames < total:
-                if _button("Preview full motion", "primary"):
+                label = f"First {PREVIEW_FRAMES}"
+                excerpt = not frames and total > PREVIEW_FRAMES
+                row = ui.ButtonRow(("Preview full motion", label) if excerpt else ("Preview full motion",))
+                if row.button("Preview full motion", "primary"):
                     self._compute_retarget(None)
-                if not frames and total > PREVIEW_FRAMES:
-                    label = f"First {PREVIEW_FRAMES}"
-                    ui.same_line_if_fits(label)
-                    if _button(label):
-                        self._compute_retarget(PREVIEW_FRAMES)
+                elif excerpt and row.button(label):
+                    self._compute_retarget(PREVIEW_FRAMES)
             if frames:
-                if frames < total:
-                    ui.same_line_if_fits("Save excerpt...")
                 path = self.dialogs.save(
                     "save_retarget_motion",
                     "Save motion" if frames == total else "Save excerpt",
@@ -1651,11 +1648,13 @@ class RetargetEditor:
                     f"Bind pose uses {reference.name}. Check joint axes before exporting."
                 )
         ui.section("Angle config")
+        row = ui.ButtonRow(("Open config...", "Save config...") if self.config else ("Open config...",))
         path = self.dialogs.choose(
             "retarget_config",
             "Open config",
             "JSON files{.json}",
             retarget_assets_directory() / "angle" / "pairs",
+            row=row,
         )
         if path:
             self.config_path_text = path
@@ -1665,12 +1664,12 @@ class RetargetEditor:
                 "A saved config loads the reference skeleton, target and joint pairs."
             )
         else:
-            ui.same_line_if_fits("Save config...")
             path = self.dialogs.save(
                 "save_retarget_config",
                 "Save config",
                 "JSON files{.json}",
                 "retarget_config_angle_retarget.json",
+                row=row,
             )
             if path:
                 self.config_path_text = path

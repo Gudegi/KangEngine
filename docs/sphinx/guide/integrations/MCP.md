@@ -101,6 +101,46 @@ The integrated editor requires revision-checked writes. Use
 or active state. Legacy scene write tools are unavailable in this App.
 Ordinary App sessions keep their existing scene tools.
 
+### Preview and export a mirror
+
+With the `editor` group enabled, load a character in Motion Viewer. Use
+`editor_inspect` on the `Viewer` document to check `pairs`, `pair_count`,
+`mirrored` and any mapping error. Use the same `editor_execute` request
+fields as for edits.
+
+| Command | Arguments | Result |
+| --- | --- | --- |
+| `motion.preview_mirror` | `{"enabled": true}` | Show the mirrored clip. Use `false` to return to the original. |
+| `motion.export_mirrored` | `{"filename": "walk_mirrored.bvh"}` | Save the entire mirrored clip. |
+| `motion.export_mirrored` | `{"filename": "walk.bvh", "both": true}` | Save the clip and its `_mirrored.bvh` sibling. |
+
+The `Edit` document supports export from committed edits and reports mapping
+details under `state.mirror`. Export accepts new BVH file names without
+directories, writes under `output/motions` and returns `paths`. Preview and
+export leave the document revision unchanged and run outside edit batches.
+
+### Inspect and pin foot contacts
+
+1. On `Viewer` or `Edit`, call `editor_execute` with
+   `command="motion.set_contacts"` and `args={"enabled": true}`.
+   Optional `height` (0 to 0.2 m) and `speed` (0 to 2 m/s) default to
+   0.045 m above each joint's minimum height and 0.35 m/s.
+   This view command leaves the revision unchanged.
+2. Read `state.contacts` with `editor_inspect`. Each entry in `probes`
+   gives a joint index, name and `planted` state at the reported source
+   `frame`. Page through `intervals` with `offset` and `limit` up to
+   `interval_count`. Each interval includes `start` and excludes `end`.
+   The viewer analyzes the displayed clip, including mirror previews.
+3. On `Edit`, choose a joint and frame from the edited clip's intervals.
+   Call `editor_execute` with `command="motion.pin_contact"` and, for example,
+   `args={"joint": 62, "frame": 24}`. This pins the joint at its evaluated
+   position for the detected interval. Use the returned revision for
+   `history.undo` or the next edit. Inspect again after changing the motion
+   or thresholds, as the estimated intervals can shift.
+
+Add-ons that opt into remote contact review expose `motion.set_contacts`
+and the same inspection fields. Check `editor_commands` for available edits.
+
 ## Select a session
 
 With multiple Apps, use `sessions` to find one and `--connection-file` to select

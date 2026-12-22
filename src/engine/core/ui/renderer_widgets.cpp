@@ -1082,9 +1082,8 @@ namespace {
 bool toolButton(const char* label, const char* tooltip, float side, bool active,
                 bool enabled = true, float width = 0) {
     ImGui::BeginDisabled(!enabled);
-    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(
-                                               active ? ImGuiCol_HeaderHovered
-                                                      : ImGuiCol_ChildBg));
+    ImGui::PushStyleColor(ImGuiCol_Button, active ? EditorWidgets::selectionFill()
+                                                 : ImGui::GetStyleColorVec4(ImGuiCol_ChildBg));
     const bool clicked = ImGui::Button(label, ImVec2(std::max(width, side), side));
     ImGui::PopStyleColor();
     if (active)

@@ -5,15 +5,28 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+import weakref
 
 import numpy as np
+import torch
 
 import kangengine as ke
 from kangengine import animation, asset, imgui, scene, visual
+from kangengine.animation._editing.motion_document import FBXSkin
 from kangengine.utils import CoordinateSystem, coordinate_conversion_matrix
+from kangengine.utils.batched_rotations import matrix_to_quat_wxyz
 
 from .. import ui
-from .preview_stage import studio_floor, studio_lights
+from ..commands import Commands
+from .preview_stage import (
+    SINGLE_VIEW_OFFSET,
+    frame_preview,
+    light_skin,
+    motion_display,
+    place_skeleton,
+    set_motion_display,
+    studio_floor,
+)
 
 
 _STAGE_COORDINATES = CoordinateSystem.Y_UP_Z_FORWARD
@@ -48,23 +61,44 @@ class Clip:
     parent: scene.Prim | None = None
     coordinates: CoordinateSystem = _STAGE_COORDINATES
     visible: bool = True
+    skin: FBXSkin | None = None
+    display: str = "Mesh"
+    overlay: visual.SkeletalVisual | None = None
+    rotation: torch.Tensor | None = None
+    displayed: animation.SkeletonMotion = field(init=False)
     translation: np.ndarray = field(init=False)
     lower: np.ndarray = field(init=False)
     upper: np.ndarray = field(init=False)
 
     def __post_init__(self) -> None:
-        points = self.points(self.motion.frame(0))
-        self.lower, self.upper = points.min(axis=0), points.max(axis=0)
+        self.set_displayed(self.motion)
         self.translation = np.zeros(3, dtype=np.float32)
+
+    def set_displayed(self, motion) -> None:
+        self.displayed = motion
+        points = self.points(motion.frame(0))
+        self.lower, self.upper = points.min(axis=0), points.max(axis=0)
 
     def points(self, state: animation.SkeletonState) -> np.ndarray:
         return np.asarray(state.compute_global_matrices())[:, :3, 3] @ self.basis.T
 
+    def stage_points(self, points):
+        return points @ self.basis.T + self.translation
+
+    def align_floor(self, app, path):
+        from .retarget_editor_common import floor_delta
+
+        # Measure rigid soles once. A constant offset preserves jumps and root travel.
+        rigid = isinstance(self.visual, visual.ArticulatedSurface)
+        if rigid:
+            self.visual.apply_state(self.motion.frame(0))
+        up = 2 if app.up_axis == ke.UpAxis.Z else 1
+        self.translation[up] = floor_delta(app, self.lower[None], path if rigid else None)
+
     def place(self, center_x: float, up: int) -> None:
         center = (self.lower + self.upper) * 0.5
-        self.translation[:] = -center
-        self.translation[0] += center_x
-        self.translation[up] = 0.025 - self.lower[up]
+        self.translation[0] = center_x - center[0]
+        self.translation[3 - up] = -center[3 - up]
         if self.parent is not None:
             # Move the FBX surface as a whole so its vertices and bind pose stay aligned.
             transform = np.eye(4, dtype=np.float32)
@@ -74,12 +108,22 @@ class Clip:
             self.parent.set_local_matrix(transform.T.copy())
 
     def apply(self, time: float, loop: bool) -> None:
-        state = self.motion.sample(time=time, loop=loop)
-        if self.parent is None:
-            root = state.root_translation()
-            state.set_root_translation(
-                np.asarray((root.x, root.y, root.z)) + self.translation
-            )
+        state = self.displayed.sample(time=time, loop=loop)
+        if self.parent is not None:
+            if self.display != "Skeleton":
+                self.visual.apply_state(state)
+            if self.display != "Mesh":
+                self.overlay.apply_state(
+                    place_skeleton(state, self.basis, self.rotation, self.translation)
+                )
+            return
+        if self.rotation is not None:
+            self.visual.apply_state(place_skeleton(state, self.basis, self.rotation, self.translation))
+            return
+        root = state.root_translation()
+        state.set_root_translation(
+            np.asarray((root.x, root.y, root.z)) + self.translation
+        )
         self.visual.apply_state(state)
 
 
@@ -87,6 +131,14 @@ class MotionTools:
     """Shared motion preview and controls for an initialized App."""
 
     sequencer: ke.MotionSequencerPanel | None = None
+    contacts: ui.MotionContacts | None = None
+    _rig_material = None
+
+    def rig_material(self):
+        # Keep joint markers readable through a skin, independent of scene lights.
+        if self._rig_material is None:
+            self._rig_material = self.create_color_material().set_unlit()
+        return self._rig_material
 
     def setup(self) -> None:
         super().setup()
@@ -119,6 +171,8 @@ class MotionTools:
             _ROBOT_COORDINATES if self.up_axis == ke.UpAxis.Z else _STAGE_COORDINATES
         )
         self.clips: dict[str, Clip] = {}
+        self.mirror = None
+        self.contacts = None
         self.clip_id = 0
         self.skeletal_path = args.motion
         self.skeletal_scale = args.motion_scale
@@ -132,14 +186,14 @@ class MotionTools:
         self.robot_bvh_scale = ""
         self.free_root = True
         self.clamp_to_limits = False
-        self.show_floor = True
         self.status = ""
+        self.status_tone = "success"
         self.screenshot_dir = _SCREENSHOT_DIR
         self.applied_pose = None
         self.dialogs = RetargetFileDialogs()
 
         self.floor = None
-        self.skeleton_material = self.robot_material = None
+        self.robot_material = None
         self.sequencer = ke.MotionSequencerPanel()
         self.sequencer.set_loop(True)
         self.sequencer.set_playing(False)
@@ -153,14 +207,18 @@ class MotionTools:
         super().cleanup()
 
     def _clear_preview(self):
+        self._rig_material = None
         if self.sequencer is None:
             return
 
         # Discard old handles without removing matching paths in the new scene.
         self.playback_controller.remove_target(self.sequencer)
+        self.commands.close("Viewer")
+        self.mirror = None
+        self.contacts = None
         self.clips.clear()
         self.sequencer = self.floor = self.fill = self.rim = None
-        self.skeleton_material = self.robot_material = None
+        self.robot_material = None
         self.pending_png = None
 
     def _create_stage(self) -> None:
@@ -187,9 +245,10 @@ class MotionTools:
         suffix = source.suffix.lower()
         scale = _scale(self.skeletal_scale, 0.01 if suffix == ".fbx" else 1.0)
         if suffix == ".fbx":
+            clip_idx = int(self.fbx_clip)
             result = asset.FBXLoader.parse(
                 fbx_path=str(source),
-                clip_index=int(self.fbx_clip),
+                clip_index=clip_idx,
                 scale=scale,
             )
             if result.skinned_meshes:
@@ -202,14 +261,19 @@ class MotionTools:
                 basis = coordinate_conversion_matrix(
                     self.skeletal_coordinates, self.stage_coordinates
                 )
-                return Clip(
+                clip = Clip(
                     source,
                     result.motion,
                     surface,
                     basis,
                     parent,
                     self.skeletal_coordinates,
-                ), ""
+                    skin=FBXSkin(str(source), scale, clip_idx, self.skeletal_coordinates),
+                )
+                center = (clip.lower + clip.upper) * 0.5
+                size = max(float((clip.upper - clip.lower).max()), 0.1)
+                light_skin(self, path, center @ basis, size)
+                return clip, ""
             motion = result.motion
         elif suffix == ".bvh":
             motion = asset.BVHLoader.load_motion(
@@ -220,32 +284,37 @@ class MotionTools:
         else:
             raise ValueError("Skeletal motion must be a BVH or FBX file")
 
-        if self.skeletal_coordinates != self.stage_coordinates:
-            motion = animation.convert_motion_coordinates(
-                motion,
-                source=self.skeletal_coordinates,
-                target=self.stage_coordinates,
-            )
+        return self._skeleton_clip(path, source, motion, self.skeletal_coordinates)
+
+    def _walk(self, path):
+        from kangengine.animation._editing.sample_motion import walking_clip
+
+        motion = walking_clip()
+        return self._skeleton_clip(path, Path(motion.motion_name()), motion, _STAGE_COORDINATES)
+
+    def _skeleton_clip(self, path, source, motion, coordinates):
+        # Keep the file axes for BVH output. Only the displayed pose belongs to the stage.
+        skeleton = self._create_skeleton(path, motion, self.create_standard_materials().common)
+        basis = coordinate_conversion_matrix(coordinates, self.stage_coordinates)
+        rotation = matrix_to_quat_wxyz(torch.from_numpy(basis))
+        return Clip(source, motion, skeleton, basis, coordinates=coordinates, rotation=rotation), ""
+
+    def _create_skeleton(self, path, motion, material):
         points = np.asarray(motion.frame(0).compute_global_matrices())[:, :3, 3]
         size = max(float(np.ptp(points, axis=0).max()), 0.1)
-        if self.skeleton_material is None:
-            self.skeleton_material = self.create_pbr_material(
-                roughness=0.32, metallic=0.18
-            )
-        skeleton = visual.SkeletalVisual.define(
+        return visual.SkeletalVisual.define(
             app=self,
             path=path,
-            material=self.skeleton_material,
+            material=material,
             motion=motion,
             config=visual.SkeletalVisualConfig(
-                bone_color=(0.17, 0.62, 0.78, 1.0),
-                joint_color=(0.72, 0.90, 0.96, 1.0),
-                bone_radius=size * 0.008,
-                joint_radius=size * 0.011,
+                bone_color=ke.preset_rgba(ke.ColorType.STEEL_BLUE),
+                joint_color=ke.preset_rgba(ke.ColorType.PASTEL_CYAN),
+                bone_radius=size * 0.012,
+                joint_radius=size * 0.018,
                 segments=12,
             ),
         )
-        return Clip(source, motion, skeleton, coordinates=self.stage_coordinates), ""
 
     def _load_articulation(self, path: str) -> tuple[Clip, str]:
         model = _file(self.robot_path, "MJCF or URDF model")
@@ -299,7 +368,7 @@ class MotionTools:
             )
             articulation = mapped.motion
             degrees = np.rad2deg(np.max(mapped.residual_angles, initial=0.0))
-            detail = f" · Axis fit error ≤ {degrees:.1f}°"
+            detail = f"Axis fit error ≤ {degrees:.1f}°"
         motion = mapper.to_skeleton_motion(articulation)
         if self.stage_coordinates != _ROBOT_COORDINATES:
             motion = animation.convert_motion_coordinates(
@@ -329,29 +398,60 @@ class MotionTools:
         path = f"{self._motion_preview_root()}/Subjects/{slot}_{self.clip_id}"
         try:
             clip, detail = load(path)
+            clip.align_floor(self, path)
         except Exception:
             self.scene.remove_prim(path)
             raise
         self._remove(slot)
         self.clips[slot] = clip
         try:
+            if slot == "skeletal":
+                self.mirror = ui.MotionMirror(
+                    clip.motion, name=clip.source.stem, coordinates=clip.coordinates,
+                    preview=self._preview_mirror, remote=True,
+                )
+                self.contacts = ui.MotionContacts(
+                    clip.motion, self.sequencer, remote=True,
+                    up_axis=2 if clip.coordinates == _ROBOT_COORDINATES else 1,
+                )
+                self.commands.open(
+                    "Viewer", None, self.mirror.commands() | self.contacts.commands(),
+                    inspect=self._inspect_viewer,
+                )
             self._arrange()
         except Exception:
             self._remove(slot)
             self._arrange()
             raise
-        self.status = f"Loaded {clip.source.name}{detail}"
+        self.status = detail
+        self.status_tone = "success"
         return clip.visual
 
     def _remove(self, slot: str) -> None:
         clip = self.clips.pop(slot, None)
         if clip is not None:
+            if slot == "skeletal":
+                self.commands.close("Viewer")
+                self.mirror = None
+                self.contacts = None
             clip.visual.remove()
             # Only skinned FBX clips have a placement prim outside the visual.
             if clip.parent is not None:
                 self.scene.remove_prim(clip.parent)
 
-    def _arrange(self) -> None:
+    def _inspect_viewer(self, state, offset, limit):
+        return dict(self.mirror.inspect(state, offset, limit), contacts=self.contacts.inspect(offset, limit))
+
+    def _preview_mirror(self, motion):
+        clip = self.clips["skeletal"]
+        clip.set_displayed(motion)
+        self.contacts.update(motion)
+        # Recenter the reflected trajectory without seeking or moving the camera.
+        if clip.visible:
+            self._place_clips()
+            clip.apply(self.sequencer.current_time(), self.sequencer.loop())
+
+    def _place_clips(self):
         clips = [
             self.clips[key]
             for key in ("skeletal", "articulation")
@@ -365,6 +465,10 @@ class MotionTools:
             clips[1].place(left + width[0] + 0.8 + 0.5 * width[1], up)
         elif clips:
             clips[0].place(0.0, up)
+        return clips
+
+    def _arrange(self) -> None:
+        clips = self._place_clips()
         current_time = self.sequencer.current_time()
         if clips:
             self.playback_controller.add_target(self.sequencer, initial_playing=False)
@@ -385,7 +489,7 @@ class MotionTools:
     def frame_subjects(self) -> None:
         points = [
             clip.points(
-                clip.motion.sample(
+                clip.displayed.sample(
                     time=self.sequencer.current_time(), loop=self.sequencer.loop()
                 )
             )
@@ -393,25 +497,14 @@ class MotionTools:
             for clip in self.clips.values()
             if clip.visible
         ]
-        lower = (
-            np.min(np.concatenate(points), axis=0)
-            if points
-            else np.array([-0.6, 0.0, -0.25])
-        )
-        upper = (
-            np.max(np.concatenate(points), axis=0)
-            if points
-            else np.array([0.6, 1.7, 0.25])
-        )
-        center = (lower + upper) * 0.5
-        size = max(float(np.max(upper - lower)), 0.35)
-        offset = (
-            (0.40, -1.98, 0.82) if self.up_axis == ke.UpAxis.Z else (0.40, 0.82, 1.98)
-        )
-        self.set_camera_view(position=center + size * np.array(offset), target=center)
-        if self.floor is None:
-            return
-        studio_lights(self.fill, self.rim, center, size, self.up_axis)
+        if not points:
+            # An empty studio has a Y-up floor and no subject bounds yet.
+            points.append(np.array([[-0.6, 0.0, -0.25], [0.6, 1.7, 0.25]]))
+        lights = (self.fill, self.rim) if self.floor is not None else None
+        if len(points) == 1:
+            frame_preview(self, points[0], lights, side_offset=SINGLE_VIEW_OFFSET)
+        else:
+            frame_preview(self, np.concatenate(points), lights)
 
     def _apply_pose(self) -> None:
         pose = (self.sequencer.current_time(), self.sequencer.loop())
@@ -440,53 +533,96 @@ class MotionTools:
         selected = self.dialogs.selected(field_name)
         setattr(self, field_name, value if selected is None else selected)
 
+    def _try_load(self, slot):
+        try:
+            self._replace(slot)
+        except Exception as error:
+            self.status = f"Load failed. {error}"
+            self.status_tone = "danger"
+
     def _slot_controls(self, slot: str) -> None:
-        label = "Load character" if slot == "skeletal" else "Load robot"
-        if imgui.button(label):
-            try:
-                self._replace(slot)
-            except Exception as error:
-                self.status = f"Load failed: {error}"
         clip = self.clips.get(slot)
-        if clip is not None:
-            ui.same_line_if_fits("Show", checkbox=True)
-            changed, visible = imgui.checkbox(f"Show##{slot}", clip.visible)
-            if changed:
-                clip.visible = visible
-                clip.visual.set_visible(visible)
-                self._arrange()
-            ui.same_line_if_fits("Unload")
-            if ui.button(f"Unload##{slot}", "danger"):
-                self._remove(slot)
-                self._arrange()
-                self.status = ""
+        if clip is None:
+            return
+        motion = clip.motion
+        ui.summary(
+            clip.source.name, f"{motion.num_frames()} frames   /   {motion.fps():g} fps",
+            badge="Visible" if clip.visible else "Hidden",
+            tone="success" if clip.visible else "warning",
+        )
+        changed, visible = imgui.checkbox(f"Show##{slot}", clip.visible)
+        if changed:
+            clip.visible = visible
+            if clip.parent is not None:
+                clip.parent.set_visible(visible)
             else:
-                imgui.text_wrapped(
-                    f"{clip.source.name} · {clip.motion.num_frames()} frames · {clip.motion.fps():g} fps"
-                )
+                clip.visual.set_visible(visible)
+            self._arrange()
+        ui.align_end(("Unload",))
+        if ui.button(f"Unload##{slot}", "quiet", tooltip="Remove this preview from the viewer"):
+            self._remove(slot)
+            self._arrange()
+            self.status = ""
+            return
+
+        if clip.visible and clip.parent is not None:
+            mode = motion_display(clip.display)
+            if mode != clip.display:
+                # Plain FBX playback needs no skeleton buffers.
+                if clip.overlay is None:
+                    clip.overlay = self._create_skeleton(
+                        f"{clip.parent.get_path()}/Rig", motion, self.rig_material()
+                    )
+                    clip.rotation = matrix_to_quat_wxyz(torch.from_numpy(clip.basis))
+                clip.display = mode
+                set_motion_display(clip.visual, clip.overlay, mode)
+                clip.apply(self.sequencer.current_time(), self.sequencer.loop())
+
+    def _draw_motion_overlay(self):
+        if self.contacts and self.clips["skeletal"].visible:
+            self.contacts.draw_overlay(self, self.clips["skeletal"].stage_points)
+            if "articulation" in self.clips and self.clips["articulation"].visible:
+                ui.viewport_pair(self, "Character", "Robot")
 
     def _draw_motion_tools(self) -> None:
         from .retarget_editor_common import coordinates
 
-        ui.section("Preview character")
-        self._path_input("Motion   /   BVH, FBX", "skeletal_path", "Motion files{.bvh,.fbx}")
-        if imgui.collapsing_header("Import settings##character"):
-            self.skeletal_coordinates = coordinates(
-                "Motion axes", self.skeletal_coordinates
-            )
-            self.skeletal_scale = ui.text_input("Scale (blank = auto)", self.skeletal_scale)
-            if Path(self.skeletal_path).suffix.lower() == ".fbx":
-                self.fbx_clip = ui.text_input("FBX clip (-1 = auto)", self.fbx_clip)
-            else:
-                _, self.bvh_armature = imgui.checkbox(
-                    "BVH has armature root", self.bvh_armature
-                )
+        ui.section("Character")
+        loaded = "skeletal" in self.clips
+        row = ui.ButtonRow(("Replace motion...",) if loaded else ("Open motion...", "Preview walk"))
+        selected = self.dialogs.choose(
+            "view_motion", "Replace motion" if loaded else "Open motion",
+            "Motion files{.bvh,.fbx}", self.skeletal_path, primary=not loaded, row=row,
+        )
+        if selected:
+            self.skeletal_path = selected
+            self._try_load("skeletal")
+        elif not loaded:
+            if row.button("Preview walk", tooltip="Load the sample walk without editing"):
+                self._install_clip("skeletal", self._walk)
+            ui.hint("BVH or FBX   /   Space to play or pause")
         self._slot_controls("skeletal")
+        if imgui.collapsing_header("Import settings##character"):
+            self._character_settings()
 
-        ui.section("Preview robot")
-        self._path_input("Robot model", "robot_path", "Robot models{.xml,.urdf}")
+        if self.contacts:
+            self.contacts.draw(self.commands.documents["Viewer"])
+            joint = self.contacts.selected_joint
+            if joint is not None and self.clips["skeletal"].visible:
+                span = self.contacts.interval(joint, self.contacts.frame())
+                if span:
+                    name = self.contacts.labels[self.contacts.data.foot_indices.index(joint)]
+                    ui.property_row("Contact", f"{name}    /    {span[0]} - {span[1] - 1}")
+
+        if self.mirror:
+            ui.section("Mirror Motion")
+            self.mirror.draw(self.commands.documents["Viewer"])
+
+        ui.section("Robot")
+        self._slot_controls("articulation")
+        self._path_input("Model   /   MJCF, URDF", "robot_path", "Robot models{.xml,.urdf}")
         self._path_input(
-            "Robot motion", "robot_motion_path", "Motion files{.npz,.bvh,.fbx}"
+            "Motion   /   NPZ, BVH, FBX", "robot_motion_path", "Motion files{.npz,.bvh,.fbx}"
         )
         if imgui.collapsing_header("Import settings##robot"):
             if Path(self.robot_motion_path).suffix.lower() != ".npz":
@@ -506,20 +642,29 @@ class MotionTools:
                     "Clamp to joint limits", self.clamp_to_limits
                 )
             _, self.free_root = imgui.checkbox("Free root", self.free_root)
-        self._slot_controls("articulation")
+        ready = bool(self.robot_path and self.robot_motion_path)
+        imgui.begin_disabled(not ready)
+        load = ui.button("Load robot", "primary" if ready else "neutral", wide=ready)
+        imgui.end_disabled()
+        if load:
+            self._try_load("articulation")
+        elif not ready:
+            ui.same_line_if_fits("Choose a model and motion.")
+            ui.hint("Choose a model and motion.")
 
-        imgui.separator()
-        if self.clips and imgui.button("Frame subjects"):
-            self.frame_subjects()
+        if self.status:
+            ui.status(self.status, self.status_tone)
+        if not self.clips and self.floor is None:
+            return
+        ui.section("View")
         if self.floor is not None:
-            if self.clips:
-                ui.same_line_if_fits("Floor", checkbox=True)
-            changed, self.show_floor = imgui.checkbox("Floor", self.show_floor)
+            changed, visible = imgui.checkbox("Floor", self.floor.prim.is_visible())
             if changed:
-                self.floor.set_visible(self.show_floor)
-        if self.clips or self.floor is not None:
-            ui.same_line_if_fits("Save PNG...")
-        if ui.button("Save PNG...", "success"):
+                self.floor.prim.set_visible(visible)
+        row = ui.ButtonRow(("Frame subjects", "Save PNG...") if self.clips else ("Save PNG...",))
+        if self.clips and row.button("Frame subjects", tooltip="Fit visible subjects at the current frame"):
+            self.frame_subjects()
+        if row.button("Save PNG..."):
             self.sequencer.set_playing(False)
             day = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
             default = str(self.screenshot_dir / f"motion-{day}.png")
@@ -527,13 +672,26 @@ class MotionTools:
             self.dialogs.open_save(
                 "capture", "Save Scene PNG", "PNG image{.png}", default
             )
-        if self.status:
-            imgui.text_wrapped(self.status)
         screenshot = self.dialogs.selected("capture")
         if screenshot is not None:
             self.pending_png = Path(screenshot)
 
+    def _character_settings(self):
+        from .retarget_editor_common import coordinates
+
+        self.skeletal_path = ui.text_input("Motion file", self.skeletal_path)
+        self.skeletal_coordinates = coordinates("Motion axes", self.skeletal_coordinates)
+        self.skeletal_scale = ui.text_input("Scale (blank = auto)", self.skeletal_scale)
+        if Path(self.skeletal_path).suffix.lower() == ".fbx":
+            self.fbx_clip = ui.text_input("FBX clip (-1 = auto)", self.fbx_clip)
+        else:
+            _, self.bvh_armature = imgui.checkbox("BVH has armature root", self.bvh_armature)
+        if ui.button("Load character", wide=True, tooltip="Reload the file with these settings"):
+            self._try_load("skeletal")
+
     def render(self) -> None:
+        if self.sequencer is not None and self.mirror and not self.hide_ui:
+            self.mirror.process_dialog(self.commands.documents["Viewer"])
         if self._frames_left > 0:
             self._frames_left -= 1
             if not self._frames_left:
@@ -552,8 +710,10 @@ class MotionTools:
                 raise OSError(f"Could not write {path}")
             self.screenshot_dir = path.parent
             self.status = f"Saved {path}"
+            self.status_tone = "success"
             print(self.status)
         except (OSError, RuntimeError) as error:
+            self.status_tone = "danger"
             if self.hide_ui:
                 raise
             self.status = f"Capture failed: {error}"
@@ -568,6 +728,7 @@ class MotionViewer(MotionTools, ke.App):
         super().__init__()
         self.args = args
         self.docked = False
+        self.commands = Commands()
 
     def _motion_preview_root(self) -> str:
         # The standalone viewer owns its entire scene.
@@ -579,6 +740,9 @@ class MotionViewer(MotionTools, ke.App):
         self._start_motion_tools()
         self.sequencer.set_overlay(True)
         self.sequencer.set_overlay_width_ratio(1.0)
+        if not self.hide_ui:
+            owner = weakref.ref(self)
+            self._set_editor_controls(None, None, None, None, None, lambda: owner()._draw_motion_overlay())
 
     def render(self) -> None:
         super().render()
@@ -587,10 +751,15 @@ class MotionViewer(MotionTools, ke.App):
         if not self.docked:
             self.docked = imgui.dock_window(_WINDOW, "Inspector")
         if imgui.begin(_WINDOW):
+            ui.heading("Motion Viewer")
             self._draw_motion_tools()
         imgui.end()
         if any(clip.visible for clip in self.clips.values()):
+            if self.contacts:
+                self.contacts.sync_timeline(visible=self.clips["skeletal"].visible)
             self.sequencer.build_panel()
+            if self.contacts:
+                self.contacts.clicked_joint()
 
 
 def add_motion_arguments(parser) -> None:

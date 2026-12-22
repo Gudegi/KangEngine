@@ -18,7 +18,9 @@ constexpr float InspectorHeightRatio = 0.58f;
 constexpr float CameraViewHeightRatio = 0.32f;
 constexpr float TimelineHeightRatio = 0.27f;
 constexpr float MaxTimelineHeightRatio = 0.40f;
-constexpr float TimelineHeightEm = 20.0f;
+constexpr float BottomPanelHeightEm = 20.0f;
+constexpr float TimelineHeightEm = 25.0f;
+constexpr float ToolAreaHeightEm = 41.0f;
 
 bool isViewportPanel(const Panel& panel) {
     return panel.name() == PanelLayout::PANEL_VIEWPORT ||
@@ -509,10 +511,14 @@ void PanelLayout::initLayout(ImVec2 viewportSize, float sidebarWidth) {
         // Motion timelines span the tools and viewport. The camera column
         // needs its full height, so its timeline only spans the viewport.
         const auto timeline = [&]() {
-            // Keep keys visible below the motion editing and playback controls.
+            // Leave room for contacts and the curve without crowding the tool column.
+            const float em = ImGui::GetFontSize();
+            const float height = workspace->bottom == "Timeline"
+                ? std::clamp(viewportSize.y - ToolAreaHeightEm * em,
+                             BottomPanelHeightEm * em, TimelineHeightEm * em)
+                : BottomPanelHeightEm * em;
             const float ratio = cameraSidebar ? TimelineHeightRatio :
-                std::clamp(TimelineHeightEm * ImGui::GetFontSize() / viewportSize.y,
-                           TimelineHeightRatio, MaxTimelineHeightRatio);
+                std::clamp(height / viewportSize.y, TimelineHeightRatio, MaxTimelineHeightRatio);
             const auto bottom = ImGui::DockBuilderSplitNode(
                 mainDock, ImGuiDir_Down, ratio, nullptr, &mainDock);
             place(workspace->bottom.c_str(), bottom);

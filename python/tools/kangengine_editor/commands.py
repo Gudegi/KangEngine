@@ -195,12 +195,14 @@ class Commands:
                 name: dict(label=op.label, args=op.schema, kind=op.kind)
                 for name, op in doc.commands.items() if op.remote
             }
-            if doc.remote_history:
+            editable = any(op["kind"] == "edit" for op in operations.values())
+            if editable and doc.remote_history:
                 for name, label in _NAVIGATION.items():
                     operations[name] = dict(label=label, args={}, kind="history")
-            operations["history.batch"] = dict(
-                label="Batch edit", args={"commands": "array of {command, args}"}, kind="batch"
-            )
+            if editable:
+                operations["history.batch"] = dict(
+                    label="Batch edit", args={"commands": "array of {command, args}"}, kind="batch"
+                )
             result["commands"] = operations
         elif command == "editor_inspect" and doc.inspect:
             result["state"] = doc.inspect(doc.history.state, offset, limit)
@@ -271,7 +273,7 @@ class Commands:
                 encoded = json.dumps(args, allow_nan=False)
             status = self._apply(doc, command, args, origin, fields)
             # Only accepted commands have passed domain argument validation.
-            if encoded and len(encoded) <= _ARGUMENT_LIMIT and doc.name in ("Edit", "Scene", "Angle", "IK"):
+            if encoded and len(encoded) <= _ARGUMENT_LIMIT and doc.name in ("Viewer", "Edit", "Scene", "Angle", "IK"):
                 fields["args"] = json.loads(encoded)
         except (Rejected, AutomationError) as error:
             fields.update(code=error.code, reason=str(error))
@@ -316,9 +318,13 @@ class Commands:
                     raise Rejected("UNAVAILABLE", f"Command unavailable: {name}")
                 if operation.kind == "internal" and origin != "ui":
                     raise Rejected("UNAVAILABLE", "Only the owning tool can commit previews")
+                if batch and operation.kind in ("view", "export", "job"):
+                    raise ValueError("Only edits can run in a batch")
+                if operation.kind in ("view", "export"):
+                    # Views and file outputs leave the authored state and redo stack intact.
+                    fields.update(operation.apply(origin, **item["args"]))
+                    return "exported" if operation.kind == "export" else "displayed"
                 if operation.kind == "job":
-                    if batch:
-                        raise ValueError("Only edits can run in a batch")
                     fields.update(operation.apply(**item["args"]))
                     fields["input_revision"] = h.revision
                     completed = fields.get("reused", False)

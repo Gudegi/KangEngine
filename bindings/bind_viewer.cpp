@@ -3,6 +3,8 @@
 ///
 
 #include "../src/kangEngine.hpp"
+#include "animation/rotation_degrees.hpp"
+#include "animation/skeleton_motion.hpp"
 #include "../src/engine/graphics/backend/graphics_factory.hpp"
 #include "../src/engine/graphics/material/material.hpp"
 #include "../src/engine/graphics/material/colors.hpp"
@@ -41,6 +43,7 @@
 #include <cstring>
 #include <iomanip>
 #include <optional>
+#include <unordered_set>
 
 namespace py = pybind11;
 using namespace KE;
@@ -282,6 +285,8 @@ void bind_imgui(py::module& m) {
         py::int_(static_cast<int>(ImGuiWindowFlags_NoInputs));
     imgui.attr("WindowFlags_HorizontalScrollbar") =
         py::int_(static_cast<int>(ImGuiWindowFlags_HorizontalScrollbar));
+    imgui.attr("WindowFlags_AlwaysVerticalScrollbar") =
+        py::int_(static_cast<int>(ImGuiWindowFlags_AlwaysVerticalScrollbar));
     imgui.def(
         "begin",
         [](const std::string& name, int flags) {
@@ -290,6 +295,29 @@ void bind_imgui(py::module& m) {
                                 static_cast<ImGuiWindowFlags>(flags));
         },
         py::arg("name"), py::arg("flags") = 0);
+    imgui.def("_begin_graph_editor", []() {
+        if (!hasImGuiFrame())
+            return false;
+        const auto* viewport = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(viewport->WorkPos);
+        ImGui::SetNextWindowSize(viewport->WorkSize);
+        ImGui::SetNextWindowBgAlpha(1.f);
+        const bool visible = ImGui::Begin("##GraphEditor", nullptr, ImGuiWindowFlags_NoDecoration |
+                            ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking |
+                            ImGuiWindowFlags_NoSavedSettings);
+        // The full window has room for looser spacing than a docked timeline.
+        const auto& style = ImGui::GetStyle();
+        const float gap = ImGui::GetFontSize() * 0.5f;
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x, gap));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(gap, gap * 0.5f));
+        return visible;
+    });
+    imgui.def("_end_graph_editor", []() {
+        if (hasImGuiFrame()) {
+            ImGui::PopStyleVar(2);
+            ImGui::End();
+        }
+    });
     imgui.def("end", []() {
         if (hasImGuiFrame())
             ImGui::End();
@@ -301,23 +329,75 @@ void bind_imgui(py::module& m) {
         if (hasImGuiFrame())
             EditorWidgets::section(label.c_str());
     });
+    imgui.attr("_editor_icons") = py::dict(
+        py::arg("previous") = ICON_FA_BACKWARD_STEP, py::arg("next") = ICON_FA_FORWARD_STEP,
+        py::arg("undo") = ICON_FA_ARROW_ROTATE_LEFT, py::arg("redo") = ICON_FA_ARROW_ROTATE_RIGHT,
+        py::arg("copy") = ICON_FA_COPY, py::arg("paste") = ICON_FA_PASTE,
+        py::arg("duplicate") = ICON_FA_CLONE);
     imgui.def("_editor_button", [](const char* label, const char* tone, bool wide,
-                                   const char* tooltip) {
-        return hasImGuiFrame() && EditorWidgets::button(label, tone, wide ? -1.f : 0.f, tooltip);
+                                   const char* tooltip, float width, const char* icon) {
+        if (!hasImGuiFrame())
+            return false;
+        if (!icon)
+            return EditorWidgets::button(label, tone, wide ? -1.f : width, tooltip);
+        ImGui::PushID(label);
+        const bool clicked = EditorWidgets::button(icon, tone, width, tooltip ? tooltip : label);
+        ImGui::PopID();
+        return clicked;
     }, py::arg("label"), py::arg("tone") = "neutral", py::kw_only(),
-       py::arg("wide") = false, py::arg("tooltip") = nullptr);
+       py::arg("wide") = false, py::arg("tooltip") = nullptr, py::arg("width") = 0.f,
+       py::arg("icon") = nullptr);
+    imgui.def("_editor_row_height", []() {
+        return hasImGuiFrame() ? ImGui::GetFrameHeightWithSpacing() : 0.f;
+    });
+    imgui.def("_editor_row", [](const std::vector<std::string>& labels, const char* caption, bool stretch) {
+        return hasImGuiFrame() ? EditorWidgets::buttonRow(labels, caption, stretch)
+                               : std::make_pair(0.f, 1);
+    });
+    imgui.def("_field_label", [](const char* label, float minEm) {
+        if (hasImGuiFrame())
+            EditorWidgets::fieldLabel(label, minEm * ImGui::GetFontSize());
+    }, py::arg("label"), py::arg("min_em") = 6.f);
+    imgui.def("_align_end", [](const std::vector<std::string>& labels) {
+        if (!hasImGuiFrame() || labels.empty())
+            return;
+        float width = ImGui::GetStyle().ItemSpacing.x * (labels.size() - 1);
+        for (const auto& label : labels)
+            width += EditorWidgets::buttonWidth(label.c_str());
+        EditorWidgets::alignEnd(width);
+    });
+    imgui.def("_toolbar_divider", []() {
+        if (hasImGuiFrame())
+            EditorWidgets::toolbarDivider();
+    });
     imgui.def("_editor_steps", [](const std::vector<std::string>& labels, size_t current) {
         if (hasImGuiFrame())
             EditorWidgets::steps(labels, current);
     }, py::arg("labels"), py::arg("current"));
-    imgui.def("_editor_status", [](const char* text, std::string_view tone) {
+    imgui.def("_editor_status", [](const char* text, std::string_view tone, bool singleLine) {
         if (hasImGuiFrame())
-            EditorWidgets::status(text, tone);
-    }, py::arg("text"), py::arg("tone") = "selected");
+            EditorWidgets::status(text, tone, singleLine);
+    }, py::arg("text"), py::arg("tone") = "selected", py::arg("single_line") = false);
     imgui.def("_editor_progress", [](float fraction) {
         if (hasImGuiFrame())
             EditorWidgets::progress(fraction);
     }, py::arg("fraction") = -1.f);
+    py::class_<EditorWidgets::SearchPicker>(imgui, "_SearchPicker")
+        .def(py::init<std::vector<std::string>>(), py::arg("items"))
+        .def("draw", [](EditorWidgets::SearchPicker& picker, const char* label, int selected) {
+            return hasImGuiFrame() ? picker.draw(label, selected) : selected;
+        }, py::arg("label"), py::arg("selected"));
+    imgui.def("_editor_summary", [](const char* title, const char* detail,
+                                   const char* badge, std::string_view tone) {
+        if (hasImGuiFrame())
+            EditorWidgets::summary(title, detail, badge, tone);
+    }, py::arg("title"), py::arg("detail"), py::kw_only(),
+       py::arg("badge") = "", py::arg("tone") = "selected");
+    imgui.def("_channel_row", [](int index, const char* label, int depth, int count,
+                                 bool group, bool open, bool selected, bool pinned, bool locked) {
+        return hasImGuiFrame() ? EditorWidgets::channelRow(index, label, depth, count, group, open,
+                                                           selected, pinned, locked) : "";
+    });
     imgui.def("_editor_mapping_row", [](const char* id, const char* source, const char* target,
                                         bool selected, bool conflict) {
         return hasImGuiFrame() && EditorWidgets::mappingRow(id, source, target, selected, conflict);
@@ -343,6 +423,40 @@ void bind_imgui(py::module& m) {
         };
         visit(visit, root);
         return height;
+    });
+    imgui.def("_contact_points", [](App& app, const FloatArray& positions,
+                                    const py::array_t<bool, py::array::c_style>& planted,
+                                    const std::vector<std::string>& labels) {
+        auto* viewport = dynamic_cast<ViewportPanel*>(
+            app.panelLayout().findPanel(PanelLayout::PANEL_VIEWPORT));
+        if (!viewport || !hasImGuiFrame())
+            return;
+        const auto points = vec3ArrayView(positions, "positions");
+        if (labels.size() != points.count || planted.size() != py::ssize_t(points.count))
+            throw py::value_error("Expected one label and flag per contact point");
+        EditorWidgets::contactPoints(viewport->imageMin(), viewport->imageSize(),
+            app.getProjectionMatrix() * app.getViewMatrix(), points.data, planted.data(), labels);
+    });
+    imgui.def("_motion_trace", [](App& app, const FloatArray& positions, int focus,
+                                  const std::optional<IntArray>& parents,
+                                  const std::string& tone, int firstFrame) {
+        auto* viewport = dynamic_cast<ViewportPanel*>(
+            app.panelLayout().findPanel(PanelLayout::PANEL_VIEWPORT));
+        if (!viewport || !hasImGuiFrame())
+            return;
+        const auto points = vec3ArrayView(positions, "positions");
+        if (focus < 0 || size_t(focus) >= points.count)
+            throw py::value_error("Trace focus must identify a displayed point");
+        if (parents) {
+            if (parents->size() != py::ssize_t(points.count))
+                throw py::value_error("Expected a parent for each joint");
+            for (py::ssize_t i = 0; i < parents->size(); ++i)
+                if (parents->data()[i] >= parents->size())
+                    throw py::value_error("Parent outside the displayed pose");
+        }
+        EditorWidgets::motionTrace(viewport->imageMin(), viewport->imageSize(),
+            app.getProjectionMatrix() * app.getViewMatrix(), points.data, points.count,
+            parents ? parents->data() : nullptr, focus, tone, firstFrame);
     });
     imgui.def("_editor_viewport_pair", [](App& app, const char* source, const char* target,
                                          const std::optional<glm::vec3>& a,
@@ -374,7 +488,7 @@ void bind_imgui(py::module& m) {
             return;
         if (relativeTo)
             rotation = glm::inverse(*relativeTo) * rotation;
-        auto degrees = EditorWidgets::rotationDegrees(rotation);
+        auto degrees = Animation::rotationDegrees(rotation);
         EditorWidgets::vector3(label, &degrees.x, 0, true);
     }, py::arg("label"), py::arg("rotation"), py::kw_only(),
        py::arg("relative_to") = py::none());
@@ -429,6 +543,24 @@ void bind_imgui(py::module& m) {
         if (hasImGuiFrame())
             ImGui::InputInt(label.c_str(), &value, 0, 0);
         return value;
+    });
+    imgui.def("_curve_value", [](const char* label, float value, bool enter) {
+        const bool commit = hasImGuiFrame() && ImGui::InputFloat(
+            label, &value, 0.f, 0.f, "%.4f", enter ? ImGuiInputTextFlags_EnterReturnsTrue : 0);
+        return py::make_tuple(commit, value);
+    }, py::arg("label"), py::arg("value"), py::arg("enter") = true);
+    imgui.def("_rotation_samples", [](const Animation::SkeletonMotion& motion, int jointIdx) {
+        if (jointIdx < 0 || jointIdx >= motion.numJoints())
+            throw std::invalid_argument("Joint outside the skeleton");
+        py::array_t<float> samples({motion.numFrames(), 3});
+        auto values = samples.mutable_unchecked<2>();
+        for (int i = 0; i < motion.numFrames(); ++i) {
+            const auto q = motion.localRotation(i, jointIdx);
+            const auto angles = Animation::rotationDegrees({q.w(), q.x(), q.y(), q.z()});
+            for (int axis = 0; axis < 3; ++axis)
+                values(i, axis) = angles[axis];
+        }
+        return samples;
     });
     imgui.def("_editing_value", [] {
         return ImGui::GetCurrentContext() &&
@@ -739,9 +871,20 @@ void bind_imgui(py::module& m) {
     imgui.def("button", [](const std::string& label) {
         return hasImGuiFrame() && ImGui::Button(label.c_str());
     });
-    imgui.def("_menu_item", [](const char* label, bool enabled) {
-        return ImGui::MenuItem(label, nullptr, false, enabled);
+    imgui.def("_begin_key_menu", [](bool open, const char* name) {
+        if (!hasImGuiFrame())
+            return false;
+        if (open)
+            ImGui::OpenPopup(name);
+        return ImGui::BeginPopup(name);
     });
+    imgui.def("_end_key_menu", [] {
+        if (hasImGuiFrame() && (ImGui::GetCurrentWindow()->Flags & ImGuiWindowFlags_Popup))
+            ImGui::EndPopup();
+    });
+    imgui.def("_menu_item", [](const char* label, bool enabled, const char* shortcut) {
+        return ImGui::MenuItem(label, shortcut, false, enabled);
+    }, py::arg("label"), py::arg("enabled"), py::arg("shortcut") = nullptr);
     imgui.def(
         "colored_button",
         [](const std::string& label, const glm::vec4& color) {
@@ -1278,10 +1421,28 @@ void bind_viewer(py::module& m) {
 
     using KeyTrackInput = std::tuple<std::string, std::optional<glm::vec4>,
                                      std::vector<std::array<int, 2>>>;
+    using CurveSamples = py::array_t<float, py::array::forcecast>;
+    using OverlayInput = std::tuple<std::string, CurveSamples, std::string, int, float, bool, std::vector<int>>;
+    const auto readSamples = [](const CurveSamples& values) {
+        if (values.ndim() != 1)
+            throw std::invalid_argument("Expected a one-dimensional curve");
+        if (values.flags() & py::array::c_style)
+            return std::vector<float>(values.data(), values.data() + values.size());
+        // XYZ column slices can be copied straight into the panel's owned storage.
+        const auto view = values.unchecked<1>();
+        std::vector<float> samples;
+        samples.reserve(values.size());
+        for (py::ssize_t i = 0; i < values.size(); ++i)
+            samples.push_back(view(i));
+        return samples;
+    };
     py::class_<MotionSequencerPanel>(m, "MotionSequencerPanel")
         .def(py::init<>())
+        .def("_set_contact_rows", &MotionSequencerPanel::setContactRows)
+        .def("_contact_row", &MotionSequencerPanel::contactRow)
         .def("_set_key_tracks", [](MotionSequencerPanel& panel,
-                                   std::vector<KeyTrackInput> inputs) {
+                                   std::vector<KeyTrackInput> inputs,
+                                   const std::unordered_set<std::string>& locked) {
             std::vector<UI::KeyTrack> tracks;
             tracks.reserve(inputs.size());
             for (auto& [label, color, intervals] : inputs) {
@@ -1289,11 +1450,82 @@ void bind_viewer(py::module& m) {
                 if (color)
                     rgba = ImGui::ColorConvertFloat4ToU32(
                         ImVec4(color->r, color->g, color->b, color->a));
-                tracks.push_back({std::move(label), rgba, std::move(intervals)});
+                const bool readOnly = locked.count(label) != 0;
+                tracks.push_back({std::move(label), rgba, std::move(intervals), {}, readOnly});
             }
             panel.setKeyTracks(std::move(tracks));
-        })
+        }, py::arg("tracks"), py::arg("locked") = std::unordered_set<std::string>{})
         .def("_build_timeline", &MotionSequencerPanel::buildTimeline)
+        .def("_set_key_selection", &MotionSequencerPanel::setKeySelection)
+        .def("_set_curve", [readSamples](MotionSequencerPanel& panel, CurveSamples values,
+                                         std::string unit, int axis, float minSpan,
+                                         MotionSequencerPanel::CurveBounds bounds,
+                                         std::vector<OverlayInput> overlays, bool normalized,
+                                         std::vector<std::array<std::optional<float>, 2>> tangents,
+                                         bool linkedTangents) {
+            UI::TimelineCurve curve;
+            curve.samples = readSamples(values);
+            curve.unit = std::move(unit);
+            curve.axis = axis;
+            curve.minSpan = minSpan;
+            curve.normalized = normalized;
+            curve.tangents = std::move(tangents);
+            curve.linkedTangents = linkedTangents;
+            curve.overlays.reserve(overlays.size());
+            for (auto& [label, data, units, component, span, reference, markers] : overlays) {
+                auto& line = curve.overlays.emplace_back();
+                line.label = std::move(label);
+                line.samples = readSamples(data);
+                line.unit = std::move(units);
+                line.axis = component;
+                line.minSpan = span;
+                line.reference = reference;
+                line.markers = std::move(markers);
+            }
+            panel.setCurve(std::move(curve), bounds);
+        })
+        .def("_curve_bounds", &MotionSequencerPanel::curveBounds)
+        .def("_set_curve_preview", [readSamples](MotionSequencerPanel& panel,
+                                                CurveSamples values, int overlay) {
+            panel.setCurvePreview(readSamples(values), overlay);
+        })
+        .def("_set_edit_range", &MotionSequencerPanel::setEditRange)
+        .def("_frame_range", &MotionSequencerPanel::frameRange)
+        .def("_set_key_preview", &MotionSequencerPanel::setKeyPreview)
+        .def("_key_input", [](const MotionSequencerPanel& panel, bool canRemove, bool editing) -> py::tuple {
+            if (!hasImGuiFrame())
+                return py::make_tuple(false, false, false, "", -1, 0.f, py::none(), -1, -1, 0.f);
+            const auto& io = ImGui::GetIO();
+            const char* action = "";
+            if ((canRemove || editing) && !(ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled) &&
+                !io.WantTextInput && !ImGui::IsAnyItemActive() &&
+                !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+                // The maximized graph's channel tree, plot and inspector share focus.
+                constexpr auto route = ImGuiInputFlags_RouteFromRootWindow;
+                if (canRemove && ImGui::Shortcut(ImGuiKey_Delete, route))
+                    action = "delete";
+                if (editing) {
+                    static constexpr std::pair<ImGuiKeyChord, const char*> shortcuts[] = {
+                        {ImGuiMod_Ctrl | ImGuiKey_A, "all"},
+                        {ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_A, "clear"},
+                        {ImGuiMod_Ctrl | ImGuiKey_C, "copy"},
+                        {ImGuiMod_Ctrl | ImGuiKey_V, "paste"},
+                        {ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_V, "flip"},
+                        {ImGuiMod_Ctrl | ImGuiKey_D, "duplicate"},
+                        {ImGuiMod_Ctrl | ImGuiKey_M, "mirror"},
+                        {ImGuiMod_Ctrl | ImGuiKey_G, "snap"},
+                    };
+                    for (const auto& [chord, name] : shortcuts)
+                        if (ImGui::Shortcut(chord, route))
+                            action = name;
+                }
+            }
+            const auto& input = panel.keyInput();
+            return py::make_tuple(input.context, io.KeyCtrl || io.KeySuper,
+                                  ImGui::IsMouseReleased(ImGuiMouseButton_Left), action,
+                                  input.hitStart, input.valueDelta, input.box, input.overlay,
+                                  input.tangentSide, input.slope);
+        })
         .def("_view", &MotionSequencerPanel::view)
         .def("_set_view", &MotionSequencerPanel::setView)
         .def("set_motion", &MotionSequencerPanel::setMotion,

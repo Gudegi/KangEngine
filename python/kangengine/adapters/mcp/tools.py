@@ -117,7 +117,7 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
         app_session_id: str, document_id: str, expected_revision: int,
         request_id: str, command: str, args: dict,
     ) -> CallToolResult:
-        """Run a registered edit, batch, solve or history action. Retry with the same ID."""
+        """Run a registered edit, view, export, batch, solve or history action. Retry with the same ID."""
         return await json_call("editor_execute", request=dict(
             app_session_id=app_session_id, document_id=document_id, expected_revision=expected_revision,
             request_id=request_id, command=command, args=args,

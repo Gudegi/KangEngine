@@ -18,6 +18,7 @@
 #include "asset/articulation_desc.hpp"
 #include "animation/articulation_motion.hpp"
 #include "animation/frame_time.hpp"
+#include "animation/rotation_degrees.hpp"
 #include "animation/articulation_motion_mapper.hpp"
 #include "animation/skeleton_math.hpp"
 #include "animation/full_body_ik.hpp"
@@ -450,6 +451,37 @@ void bind_animation(py::module& m) {
         "animation", "Skeleton animation, skinning, and visualization APIs.");
     bindTrajectorySprings(anim);
     anim.def("_matching_frame", &matchingFrame);
+    // Match the editor's local XYZ components without requiring an active UI.
+    anim.def("_curve_degrees", [](const FloatArray& rotations) {
+        const auto input = rotations.unchecked<2>();
+        if (input.shape(1) != 4)
+            throw py::value_error("Expected WXYZ keys with shape [N, 4]");
+        py::array_t<float> output({input.shape(0), py::ssize_t(3)});
+        auto xyz = output.mutable_unchecked<2>();
+        for (py::ssize_t i = 0; i < input.shape(0); ++i) {
+            const glm::quat q(input(i, 0), input(i, 1), input(i, 2), input(i, 3));
+            const auto angles = rotationDegrees(q);
+            for (int axis = 0; axis < 3; ++axis)
+                xyz(i, axis) = angles[axis];
+        }
+        return output;
+    });
+    anim.def("_curve_wxyz", [](const FloatArray& degrees) {
+        const auto xyz = degrees.unchecked<2>();
+        if (xyz.shape(1) != 3)
+            throw py::value_error("Expected XYZ angles with shape [N, 3]");
+        py::array_t<float> output({xyz.shape(0), py::ssize_t(4)});
+        auto values = output.mutable_unchecked<2>();
+        for (py::ssize_t i = 0; i < xyz.shape(0); ++i) {
+            const glm::vec3 angles(xyz(i, 0), xyz(i, 1), xyz(i, 2));
+            const auto q = rotationFromDegrees(angles);
+            values(i, 0) = q.w;
+            values(i, 1) = q.x;
+            values(i, 2) = q.y;
+            values(i, 3) = q.z;
+        }
+        return output;
+    });
 
     py::enum_<ArticulationCoordinateType>(anim, "ArticulationCoordinateType")
         .value("FIXED", ArticulationCoordinateType::Fixed)

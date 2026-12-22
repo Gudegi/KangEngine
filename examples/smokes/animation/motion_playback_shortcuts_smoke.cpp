@@ -1,4 +1,5 @@
 #include "engine/core/ui/motion_sequencer_panel.hpp"
+#include "engine/core/ui/editor_theme.hpp"
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <iostream>
@@ -254,12 +255,12 @@ int main() {
             ImGui::SetNextWindowSize(ImVec2(780, 285));
             ImGui::Begin(first ? "Short" : "Long");
             ImGui::PushID(current);
-            (first ? shortFit : longFit) = ImGui::GetID("fit whole motion");
+            (first ? shortFit : longFit) = ImGui::GetID("Fit clip");
             ImGui::PopID();
             current->buildTimeline();
             if (first) {
                 ruler = ImGui::GetItemRectMin();
-                ruler.x += current->legendWidth();
+                ruler.x += int(current->legendWidth() * KE::panelScale());
                 ruler.y += 8;
             }
             ImGui::End();

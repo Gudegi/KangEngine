@@ -14,18 +14,46 @@ import numpy as np
 
 from ..._core import _ke
 from ..._edit_history import EditHistory
+from ...utils import CoordinateSystem
+from .curves import CurveKey, ScalarCurve
 
 if TYPE_CHECKING:
     from .. import SkeletonMotion
 
+Slope = tuple[float | None, float | None, float | None]
+
 
 @dataclass(frozen=True)
 class PoseKey:
+    axis = None
     frame: int
     # -1 is root translation. Nonnegative channels store local WXYZ rotations.
     channel: int
     value: tuple[float, ...]
     interpolation: str = "single"
+    # XYZ meters or local degrees per frame. None selects the automatic slope.
+    in_slope: Slope = (None, None, None)
+    out_slope: Slope = (None, None, None)
+
+
+@dataclass(frozen=True, kw_only=True)
+class AxisKey(CurveKey):
+    """Override one local component after pose evaluation."""
+
+    channel: int
+    axis: int
+
+
+def axis_curve(keys, channel, axis):
+    return ScalarCurve(keys, angular=channel >= 0 and axis != 1)
+
+
+def split_axis(curve, channel, axis, frame, *, source_value=None):
+    for key in curve.insert(frame, source_value=source_value):
+        if isinstance(key, AxisKey):
+            yield key
+        else:
+            yield AxisKey(**vars(key), channel=channel, axis=axis)
 
 
 @dataclass(frozen=True)
@@ -44,6 +72,10 @@ class Target:
     bend_direction: tuple[float, float, float] | None = None
     # Neighboring frames on each side. None uses the original full interval.
     falloff_frames: int | None = None
+
+    @property
+    def marker_frame(self) -> int:
+        return self.start if self.pinned else self.frame
 
     def check_overlap(self, other: Target) -> None:
         """Overlapping targets on one joint must belong to the same trajectory."""
@@ -67,6 +99,16 @@ class Target:
             )
 
 
+def _check_target_tracks(targets, joints):
+    # Overlapping intervals on one joint must be identical unpinned ranges.
+    ordered = sorted(
+        (target for target in targets if target.joint in joints),
+        key=lambda target: (target.joint, target.start, target.frame),
+    )
+    for previous, current in pairwise(ordered):
+        previous.check_overlap(current)
+
+
 @dataclass(frozen=True)
 class Hinge:
     """Restrict an IK joint to one bind-local axis and a range in radians."""
@@ -81,7 +123,7 @@ class Hinge:
 class Edits:
     """Immutable edit state shared by evaluation and undo history."""
 
-    keys: tuple[PoseKey, ...] = ()
+    keys: tuple[PoseKey | AxisKey, ...] = ()
     targets: tuple[Target, ...] = ()
     lock_root: bool = True
     hinges: tuple[Hinge, ...] = ()
@@ -97,9 +139,9 @@ class Edits:
             raise ValueError("Hinge minimum must be below maximum")
         return replace(self, hinges=remaining + (hinge,))
 
-    def key(self, frame: int, channel: int) -> PoseKey | None:
+    def key(self, frame: int, channel: int, axis=None) -> PoseKey | AxisKey | None:
         return next(
-            (key for key in self.keys if key.frame == frame and key.channel == channel),
+            (key for key in self.keys if key.frame == frame and key.channel == channel and key.axis == axis),
             None,
         )
 
@@ -118,9 +160,9 @@ class Edits:
             None,
         )
 
-    def put_keys(self, keys: Iterable[PoseKey]) -> Edits:
-        merged = {(key.frame, key.channel): key for key in self.keys}
-        merged.update(((key.frame, key.channel), key) for key in keys)
+    def put_keys(self, keys: Iterable[PoseKey | AxisKey]) -> Edits:
+        merged = {(key.frame, key.channel, key.axis): key for key in self.keys}
+        merged.update(((key.frame, key.channel, key.axis), key) for key in keys)
         return replace(self, keys=tuple(merged.values()))
 
     def put_target(self, target: Target) -> Edits:
@@ -137,6 +179,27 @@ class Edits:
         if old is None:
             return replace(self, targets=self.targets + (target,))
         return replace(self, targets=tuple(target if item is old else item for item in self.targets))
+
+    def paste_targets(self, targets: Iterable[Target], *, overwrite: bool) -> Edits:
+        """Merge a block by marker address. Only a matching span can replace a pin."""
+        merged = {(t.joint, t.marker_frame): t for t in self.targets}
+        incoming = set()
+        for target in targets:
+            if not target.start <= target.frame < target.end:
+                raise ValueError("Target must be inside the edit range")
+            address = target.joint, target.marker_frame
+            if address in incoming:
+                raise ValueError("Duplicate target in clipboard")
+            incoming.add(address)
+            old = merged.get(address)
+            if old is not None:
+                if old.pinned != target.pinned or (old.pinned and old.end != target.end):
+                    raise ValueError("Pasted key overlaps a pin")
+                if not overwrite:
+                    raise ValueError("Destination occupied. Move the playhead or enable Overwrite on paste.")
+            merged[address] = target
+        _check_target_tracks(merged.values(), {joint for joint, _ in incoming})
+        return replace(self, targets=tuple(merged.values()))
 
     def translate_trail(
         self,
@@ -199,7 +262,7 @@ class Edits:
             targets.append(target)
         return replace(self, targets=tuple(targets))
 
-    def remove(self, items: Iterable[PoseKey | Target]) -> Edits:
+    def remove(self, items: Iterable[PoseKey | AxisKey | Target]) -> Edits:
         selected = set(items)
         return replace(
             self,
@@ -208,7 +271,7 @@ class Edits:
         )
 
     def move(
-        self, items: Collection[PoseKey | Target], delta: int, frame_count: int
+        self, items: Collection[PoseKey | AxisKey | Target], delta: int, frame_count: int
     ) -> Edits:
         """Move a group atomically without merging independent keys."""
         if not delta:
@@ -217,13 +280,12 @@ class Edits:
         # Replace in place in the ordering so moving back restores the saved state.
         moved_keys = {}
         moved_targets = {}
-        moved_joints = set()
         for item in items:
             frame = item.frame + delta
             if not 0 <= frame < frame_count:
                 raise ValueError("Key outside clip")
-            if isinstance(item, PoseKey):
-                moved_keys[item.frame, item.channel] = replace(item, frame=frame)
+            if isinstance(item, (PoseKey, AxisKey)):
+                moved_keys[item.channel, item.axis, item.frame] = replace(item, frame=frame)
                 continue
 
             if item.pinned:
@@ -234,30 +296,44 @@ class Edits:
                 start, end = item.start, item.end
                 if not start <= frame < end:
                     raise ValueError("Target must be inside the edit range")
-            moved_targets[item.frame, item.joint] = replace(item, frame=frame, start=start, end=end)
-            moved_joints.add(item.joint)
+            moved_targets[item.joint, item.frame] = replace(item, frame=frame, start=start, end=end)
+        return self.remap(moved_keys, moved_targets)
+
+    def remap(self, moved_keys, moved_targets) -> Edits:
+        """Replace keys by their original addresses, preserving document order."""
 
         keys = self.keys
         if moved_keys:
-            # Uniform translation preserves distinct destinations inside the group.
+            destinations = {(k.channel, k.axis, k.frame) for k in moved_keys.values()}
+            if len(destinations) != len(moved_keys):
+                raise ValueError("Destination already has a pose key")
+            remaining = len(moved_keys)
             updated = []
             for key in keys:
-                moved = moved_keys.get((key.frame, key.channel))
-                if moved is None and (key.frame - delta, key.channel) in moved_keys:
+                address = key.channel, key.axis, key.frame
+                if address in moved_keys:
+                    key = moved_keys[address]
+                    remaining -= 1
+                elif address in destinations:
                     raise ValueError("Destination already has a pose key")
-                updated.append(moved or key)
+                updated.append(key)
+            if remaining:
+                raise ValueError("Source key no longer exists")
             keys = tuple(updated)
 
-        # In a valid track, overlapping intervals must be identical unpinned ranges.
         targets = self.targets
-        if moved_joints:
-            targets = tuple(moved_targets.get((item.frame, item.joint), item) for item in targets)
-            ordered = sorted(
-                (target for target in targets if target.joint in moved_joints),
-                key=lambda target: (target.joint, target.start, target.frame),
-            )
-            for previous, current in pairwise(ordered):
-                previous.check_overlap(current)
+        if moved_targets:
+            updated = []
+            remaining = len(moved_targets)
+            for item in targets:
+                new = moved_targets.get((item.joint, item.frame))
+                if new is not None:
+                    remaining -= 1
+                updated.append(new or item)
+            if remaining:
+                raise ValueError("Source target no longer exists")
+            _check_target_tracks(updated, {joint for joint, _ in moved_targets})
+            targets = tuple(updated)
 
         return replace(self, keys=keys, targets=targets)
 
@@ -291,14 +367,46 @@ def _edit_size(edits):
     )
 
 
+@dataclass(frozen=True)
+class FBXSkin:
+    """Import settings for the optional visual, independent of the editable clip."""
+
+    path: str
+    scale: float
+    clip_index: int = -1
+    coordinates: CoordinateSystem = CoordinateSystem.Y_UP_Z_FORWARD
+
+
+def _bind_pose(tree):
+    translations, rotations = [], []
+    for joint_idx in range(tree.num_joints()):
+        translation = tree.local_translation(joint_idx)
+        rotation = tree.local_rotation(joint_idx)
+        translations.append([translation.x, translation.y, translation.z])
+        rotations.append([rotation.w, rotation.x, rotation.y, rotation.z])
+    return translations, rotations
+
+
 class MotionDocument:
     """Keep the immutable input clip out of the undo stack."""
 
     def __init__(
-        self, source: SkeletonMotion, edits: Edits = Edits(smoothing=1.0)
+        self, source: SkeletonMotion, edits: Edits = Edits(smoothing=1.0), *,
+        skin: FBXSkin | None = None,
     ) -> None:
         self.source = source
+        self.skin = skin
         self.history = EditHistory(edits, measure=_edit_size)
+
+    def matches_rig(self, tree) -> bool:
+        source = self.source.skeleton_tree
+        if source.node_names() != tree.node_names() or source.parent_indices() != tree.parent_indices():
+            return False
+        offsets, rotations = _bind_pose(source)
+        other_offsets, other_rotations = _bind_pose(tree)
+        # Opposite quaternion signs describe the same bind orientation.
+        dots = np.einsum("ij,ij->i", rotations, other_rotations)
+        return np.allclose(offsets, other_offsets, atol=1e-6) and np.allclose(abs(dots), 1)
 
     @property
     def edits(self):
@@ -319,24 +427,23 @@ class MotionDocument:
             raise ValueError("Use a .npz project filename")
         motion = self.source
         tree = motion.skeleton_tree
-        translations, rotations = [], []
-        for joint_idx in range(tree.num_joints()):
-            translation, rotation = (
-                tree.local_translation(joint_idx),
-                tree.local_rotation(joint_idx),
-            )
-            translations.append([translation.x, translation.y, translation.z])
-            rotations.append([rotation.w, rotation.x, rotation.y, rotation.z])
+        translations, rotations = _bind_pose(tree)
 
         snapshot = self.edits
         metadata = dict(
-            version=3,
+            version=5,
             name=motion.motion_name(),
             fps=motion.fps(),
             names=tree.node_names(),
             parents=tree.parent_indices(),
             edits=asdict(snapshot),
         )
+        if self.skin:
+            metadata["skin"] = asdict(self.skin)
+            source = Path(self.skin.path)
+            folder = path.resolve().parent
+            if source.is_relative_to(folder):
+                metadata["skin"]["path"] = str(source.relative_to(folder))
 
         path.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(dir=path.parent, delete_on_close=False) as file:
@@ -356,16 +463,16 @@ class MotionDocument:
     def load(cls, path: Path) -> MotionDocument:
         with np.load(path, allow_pickle=False) as data:
             try:
-                return cls._from_archive(data)
+                return cls._from_archive(data, path.resolve().parent)
             except KeyError as error:
                 raise ValueError(
                     f"{path.name} is missing required motion project data."
                 ) from error
 
     @classmethod
-    def _from_archive(cls, data) -> MotionDocument:
+    def _from_archive(cls, data, folder: Path) -> MotionDocument:
         meta = json.loads(str(data["metadata"]))
-        if meta["version"] not in (1, 2, 3):
+        if meta["version"] not in (1, 2, 3, 4, 5):
             raise ValueError("Unsupported motion project version")
         tree = _ke.animation.SkeletonTree(
             meta["names"], meta["parents"], data["offsets"], data["bind_wxyz"]
@@ -377,7 +484,12 @@ class MotionDocument:
         # Restore tuple-valued fields used as immutable keys and control points.
         raw = meta["edits"]
         for key in raw["keys"]:
+            if "axis" in key:
+                continue
             key["value"] = tuple(key["value"])
+            for side in ("in_slope", "out_slope"):
+                if side in key:
+                    key[side] = tuple(key[side])
         for target in raw["targets"]:
             for field in ("position", "offset", "rotation_wxyz", "bend_direction"):
                 if target.get(field) is not None:
@@ -387,10 +499,15 @@ class MotionDocument:
 
         # Version 1 projects retain their original independent-frame solution.
         edits = Edits(
-            keys=tuple(PoseKey(**key) for key in raw["keys"]),
+            keys=tuple(AxisKey(**key) if "axis" in key else PoseKey(**key) for key in raw["keys"]),
             targets=tuple(Target(**target) for target in raw["targets"]),
             lock_root=raw["lock_root"],
             hinges=tuple(Hinge(**hinge) for hinge in raw.get("hinges", ())),
             smoothing=raw.get("smoothing", 0.0),
         )
-        return cls(source, edits)
+        skin = None
+        if "skin" in meta:
+            settings = meta["skin"]
+            settings["path"] = str(folder / settings["path"])
+            skin = FBXSkin(**settings)
+        return cls(source, edits, skin=skin)

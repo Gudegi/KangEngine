@@ -6,6 +6,8 @@ import numpy as np
 
 from .._core import _ke
 from .editor import (
+    _CONTACT_HEIGHT,
+    _CONTACT_SPEED,
     ContactData,
     MotionEditor,
     MotionSampleData,
@@ -595,8 +597,8 @@ class ContactModule(MotionModule):
         self.point_size = point_size
         self.window_frames = 80
         self.stride = 2
-        self.height_threshold = 0.045
-        self.velocity_threshold = 0.35
+        self.height_threshold = _CONTACT_HEIGHT
+        self.velocity_threshold = _CONTACT_SPEED
         self.non_contact_alpha = 1.0
         self.draw_window_points = True
         self.draw_current = True
@@ -631,6 +633,7 @@ class ContactModule(MotionModule):
         self._last_key = None
 
     def _recompute_contacts(self) -> None:
+        self._thresholds = self.height_threshold, self.velocity_threshold
         if self._data is None or self._positions.size == 0:
             self._contacts = np.zeros((0, 0), dtype=bool)
             return
@@ -673,7 +676,8 @@ class ContactModule(MotionModule):
         if key == self._last_key:
             return
         self._last_key = key
-        self._recompute_contacts()
+        if self._thresholds != (self.height_threshold, self.velocity_threshold):
+            self._recompute_contacts()
 
         lo = max(0, current - window)
         hi = min(self._positions.shape[0] - 1, current + window)

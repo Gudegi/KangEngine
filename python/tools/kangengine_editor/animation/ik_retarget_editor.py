@@ -1345,17 +1345,16 @@ class IKRetargetConfigEditor:
             ui.status(self._preview_error, "danger")
             return
         if solved is None or len(solved) < total:
-            if retarget_button(
+            label = f"Next {PREVIEW_FRAMES}"
+            excerpt = total - self.frame > PREVIEW_FRAMES
+            row = ui.ButtonRow(("Preview frame", label) if excerpt else ("Preview frame",))
+            if row.button(
                 "Preview frame", "primary" if solved is None else "neutral"
             ):
                 self._solve(start=self.frame, count=1)
-            if total - self.frame > PREVIEW_FRAMES:
-                label = f"Next {PREVIEW_FRAMES}"
-                ui.same_line_if_fits(label)
-                if retarget_button(label):
-                    self._solve(start=self.frame, count=PREVIEW_FRAMES)
-            ui.same_line_if_fits("Solve full motion")
-            if retarget_button("Solve full motion", "primary" if solved else "neutral"):
+            elif excerpt and row.button(label):
+                self._solve(start=self.frame, count=PREVIEW_FRAMES)
+            if retarget_button("Solve full motion", "primary" if solved else "neutral", wide=True):
                 self._solve(start=0, count=None)
             solved = self._tracked_solution
         if self._pending_solve:
@@ -1392,20 +1391,22 @@ class IKRetargetConfigEditor:
             self._save_solved_motion()
 
     def _render_inputs(self):
+        row = ui.ButtonRow(("Open source...", "Open pair..."))
         if self.source_panel.choose(
             self.dialogs,
+            row=row,
             loaded=self.source_motion is not None,
             filters="Motion files{.bvh,.fbx}",
             use_defaults=self.config is None,
         ):
             self._try_load_source_motion()
-        ui.same_line_if_fits("Open pair...")
         path = self.dialogs.choose(
             "pair_config",
             "Open pair",
             "JSON files{.json}",
             retarget_assets_directory() / "ik" / "pairs",
             primary=self.source_motion is not None and self.config is None,
+            row=row,
         )
         if path:
             self.config_path_text = path
@@ -1584,17 +1585,18 @@ class IKRetargetConfigEditor:
         self._render_inputs()
         if self.config is not None:
             ui.section("Pair config")
+            row = ui.ButtonRow(("Save config...", "Reset edits"))
             path = self.dialogs.save(
                 "output_config",
                 "Save config",
                 "JSON files{.json}",
                 self.output_path_text,
+                row=row,
             )
             if path:
                 self.output_path_text = path
                 self._try_save()
-            ui.same_line_if_fits("Reset edits")
-            if retarget_button("Reset edits", "warning"):
+            if row.button("Reset edits", "warning"):
                 self._reset_all()
             if self.has_unsaved_edits():
                 ui.status("Unsaved pair changes", "warning")

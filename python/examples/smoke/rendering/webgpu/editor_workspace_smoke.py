@@ -66,6 +66,7 @@ def check_motion_tools(app, motion):
     viewer.set_current_time(35.75 / viewer._frame_spec()[1])
     assert viewer.current_frame() == 35
     app._panel_layout.set_panel_open("Timeline", False)
+    viewer_camera = camera_get(app)
     click_button(app, "Edit Motion", colored=True)
     edit = app.tools["Edit"]
     assert app.active == "Edit" and edit.frame == 35
@@ -78,14 +79,17 @@ def check_motion_tools(app, motion):
         edit.source.global_positions()[0, 1], [0, 1, 0], atol=1e-6
     )
     edit._seek(20)
+    edit_camera = camera_get(app)
     click_button(app, "Back to Viewer", colored=True)
     assert app.active == "Viewer" and viewer.current_frame() == 35
+    assert camera_get(app) == viewer_camera
     assert app._scene_open_warning()
     assert controller.get_targets() == [viewer]
     app._panel_layout.set_panel_open("Timeline", False)
     click_button(app, "Resume Editing", colored=True)
     assert app._panel_layout.is_panel_open("Timeline")
     assert app.active == "Edit" and app.tools["Edit"] is edit and edit.frame == 20
+    assert camera_get(app) == edit_camera
     click_button(app, "Close Project...")
     assert app._confirm_close and app.active == "Edit"
     click_button(app, "Cancel")
@@ -478,8 +482,12 @@ def check_workspaces(app, directory):
         "  End Site\n  {\n   OFFSET 0 1 0\n  }\n }\n}\n"
         "MOTION\nFrames: 90\nFrame Time: 0.0333333333\n" + "0 0 0 0 0 0 0 0 0\n" * 90
     )
-    app.skeletal_path = str(motion)
-    click_button(app, "Load character")
+    def choose(key):
+        return (True, str(motion)) if key == "view_motion" else (False, None)
+
+    with patch.object(ke.imgui, "display_file_dialog", side_effect=choose):
+        app.update_and_draw()
+    assert app.active == "Viewer" and "Edit" not in app.commands.documents
     assert app.playback_controller.has_targets, app.status
     panel = app.sequencer
     panel.set_loop_range(10, 70)
@@ -772,6 +780,7 @@ def check_theme(app, directory):
     bounds = {}
     colors = {}
     tones = ("neutral", "primary", "selected", "success", "warning", "danger")
+    joints = ui.SearchPicker(["Pelvis", "RightHand"])
 
     def draw(name):
         x, y = ke.imgui.cursor_screen_pos()
@@ -782,12 +791,16 @@ def check_theme(app, directory):
             if index:
                 ui.same_line_if_fits(tone)
             ui.button(tone, tone)
-        ui.choice("Mode", ("Local", "World"), "Local")
+        ui.choice("mode", ("Local", "World"), "Local", caption="Mode")
+        ui.actions("Reset", "Apply", primary="Apply")
+        row = ui.ButtonRow(("Path", "Motion"))
+        row.toggle("Path", True)
+        row.toggle("Motion", False)
         ui.vector3("Translation", [0, 1, 2])
         ui.rotation("Local rotation (degrees)", ke.Quat(1, 0, 0, 0))
         ui.property_row("Frame", "24")
         ui.hint("Preview")
-        ke.imgui.checkbox("Enabled", True)
+        ui.toggle("Enabled", True, action="Options")
         bounds[name] = (int(x), int(y), int(width), int(ke.imgui.cursor_screen_pos()[1]))
         colors[name] = tuple(float(v) for v in np.asarray(ui.color("primary")))
 
@@ -796,6 +809,8 @@ def check_theme(app, directory):
     panels["Motion Tools"] = replace(panels["Motion Tools"], draw=lambda app: draw("builtin"))
 
     def draw_side(name):
+        ui.summary("Walk", "Frame 24", badge="Preview", tone="warning")
+        joints.draw("Search joints", 1)
         ui.status("Mapped", "success")
         ui.progress(0.75)
         ui.mapping_row("link", "A", "B", selected=True)
@@ -842,6 +857,257 @@ def check_overflow(app):
     switch(app, "Layout")
 
 
+def check_motion_viewer(app, directory):
+    for _ in range(4):
+        app.update_and_draw()
+    click_button(app, "Preview walk", colored=True)
+    assert app.active == "Viewer" and "Edit" not in app.tools
+    clip = app.clips["skeletal"]
+    assert clip.motion.motion_name() == "Walk"
+    app.sequencer.set_current_frame(20)
+    app.update_and_draw()
+    assert app.preview_frame(clip.visual) == 20
+    with patch.object(app.dialogs, "choose", return_value="missing.bvh"):
+        app.update_and_draw()
+    assert app.clips["skeletal"] is clip and app.status_tone == "danger"
+    click_button(app, "Edit Motion", colored=True)
+    edit = app.tools["Edit"]
+    assert edit.frame == 20
+
+    # The picker owns Enter while filtering, without starting playback or editing.
+    draw = ui.SearchPicker.draw
+    positions = []
+
+    def locate(picker, label, selected):
+        positions.append(ke.imgui.cursor_screen_pos())
+        return draw(picker, label, selected)
+
+    with patch.object(ui.SearchPicker, "draw", locate):
+        app.update_and_draw()
+    x, y = positions[0]
+    click(app, x + 10, y + 8)
+    app.update_and_draw()
+    app.send_text_input(text="lEfThAnD")
+    app.update_and_draw()
+    press(app, ke.keys.ENTER)
+    assert edit.names[edit.joint_idx] == "LeftHand"
+    assert not edit.has_unsaved_edits() and not app.playback_controller.playing
+    click_button(app, "Root##mode", colored=True)
+    assert edit.joint_idx == 0
+    click_button(app, "IK##mode", colored=True)
+    assert edit.names[edit.joint_idx] == "LeftHand"
+    edit._seek(edit.last_frame)
+    app.update_and_draw()
+    click_button(app, "Include frame", colored=True)
+    assert edit.range_end == edit.last_frame and not edit.has_unsaved_edits()
+
+    # Apply one pose, move its key and undo just the move before reopening.
+    edit._seek(20)
+    app.update_and_draw()
+    local = np.asarray(edit.handle.get_local_translation())
+    edit.handle.set_local_translation(ke.Vec3(*(local + [0.03, 0, 0])))
+    app.update_and_draw()
+    assert edit.pending is not None
+    click_button(app, "Apply", colored=True)
+    pose = edit.result.matrices[20].copy()
+    assert edit.has_unsaved_edits() and edit.edits.target(20, edit.joint_idx)
+    edit.command_doc.ui(
+        "motion.move_keys", keys=[dict(kind="target", frame=20, joint=edit.joint_idx)], delta_frames=2
+    )
+    assert edit.edits.target(22, edit.joint_idx)
+    click_button(app, "Undo", colored=True)
+    project = directory / "walk.npz"
+    with patch.object(ke.imgui, "open_save_dialog"), patch.object(
+        ke.imgui, "display_file_dialog",
+        side_effect=lambda key: (True, str(project)) if key == "npz" else (False, None),
+    ):
+        click_button(app, "Save project", colored=True)
+    assert project.is_file() and not edit.has_unsaved_edits()
+    click_button(app, "Close Project...")
+    assert app.active == "Viewer"
+
+    for path, active in ((save_motion_bvh(directory / "walk.bvh", walking_clip()), "Viewer"),
+                         (project, "Edit")):
+        app._opening_motion = "Viewer"
+        with patch.object(ke.imgui, "display_file_dialog",
+                          side_effect=lambda key: (True, str(path)) if key == "motion" else (False, None)):
+            app.update_and_draw()
+        assert app.active == active
+        if active == "Viewer":
+            assert app.clips["skeletal"].source == path and "Edit" not in app.tools
+    reopened = app.tools["Edit"]
+    assert reopened.project_path == project and reopened.edits == edit.edits
+    np.testing.assert_allclose(reopened.result.matrices[20], pose, atol=1e-5)
+
+
+def check_skinned_motion(app, directory):
+    clip = app.clips["skeletal"]
+    app.sequencer.set_current_frame(24)
+    for _ in range(4):
+        app.update_and_draw()
+    assert clip.display == "Mesh" and clip.overlay is None
+
+    # Toggle the preview root in the default FHD Scene panel without authoring a scene edit.
+    root = app.scene.get_prim_at_path(app._motion_preview_root())
+    history = app.scene_edits.doc.history
+    revision = history.revision
+    for visible in (False, True):
+        click(app, 1556, 190)
+        assert root.is_visible() == visible and root.is_active()
+        assert history.revision == revision and not history.dirty
+
+    # A mode switch must not shift neighboring segments or hide the contacts toggle.
+    def display_row():
+        return np.array([widget_position(app, f"{label}##display", "_editor_button")
+                         for label in ("Mesh", "Skeleton", "Both")])
+
+    segments = display_row()
+    np.testing.assert_array_equal(segments[:, 1], segments[0, 1])
+    steps = np.diff(segments[:, 0])
+    assert steps[0] > 0 and abs(steps[0] - steps[1]) <= 1
+    x, y = widget_position(app, "Foot contacts", "checkbox")
+    assert y > segments[0, 1]
+    click(app, x + 7, y + 7)
+    assert app.contacts.enabled
+    np.testing.assert_array_equal(display_row(), segments)
+    contacts = app.contacts.mask.copy()
+    click_button(app, "Mirrored##mirror", colored=True)
+    np.testing.assert_array_equal(app.contacts.mask, contacts[:, [1, 0, 3, 2]])
+    with patch.object(ke.imgui, "_contact_points", wraps=ke.imgui._contact_points) as overlay:
+        app.update_and_draw()
+        probes = app.contacts.data.foot_indices
+        points = clip.points(clip.displayed.frame(24))[probes] + clip.translation
+        np.testing.assert_allclose(overlay.call_args.args[1], points, atol=1e-5)
+    assert app.sequencer.current_frame() == 24 and clip.displayed is not clip.motion
+    assert app.active == "Viewer" and not app._scene_open_warning()
+    click_button(app, "Both##display", colored=True)
+    assert clip.overlay is not None and clip.display == "Both"
+    click_button(app, "Original##mirror", colored=True)
+    assert clip.displayed is clip.motion and app.sequencer.current_frame() == 24
+    doc = app.commands.documents["Viewer"]
+    path = directory / "capoeira_mirrored.bvh"
+    doc.ui("motion.export_mirrored", filename=str(path))
+    mirrored = ke.asset.BVHLoader.load_motion(bvh_path=str(path), scale=1, has_armature_joint=False)
+    original = clip.motion.global_positions()
+    names = clip.motion.node_names()
+    order = [names.index(name.replace("Left", "@").replace("Right", "Left").replace("@", "Right"))
+             for name in names]
+    exported = mirrored.node_names()
+    ids = [exported.index(name.replace(":", "_")) for name in names]
+    np.testing.assert_allclose(
+        mirrored.global_positions()[:, ids], original[:, order] * (-1, 1, 1), atol=5e-5
+    )
+    click_button(app, "Edit Motion", colored=True)
+    edit = app.tools["Edit"]
+    assert edit.frame == 24 and edit.display == "Both"
+    assert edit.contacts.enabled
+    foot = edit.names.index("mixamorig:RightFoot")
+    edit.select_contact(foot)
+    app.update_and_draw()
+    toggle = widget_position(app, "Pin contact", "_editor_button")
+    save = widget_position(app, "Save project", "_editor_button")
+    # At FHD the default timeline gets a third of the screen, with IK actions above the footer.
+    assert timeline_rect(app)[3] >= 1080 / 3
+    _, target_y = widget_position(app, "Add target", "_editor_button")
+    _, footer_y = widget_position(app, "Close Project...")
+    assert target_y + (save[1] - footer_y) <= footer_y
+    click_button(app, "Pin contact", colored=True)
+    pin, = edit.edits.targets
+    assert pin.pinned and pin.joint == foot and pin.start <= edit.frame < pin.end
+    assert widget_position(app, "Unpin contact", "_editor_button") == toggle
+    assert widget_position(app, "Save project", "_editor_button") == save
+    click_button(app, "Frame contact", colored=True)
+    assert not edit.timeline.panel._view()[3] and edit.frame == 24
+    assert not edit.timeline.panel.is_playing()
+    edit.result.check_export()
+    click_button(app, "Unpin contact", colored=True)
+    assert not edit.edits.targets
+    click_button(app, "Undo", colored=True)
+    assert edit.edits.targets == (pin,)
+    click_button(app, "Undo", colored=True)
+    assert not edit.edits.targets and not edit.has_unsaved_edits()
+    edit.command_doc.ui("motion.set_contacts", enabled=False)
+    assert edit.surface.assets[0] is clip.visual.assets[0]
+    joints = app.scene.get_prim_at_path(f"{edit.stage.path}/Actor/joints")
+    click_button(app, "Skeleton##display", colored=True)
+    assert joints.is_visible() and not any(v.component.visible for v in edit.surface.views)
+    click_button(app, "Mesh##display", colored=True)
+    assert not joints.is_visible() and all(v.component.visible for v in edit.surface.views)
+    assert not edit.has_unsaved_edits()
+
+    # Verify that the drag deforms the mesh before committing the key.
+    frame, hand = edit.frame, edit.names.index("mixamorig:RightHand")
+    edit._select_joint(hand, "IK")
+    app.update_and_draw()
+    before = edit.result.matrices[frame].copy()
+    goal = before[hand, :3, 3] * 0.95 + before[0, :3, 3] * 0.05
+    with patch.object(edit.surface, "apply_global_matrices",
+                      wraps=edit.surface.apply_global_matrices) as apply:
+        edit.handle.set_local_translation(ke.Vec3(*goal))
+        app.update_and_draw()
+        assert edit.pending is not None
+        np.testing.assert_allclose(apply.call_args.args[0][hand, :3, 3], goal, atol=1e-3)
+        click_button(app, "Both##display", colored=True)
+        assert edit.pending is not None and joints.is_visible()
+        click_button(app, "Apply", colored=True)
+        app.update_and_draw()
+        pose = edit.result.matrices[frame].copy()
+        np.testing.assert_allclose(apply.call_args.args[0], pose, atol=1e-5)
+        click_button(app, "Undo", colored=True)
+        app.update_and_draw()
+        np.testing.assert_allclose(apply.call_args.args[0], before, atol=1e-5)
+        click_button(app, "Redo", colored=True)
+        app.update_and_draw()
+        np.testing.assert_allclose(apply.call_args.args[0], pose, atol=1e-5)
+
+        # The comparison must swap the skinned pose at the same time without editing.
+        revision = edit.document.history.revision
+        click_button(app, "A Original##review", colored=True)
+        app.update_and_draw()
+        assert edit.frame == frame and not edit.handle.component.visible
+        np.testing.assert_allclose(apply.call_args.args[0], before, atol=1e-5)
+        click_button(app, "Overlay##review", colored=True)
+        app.update_and_draw()
+        np.testing.assert_allclose(apply.call_args.args[0], pose, atol=1e-5)
+        for option in ("Ghosts", "Trajectory"):
+            x, y = widget_position(app, option, "checkbox")
+            click(app, x + 5, y + 5)
+        with patch.object(ke.imgui, "_motion_trace", wraps=ke.imgui._motion_trace) as draw:
+            app.update_and_draw()
+            original, past, future, path = draw.call_args_list
+            np.testing.assert_allclose(original.args[1], edit.stage.points(before[:, :3, 3]))
+            for trace, offset in ((past, -edit.review.spacing), (future, edit.review.spacing)):
+                expected = edit.result.matrices[frame + offset, :, :3, 3]
+                np.testing.assert_allclose(trace.args[1], edit.stage.points(expected))
+            np.testing.assert_allclose(path.args[1][path.args[2]], edit.stage.points(goal), atol=1e-3)
+
+        press(app, ke.keys.SPACE)
+        assert app.playback_controller.playing and not edit.handle.component.visible
+        with patch.object(ke.imgui, "_motion_trace", wraps=ke.imgui._motion_trace) as draw:
+            app.update_and_draw()
+            draw.assert_not_called()
+            x, y = widget_position(app, "Clean playback", "checkbox")
+            click(app, x + 5, y + 5)
+            app.update_and_draw()
+            assert draw.called and app.playback_controller.playing
+        click_button(app, "B Edited##review", colored=True)
+        press(app, ke.keys.SPACE)
+        assert not app.playback_controller.playing and edit.handle.component.visible
+        assert edit.document.history.revision == revision and edit.pending is None
+
+    project = directory / "character.npz"
+    edit.document.save(project)
+    app.close_motion()
+    assert app.sequencer.current_frame() == frame and clip.display == "Both"
+    app._remove("skeletal")
+    reopened = app.open_motion(project)
+    assert reopened.surface is not None and reopened.edits == edit.edits
+    np.testing.assert_allclose(reopened.result.matrices[frame], pose, atol=1e-5)
+    app.close_motion()
+    direct = app.open_motion(clip.source, still_frames=32)
+    assert direct.surface is not None and direct.last_frame == 31
+
+
 def check_joint_rotation(app):
     edit = app.tools["Edit"]
     edit._seek(20)
@@ -849,7 +1115,7 @@ def check_joint_rotation(app):
         app.update_and_draw()
     # Hover the head while the right hand owns the Inspector and gizmo.
     with patch.object(edit, "hover_label", wraps=edit.hover_label) as describe:
-        pointer(app, 1024, 204, 0)
+        pointer(app, 1016, 201, 0)
         deadline = time.monotonic() + 2
         while not describe.called and time.monotonic() < deadline:
             app.update_and_draw()
@@ -982,6 +1248,14 @@ def check_layout_restore(app, rects, reset):
 
 
 def main():
+    if default_fbx_file().is_file():
+        with isolated_preferences() as directory:
+            run_session(["--motion", str(default_fbx_file())], check_skinned_motion,
+                        directory, width=1920, height=1080)
+
+    with isolated_preferences() as directory:
+        run_session(["--workspace", "Animation"], check_motion_viewer, directory, width=1920, height=1080)
+
     with isolated_preferences():
         run_session(["--workspace", "Layout"], check_scene_gestures, width=1920, height=1080)
 

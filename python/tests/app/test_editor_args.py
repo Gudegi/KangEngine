@@ -32,6 +32,10 @@ def test_animation_workspace_and_viewer_keep_their_own_defaults():
 
 
 def test_tool_launch_preserves_the_scene_axis_and_selects_the_tool_workspace():
+    for flag, path in (("--motion", "walk.bvh"), ("--articulation", "robot.npz")):
+        viewer = parse_args([flag, path])
+        assert viewer.workspace == "Animation" and viewer.edit is None
+        assert parse_args([flag, path, "--workspace", "Layout"]).workspace == "Layout"
     edit = parse_args(["--edit", "walk.bvh", "--still-frames", "15"])
     assert edit.workspace == "Animation" and edit.y_up and edit.still_frames == 15
     angle = parse_args(

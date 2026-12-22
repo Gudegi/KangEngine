@@ -12,6 +12,8 @@ python python/tools/kangengine_editor robot.kscene
 ```
 
 On the start screen, choose **New Scene** or press **Esc** for an empty grid.
+**Open Motion or Project** previews BVH and FBX files in the viewer and
+opens saved NPZ motion projects in the editor.
 Try **Edit a Walk** to pose a joint or **Ball Drop** to run a simulation.
 The desktop editor keeps the last four scenes, motion files opened for editing,
 and saved motion projects in **Recent files**. Hover over a name to see its
@@ -27,7 +29,7 @@ in **Inspector**. Read-only previews show world transforms.
 Use **Edit** in the viewport to move or rotate an editable selection.
 Expand **Object details** or **Selection details** for scene metadata.
 
-### Undo and save status
+## Undo and save status
 
 Use **Edit → Undo** (Ctrl+Z) and **Edit → Redo** (Ctrl+Shift+Z or Ctrl+Y).
 Check the document name in the menu bar. An asterisk marks changes since the
@@ -43,6 +45,9 @@ objects. Save a scene, motion project or retarget config to mark its
 current contents saved. Exporting a motion leaves the project status unchanged.
 Undo can return to the saved state. Editing after Undo clears Redo. Reopening
 a document starts a fresh history. File writes cannot be undone.
+
+Use the checkbox beside a motion preview in **Scene** to hide or show it.
+Preview visibility leaves the object's active state and scene history unchanged.
 
 ## Switch workspaces
 
@@ -62,45 +67,394 @@ Choose **View → Reset Dock Layout** to return to **Editor** and restore the
 current workspace's default panels and arrangements for all three modes.
 Other workspaces keep their layouts.
 
-To start with a motion, run the following command with your BVH or FBX file.
+### Preview and compare motions
+
+To start in **Animation**, pass a BVH or FBX file with `--motion`.
 
 ```bash
-python python/tools/kangengine_editor --workspace Animation --motion walk.bvh
+python python/tools/kangengine_editor --motion walk.bvh
 ```
 
-In **Animation**, browse for a clip in **Motion Tools** and choose
-**Load character** or **Load robot**. Expand **Import settings** to adjust scale.
-Focus the viewport and press **Space** to play or pause. In **Timeline**,
-enable **Loop** and open **Range** to limit playback to specific frames.
+In **Motion Tools**, choose **Open motion...** or try **Preview walk**.
+This leaves the source untouched and starts no editing project.
+For a different scale, axis convention or FBX clip, expand **Import settings**
+and choose **Load character** after changing the settings.
+
+For an FBX with a skinned character, choose **Mesh** for the character,
+**Skeleton** for the joints and bones, or **Both** to see the joints through
+the mesh. The viewer starts in **Mesh**. BVH and motion-only FBX clips
+show the skeleton.
+
+For robot playback, choose a model and motion in **Robot**, then select
+**Load robot**. A character and robot can play side by side. Use **Show**
+to hide either one and **Frame subjects** to refocus the camera.
+The viewer aligns the robot's lowest mesh point to the floor at the first frame.
+The offset stays fixed throughout playback so jumps remain visible.
+With no scene selection, **Inspector** shows the shared playback time and
+each visible clip's own frame and joint count.
+
+Press **Space** in the viewport or **Timeline** to play or pause.
+Shift-drag the ruler in either direction to preview a loop. Release to
+enable **Loop** and pause on the first frame, or press **Esc** to cancel.
+For exact bounds, enable **Loop** and open **Range**. Clear **Loop range**
+there to loop the full clip again.
 A loop includes both its start and end frames. Use **Fit clip** to show the
-entire clip and **Presets** to select a playback speed.
+entire clip and **Presets** to select a playback speed. In a narrower
+timeline, click the speed readout (for example **1.00x**) for the slider
+and presets. Hover over the frame count to check elapsed time, duration
+and frame rate.
 With **Loop** off, playback pauses on the final frame. Closing **Timeline**
 keeps the current time, speed, and loop settings.
 The preview follows the scene's up axis. Saving the scene excludes preview
 objects. Opening another scene clears the preview.
+
+### Mirror a whole motion
+
+1. Open a character BVH or FBX in **Motion Viewer**. In **Mirror Motion**,
+   switch between **Original** and **Mirrored** at the same playhead position.
+   Expand **joint pairs** to review the left and right joints. **Edit Original**
+   starts a project from the source even while the mirror is visible.
+2. Choose **Export Mirrored** for a single BVH or **Export Both** for two.
+   Selecting `walk.bvh` for both writes `walk.bvh` and `walk_mirrored.bvh`.
+   Choose new names. The default folder is `output/motions`.
+3. To include edits, use the same export actions under **Project** or **File**
+   in Motion Editor. They use the evaluated motion, including applied IK.
+   The viewer continues to use the loaded source.
+
+Both actions export the full character clip regardless of playback range,
+preview choice or robot visibility. The mirror reflects root travel and
+joint rotations, exchanges left and right, and keeps the original bone lengths.
+Preview and export leave project history and the original file intact.
+
+### Review foot contacts
+
+1. Open a character clip in **Motion Viewer** and enable **Foot contacts**
+   under **Motion Tools → Contacts**. A filled circle marks contact and a ring marks a
+   free joint. Hover over a marker to identify it. Switching to **Mirrored**
+   updates the markers and bars for the displayed motion.
+2. Hover over a colored bar in **Timeline** to see its joint, frame range
+   and duration. Click the bar to pause at a frame or double-click to zoom
+   to the interval. Choose **Edit Motion**
+   to carry the selection into the editor. **Edit Original** keeps the
+   thresholds and starts from the source without a mirrored selection.
+3. In **Motion Editor**, use **B Edited** and click a bar to select its
+   joint and set the edit range. **Frame contact** zooms the timeline.
+   **Frame character** centers the camera. **Loop contact** zooms and repeats
+   the interval. Use **Full Clip** to clear the loop and **Fit clip** to zoom out.
+4. Choose a frame where the foot is well placed, then click **Pin contact**.
+   This creates one IK position constraint for the entire interval. Use
+   **Unpin contact** to remove it or **Save project** to keep it in the NPZ project.
+   Contact estimates update after edits. The pin retains its original range.
+
+The control appears for recognized foot, toe or heel joints. **Thresholds**
+sets the maximum height above each joint's lowest point in the clip
+(0.045 m) and the maximum 3D speed (0.35 m/s). Use meter-scale motion.
+For example, load centimeter BVH data with `--motion-scale 0.01`.
+These estimates can miss planted feet on stairs or raised surfaces.
+Review bars and thresholds are temporary and leave edit history unchanged.
+
+### Navigate the timeline
+
+Click or drag the ruler to pause and seek. In the viewer you can also drag
+on the clip itself. For an exact frame, enter its number in **Frame** and
+press **Enter**. Scroll over the frame to zoom, drag with the middle mouse
+button to pan, and select **Fit clip** to see the entire motion again.
+
+The numbered playhead marks the current frame. In the editor, the shaded
+area with a top bracket is the **Edit range** for new targets. The lower
+bracket shows the active **Loop range**. Both ranges include their first
+and last frames. Changing the loop leaves the edit range and keys intact.
+
+| Track | Each marker represents |
+| --- | --- |
+| Pose | A diamond groups all keyed channels at one frame. |
+| Path | A circle marks a target for the selected joint. A bar marks a pinned interval. |
+
+Use the **Prev key** and **Next key** icons beside **Undo** and **Redo**
+to jump between visible tracks. Hover over an icon to see its action.
+Hover over a marker to see its frame or interval. Click to select it.
+Drag from empty space to box-select keys across tracks or on a curve.
+Hold Ctrl (Command on macOS) to extend a box selection or click individual
+markers to toggle them. Click empty space to clear the selection.
+Click a member of a group to select just that marker, or drag it to
+move the whole group. Watch the pose in the viewport and check the source
+frame, destination and offset below the tracks. Release to commit one
+undoable move. Use **Frame Selected** to zoom in on the selected keys or
+**Frame Range** to focus the edit range without selecting keys.
+A conflicting destination shows the reason and leaves the keys in place.
+Press **Esc** during a drag to restore the previous frame and selection.
+
+Choose **Play Selected** to loop from the first selected marker through
+the last, including the end of a contact bar. A single point key includes
+about a quarter second on each side, clipped to the motion. This replaces
+the current playback range and turns on **Loop**. Choose **Full Clip** to
+clear the range. The edit range stays unchanged.
+
+Right-click empty space on **Pose** to key the pose or on **Path** to add
+a target. Right-click a marker to delete it or select its entire track.
+Press **Delete** with the timeline focused or right-click a selected marker
+to delete the selection in one undoable step. Deleting a Pose marker removes
+all keyed channels at its frame.
+
+### Edit individual channels and curves
+
+1. Switch from **Keys** to **Channels** in the timeline. Select a joint in
+   **Motion Tools** to see its local rotation, IK targets and contact intervals
+   alongside the root position. Click a track name to activate it. Box-select
+   keys across rows to retime them together. Moving a rotation key alone
+   leaves the root and other joints at that frame untouched.
+2. Choose **Curves**, then **Rotation** or **Root** and an axis. Rotation
+   activates the joint's FK handle. Root moves the handle to the character
+   root. Switch back to Rotation to return to the previous joint. Enable
+   **Pin curve** to keep editing that curve while selecting another joint.
+   Check the joint and property next to the numeric field. The line
+   shows the evaluated motion, including unkeyed frames. Diamonds mark
+   authored keys. Hover to read the value or click the ruler to seek.
+3. Leave **Curve display → Axis** selected to key individual components.
+   Choose **Set Key** to use the current value and the **New keys** mode.
+   For an exact value, type it in the timeline or **Inspector** and press
+   **Enter**. Use **Insert Key** to keep the current shape. Both actions are
+   also available by right-clicking empty space on the curve.
+4. Drag a diamond horizontally to retime the key and vertically to adjust
+   the active value. Hold **Shift** to constrain the drag to one direction.
+   A group drag applies the same offsets to every selected key. The colored
+   curve and pose preview the result. The faint line shows the previous curve.
+   Release to commit one edit. The vertical scale stays fixed during the drag
+   and through Undo and Redo. **Fit Values** fits the vertical scale to the
+   visible frames. Choose **Fit clip** to see the entire motion on both axes.
+
+#### Work in the Graph Editor
+
+In **Curves**, choose **Maximize** to put the channel browser, graph and
+Inspector side by side. Toggle **Channels** or **Inspector** for more space.
+**Restore** or **Esc** returns to the docked timeline with the current
+selection and zoom. During a drag, the first **Esc** cancels the preview.
+
+To edit a wrist's X and Y rotations together, enable **XYZ** in **Axis**
+mode. Drag a box around the diamonds on the active axis and the circles on
+the other axis. Hold Ctrl (Command on macOS) to add a box or toggle keys.
+Grab any selected key to move the group. **All visible** selects editable
+keys on the displayed curves, including pinned joints. **Active** selects
+the current curve alone. **Clear** deselects everything.
+
+The Inspector shows the selected frame range for each curve. Change
+interpolation, reset cubic tangents with **Auto** or **Flat**, or transform
+the whole selection. Drag individual tangent handles on the active curve.
+Click a line or its legend entry to activate another curve.
+
+When the selection mixes meters and degrees, only time changes are available.
+With matching units, vertical dragging applies the same value offset to all
+selected keys, even in **Normalize**. The curve you grab determines the
+offset per pixel. Undo reverses the whole gesture.
+
+#### Reuse and align keys
+
+Select keys in **Keys**, **Channels** or **Curves**. Open **Edit keys** on
+the timeline or right-click a marker. The maximized graph also has a shortcut
+bar. Use Command in place of Ctrl on macOS. Shortcuts apply while the
+timeline or Graph Editor has focus and no text field is active.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+A / Ctrl+Shift+A | Select all visible editable markers / clear selection. |
+| Ctrl+C | Copy the selected authored keys, including interpolation and manual tangents. |
+| Ctrl+V | Paste on the original channels with the first marker at the playhead. |
+| Ctrl+Shift+V | Paste mirrored across X = 0 and swap left and right joints. |
+| Ctrl+D | Duplicate immediately after the selection, including the full duration of pins. |
+| Ctrl+M | Mirror key times around the midpoint of the selection. |
+| Ctrl+G | Snap each selected marker to the nearest grid frame. |
+
+For example, select a wrist's X and Y keys, copy, seek to the next contact
+and choose **Paste L/R**. The opposite wrist receives those two axes.
+Unkeyed axes and the original clip remain available for further edits.
+The clipboard belongs to the open document and survives Undo and Redo.
+**Overwrite on paste** allows replacement at occupied destinations.
+Locked channels, conflicting pins, merged keys and out-of-clip edits reject
+the operation as a whole. Trajectory keys stay inside their solve window.
+
+Left/right paste recognizes paired names such as `LeftHand` / `RightHand`,
+`hand.L` / `hand.R` and `L_arm` / `R_arm`. It assumes symmetric local axes
+in a Y-up rig. It reflects root and target X positions and negates Y and Z
+rotation components. Center joints stay on their own channels. For a scalar
+sign change on the same axis use **Mirror values around zero**.
+
+**Mirror time** swaps incoming and outgoing tangents and reverses their
+signs. Interpolation still runs forward from each new key, so **step**
+holds the new left value. **Move start to** aligns a group with the playhead
+without changing its spacing. Set **Grid (frames)** to change the interval
+from the default five frames. Enable **Snap drag** to align the grabbed
+marker to that grid while keeping the rest of the group together.
+
+#### Find and compare channels
+
+Use **Rig** to browse the skeleton or search by joint or property name.
+Fold a joint to summarize its key times in one read-only row. Click the
+summary label to expand it. **Focus** follows the current joint. **Keyed**
+shows channels with authored keys. Click the pin icon to keep a channel in
+both views. **Pinned** shows just those channels. Clear the search to resume the filter.
+
+For example, pin the right hand's **IK Target** and the left foot's **Contact**,
+switch to **Pinned**, then lock the contact before retiming the hand.
+Click the padlock to exclude the row from timeline edits and box selection. These are
+local view settings. They do not constrain the solver, viewport tools or
+automation, and are not saved in a motion project.
+
+In **Curves**, the thick line and diamonds identify the active component.
+**XYZ** shows the other axes. Pin a rotation or position to keep its component
+visible while switching joints. Click a comparison line or its legend entry
+to edit that component. Hover over a legend entry for its value and unit.
+**Solo** hides comparisons. **Source** overlays the original, read-only
+motion for the active component. Only authored keys can be dragged.
+
+The vertical ruler measures the active component. Curves with the same unit
+share its scale unless **Normalize** is on. Meters and degrees always use
+separate scales. The source stays on the active scale for direct comparison.
+
+#### Choose what to preserve
+
+**Axis** gives X, Y and Z independent key times, values, interpolation and
+tangents. The counts next to **Axis** show how many keys each component has.
+For example, key a wrist's X rotation at frames 18 and 46. Only X changes
+between those keys. Y and Z follow the underlying motion. **Remove X key**
+affects just the active axis. **Channels** groups all keys for the property
+at a frame, so moving that marker retimes them together.
+
+Choose **Pose** for shared XYZ keys, including keys from older projects.
+**Key rotation** stores a local unit quaternion and **Key root** stores a
+translation in meters with Y up. Axis curves take precedence over pose keys
+only at their keys and interpolated intervals. Removing all keys on an axis
+reveals its original or pose-keyed motion. The viewport gizmo edits the full
+pose and updates any overlapping axis curves at that frame.
+
+Use **Insert Key** on an axis to split a span without changing the motion.
+The editor preserves the slope at the split and fixes neighboring automatic
+slopes when needed. An **ease** span becomes two equivalent **cubic** spans.
+In an unkeyed region, insertion creates a **single** key. Inserting past the
+last key also sets its outgoing mode to **single** to keep the gap untouched.
+Use **Set Key** to connect new keys with the selected interpolation instead.
+
+Rotation curves show local XYZ degrees. X and Z range from -180 to 180 and Y
+from -90 to 90. The plot breaks at angle wraps. A Y tangent crossing the
+allowed range is rejected. IK locks operate on whole joints. During an IK
+solve, **Insert Key** rejects a new joint lock that could change the solution.
+**Set Key** explicitly authors that constraint.
+
+#### Shape a curve
+
+Choose the default for **New keys** in Motion Tools. To change an existing
+interval, select its first key in **Curves** and use **Interpolation to next
+key** in the Inspector. Box-select several keys to change their outgoing
+intervals together. Outside keyed intervals the source motion and any IK
+constraints still apply.
+
+| Mode | Between keys |
+| --- | --- |
+| **single** | Edit only the keyed frame. |
+| **step** | Hold the first value until the next key. |
+| **linear** | Interpolate the selected axis linearly. Shared pose rotations follow the shortest quaternion arc. |
+| **ease** | Follow the same path as **linear**, slowing to a stop at both ends. |
+| **cubic** | Shape each component with incoming and outgoing Hermite tangents. |
+
+For **cubic**, select a diamond and drag a round handle up or down. Release
+to apply or press **Esc** to cancel. To set an exact slope, go to the key,
+enter **In** or **Out** in meters or degrees per frame and press **Enter**.
+Each side is available only when its interval is cubic. **Linked** applies
+the next change to both sides. Clear it to adjust one side independently.
+**Flat** sets both slopes to zero. **Auto** recomputes them from neighboring
+keys and flattens turns and the ends of a cubic run.
+
+Manual slopes can overshoot. Cubic rotations interpolate unwrapped local XYZ
+angles. Near a Y rotation of ±90 degrees, use **ease** or **linear** for a
+predictable quaternion path.
+
+#### Transform selected keys
+
+Select keys and use **Transform** in the Inspector. **-1f** and
+**+1f** nudge immediately. For a larger edit, choose **First** for the
+earliest key, **Center** for the midpoint of the selected time and value
+ranges, or **Playhead** for the current frame and its sampled value.
+
+**Time scale** and **Value scale** scale around the pivot, then **Frame offset**
+and **Offset** apply offsets. Set **Time scale** to 2 to double the spacing
+or **Value scale** to -1 to mirror values around the pivot. Time scaling must be
+positive. Key times round to whole frames. **Apply** creates one undo step.
+A collision or an out-of-range key rejects the whole edit.
+
+In **Axis**, a selection across curves shares one time pivot. Value scaling
+uses each curve's own first selected key, value range midpoint or playhead
+sample. In **Pose**, time changes move XYZ together. Manual slopes scale
+with the value and time factors. Selections containing IK targets or
+contacts support frame offsets only.
+
+Save an NPZ project to keep editable keys and tangents. This editor reads
+project versions 1 through 5 and writes version 5, which older editors cannot
+open. BVH export contains the evaluated motion.
 
 ### Edit or retarget a motion
 
 In **Motion Tools**, choose **Edit Motion** to start editing the loaded
 skeletal clip at the current frame. You can also choose **Open for Editing...**
 for a BVH, FBX, or saved NPZ project, or **Edit a Walk** to try a walking clip.
-Select a joint to see its position and IK target in **Inspector**.
+Skinned characters start in **Both**. You can switch views during a drag
+preview without changing the pose. In **Mesh**, use the **Joint** list to
+select a different joint. In **Skeleton** or **Both**, you can also click a
+joint in the viewport.
+Type part of a name in **Joint** and press **Enter** to select the first
+match. **IK** moves a joint and
+adjusts its chain, **FK** rotates the selected joint, and **Root** moves the
+whole character. **Inspector** shows joint position, local rotation and constraints.
+**Pose key** reports a complete rotation or root position key. **Axis keys**
+lists the independently keyed axes at the same frame. IK targets and pins
+appear under **Constraints** and can exist without either kind of key.
 Expand **Solver** for IK settings. Use **Timeline** for Pose and Path keys,
-Undo, Redo, **Save project**, and **Export BVH**.
+Undo and Redo. In **Motion Tools → Project**, use **Save project** for an
+editable NPZ or **Export BVH** for the evaluated motion. **Ctrl+S** asks
+for a path on the first save and updates that project on subsequent saves.
+Use **Ctrl+Shift+S** to save a separate copy and continue editing it.
 
 Starting or resuming an edit opens **Timeline**. The initial edit range
 covers frames 0–60 or the whole clip if shorter. For later starting frames,
-the range shifts to include the current frame. After dragging a joint, use
-**Apply** or **Cancel** in **Timeline**. With the viewport focused, **Enter**
-applies the preview and **Backspace** cancels it even if **Timeline** is closed.
+the range shifts to include the current frame. Adjust **Edit range** under
+**IK path** or choose **Full clip**. Choose **Include frame** to
+extend the range when placing a new IK target outside it. After dragging a
+joint, review the change and use **Apply** or **Cancel** in **Motion Tools**.
+If that panel is closed, the actions appear in **Timeline**. With the viewport
+focused, **Enter** applies the preview and **Backspace** cancels it even if
+**Timeline** is closed.
 
-Choose **Back to Viewer** to pause editing and return to the viewer's frame.
-**Resume Editing** restores the project, edits, and editing frame. To start a
-different project, save any changes and choose **Close Project...**. **File → Open Scene**
+#### Review a change
+
+Select a joint, then use **Compare** above the viewport. Switch between
+**A Original** and **B Edited** at the same frame or during playback. The
+camera and playback clock stay in place. A hides the edit handle. The
+timeline still targets the edited clip and an edit returns the view to B.
+**Overlay** draws the original skeleton over the result. Check the selected
+joint's position and local rotation changes in **Inspector**.
+
+- Turn on **Ghosts** and set **Frames** to see the preceding and following
+  poses at that distance. The two labels show the actual frame numbers.
+  Ghosts stop at the ends of the clip.
+- **Trajectory** traces the selected joint up to one second before and
+  after the playhead. Hover over a dot for its frame. Turn it off to
+  pick editable **IK** path points again.
+- **Clean playback** hides the handle, path, IK targets and comparison
+  overlays while playing. Pause to restore them. **Foot contacts** stays
+  visible when enabled so you can check a loop in motion.
+
+#### Save and resume
+
+Choose **Back to Viewer** to pause editing and return to the viewer's frame
+and camera. **Resume Editing** restores the project, edits, editing frame
+and camera. To start a different project, save any changes and choose
+**Close Project...**. **File → Open Scene**
 asks before replacing a motion project with unsaved changes, even while paused.
 Choose **Cancel** to keep editing or **Discard and Open** to switch scenes.
 Use **File → Save Motion Project** to keep your edits in an NPZ file or
 **File → Export BVH** to share the motion.
+The NPZ stores the original motion, rig and edits. It links to the FBX for
+the mesh and materials. Keep the FBX and its textures with the project.
+If the FBX is missing or its rig has changed, the project opens with the
+skeleton. BVH exports contain motion and a skeleton only.
 
 In **Retarget**, select **Angle** or **Robot IK** and load the source and target
 or pair config. See [Motion Retargeting](../animation/RETARGETING.md) for
@@ -211,6 +565,47 @@ Optional module callbacks `on_scene_replaced(editor)` and `on_close(editor)`
 release references. The replacement scene is already live during the first
 callback, so never remove old paths there.
 
+### Reuse the Animation controls
+
+Use `kangengine_editor.ui` for controls that follow the current theme.
+Create a `SearchPicker` once per list of names. Recreate it when the names
+change. Its `draw` method takes and returns a zero-based selection index.
+
+```python
+from kangengine_editor import ui
+
+names = ["Pelvis", "LeftHand", "RightHand"]
+picker = ui.SearchPicker(names)
+
+
+def draw_joint(joint_idx: int) -> int:
+    ui.summary("Walk", names[joint_idx], badge="Preview", tone="warning")
+    ui.field_label("Joint")
+    return picker.draw("Search joints", joint_idx)
+```
+
+Use a caption to align a choice with the value column of `ui.property_row`.
+For an unlabeled group, pass `stretch=True` to fill the panel. The default
+is a compact toolbar group. Build rows inside the draw callback so they
+respond to docking, font size and UI scale.
+
+```python
+def draw_preview(mode: str, path: bool, ghosts: bool):
+    ui.section("Preview")
+    mode = ui.choice("mode", ("IK", "FK", "Root"), mode, caption="Mode")
+    row = ui.ButtonRow(("Path", "Ghosts"))
+    path = row.toggle("Path", path)
+    ghosts = row.toggle("Ghosts", ghosts)
+    action = ui.actions("Reset", "Apply", primary="Apply")
+    return mode, path, ghosts, action
+```
+
+`ui.actions` returns the clicked label or `None`. For independent tooltips
+or disabled states, call `row.button(...)` for each item in order.
+Use `ui.toggle("Foot contacts", enabled, action="Thresholds")` for a checkbox
+with a related action. It returns the new state and whether the action
+was clicked.
+
 ### Connect a preview or an editing tool
 
 For a view-only clip, call
@@ -231,7 +626,7 @@ receives the current editor, an exclusive scene path and your arguments.
 Call `super().__init__(editor, path)`. Use `setup()` to create objects under
 `self.path` and configure `self.sequencer.set_motion(name, count, fps)`.
 The editor advances playback. Use `pre_render()` for poses,
-`draw_timeline()` for extra tracks, `on_ray_picked(result)` for picks and
+`draw_timeline()` for extra controls, `on_ray_picked(result)` for picks and
 `draw_inspector(prim)` for properties. Keep workers in `poll()`, which runs
 even while another tool is active. Clear transient overlays in `clear_debug()`.
 
@@ -242,6 +637,333 @@ it. Unsaved work raises `RuntimeError` unless you pass `discard=True` after
 confirmation. Stop physics and recording before changing documents.
 Release workers in `close()`, including on failed setup or scene replacement.
 The editor owns removal of the preview root.
+
+### Use the shared timeline in an add-on
+
+Every `EditorTool` has `self.key_tracks` connected to its sequencer. Set the
+motion first, then install markers in `setup()` or when your document changes.
+Use inclusive frame pairs with a unique start frame on each track.
+
+```python
+self.sequencer.set_motion("Take", 120, 30.0)
+self.key_tracks.set_tracks({
+    "Notes": [(12, 12), (60, 60)],
+    "Contacts": [(24, 36), (72, 84)],
+})
+```
+
+For editable tracks, pass callbacks to `set_tracks()`. Each selected marker
+is a `(track_label, start_frame)` pair. The editor handles selection, zoom,
+drag feedback and cancellation.
+
+- `validate(selection, delta)` checks a proposed frame offset without changing
+  the document. Raise `ValueError` with a short reason to block the move.
+- Optional `preview(selection, delta)` displays a temporary result when the
+  offset changes. Restore the committed display on zero offset. The widget
+  sends zero on cancellation, a rejected move or a return to the start.
+- `move(selection, delta)` runs once on release. Submit a command with
+  `self.command_doc.ui(...)` and refresh the markers in your install callback
+  so Undo and Redo also update the timeline.
+- `remove(selection)` handles **Delete** while the timeline has focus.
+  Use the same removal command in this callback and your context menu.
+- `menu(track, frame, selection)` draws right-click actions with
+  `ui.menu_item(label, enabled=True)`. Empty space gives an empty selection.
+
+Use `self.key_tracks.set_edit_range(first, last)` to display an edit range.
+Use `self.key_tracks.frame_range(first, last)` to zoom to an inclusive
+range without changing the selection or playback. The tool owns the rules
+for what can move inside it.
+
+To display a scalar curve, supply one evaluated sample per frame and the
+indices of the editable keys. Refresh the curve when the evaluation changes.
+This example uses the same 120-frame clip and a constant starting value.
+
+```python
+self.key_tracks.set_curve(
+    "Weight", [1.0] * 120, [12, 60, 90], unit="kg", min_span=0.5,
+    move=self.move_weight, validate=self.validate_weight,
+)
+```
+
+Curve callbacks for validation, preview and moving receive
+`(selection, frame_delta, value_delta)`. A curve preview returns one finite
+sample per frame for nonzero offsets. Keep committed data unchanged until
+release. Reuse the same `view_id` when refreshing a curve to retain its
+vertical scale. Change it when switching between sources with identical
+labels, units and axes. For numeric entry, pass `reveal_frame` to refit
+the scale if that frame's new value falls outside the visible range.
+Validate the proposed change without modifying the document, then submit
+both offsets together in the move callback. Omit the move callback for a
+read-only plot. Use `axis=0`, `1` or `2` for the theme's X, Y or Z color.
+The optional `unit="deg"` breaks the line at jumps over 180 degrees.
+The track and curve views share box selection, cancellation, deletion and
+context menus. For exact input, `ui.curve_value(label, value)` returns
+`(committed, value)` when drawn. Apply the result only on **Enter**.
+
+#### Add a channel browser and comparison curves
+
+Create a `ui.ChannelTree` once in `setup()`. Map stable IDs to unique display
+paths. The last name is the leaf. Supply a new counts mapping when keys change.
+
+```python
+self.channels = ui.ChannelTree({
+    "weight": ("Body", "Weight"),
+    "balance": ("Body", "Balance"),
+})
+self.active = "weight"
+self.counts = {"weight": 3, "balance": 1}
+```
+
+Draw it in a panel. Use the returned ID to select the active channel.
+
+```python
+focus = (self.active,)
+clicked = self.channels.draw("channels", self.active, focus, self.counts, height=220)
+if clicked is not None:
+    self.active = clicked
+```
+
+`leaves(focus, counts)` returns filtered IDs. To build summary tracks,
+use `folded_groups()` after `leaves()` to group IDs by collapsed path.
+When refreshing `set_tracks()`, pass `activate` for row clicks and `locked`
+with the **track labels** to exclude from editing. Translate channel IDs to
+labels if they differ. The tree exposes `pinned` and `locked` as sets of IDs.
+
+For a curve, pass a mapping from legend labels to `ui.CurveOverlay` objects.
+Each needs one sample per frame. In this example, `self.activate_curve(label)`
+switches the active component and refreshes the plot.
+
+```python
+self.key_tracks.set_curve(
+    "Weight", self.weight, [12, 60, 90], unit="kg", move=self.move_weight,
+    overlays={
+        "Balance": ui.CurveOverlay(self.balance, frames=[24], unit="m"),
+        "Source": ui.CurveOverlay(self.original_weight, unit="kg", reference=True),
+    },
+    activate=self.activate_curve, locked="weight" in self.channels.locked,
+)
+```
+
+Reference curves never trigger activation. Pass `normalized=True` for
+independent comparison scales. During a drag, call
+`self.key_tracks.preview_overlay("Balance", samples)` from your preview
+callback if the comparison also changes. Committing still uses the active
+curve's move callback.
+
+#### Use the Graph Editor in an add-on
+
+Call `self.key_tracks.graph.button()` in an add-on panel to offer **Maximize**.
+An `EditorTool` can implement `draw_graph_channels()` and
+`draw_graph_inspector()` for the side panels. The editor draws the same
+timeline in the center and manages restoration. Draw widgets inside the
+callbacks without opening another window.
+
+To edit several curves, give each a unique label and mark the additional
+editable curves with `editable=True`. Keep reference data read-only.
+
+```python
+self.key_tracks.set_curve(
+    "Wrist X", self.x, self.x_keys, unit="deg", axis=0,
+    overlays={
+        "Wrist Y": ui.CurveOverlay(self.y, self.y_keys, unit="deg", axis=1, editable=True),
+        "Reference": ui.CurveOverlay(self.original_x, unit="deg", reference=True),
+    },
+    move=self.move_keys, preview=self.preview_keys, remove=self.remove_keys,
+)
+```
+
+Each callback receives one selection of `(label, frame)` pairs. Preview the
+additional curve with `self.key_tracks.preview_overlay("Wrist Y", samples)`
+and return the active curve's samples. Commit the group in one command.
+Use `select_curves()` for all editable keys or `select_curves({"Wrist Y"})`
+for one curve. Use `selection_unit()` for numeric transforms. It returns
+`None` for a mixed-unit selection. Exclude locked channels from editing by
+leaving their overlays at the default `editable=False`.
+
+#### Edit sparse channels in an add-on
+
+Use a separate `ui.ScalarCurve` for each component. Keep the source samples
+and authored keys separate. This example splits a cubic span on a 120-frame
+clip, then evaluates it over a copy of the source.
+
+```python
+keys = {
+    18: ui.CurveKey(18, -5.0, "cubic"),
+    46: ui.CurveKey(46, 23.0, "cubic"),
+}
+curve = ui.ScalarCurve(keys.values(), angular=True)
+for key in curve.insert(27, source_value=float(self.source_x[27])):
+    keys[key.frame] = key
+
+curve = ui.ScalarCurve(keys.values(), angular=True)
+samples = self.source_x.copy()
+covered = curve.apply(samples)
+self.key_tracks.set_curve(
+    "Wrist X", samples, keys, unit="deg", tangents=curve.spline.tangents(),
+    tangent=self.commit_slope, preview_tangent=self.preview_slope,
+)
+```
+
+Use `angular=True` for angles that wrap at ±180 degrees. The default is
+ordinary scalar interpolation. `apply` updates a floating-point array in
+place. For a motion generator, use `curve.keys` as sparse conditions and
+`covered` as a per-frame mask of keys and interpolated intervals. A
+`single` key covers only its own frame. Keep unmarked samples available as
+reference context. Use `curve.covers(frame)` to test an individual frame.
+
+#### Use tangents and precise transforms in an add-on
+
+Create `self.tangents = ui.TangentControls()` and
+`self.transform = ui.KeyTransformEditor()` once. For a 120-frame scalar
+track, supply the slope at either end in units per frame. Use `None` for
+automatic slopes. Refresh the curve when its data or link setting changes.
+
+```python
+import numpy as np
+
+curve = ui.CubicCurve(
+    [0, 119], [0.0, 1.0], incoming=[None, 0.01], outgoing=[0.02, None],
+)
+self.key_tracks.set_curve(
+    "Weight", curve.segment(0, np.arange(120)), curve.frames, unit="kg",
+    tangents=curve.tangents(), linked=self.tangents.linked,
+    tangent=self.commit_slope, preview_tangent=self.preview_slope,
+)
+```
+
+Both callbacks receive `(frame, side, slope)`. Side 0 is incoming and 1 is
+outgoing. Return the updated samples from the preview callback. Restore the
+original when it receives `slope=None`. Commit once on release. When linked,
+update both slopes in your data so the evaluation matches the handles.
+
+Draw `self.tangents.draw(curve.tangents()[frame], "kg", apply_slope)` for
+a keyed frame. The callback receives `(side, slope)` with `side=None` for
+both sides and `slope=None` for **Auto**. Call
+`self.transform.draw(self.key_tracks.selection, apply_transform, unit="kg")`
+to receive a `ui.KeyTransform` and the pivot name. Resolve the pivot in your
+track, then use `transform.frame(frame, pivot_frame)` and
+`transform.value(value, pivot_value)` to compute the new keys.
+
+#### Add clipboard and snapping to an add-on
+
+Attach `ui.KeyTools` once per document. The editor supplies the menu,
+shortcuts, drag snapping and maximized toolbar. For scalar curves with
+stable labels, store frozen `ui.CurveKey` records by `(label, frame)`.
+
+```python
+def read_keys(self, selection):
+    return {address: self.keys[address] for address in selection}
+
+def commit_keys(self, action, before, after, overwrite):
+    self.command_doc.ui(
+        "weights.edit", remove=list(before),
+        keys=[dict(track=name, **vars(key)) for (name, _), key in after.items()],
+        overwrite=overwrite,
+    )
+    return after.keys()
+
+# During setup, after binding the add-on's weights.edit command.
+self.key_tracks.tools = ui.KeyTools(self.read_keys, self.commit_keys)
+```
+
+The command receives the original addresses to remove and the complete
+destination records. Validate locks and collisions on the candidate state
+and install refreshed tracks in one transaction. Return the visible
+`(label, frame)` pairs to select after installation. For changing labels,
+use stable channel IDs in the clipboard and translate back on return.
+Pass `flip(channel, key)` to return a reflected channel and key for **Paste L/R**.
+For interval records, supply `duration(key)` in frames and
+`place(key, first, reverse)` to reposition the entire interval.
+
+#### Automate motion key operations
+
+For motion automation, pass `frame`, `channel` (-1 for root, otherwise a
+joint index) and `axis` (0, 1 or 2) to `motion.insert_key` to preserve shape.
+With `motion.put_keys`, include `axis` for a scalar value and scalar slopes,
+or omit it for a full pose value and XYZ slopes. Use `null` for automatic
+`in_slope` or `out_slope` components. An axis key reference contains
+`kind="axis"`, `frame`, `channel` and `axis`.
+`motion.transform_keys` takes key references, `pivot_frame`, an integer
+`frame_offset` and a positive `time_scale`. For value changes, select one
+pose channel and pass `axis` (0, 1 or 2), `pivot_value`, `value_offset`
+and `value_scale`. Offsets default to zero and scales to one.
+
+Use `motion.paste_keys` for one transaction containing `keys` in the
+`motion.put_keys` format and `targets` in the `motion.put_target` format.
+Supply destination frames explicitly. Set `overwrite=true` to replace
+occupied keys. For swaps or a nonuniform retime, use `motion.remap_keys`
+and include the original `from_frame` in each destination record. For pins
+this is the original target's `frame` inside the interval. These commands
+operate independently of the UI clipboard.
+
+#### Mirror a motion in an add-on
+
+Use `editor.preview_motion(..., slot="skeletal")` to get the viewer controls
+for a clip in stage coordinates. For a custom tool, create
+`self.mirror = ui.MotionMirror(motion, preview=self.show_motion)` during
+setup. The callback receives the full clip to display. Omit it for export
+only. Set `remote=True` on the component to expose the mirror commands to MCP.
+
+Pass `mirror=self.mirror` to `self.bind_commands(...)`. Draw
+`self.mirror.draw(self.command_doc)` in the panel and call
+`self.mirror.process_dialog(self.command_doc)` each UI frame to handle saving.
+After installing a committed change on the same rig, call
+`self.mirror.update(motion)` to invalidate the cached mirror.
+
+#### Show foot contacts in an add-on
+
+Use `editor.preview_motion(..., slot="skeletal")` for the viewer controls.
+For a custom tool, create the component on the same motion and clock as
+the preview. Set `up_axis=2` for Z-up motion. Set `remote=True` only if
+MCP clients should be able to inspect and configure contacts.
+
+```python
+self.contacts = ui.MotionContacts(motion, self.sequencer, up_axis=1, remote=True)
+self.bind_commands(state, install=self.install, contacts=self.contacts)
+```
+
+Draw `self.contacts.draw(self.command_doc)` in your panel. The shared
+timeline adds read-only rows automatically. Use
+`self.contacts.clicked_joint()` in `draw_timeline()` to handle a bar click.
+Call `self.contacts.draw_overlay(self.editor)` in `draw_viewport_overlay()`.
+For a placed character, pass `to_world=` with a function that transforms
+the array of joint positions from clip to scene coordinates.
+
+Call `self.contacts.update(motion)` when replacing samples on the same rig,
+including inside a mirror preview callback. An add-on can use
+`self.contacts.interval(joint, frame)` to get a source range with an
+exclusive end, or `None` when the joint is free.
+
+#### Compare two motions in an add-on
+
+Use `ui.MotionReview` with matching skeletons and frame rates. Supply
+parent indices in joint order, with a negative index for the root. The
+following methods assume the tool has loaded two arrays of world positions
+shaped `[frames, joints, 3]` and a selected joint index.
+
+```python
+def setup(self):
+    self.sequencer.set_motion("Take", len(self.edited), self.fps)
+    self.review = ui.MotionReview(self.parents, self.fps)
+
+def draw_viewport_header(self):
+    self.review.draw_controls()
+
+def pre_render(self):
+    clip = self.source if self.review.original else self.edited
+    self.display_pose(clip[self.sequencer.current_frame()])
+
+def draw_viewport_overlay(self):
+    self.review.draw_overlay(
+        self.editor, self.sequencer.current_frame(), self.source, self.edited,
+        self.joint_idx, playing=self.sequencer.is_playing(),
+    )
+```
+
+Implement `display_pose` using your visual. If positions are in motion space,
+pass `to_world` to `draw_overlay` to convert the displayed points. Use
+`self.review.clean_playback` and `self.sequencer.is_playing()` to hide your
+own edit handles. **Play Selected** is built into the shared key timeline.
 
 ### Add undoable commands
 

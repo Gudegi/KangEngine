@@ -17,6 +17,7 @@ from .coordinates import (
     convert_skeleton_coordinates as convert_skeleton_coordinates,
     convert_state_coordinates as convert_state_coordinates,
 )
+from .mirror import mirror_joint_pairs as mirror_joint_pairs, mirror_motion as mirror_motion
 from .transform import transform_motion as transform_motion
 from .contact_detector import FootContactDetector as FootContactDetector
 from .modules import FootContactModule as FootContactModule

@@ -22,7 +22,8 @@ inline ImFont* addPanelFont(ImFontAtlas& atlas, const char* path, float size,
 // glyph range until the host builds the atlas.
 inline bool mergeFontAwesome(ImFontAtlas& atlas, const char* path,
                              float textSize, float density = 1.0f) {
-    const float iconSize = textSize * 2.0f / 3.0f;
+    // Match the text's cap height while leaving room for the font's descenders.
+    const float iconSize = textSize * 0.9f;
     ImFontConfig config;
     config.MergeMode = true;
     config.PixelSnapH = true;

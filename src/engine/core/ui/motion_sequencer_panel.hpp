@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -78,13 +79,47 @@ class MotionSequencerPanel : public Panel {
         return std::make_tuple(_firstFrame, _expanded, _selectedTrack, _fitToContent);
     }
     void setView(int firstFrame, bool expanded, int selectedTrack, bool fitToContent);
+    void setContactRows(UI::ContactRows rows) { _contacts = std::move(rows); }
+    int contactRow() const { return _contactRow; }
     void setKeyTracks(std::vector<UI::KeyTrack> tracks) {
         _keyTracks = std::move(tracks);
+        _selection.reset();
+        _curve.reset();
+        setKeyPreview(0, false, 0, {});
     }
+    using CurveBounds = std::optional<std::pair<float, float>>;
+    void setCurve(UI::TimelineCurve curve, CurveBounds bounds);
+    CurveBounds curveBounds() const {
+        if (!_curve)
+            return std::nullopt;
+        return std::make_pair(_curve->low, _curve->high);
+    }
+    void setCurvePreview(std::vector<float> samples, int overlay);
+    void setKeySelection(const std::vector<std::pair<int, int>>& keys);
+    void frameRange(int first, int last);
+    void setEditRange(std::optional<std::pair<int, int>> range) {
+        if (range && (range->first < 0 || range->first > range->second ||
+                      range->second >= _numFrames))
+            throw std::invalid_argument("Edit range outside the timeline");
+        _editRange = range;
+    }
+    void setKeyPreview(int delta, bool conflict, float valueDelta, std::string status) {
+        _keyDelta = delta;
+        _valueDelta = valueDelta;
+        _keyConflict = conflict;
+        _dragStatus = std::move(status);
+        if (_curve && (conflict || (!delta && !valueDelta))) {
+            _curve->preview.clear();
+            for (auto& line : _curve->overlays)
+                line.preview.clear();
+        }
+    }
+    const UI::KeyInput& keyInput() const { return _keyInput; }
     // Draw inside the caller's window and return the active track and press edge.
     std::pair<std::string, bool> buildTimeline();
     // For custom timeline UIs, call once after ImGui::NewFrame().
     void handlePlaybackShortcuts();
+    static bool hasPlaybackFocus();
     int currentFrame() const;
 
   private:
@@ -92,6 +127,7 @@ class MotionSequencerPanel : public Panel {
 
     float logicalPx(float value) const;
     float trackHeight() const;
+    void fitVisibleValues(UI::TimelineCurve& curve) const;
     std::pair<std::string, bool> drawTimeline(float rowHeight);
     void processPlaybackShortcuts(bool accelerate, bool togglePlayback);
     void emitPlayingChanged();
@@ -104,7 +140,18 @@ class MotionSequencerPanel : public Panel {
         double period;
     };
     std::vector<MotionTrack> _tracks{{"Motion", 0, 0, 1.0 / 30.0}};
+    UI::ContactRows _contacts;
+    int _contactRow = -1;
     std::vector<UI::KeyTrack> _keyTracks;
+    std::optional<std::pair<int, int>> _editRange;
+    std::optional<std::pair<int, int>> _requestedFocus;
+    std::optional<std::pair<int, int>> _selection;
+    int _keyDelta = 0;
+    bool _keyConflict = false;
+    std::string _dragStatus;
+    UI::KeyInput _keyInput;
+    std::optional<UI::TimelineCurve> _curve;
+    float _valueDelta = 0;
     int _numFrames = 1;
     double _fps = 30.0;
     double _time = 0.0;
@@ -113,6 +160,7 @@ class MotionSequencerPanel : public Panel {
     bool _loop = true;
     std::optional<std::pair<int, int>> _loopRange;
     bool _fitToContent = true;
+    float _visibleFrames = 0;
     bool _expanded = true;
     bool _transparent = false;
     bool _overlay = true;

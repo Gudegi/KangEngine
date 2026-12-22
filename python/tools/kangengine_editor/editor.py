@@ -55,9 +55,10 @@ class Editor(MotionTools, SceneEditor):
         self.tools = {}
         self.active = "Viewer"
         self._suspended = {}
+        self._motion_views = {}
         self._confirm_close = False
         self._welcome = False
-        self._opening_motion = False
+        self._opening_motion = None
         self.output = None
         self.registry = None
         self.commands = Commands(self._check_document_change)
@@ -108,6 +109,14 @@ class Editor(MotionTools, SceneEditor):
             if scene.doc.cancel_preview() or (active and active.cancel_preview()):
                 self._suppress_drag = True
                 return True
+            tool = self._input_tool()
+            if isinstance(tool, EditorTool) and tool.key_tracks.dragging:
+                tool.key_tracks.cancel()
+                return True
+            if tool and tool.key_tracks.graph.maximized:
+                if not tool.key_tracks.was_dragging:
+                    tool.key_tracks.graph.maximized = False
+                return True
             return False
         h = doc.history
         if action == "title":
@@ -115,6 +124,11 @@ class Editor(MotionTools, SceneEditor):
             imgui.text(name + (" *" if h.dirty else ""))
             return True
         blocked = self._physics_preview_active or doc.preview or self.is_video_recording()
+        if action in ("save", "save_as"):
+            if blocked or self.output.animation or doc is not self.commands.documents.get("Edit"):
+                return False
+            self.tools["Edit"].request_save("npz", save_as=action == "save_as")
+            return True
         for key, stack in (("undo", h.past), ("redo", h.future)):
             enabled = bool(stack) and not blocked
             if action == "menu":
@@ -231,6 +245,12 @@ class Editor(MotionTools, SceneEditor):
     def _draw_viewport(self, event):
         if self._physics_preview_active:
             return
+        if self._panel_layout.workspace == "Animation" and self.active in ("Viewer", "Edit"):
+            if event == "draw_viewport_overlay":
+                animation.draw_overlay(self)
+            elif self.active == "Edit":
+                self.tools["Edit"].draw_review()
+            return
         tool = self.tools.get(self.active)
         if isinstance(tool, EditorTool) or (
             self.active in ("Angle", "IK") and self._panel_layout.workspace == "Retarget"
@@ -247,9 +267,17 @@ class Editor(MotionTools, SceneEditor):
 
     def _tool_owns_input(self):
         tool = self._input_tool()
+        if isinstance(tool, EditorTool) and tool.key_tracks.dragging:
+            return True
         return tool is not None and bool(_call_tool(tool, "owns_input"))
 
     def _draw_inspector(self, prim):
+        if prim is None:
+            if (self.active == "Viewer" and self._panel_layout.workspace == "Animation"
+                    and not self._physics_preview_active):
+                animation.draw_playback(self)
+                return True
+            return False
         tool = self.tools.get(self.active)
         if isinstance(tool, EditorTool):
             _call_tool(tool, "draw_inspector", prim)
@@ -269,6 +297,7 @@ class Editor(MotionTools, SceneEditor):
             self.commands.close(name)
         self.tools.clear()
         self._suspended.clear()
+        self._motion_views.clear()
         self.active = "Viewer"
         self._confirm_close = False
 
@@ -296,6 +325,7 @@ class Editor(MotionTools, SceneEditor):
         elif name in self.tools:
             tool = self.tools[name]
             if isinstance(tool, EditorTool):
+                tool.key_tracks.cancel()
                 root = self.scene.get_prim_at_path(tool.path)
                 if root is not None:
                     root.set_visible(visible)
@@ -407,6 +437,10 @@ class Editor(MotionTools, SceneEditor):
             raise RuntimeError("Stop scene physics before switching tools.")
         if self.output is not None:
             self.output.cancel_animation(self)
+        # A viewer comparison and an edit can have completely different framing.
+        if self.active in ("Viewer", "Edit") and not self.has_active_scene_camera():
+            camera = self.get_camera()
+            self._motion_views[self.active] = (camera.get_camera_pos(), camera.get_target_pos())
         controller = self.playback_controller
         if controller.has_targets:
             controller.set_playing(False)
@@ -421,6 +455,9 @@ class Editor(MotionTools, SceneEditor):
         if name == "Edit" and self.output is not None:
             self._panel_layout.set_panel_open("Timeline", True)
         self._show(name, True)
+        view = self._motion_views.pop(name, None)
+        if view and not self.has_active_scene_camera():
+            self.set_camera_view(*view)
         for target in self._suspended.pop(name, ()):
             controller.add_target(target, initial_playing=False)
         if name in ("Edit", "Angle") and name in self.tools:
@@ -431,8 +468,11 @@ class Editor(MotionTools, SceneEditor):
     def open_motion(self, path=None, *, scale=None, still_frames=None):
         from .animation.motion_editor import _open_document
 
-        document = _open_document(Path(path) if path else None, scale, still_frames)
-        editor = self._edit_document(document)
+        path = Path(path) if path else None
+        document, skin = _open_document(path, scale, still_frames)
+        editor = self._edit_document(document, skin=skin)
+        if path and path.suffix.lower() == ".npz":
+            editor.project_path = path
         if path and not self.hide_ui:
             self._remember_editor_file(str(path))
         return editor
@@ -451,9 +491,18 @@ class Editor(MotionTools, SceneEditor):
         frame = _motion_frame(
             motion, self.sequencer.current_time(), self.sequencer.loop()
         )
-        return self._edit_document(MotionDocument(motion), frame=frame)
+        skin = clip if isinstance(clip.visual, ke.visual.SkinnedSurface) else None
+        editor = self._edit_document(
+            MotionDocument(motion, skin=clip.skin), frame=frame, skin=skin
+        )
+        if self.contacts.enabled:
+            editor.command_doc.ui("motion.set_contacts", enabled=True,
+                                  height=self.contacts.height, speed=self.contacts.speed)
+            if self.contacts.selected_joint is not None and not self.mirror.enabled:
+                editor.select_contact(self.contacts.selected_joint)
+        return editor
 
-    def _edit_document(self, document, *, frame=0):
+    def _edit_document(self, document, *, frame=0, skin=None):
         from .animation.motion_editor import MotionEditor
 
         # Construction evaluates the new clip before replacing the old document.
@@ -461,7 +510,7 @@ class Editor(MotionTools, SceneEditor):
         if "Edit" in self.tools:
             self.close_motion()
         self.activate("Edit")
-        editor.setup()
+        editor.setup(skin)
         self.tools["Edit"] = editor
         return editor
 
@@ -470,6 +519,7 @@ class Editor(MotionTools, SceneEditor):
         if self.tools["Edit"].command_doc.session:
             self.commands.close("Edit")
         self._suspended.pop("Edit", None)
+        self._motion_views.pop("Edit", None)
         self.remove_prim(self.tools.pop("Edit").stage.path)
 
     def open_retarget(self, mode, **options):
@@ -630,13 +680,22 @@ class Editor(MotionTools, SceneEditor):
         elif self.active == "Edit":
             self.tools["Edit"].draw("Timeline")
         else:
-            imgui.begin_disabled(self._tool_owns_input())
+            tool = self.tools.get(self.active)
+            addon = isinstance(tool, EditorTool)
+            imgui.begin_disabled(bool(_call_tool(tool, "owns_input")) if addon else self._tool_owns_input())
             try:
-                timeline.panel._build_timeline()
+                if addon:
+                    _call_tool(tool, "_draw_tracks")
+                else:
+                    viewer_contacts = self.active == "Viewer" and self.contacts
+                    if viewer_contacts:
+                        self.contacts.sync_timeline(visible=self.clips["skeletal"].visible)
+                    timeline.panel._build_timeline()
+                    if viewer_contacts:
+                        self.contacts.clicked_joint()
             finally:
                 imgui.end_disabled()
-            tool = self.tools.get(self.active)
-            if isinstance(tool, EditorTool):
+            if addon:
                 _call_tool(tool, "draw_timeline")
 
 
@@ -711,7 +770,7 @@ def parse_args(argv=None):
     if args.workspace is None:
         if args.retarget:
             args.workspace = "Retarget"
-        elif args.studio or editing:
+        elif args.studio or editing or args.motion or args.articulation:
             args.workspace = "Animation"
         else:
             args.workspace = "Layout"

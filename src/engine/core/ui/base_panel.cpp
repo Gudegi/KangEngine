@@ -1266,6 +1266,10 @@ void InspectorPanel::buildPanel() {
     if (!_app || !_app->hasSelection()) {
         if (_app)
             _app->_colliders.clearInspection();
+        if (drawPreviewInspector && drawPreviewInspector(nullptr)) {
+            ImGui::End();
+            return;
+        }
         if (drawPreviewInspector) {
             EditorWidgets::section("Selection");
             ImGui::TextWrapped("Select an object in the viewport or Scene to edit its properties.");
@@ -1312,7 +1316,8 @@ void InspectorPanel::buildPanel() {
     const bool resourceMirror = isResourceNamespacePrim(prim);
     const bool preview = _app->_physicsPreview.active();
     const bool transient = _app->isPreviewPrim(prim);
-    const bool locked = external || resourceMirror || preview || transient;
+    const bool stateLocked = external || resourceMirror || preview;
+    const bool locked = stateLocked || transient;
     const bool authoring = _app->_sceneAuthoring && !transient;
 
     const auto transform = prim->getTransformComponent();
@@ -1423,17 +1428,17 @@ void InspectorPanel::buildPanel() {
     }
 
     EditorWidgets::section("State");
-    if (locked)
-        ImGui::BeginDisabled();
+    ImGui::BeginDisabled(stateLocked);
     if (authoring) {
         bool active = prim->isActive();
         if (ImGui::Checkbox("Active", &active) &&
             (!_app->_editorAction || _app->_editorAction("state", prim->getPath())))
             prim->setActive(active);
     }
+    // Preview visibility is local to the viewer and bypasses scene history.
     bool visible = prim->isVisible();
     if (ImGui::Checkbox("Visible", &visible) &&
-        (!_app->_editorAction || _app->_editorAction("state", prim->getPath())))
+        (transient || !_app->_editorAction || _app->_editorAction("state", prim->getPath())))
         prim->setVisible(visible);
 
     if (authoring) {
@@ -1447,8 +1452,7 @@ void InspectorPanel::buildPanel() {
                 static_cast<Scene::ManipulationPolicy>(policy));
         }
     }
-    if (locked)
-        ImGui::EndDisabled();
+    ImGui::EndDisabled();
     if (resourceMirror) {
         ImGui::TextDisabled(
             "Resource mirrors are managed by SceneResourceManager.");
@@ -1897,7 +1901,7 @@ std::pair<std::string, std::string> MenuBarPanel::welcome() {
             EditorWidgets::section("Start");
             row("empty", ICON_FA_CUBE, "New Scene", "Empty 3D workspace");
             row("scene", ICON_FA_FOLDER_OPEN, "Open Scene", "Browse scene files");
-            row("edit", ICON_FA_FILE, "Open Motion or Project", "BVH, FBX or NPZ");
+            row("edit", ICON_FA_FILE, "Open Motion or Project", "Preview BVH / FBX or edit NPZ");
             ImGui::TableNextColumn();
             EditorWidgets::section("Explore");
             row("walk", nullptr, "Edit a Walk", "Pose a character with IK");
@@ -1997,6 +2001,8 @@ void MenuBarPanel::buildPanel() {
                     _app->_editorAction(io.KeyShift ? "redo" : "undo", "");
                 else if (ImGui::IsKeyPressed(ImGuiKey_Y, false))
                     _app->_editorAction("redo", "");
+                else if (!io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_S, false))
+                    _app->_editorAction(io.KeyShift ? "save_as" : "save", "");
             }
             if (ImGui::BeginMenu("Edit")) {
                 _app->_editorAction("menu", "");
@@ -2434,7 +2440,7 @@ void ScenePanel::buildPanel() {
                      _app->isPrimSelected(prim), prim->isVisible(),
                      prim->isActiveInHierarchy() &&
                          prim->isVisibleInHierarchy(),
-                     !inBatch && !preview && !transient, external, unused, count},
+                     !inBatch && !preview, external, unused, count},
                     [&]() -> const char* {
                         if (preview)
                             return "Stop physics before editing the scene.";
@@ -2452,7 +2458,7 @@ void ScenePanel::buildPanel() {
                         return nullptr;
                     }, _app->_sceneAuthoring && !transient);
                 if (action.toggleVisibility &&
-                    (!_app->_editorAction || _app->_editorAction("state", prim->getPath())))
+                    (transient || !_app->_editorAction || _app->_editorAction("state", prim->getPath())))
                     prim->setVisible(!prim->isVisible());
                 if (action.select)
                     _app->selectPrim(prim);

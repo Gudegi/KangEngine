@@ -1,12 +1,43 @@
 """Streaming contact estimates and offline detector parity."""
 
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
 
 from kangengine.animation import FootContactDetector, FootContactModule
-from kangengine.motion_module import ContactData
+from kangengine.animation._editing.sample_motion import walking_clip
+from kangengine.motion_module import ContactData, ContactModule, MotionEditor, MotionSampleData
+
+
+def test_probe_velocities_match_full_motion_samples():
+    motion = walking_clip()
+    samples = MotionSampleData.from_motion(motion)
+    expected = ContactData.from_motion(motion, samples=samples)
+    probes = ContactData.from_motion(motion)
+    np.testing.assert_array_equal(probes.velocities, expected.velocities)
+    np.testing.assert_array_equal(probes.contacts(0.045, 0.35), expected.contacts(0.045, 0.35))
+
+    still = Mock()
+    still.node_names.return_value = samples.node_names
+    still.global_positions.return_value = samples.positions[:1]
+    single = ContactData.from_motion(still)
+    np.testing.assert_array_equal(single.velocities, np.zeros_like(single.positions))
+
+
+def test_offline_module_reuses_detection_across_playhead_changes():
+    editor = MotionEditor(walking_clip())
+    module = editor.add_module(ContactModule(Mock()))
+    with patch.object(module, "_recompute_contacts", wraps=module._recompute_contacts) as detect:
+        editor.player.set_frame(8)
+        editor.update_modules()
+        editor.player.set_frame(20)
+        editor.update_modules()
+        detect.assert_not_called()
+        module.velocity_threshold *= 0.5
+        editor.update_modules()
+        detect.assert_called_once()
 
 
 def test_height_and_full_speed_are_both_required():

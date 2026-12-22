@@ -55,6 +55,41 @@ def test_addon_commands_follow_tool_lifetime():
     assert len(events) == 2
 
 
+@pytest.mark.parametrize("remote", [False, True])
+def test_addon_motion_commands_are_opt_in(remote):
+    from kangengine.animation._editing.sample_motion import walking_clip
+    from kangengine_editor import EditorTool, ui
+    from kangengine_editor.commands import Commands
+
+    app = SimpleNamespace(registry=registry.Registry(), commands=Commands())
+    tool = EditorTool(app, "/Review")
+    app.tools = {"Review": tool}
+    shown = []
+    motion = walking_clip()
+    tool.sequencer.set_motion("Walk", motion.num_frames(), motion.fps())
+    contacts = ui.MotionContacts(motion, tool.sequencer, remote=remote)
+
+    def preview(clip):
+        shown.append(clip)
+        contacts.update(clip)
+
+    mirror = ui.MotionMirror(motion, preview=preview, remote=remote)
+    doc = tool.bind_commands(None, install=None, mirror=mirror, contacts=contacts)
+    doc.ui("motion.set_contacts", enabled=True)
+    original = contacts.mask.copy()
+    doc.ui("motion.preview_mirror", enabled=True)
+    assert (contacts.mask == original[:, ::-1]).all()
+    assert shown == [mirror.mirrored()] and not tool.has_unsaved_edits()
+    assert doc.exposed == remote
+    if remote:
+        ops = app.commands.query("editor_commands", document_id=doc.id)["commands"]
+        assert set(ops) == {"motion.preview_mirror", "motion.export_mirrored", "motion.set_contacts"}
+        info = app.commands.query("editor_inspect", document_id=doc.id)["state"]
+        assert info["mirrored"] and len(info["contacts"]["probes"]) == 2
+    tool._detach_commands()
+    assert not app.commands.documents
+
+
 def test_builtin_panel_and_workspace_order():
     app = make_editor("--workspace", "Rendering")
     Editor._setup_workspaces(app)

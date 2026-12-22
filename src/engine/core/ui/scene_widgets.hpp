@@ -7,6 +7,7 @@
 #include "engine/scene/component/articulation_component.hpp"
 #include "scene_tree.hpp"
 #include "panel_layout.hpp"
+#include "animation/rotation_degrees.hpp"
 #include "editor_widgets.hpp"
 #include "scene_colliders.hpp"
 #include "collider_lines.hpp"
@@ -704,7 +705,7 @@ inline bool decomposeTransform(const glm::mat4& matrix, glm::vec3& translation,
     if (!glm::decompose(matrix, scale, rotation, translation, skew,
                         perspective))
         return false;
-    rotationDegrees = EditorWidgets::rotationDegrees(rotation);
+    rotationDegrees = Animation::rotationDegrees(rotation);
     return true;
 }
 

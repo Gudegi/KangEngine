@@ -40,12 +40,11 @@ def draw_output(app):
 
 def draw_retarget(app):
     if app.active in ("Angle", "IK"):
-        ui.section("Retarget method")
+        ui.heading("Retarget")
         current = "Robot IK" if app.active == "IK" else "Angle"
-        selected = ui.choice("method", _METHODS, current)
+        selected = ui.choice("method", _METHODS, current, caption="Method")
         if selected != current:
             app.open_retarget(_METHODS[selected])
-        imgui.separator()
         app.tools[app.active].draw()
         return
 

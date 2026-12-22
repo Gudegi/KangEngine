@@ -15,6 +15,7 @@
 #include "engine/scene/scene_backend.hpp"
 #include "engine/scene/debug_draw.hpp"
 #include "engine/core/ui/base_panel.hpp"
+#include "engine/core/ui/motion_sequencer_panel.hpp"
 #include "engine/core/ui/preferences.hpp"
 #include "engine/core/ui/renderer_widgets.hpp"
 #include "engine/core/ui/scene_widgets.hpp"
@@ -1473,7 +1474,14 @@ void App::processPlaybackHotkeys() {
     // Consume key edges even while editing, so held keys do not fire on focus
     // loss.
     if (!_hideUI && ImGui::GetCurrentContext()) {
-        if (isKeyboardInputCaptured() || _gizmo.isUsing() ||
+        // A comparison button keeps focus in the viewport, above the image.
+        const bool playbackFocus = mode == PlaybackMode::Motion &&
+            (MotionSequencerPanel::hasPlaybackFocus() ||
+             (spacePressed && _editorViewportPanel && _editorViewportPanel->isOpen() &&
+              _editorViewportPanel->isFocused()));
+        const bool captured = playbackFocus ? _io->remoteWidgetActive || widgetOwnsKeyboard()
+                                            : isKeyboardInputCaptured();
+        if (captured || _gizmo.isUsing() ||
             (mode == PlaybackMode::Motion && _editorViewportPanel &&
              _editorViewportPanel->toolOwnsInput &&
              _editorViewportPanel->toolOwnsInput()))

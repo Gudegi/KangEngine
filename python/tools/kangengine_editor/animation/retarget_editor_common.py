@@ -16,7 +16,7 @@ from kangengine.animation.retarget import load_retarget_motion
 from kangengine.app.playback_controller import _motion_frame
 
 from .. import ui
-from .preview_stage import studio_lights
+from .preview_stage import frame_preview
 from ..ui import button as retarget_button, same_line_if_fits
 
 
@@ -46,14 +46,12 @@ def retarget_view_mode_buttons(
         (RetargetViewMode.PREVIEW_RESULT, "Result", result_available),
     )
     selected = mode
-    for index, (candidate, label, enabled) in enumerate(options):
-        if index:
-            same_line_if_fits(label)
-        active = candidate is mode
-        if enabled and retarget_button(label, "selected" if active else "neutral"):
+    row = ui.ButtonRow(("Mapping", "Source", "Result"), stretch=False)
+    for candidate, label, enabled in options:
+        imgui.begin_disabled(not enabled)
+        if row.button(label, "selected" if candidate is mode else "neutral"):
             selected = candidate
-        elif not enabled:
-            imgui.text_disabled(label)
+        imgui.end_disabled()
     return selected
 
 
@@ -183,11 +181,11 @@ class PairBrowser:
             ui.status(f"Replacing this link will unmap {owner}.", "warning")
         imgui.begin_disabled(not source or not target or target == current)
         label = "Replace pair" if current or owner else "Map pair"
-        assign = retarget_button(label, "primary")
+        row = ui.ButtonRow((label, "Unmap"))
+        assign = row.button(label, "primary")
         imgui.end_disabled()
-        same_line_if_fits("Unmap")
         imgui.begin_disabled(not current)
-        remove = retarget_button("Unmap", "warning")
+        remove = row.button("Unmap")
         imgui.end_disabled()
         return target, assign, remove
 
@@ -204,22 +202,8 @@ def floor_delta(app, points, surface_path=None):
 
 
 def frame_subjects(stage, *groups):
-    """Fit world-space bounds with margin for the viewport labels and controls."""
-    app = stage.app
     points = np.concatenate([p for p in groups if p is not None])
-    lower, upper = points.min(axis=0), points.max(axis=0)
-    center = (lower + upper) * 0.5
-    up = 2 if app.up_axis == ke.UpAxis.Z else 1
-    depth = 3 - up
-    span = upper - lower
-    aspect = app.get_render_width() / max(1, app.get_render_height())
-    half_fov = np.radians(app.get_camera().get_fov()) * 0.5
-    height = max(span[up], span[0] / max(aspect, 0.5), 0.25)
-    distance = 0.68 * height / np.tan(half_fov) + span[depth] * 0.5
-    offset = (0, -1, 0.14) if up == 2 else (0, 0.14, 1)
-    if stage.lights:
-        studio_lights(*stage.lights, center, height, app.up_axis)
-    app.set_camera_view(position=center + distance * np.asarray(offset), target=center)
+    frame_preview(stage.app, points, stage.lights)
 
 
 def viewport_controls(editor, step, *, overlay, ready, busy=False):
@@ -230,6 +214,7 @@ def viewport_controls(editor, step, *, overlay, ready, busy=False):
         return editor.view_mode, overlay
     mode = retarget_view_mode_buttons(editor.view_mode, result_available=ready)
     if mode is not RetargetViewMode.PREVIEW_SOURCE and editor.config is not None:
+        ui.toolbar_divider()
         same_line_if_fits("Side by side")
         view = ui.choice(
             "compare",
@@ -237,7 +222,7 @@ def viewport_controls(editor, step, *, overlay, ready, busy=False):
             "Overlay" if overlay else "Side by side",
         )
         overlay = view == "Overlay"
-    same_line_if_fits("Frame all")
+    ui.align_end(("Frame all",))
     if retarget_button("Frame all", tooltip="Fit the visible rigs in the viewport"):
         editor.frame_requested = True
     return mode, overlay
@@ -256,12 +241,11 @@ def show_status(message):
 
 
 def quick_scale(label, value):
-    ui.hint(f"{label} scale   {value:g}")
-    for index, factor in enumerate((100.0, 10.0, 0.1, 0.01)):
+    ui.property_row(f"{label} scale", f"{value:g}")
+    row = ui.ButtonRow(("x100", "x10", "x0.1", "x0.01"))
+    for factor in (100.0, 10.0, 0.1, 0.01):
         text = f"x{factor:g}"
-        if index:
-            same_line_if_fits(text)
-        if retarget_button(f"{text}##{label}"):
+        if row.button(f"{text}##{label}"):
             return factor
     return None
 
@@ -272,9 +256,8 @@ _COORDINATE_LABELS = ("Y up / +Z forward", "Y up / -Z forward", "Z up / +X forwa
 
 def coordinates(label, value):
     idx = _COORDINATES.index(value)
-    imgui.text(label)
-    same_line_if_fits(_COORDINATE_LABELS[idx])
-    if imgui.button(f"{_COORDINATE_LABELS[idx]}##{label}"):
+    ui.field_label(label)
+    if ui.button(f"{_COORDINATE_LABELS[idx]}##{label}", wide=True):
         return _COORDINATES[(idx + 1) % len(_COORDINATES)]
     return value
 
@@ -282,13 +265,17 @@ def coordinates(label, value):
 class RetargetFileDialogs:
     """Small adapter around the shared ImGui file-dialog lifecycle."""
 
-    def choose(self, key, label, filters, path, *, primary=False):
-        if retarget_button(f"{label}...##{key}", "primary" if primary else "neutral"):
+    def choose(self, key, label, filters, path, *, primary=False, row=None):
+        button = row.button if row else retarget_button
+        if button(f"{label}...##{key}", "primary" if primary else "neutral"):
             self.open_file(key, label, filters, str(path))
         return self.selected(key)
 
-    def save(self, key, label, filters, path, *, primary=False):
-        if retarget_button(f"{label}...##{key}", "success" if primary else "neutral"):
+    def save(self, key, label, filters, path, *, primary=False, row=None):
+        label_id = f"{label}...##{key}"
+        tone = "primary" if primary else "neutral"
+        clicked = row.button(label_id, tone) if row else retarget_button(label_id, tone, wide=True)
+        if clicked:
             self.open_save(key, label, filters, path)
         return self.selected(key)
 
@@ -533,10 +520,11 @@ class RetargetSourcePanel:
         *,
         loaded,
         use_defaults,
+        row=None,
         filters="Motion files{.bvh,.fbx,.npz,.npy,.pkl}",
     ):
         path = dialogs.choose(
-            self.dialog_key, "Open source", filters, self.path_text, primary=not loaded
+            self.dialog_key, "Open source", filters, self.path_text, primary=not loaded, row=row
         )
         if not path:
             return False

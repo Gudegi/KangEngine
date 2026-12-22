@@ -2,6 +2,7 @@
 
 #include <ImGuiFileDialog.h>
 #include <algorithm>
+#include <filesystem>
 
 namespace KE {
 namespace {
@@ -75,9 +76,13 @@ FileDialogResult FileDialogService::display(const std::string& key) {
 
     result.finished = true;
     if (dialog->IsOk()) {
-        result.path = _directoryKeys.count(key) != 0
-                          ? dialog->GetCurrentPath()
-                          : dialog->GetFilePathName();
+        if (_directoryKeys.count(key)) {
+            result.path = dialog->GetCurrentPath();
+        } else {
+            // IGFD only recognizes an absolute filename when it already exists.
+            const auto name = dialog->GetCurrentFileName();
+            result.path = std::filesystem::u8path(name).is_absolute() ? name : dialog->GetFilePathName();
+        }
     }
     _directoryKeys.erase(key);
     dialog->Close();

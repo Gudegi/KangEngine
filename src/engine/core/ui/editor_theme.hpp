@@ -20,11 +20,15 @@ struct EditorTheme {
     ImVec4 onColor;
 
     static constexpr float headingScale = 1.3f;
-    static constexpr float sectionScale = 1.08f;
+    static constexpr float sectionScale = 1.14f;
     static constexpr float titleScale = 1.45f;
     static constexpr const char* axisLabels[] = {"X", "-X", "Y", "-Y", "Z", "-Z"};
 
     const ImVec4& action(std::string_view tone) const {
+        if (tone == "quiet") {
+            static constexpr ImVec4 transparent{0, 0, 0, 0};
+            return transparent;
+        }
         if (tone == "neutral")
             return ImGui::GetStyleColorVec4(ImGuiCol_Button);
         if (tone == "primary")

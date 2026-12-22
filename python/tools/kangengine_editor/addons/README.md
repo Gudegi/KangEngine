@@ -68,14 +68,30 @@ for a button tone. Keep explicit colors for data such as a heatmap.
 
 - `ui.button("Bake", "primary", wide=True)` returns true on click. Use
   `neutral` (the default) for ordinary actions, `primary` for the main action,
-  and `danger` for destructive actions. Other tones are `selected`, `success`
+  `quiet` for secondary tools and `danger` for destructive actions.
+  Other tones are `selected`, `success`
   and `warning`. Use `tooltip="Apply preview (Enter)"` to explain a shortcut
   your tool handles.
+- `ui.icon_button("Undo", "undo")` shows a quiet toolbar action. The label
+  identifies the action and supplies its default tooltip. Use keys from
+  `ui.icons` such as `previous`, `next`, `undo`, `redo`, `copy`, `paste` and
+  `duplicate`. Pass `tooltip` to describe the specific action.
 - `ui.same_line_if_fits("Reset")` keeps the next button on this row when
   there is room for its label. Pass `checkbox=True` before a checkbox.
 - `name = ui.text_input("Name", name)` places a full-width field below its label.
 - `mode = ui.choice("solver", ("IK", "FK"), mode)` returns the selected option.
   The active choice is underlined. Give each group a distinct ID.
+  Pass `caption="Mode"` to share the property grid or `stretch=True` to fill
+  the available width.
+- `ui.field_label("Joint")` positions the next input on the same grid.
+  A long label moves above its field.
+- `ui.actions("Reset", "Apply", primary="Apply")` returns a clicked label or
+  `None`. For individual controls create `row = ui.ButtonRow(("Path", "Ghosts"))`
+  during drawing. Call `row.toggle("Path", path)` and `row.toggle("Ghosts", ghosts)`
+  in order and keep the returned states. Use `row.button` for momentary actions.
+- `ui.align_end(("Undo", "Redo"))` positions a trailing toolbar group after
+  the previous item. Draw its buttons with `ui.button` and separate them
+  with `ui.same_line_if_fits("Redo")`.
 - `changed, xyz = ui.vector3("Offset", xyz, speed=0.01)` returns three values
   in X, Y, Z order. Store the returned values in the add-on when they change.
   Use `read_only=True` for measurements.
@@ -88,6 +104,10 @@ for a button tone. Keep explicit colors for data such as a heatmap.
 - `ui.steps(("Source", "Map", "Save"), current=1)` marks the second step
   active. Pass the number of steps to mark the workflow complete.
 - `ui.status("Saved", "success")` adds an icon and wraps long messages.
+  Pass `single_line=True` for a fixed-height row with the full text on hover.
+  Use `ui.row_height()` to reserve one control row including spacing.
+  For a scrollable ImGui child, `imgui.WindowFlags_AlwaysVerticalScrollbar`
+  keeps the content width stable as controls expand.
   Use `"warning"` for recoverable issues and `"danger"` for errors.
 - `ui.progress(0.75)` displays a fraction from zero to one. Call
   `ui.progress()` while waiting for the first progress report.

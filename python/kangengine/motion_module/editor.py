@@ -17,6 +17,10 @@ from ..utils import (
 
 imgui = _ke.imgui
 
+# Offline support thresholds in meters and meters per second.
+_CONTACT_HEIGHT = 0.045
+_CONTACT_SPEED = 0.35
+
 
 def _vec3_to_list(value) -> list[float]:
     return [float(value.x), float(value.y), float(value.z)]
@@ -152,32 +156,42 @@ class ContactData:
         up_axis: int = 1,
         samples: Optional[MotionSampleData] = None,
     ) -> "ContactData":
-        samples = samples or MotionSampleData.from_motion(motion)
+        # Contact-only consumers need no per-frame matrix array.
+        mapper = samples.mapper if samples else JointMapper.from_motion(motion)
         indices = list(foot_indices or [])
         if foot_semantics is None and foot_names is None:
             foot_semantics = list(DEFAULT_CONTACT_SEMANTICS)
-        indices.extend(samples.semantic_indices(foot_semantics or []))
-        indices.extend(samples.joint_indices(foot_names or []))
+        indices.extend(mapper.find_many(foot_semantics or []))
+        indices.extend(mapper.find_names(foot_names or []))
 
         unique_indices = []
         for index in indices:
             index = int(index)
-            if 0 <= index < samples.positions.shape[1] and index not in unique_indices:
+            if 0 <= index < len(mapper.joint_names) and index not in unique_indices:
                 unique_indices.append(index)
 
-        names = [
-            samples.node_names[index]
-            if index < len(samples.node_names)
-            else f"joint_{index}"
-            for index in unique_indices
-        ]
+        if samples is None:
+            return cls._from_positions(
+                motion.global_positions(), motion.fps(), mapper.joint_names, unique_indices, up_axis
+            )
         return cls(
             samples.positions[:, unique_indices, :],
             samples.velocities[:, unique_indices, :],
             unique_indices,
-            names,
+            [mapper.joint_names[index] for index in unique_indices],
             up_axis,
         )
+
+    @classmethod
+    def _from_positions(cls, positions, fps, names, foot_ids, up_axis):
+        # Match SkeletonMotion's centered differences without a second full-skeleton FK pass.
+        points = np.ascontiguousarray(positions[:, foot_ids, :])
+        if len(points) > 1:
+            velocities = np.gradient(points, axis=0)
+            velocities *= fps
+        else:
+            velocities = np.zeros_like(points)
+        return cls(points, velocities, foot_ids, [names[i] for i in foot_ids], up_axis)
 
     def contacts(
         self,
