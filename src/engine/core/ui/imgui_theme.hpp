@@ -74,9 +74,11 @@ inline void applyDraculaTheme(ImGuiStyle& style) {
     // Tabs
     colors[ImGuiCol_Tab] = ImVec4{0.16f, 0.16f, 0.21f, 1.0f};
     colors[ImGuiCol_TabHovered] = ImVec4{0.24f, 0.24f, 0.32f, 1.0f};
-    colors[ImGuiCol_TabActive] = ImVec4{0.2f, 0.22f, 0.27f, 1.0f};
-    colors[ImGuiCol_TabUnfocused] = ImVec4{0.16f, 0.16f, 0.21f, 1.0f};
-    colors[ImGuiCol_TabUnfocusedActive] = ImVec4{0.16f, 0.16f, 0.21f, 1.0f};
+    colors[ImGuiCol_TabSelected] = ImVec4{0.26f, 0.24f, 0.36f, 1.0f};
+    colors[ImGuiCol_TabSelectedOverline] = colors[ImGuiCol_CheckMark];
+    colors[ImGuiCol_TabDimmed] = colors[ImGuiCol_Tab];
+    colors[ImGuiCol_TabDimmedSelected] = ImVec4{0.21f, 0.20f, 0.29f, 1.0f};
+    colors[ImGuiCol_TabDimmedSelectedOverline] = colors[ImGuiCol_SliderGrabActive];
 
     // Title
     colors[ImGuiCol_TitleBg] = ImVec4{0.16f, 0.16f, 0.21f, 1.0f};

@@ -7,6 +7,7 @@
 #include "engine/scene/component/articulation_component.hpp"
 #include "scene_tree.hpp"
 #include "panel_layout.hpp"
+#include "editor_widgets.hpp"
 #include "scene_colliders.hpp"
 #include "collider_lines.hpp"
 #include "engine/graphics/material/colors.hpp"
@@ -191,10 +192,10 @@ inline void inspectSceneBody(SceneColliders& state, Scene::Prim& prim,
 }
 
 inline void physicsSummary(const Scene::Prim& prim, bool* showColliders,
-                           int pickedShapeIdx, bool previewActive) {
+                           int pickedShapeIdx, bool readOnly) {
     if (const auto body = prim.getRigidBodyComponent()) {
-        ImGui::SeparatorText("Rigid Body");
-        ImGui::Text("Type: %s", body->isDynamic() ? "Dynamic" : "Static");
+        EditorWidgets::section("Rigid body");
+        EditorWidgets::propertyRow("Type", body->isDynamic() ? "Dynamic" : "Static");
         ImGui::Text("Colliders: %zu", body->data().collisionGeoms.size());
         colliderToggle(showColliders);
         // Authored shape data belongs to the body, even before a world exists.
@@ -217,7 +218,7 @@ inline void physicsSummary(const Scene::Prim& prim, bool* showColliders,
             shapeDetails(row, row.idx == pickedShapeIdx);
         }
         // Inactive bodies can be unregistered even during a preview.
-        ImGui::BeginDisabled(previewActive || body->isRegistered());
+        ImGui::BeginDisabled(readOnly || body->isRegistered());
         if (const auto& inertia = body->data().inertial) {
             float mass = inertia->mass;
             if (ImGui::DragFloat("Mass (kg)", &mass, 0.01f, 0.001f, FLT_MAX,
@@ -230,14 +231,13 @@ inline void physicsSummary(const Scene::Prim& prim, bool* showColliders,
         if (body->isDynamic() && !isChildLink(prim)) {
             auto linear = body->linearVelocity();
             auto angular = body->angularVelocity();
-            bool changed = ImGui::DragFloat3("Initial m/s", &linear.x, 0.01f);
-            changed |= ImGui::DragFloat3("Initial rad/s", &angular.x, 0.01f);
+            bool changed = EditorWidgets::vector3("Initial velocity (m/s)", &linear.x, 0.01f, false);
+            changed |= EditorWidgets::vector3("Initial angular velocity (rad/s)", &angular.x, 0.01f, false);
             if (changed)
                 body->setInitialVelocity(linear, angular);
         }
         ImGui::EndDisabled();
-        ImGui::Text("Scene physics: %s",
-                    body->isRegistered() ? "Registered" : "Unregistered");
+        EditorWidgets::propertyRow("Scene physics", body->isRegistered() ? "Registered" : "Unregistered");
     }
     if (const auto component = prim.getArticulationComponent();
         component && component->hasJointTree()) {
@@ -247,7 +247,7 @@ inline void physicsSummary(const Scene::Prim& prim, bool* showColliders,
         colliderToggle(showColliders);
         ImGui::Text("Scene physics: %s",
                     component->isRegistered() ? "Registered" : "Unregistered");
-        ImGui::BeginDisabled(previewActive || component->isRegistered());
+        ImGui::BeginDisabled(readOnly || component->isRegistered());
         const auto& joints = component->joints();
         for (size_t idx = 0; idx < joints.size(); ++idx) {
             const auto& edge = joints[idx];
@@ -593,7 +593,7 @@ inline const char* primTypeLabel(Scene::PrimType type) {
 // The caller balances TreePop after visiting the children of an open row.
 template <typename DeleteReason>
 SceneTree::Action drawRow(SceneTree& tree, const SceneTree::Row& item,
-                          DeleteReason deleteReason) {
+                          DeleteReason deleteReason, bool allowDelete = true) {
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
     ImGui::PushID(item.path.c_str());
@@ -640,7 +640,7 @@ SceneTree::Action drawRow(SceneTree& tree, const SceneTree::Row& item,
             ImGui::TextUnformatted("Unused resource");
         ImGui::EndTooltip();
     }
-    if (ImGui::BeginPopupContextItem("PrimContextMenu")) {
+    if (allowDelete && ImGui::BeginPopupContextItem("PrimContextMenu")) {
         const char* reason =
             resource ? "Managed by SceneResourceManager." : deleteReason();
         if (ImGui::MenuItem("Delete...", nullptr, false, !reason))

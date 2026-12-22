@@ -9,6 +9,8 @@
 #include "engine/graphics/material/phongMaterials.hpp"
 #include "engine/core/ui/file_dialog.hpp"
 #include "engine/core/ui/base_panel.hpp"
+#include "engine/core/ui/editor_widgets.hpp"
+#include "engine/core/ui/preferences.hpp"
 #include "engine/core/ui/collider_lines.hpp"
 #include "engine/core/ui/renderer_widgets.hpp"
 #include "engine/core/ui/imgui_rhi_renderer.hpp"
@@ -290,6 +292,43 @@ void bind_imgui(py::module& m) {
     imgui.def("collapsing_header", [](const std::string& label) {
         return hasImGuiFrame() && ImGui::CollapsingHeader(label.c_str());
     }, py::arg("label"));
+    imgui.def("_section", [](const std::string& label) {
+        if (hasImGuiFrame())
+            EditorWidgets::section(label.c_str());
+    });
+    imgui.def("_editor_button", [](const char* label, const char* tone, bool wide) {
+        return hasImGuiFrame() && EditorWidgets::button(label, tone, wide ? -1.f : 0.f);
+    }, py::arg("label"), py::arg("tone") = "neutral", py::kw_only(), py::arg("wide") = false);
+    imgui.def("_property_row", [](const char* label, const char* value) {
+        if (hasImGuiFrame())
+            EditorWidgets::propertyRow(label, value);
+    }, py::arg("label"), py::arg("value"));
+    imgui.def("_editor_vector3", [](const char* label, std::array<float, 3> values,
+                                    float speed, bool readOnly) {
+        const bool changed = hasImGuiFrame() &&
+            EditorWidgets::vector3(label, values.data(), speed, readOnly);
+        return py::make_tuple(changed, values);
+    }, py::arg("label"), py::arg("values"), py::kw_only(), py::arg("speed") = 0.01f,
+       py::arg("read_only") = false);
+    imgui.def("_combo", [](const std::string& label, int index,
+                           const std::vector<std::string>& choices) {
+        if (hasImGuiFrame() && ImGui::BeginCombo(label.c_str(), choices.at(index).c_str())) {
+            for (size_t i = 0; i < choices.size(); ++i) {
+                const bool selected = static_cast<int>(i) == index;
+                if (ImGui::Selectable(choices[i].c_str(), selected))
+                    index = static_cast<int>(i);
+                if (selected)
+                    ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        return index;
+    });
+    imgui.def("_input_int", [](const std::string& label, int value) {
+        if (hasImGuiFrame())
+            ImGui::InputInt(label.c_str(), &value, 0, 0);
+        return value;
+    });
     imgui.def("begin_disabled", [](bool disabled) {
         if (hasImGuiFrame())
             ImGui::BeginDisabled(disabled);
@@ -395,12 +434,7 @@ void bind_imgui(py::module& m) {
             throw py::value_error("Heading scale must be positive and finite");
         if (!hasImGuiFrame())
             return;
-        const float previous = ImGui::GetCurrentWindow()->FontWindowScale;
-        ImGui::SetWindowFontScale(previous * scale);
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextUnformatted(text.c_str());
-        ImGui::PopTextWrapPos();
-        ImGui::SetWindowFontScale(previous);
+        EditorWidgets::heading(text.c_str(), scale);
     }, py::arg("text"), py::arg("scale") = 1.2f,
        "Draw a wrapped heading at a relative font size; restore the window font scale afterward.");
     imgui.def("separator", []() {
@@ -411,6 +445,11 @@ void bind_imgui(py::module& m) {
         if (hasImGuiFrame())
             ImGui::SameLine();
     });
+    imgui.def("_same_line_if_fits", [](const char* label, float extraWidth) {
+        if (hasImGuiFrame())
+            EditorWidgets::sameLineIfFits(ImGui::CalcTextSize(label).x +
+                                           2 * ImGui::GetStyle().FramePadding.x + extraWidth);
+    }, py::arg("label"), py::arg("extra_width") = 0.0f);
     imgui.def("cursor_screen_pos", []() {
         const ImVec2 pos =
             hasImGuiFrame() ? ImGui::GetCursorScreenPos() : ImVec2();
@@ -592,6 +631,9 @@ void bind_imgui(py::module& m) {
     imgui.def("button", [](const std::string& label) {
         return hasImGuiFrame() && ImGui::Button(label.c_str());
     });
+    imgui.def("_menu_item", [](const char* label, bool enabled) {
+        return ImGui::MenuItem(label, nullptr, false, enabled);
+    });
     imgui.def(
         "colored_button",
         [](const std::string& label, const glm::vec4& color) {
@@ -659,6 +701,14 @@ void bind_imgui(py::module& m) {
                 ImGui::SetNextItemWidth(width);
         }, py::arg("width"),
         "Set the width of the next ImGui input widget.");
+    imgui.def("_set_width_before_button", [](const char* label) {
+        if (!hasImGuiFrame())
+            return;
+        const auto& style = ImGui::GetStyle();
+        const float width = ImGui::CalcTextSize(label, nullptr, true).x +
+                            2 * style.FramePadding.x;
+        ImGui::SetNextItemWidth(-width - style.ItemSpacing.x);
+    });
     imgui.def(
         "selectable",
         [](const std::string& label, bool selected) {
@@ -1257,6 +1307,17 @@ void bind_viewer(py::module& m) {
              &App::getSimulationHotkeysEnabled)
         .def("_set_playback_toggle_callback", &App::setPlaybackToggleCallback)
         .def("_enable_scene_authoring", &App::enableSceneAuthoring)
+        .def("_set_editor_controls", [](App& app, std::function<void()> fileTools,
+                                        std::function<bool(Scene::Prim*)> inspect) {
+            auto& layout = app.panelLayout();
+            auto* menu = dynamic_cast<MenuBarPanel*>(layout.findPanel("Menu Bar"));
+            auto* inspector = dynamic_cast<InspectorPanel*>(
+                layout.findPanel(PanelLayout::PANEL_INSPECTOR));
+            if (!menu || !inspector)
+                throw std::runtime_error("Initialize the editor UI before setting controls");
+            menu->drawFileTools = std::move(fileTools);
+            inspector->drawPreviewInspector = std::move(inspect);
+        })
         .def_property_readonly("_panel_layout", &App::panelLayout,
                                py::return_value_policy::reference_internal)
         .def_property_readonly("_physics_preview_active", &App::physicsPreviewActive)

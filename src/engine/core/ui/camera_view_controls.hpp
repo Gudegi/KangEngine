@@ -11,7 +11,7 @@ class CameraViewControls {
     bool draw(bool pending = false);
     float aspect() const;
     ImVec2 captureSize(ImVec2 panelSize) const;
-    void fit(ImVec2& imageMin, ImVec2& imageSize) const;
+    void fit(ImVec2& imageMin, ImVec2& imageSize, float aspectOverride = 0) const;
 
   private:
     int _aspectPreset = 0;

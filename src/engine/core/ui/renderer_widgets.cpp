@@ -119,12 +119,14 @@ ImVec2 CameraViewControls::captureSize(ImVec2 panelSize) const {
     return sizes[_capturePreset];
 }
 
-void CameraViewControls::fit(ImVec2& imageMin, ImVec2& imageSize) const {
+void CameraViewControls::fit(ImVec2& imageMin, ImVec2& imageSize,
+                             float aspectOverride) const {
     const ImVec2 contentMin = ImGui::GetCursorScreenPos();
     const ImVec2 contentSize = ImGui::GetContentRegionAvail();
     imageMin = contentMin;
     imageSize = contentSize;
-    const float aspectOverride = aspect();
+    if (aspectOverride <= 0)
+        aspectOverride = aspect();
     if (aspectOverride > 0.0f && contentSize.x > 1.0f && contentSize.y > 1.0f) {
         const float availableAspect = contentSize.x / contentSize.y;
         if (availableAspect > aspectOverride) {
@@ -373,7 +375,10 @@ void viewMenu(ImVec2 origin, ImVec2 size, bool editor,
     const bool visible = ImGui::Begin("##ViewportViewMenu", nullptr, flags);
     ImGui::PopStyleVar();
     if (visible) {
-        if (ImGui::Button(ICON_FA_EYE "##View", ImVec2(buttonSize, buttonSize)))
+        const float viewWidth = ImGui::CalcTextSize(ICON_FA_EYE "  View").x + 2 * padding.x;
+        const bool labeled = editor && size.x >= 8 * viewWidth;
+        if (ImGui::Button(labeled ? ICON_FA_EYE "  View" : ICON_FA_EYE "##View",
+                          {labeled ? viewWidth : buttonSize, buttonSize}))
             ImGui::OpenPopup("ViewOptions");
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
             ImGui::SetTooltip("View");
@@ -385,7 +390,7 @@ void viewMenu(ImVec2 origin, ImVec2 size, bool editor,
             if (!colliders && !inspector &&
                 ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("No physics inspection source connected");
-            if (renderOutput && ImGui::BeginMenu("Render Output")) {
+            if (renderOutput && ImGui::BeginMenu("Viewport Channels")) {
                 renderOutput();
                 ImGui::EndMenu();
             }
@@ -955,17 +960,7 @@ void viewport(Backend::Texture* texture, bool topDown, ImVec2& contentMin,
         contentSize.x > 1.0f && contentSize.y > 1.0f) {
         const float textureAspect = static_cast<float>(texture->getWidth()) /
                                     static_cast<float>(texture->getHeight());
-        const float panelAspect = contentSize.x / contentSize.y;
-        if (panelAspect > textureAspect) {
-            imageSize.y = contentSize.y;
-            imageSize.x = imageSize.y * textureAspect;
-            imageMin.x += (contentSize.x - imageSize.x) * 0.5f;
-        } else {
-            imageSize.x = contentSize.x;
-            imageSize.y = imageSize.x / textureAspect;
-            imageMin.y += (contentSize.y - imageSize.y) * 0.5f;
-        }
-
+        CameraViewControls{}.fit(imageMin, imageSize, textureAspect);
         ImGui::SetCursorScreenPos(imageMin);
         ImGui::Image(ImGuiRhiRenderer::current().textureId(texture), imageSize,
                      topDown ? ImVec2(0, 0) : ImVec2(0, 1),
@@ -981,12 +976,12 @@ void viewport(Backend::Texture* texture, bool topDown, ImVec2& contentMin,
 namespace {
 
 bool toolButton(const char* label, const char* tooltip, float side, bool active,
-                bool enabled = true) {
+                bool enabled = true, float width = 0) {
     ImGui::BeginDisabled(!enabled);
     ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(
                                                active ? ImGuiCol_HeaderHovered
                                                       : ImGuiCol_ChildBg));
-    const bool clicked = ImGui::Button(label, ImVec2(side, side));
+    const bool clicked = ImGui::Button(label, ImVec2(std::max(width, side), side));
     ImGui::PopStyleColor();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
         ImGui::SetTooltip("%s", tooltip);
@@ -995,15 +990,16 @@ bool toolButton(const char* label, const char* tooltip, float side, bool active,
 }
 
 void interactionButtons(InteractionMode& mode, GizmoController& gizmo,
-                        float side, bool inspect, bool edit) {
-    if (toolButton(ICON_FA_ARROW_POINTER "##InspectMode", "Inspect", side,
-                   mode == InteractionMode::Inspect, inspect))
+                        float side, bool inspect, bool edit, float width = 0) {
+    if (toolButton(width ? ICON_FA_ARROW_POINTER "  Inspect" : ICON_FA_ARROW_POINTER "##InspectMode",
+                   "Inspect", side,
+                   mode == InteractionMode::Inspect, inspect, width))
         mode = InteractionMode::Inspect;
-    if (toolButton(ICON_FA_UP_DOWN_LEFT_RIGHT "##EditMode",
+    if (toolButton(width ? ICON_FA_UP_DOWN_LEFT_RIGHT "  Edit" : ICON_FA_UP_DOWN_LEFT_RIGHT "##EditMode",
                    "Edit Transform (Move and Rotate)", side,
                    mode == InteractionMode::Edit &&
                        gizmo.operation() != GizmoOperation::Scale,
-                   edit)) {
+                   edit, width)) {
         mode = InteractionMode::Edit;
         gizmo.setOperation(GizmoOperation::TranslateRotate);
     }
@@ -1046,7 +1042,11 @@ InteractionMode viewportToolbox(ImVec2 origin, ImVec2 size,
     const ImGuiStyle& style = ImGui::GetStyle();
     const float margin = style.ItemSpacing.x;
     const float side = ImGui::GetFrameHeight() + style.FramePadding.x * 2.0f;
-    const ImVec2 toolboxSize(side + style.WindowPadding.x * 2.0f,
+    const float labelWidth = ImGui::CalcTextSize(ICON_FA_ARROW_POINTER "  Inspect").x +
+                             2 * style.FramePadding.x;
+    // Keep the central manipulation area clear in split views.
+    const float width = size.x >= 8 * labelWidth ? labelWidth : 0;
+    const ImVec2 toolboxSize(std::max(width, side) + style.WindowPadding.x * 2.0f,
                              side * 3 + style.ItemSpacing.y * 2 +
                                  style.WindowPadding.y * 2);
     if (toolboxSize.x + margin * 2 > size.x ||
@@ -1061,9 +1061,10 @@ InteractionMode viewportToolbox(ImVec2 origin, ImVec2 size,
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
     if (ImGui::BeginChild("ViewportToolbox", toolboxSize,
                           ImGuiChildFlags_Borders, flags)) {
-        interactionButtons(mode, gizmo, side, enabled.inspect, enabled.edit);
-        if (toolButton(ICON_FA_HAND_FIST "##ForceMode", "Apply Force", side,
-                       mode == InteractionMode::Force, enabled.force))
+        interactionButtons(mode, gizmo, side, enabled.inspect, enabled.edit, width);
+        if (toolButton(width ? ICON_FA_HAND_FIST "  Force" : ICON_FA_HAND_FIST "##ForceMode",
+                       "Apply Force", side,
+                       mode == InteractionMode::Force, enabled.force, width))
             mode = InteractionMode::Force;
     }
     ImGui::EndChild();
