@@ -701,6 +701,10 @@ void bind_imgui(py::module& m) {
         },
         py::arg("key"), py::arg("title"), py::arg("filters"),
         py::arg("path") = ".", py::arg("file_name") = "");
+    imgui.def("_open_folder", [](const std::string& uri) {
+        return hasImGuiFrame() && uri.rfind("file://", 0) == 0 &&
+               RendererWidgets::openFolder(uri.c_str());
+    });
     imgui.def(
         "open_directory_dialog",
         [](const std::string& key, const std::string& title,
@@ -1399,9 +1403,14 @@ void bind_viewer(py::module& m) {
         .def_property_readonly("_editor_addons", [](App& app) {
             return app.preferences().editorAddons();
         })
-        .def("_save_editor_addons", [](App& app, const std::vector<std::string>& ids) {
-            return app.preferences().saveEditorAddons(ids);
+        .def_property_readonly("_editor_addon_folders", [](App& app) {
+            return app.preferences().editorAddonFolders();
         })
+        .def("_save_editor_addons", [](App& app, const std::vector<std::string>& ids,
+                                       const std::optional<std::vector<std::string>>& folders) {
+            auto& prefs = app.preferences();
+            return prefs.saveEditorAddons(ids, folders ? *folders : prefs.editorAddonFolders());
+        }, py::arg("ids"), py::arg("folders") = py::none())
         .def_property_readonly("_panel_layout", &App::panelLayout,
                                py::return_value_policy::reference_internal)
         .def_property_readonly("_physics_preview_active", &App::physicsPreviewActive)

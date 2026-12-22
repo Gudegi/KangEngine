@@ -32,6 +32,7 @@ class PanelLayout {
     static constexpr const char* PANEL_INSPECTOR = "Inspector";
     static constexpr const char* PANEL_VIEWPORT = "Viewport";
     static constexpr const char* PANEL_CAMERA_VIEW = "Camera View";
+    static constexpr const char* PANEL_ADDONS = "Add-ons";
 
     void addPanel(std::unique_ptr<Panel> panel);
     void addToolPanel(std::string name, std::function<void()> draw);
@@ -51,6 +52,7 @@ class PanelLayout {
     void beginDockSpace(float scale = 1.0f);
     void render();
     void viewMenu();
+    void panelMenuItem(const Panel& panel);
     static bool menuBarButton(const char* icon, const char* tooltip,
                               bool selected = false);
     void layoutButtons(const std::function<void(float)>& center = {},

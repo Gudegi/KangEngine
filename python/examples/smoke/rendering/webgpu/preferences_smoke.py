@@ -67,7 +67,7 @@ def main():
                 assert key in saved, saved
             assert "move_speed" not in saved
 
-        path.write_text(saved + "move_speed: 22\neditor_addons: [training]\n")
+        path.write_text(saved + "move_speed: 22\neditor_addons: [training]\neditor_addon_folders: [demo]\n")
         with session(hidden=True) as app:
             assert app.get_render_hz() == 0 and app.get_camera_move_speed() == 15
         with session(override=True) as app:
@@ -83,6 +83,8 @@ def main():
             assert app.get_render_hz() == 0 and app.get_camera_move_speed() == 15
             assert app._editor_addons == ["training"]
             assert app._save_editor_addons([])
+            assert app._editor_addon_folders == ["demo"]
+            assert app._save_editor_addons([], [])
             assert path.read_text().strip() == "{}"
             click(app, 694, 366)  # Rebuild the font atlas between frames.
             assert "font_size" in path.read_text()

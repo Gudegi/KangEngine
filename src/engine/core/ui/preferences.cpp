@@ -39,6 +39,7 @@ constexpr const char* pages[] = {
     ICON_FA_DESKTOP "   Display", ICON_FA_CUBE "   Viewport"};
 constexpr const char* themes[] = {"Dracula", "Dark", "Light"};
 constexpr const char* editorAddonsKey = "editor_addons";
+constexpr const char* editorFoldersKey = "editor_addon_folders";
 
 // Validate saved values against the bounds used by the controls.
 template <typename T> struct NumberSetting {
@@ -170,8 +171,7 @@ void Preferences::apply(bool reset) {
     }
 }
 
-std::vector<std::string> Preferences::editorAddons() const {
-    const auto ids = _values[editorAddonsKey];
+static std::vector<std::string> readList(const YAML::Node& ids) {
     std::vector<std::string> result;
     if (ids && ids.IsSequence())
         for (const auto& id : ids)
@@ -180,13 +180,26 @@ std::vector<std::string> Preferences::editorAddons() const {
     return result;
 }
 
-bool Preferences::saveEditorAddons(const std::vector<std::string>& ids) {
+std::vector<std::string> Preferences::editorAddons() const {
+    return readList(_values[editorAddonsKey]);
+}
+
+std::vector<std::string> Preferences::editorAddonFolders() const {
+    return readList(_values[editorFoldersKey]);
+}
+
+bool Preferences::saveEditorAddons(const std::vector<std::string>& ids,
+                                   const std::vector<std::string>& folders) {
     // A failed opt-in must not be saved later by an unrelated settings edit.
     auto next = YAML::Clone(_values);
-    if (ids.empty())
-        next.remove(editorAddonsKey);
-    else
-        next[editorAddonsKey] = ids;
+    const auto setList = [&](const char* key, const std::vector<std::string>& values) {
+        if (values.empty())
+            next.remove(key);
+        else
+            next[key] = values;
+    };
+    setList(editorAddonsKey, ids);
+    setList(editorFoldersKey, folders);
     if (!write(next))
         return false;
     _values.reset(next);
@@ -238,6 +251,9 @@ void Preferences::menu() {
         return;
     if (ImGui::MenuItem("Preferences...", "Ctrl+,"))
         _open = true;
+    auto& layout = _app.panelLayout();
+    if (const auto* addons = layout.findPanel(PanelLayout::PANEL_ADDONS))
+        layout.panelMenuItem(*addons);
     ImGui::Separator();
     if (ImGui::MenuItem("VSync", nullptr, _app.getVSync(),
                         _app.getWindow() != nullptr))
@@ -469,10 +485,11 @@ void Preferences::draw() {
         ImGui::SetItemDefaultFocus();
         ImGui::SameLine();
         if (ImGui::Button("Restore Defaults")) {
-            const auto addons = editorAddons();
-            _values = YAML::Node(YAML::NodeType::Map);
-            if (!addons.empty())
-                _values[editorAddonsKey] = addons;
+            const auto previous = _values;
+            _values.reset(YAML::Node(YAML::NodeType::Map));
+            for (const char* key : {editorAddonsKey, editorFoldersKey})
+                if (previous[key])
+                    _values[key] = previous[key];
             apply(true);
             _dirty = true;
             ImGui::CloseCurrentPopup();

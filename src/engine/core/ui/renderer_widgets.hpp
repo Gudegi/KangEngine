@@ -53,6 +53,7 @@ bool cameraMoveSpeed(float& speed, const char* label = nullptr);
 void selectionOutline(SelectionOutlineConfig& config,
                       const char* (*label)(const char*) = nullptr);
 void renderSettings(Renderer& renderer);
+bool openFolder(const char* folderUri);
 
 class RenderResultView {
   public:

@@ -1,5 +1,6 @@
 """Exercise editor registration without a graphics context."""
 
+from importlib import util
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -15,7 +16,8 @@ from kangengine_editor.workspaces import BUILTINS, WorkspaceError, registry
 
 
 def make_editor(*args):
-    app = Mock(args=parse_args(list(args)), _physics_preview_active=False, _editor_addons=[])
+    app = Mock(args=parse_args(list(args)), _physics_preview_active=False,
+               _editor_addons=[], _editor_addon_folders=[])
     app._video_capture.max_resolution = (640, 480)
     app._panel_layout.has_panel.side_effect = {
         "Scene", "Inspector", "Viewport", "Camera View", "Renderer Debug",
@@ -59,6 +61,178 @@ def installed(name="monitor", distribution="demo_tools"):
     dist = SimpleNamespace(name=distribution, version="1", locate_file=lambda _: "/site")
     module = SimpleNamespace(register=lambda editor: editor.register_panel("Demo", Mock()))
     return SimpleNamespace(name=name, value="demo.panel", dist=dist, load=Mock(return_value=module))
+
+
+def test_folder_lifecycle_preserves_code_and_permissions(addons, tmp_path):
+    root = tmp_path / "local_review"
+    root.mkdir()
+    marker = root / "imported"
+    (root / "panel.py").write_text('name = "Review"\n')
+    (root / "addon.py").write_text(
+        'from .panel import name\n'
+        'from pathlib import Path\n'
+        'Path(__file__).with_name("imported").touch()\n'
+        'def register(editor): editor.register_workspace(name)\n'
+    )
+    app = make_editor()
+    Editor._setup_workspaces(app)
+    session = app.registry
+    session.add_folder(app, root)
+    app._save_editor_addons.assert_called_once_with([], [str(root)])
+    session.add_folder(app, root / ".")
+    assert "already" in session.folder_message
+    app._editor_addon_folders = [str(root)]
+    Editor._setup_workspaces(app)
+    session = app.registry
+    assert session.addon_status(root.name) == "Off" and not marker.exists()
+    session.set_enabled(app, root.name, True)
+    assert session.addon_status(root.name) == "Starts on restart" and not marker.exists()
+    app._editor_addons = list(session.saved)
+    original = sys.path.copy()
+    try:
+        Editor._setup_workspaces(app)
+        assert "Review" in app.registry.workspaces and marker.is_file()
+        assert sys.path == original
+        app._save_editor_addons.side_effect = [False, True]
+        app.registry.remove_folder(app, root)
+        assert app.registry.save_error and root in app.registry.folders and app.registry.saved
+        app.registry.remove_folder(app, root)
+        app._save_editor_addons.assert_called_with([], [])
+        assert root not in app.registry.folders and (root / "panel.py").exists()
+        assert "Review" in app.registry.workspaces
+        assert app.registry.addon_status(root.name) == "Active until restart"
+        app._save_editor_addons.side_effect = None
+        replacement = tmp_path / "other" / root.name
+        replacement.mkdir(parents=True)
+        (replacement / "addon.py").write_text('raise AssertionError("must wait for restart")')
+        app.registry.add_folder(app, replacement)
+        assert not app.registry.saved
+        assert app.registry.addon_status(root.name) == "Previous source active until restart"
+        app.registry.set_enabled(app, root.name, True)
+        assert app.registry.addon_status(root.name) == "Switches on restart"
+        assert "Review" in app.registry.workspaces
+    finally:
+        sys.modules.pop("_ke_addon_local_review", None)
+        sys.modules.pop("_ke_addon_local_review.panel", None)
+
+
+def make_package(tmp_path, module):
+    package = tmp_path / "src" / "demo"
+    package.parent.mkdir()
+    register = 'def register(editor): editor.register_workspace("Monitor")\n'
+    if module == "demo":
+        package.with_suffix(".py").write_text(register)
+    else:
+        package.mkdir()
+        (package / "__init__.py").touch()
+        (package / "panel.py").write_text(register)
+    (tmp_path / "pyproject.toml").write_text(
+        f'[project.entry-points."kangengine.editor_addons"]\nmonitor = "{module}"\n'
+    )
+    return package
+
+
+@pytest.mark.parametrize("module", ["demo", "demo.panel"])
+def test_folder_package_loads_only_the_selected_source(addons, tmp_path, monkeypatch, module):
+    package = make_package(tmp_path, module)
+    point = installed()
+    point.value = module
+    monkeypatch.setattr(registry, "entry_points", lambda **kw: [point])
+    monkeypatch.syspath_prepend(str(package.parent))
+    app = make_editor("--enable-addon", "monitor")
+    app._editor_addon_folders = [str(tmp_path)]
+    try:
+        Editor._setup_workspaces(app)
+        point.load.assert_not_called()
+        assert "Monitor" in app.registry.workspaces and not app.registry.saved
+        assert len(app.registry.addons["monitor"]) == 1
+    finally:
+        sys.modules.pop("demo.panel", None)
+        sys.modules.pop("demo", None)
+
+
+def test_register_enabled_editable_source(addons, tmp_path, monkeypatch):
+    package = make_package(tmp_path, "demo.panel")
+    point = installed()
+    monkeypatch.setattr(registry, "entry_points", lambda **kw: [point])
+    monkeypatch.syspath_prepend(str(package.parent))
+    app = make_editor()
+    app._editor_addons = ["dist:demo-tools:monitor"]
+    Editor._setup_workspaces(app)
+    session = app.registry
+    lookup = Mock(wraps=util.find_spec)
+    monkeypatch.setattr(util, "find_spec", lookup)
+    session.add_folder(app, tmp_path)
+    key = f"folder:{tmp_path}:monitor"
+    app._save_editor_addons.assert_called_once_with([key], [str(tmp_path)])
+    app._editor_addons, app._editor_addon_folders = app._save_editor_addons.call_args.args
+    assert session.addon_status("monitor") == "Active"
+    session.set_enabled(app, "monitor", False)
+    assert session.addon_status("monitor") == "Active until restart"
+    session.set_enabled(app, "monitor", True)
+    lookup.assert_called_once_with("demo")
+    monkeypatch.setattr(registry, "entry_points", lambda **kw: [])
+    try:
+        Editor._setup_workspaces(app)
+        assert app.registry.addon_status("monitor") == "Active"
+        assert "Monitor" in app.registry.workspaces
+    finally:
+        sys.modules.pop("demo.panel", None)
+        sys.modules.pop("demo", None)
+
+
+def test_repair_missing_entry_without_importing(addons, tmp_path):
+    package = make_package(tmp_path, "demo.panel")
+    (package / "__init__.py").write_text('raise AssertionError("unexpected import")')
+    (package / "panel.py").unlink()
+    app = make_editor()
+    app._editor_addons = [f"folder:{tmp_path}:monitor"]
+    app._editor_addon_folders = [str(tmp_path)]
+    Editor._setup_workspaces(app)
+    session = app.registry
+    assert tmp_path in session.folder_errors and "monitor" in session.errors
+    session.add_folder(app, tmp_path)
+    assert "demo.panel" in session.folder_message
+    app._save_editor_addons.assert_not_called()
+    (package / "panel.py").touch()
+    session.add_folder(app, tmp_path)
+    assert not session.folder_errors and not session.errors
+    assert session.addon_status("monitor") == "Starts on restart"
+    assert "demo" not in sys.modules
+
+
+def test_missing_duplicate_and_broken_folders_are_isolated(addons, tmp_path):
+    root = tmp_path / "broken"
+    root.mkdir()
+    app = make_editor()
+    Editor._setup_workspaces(app)
+    session = app.registry
+    session.add_folder(app, root)
+    assert session.folder_message and not session.folders
+    (root / "addon.py").write_text("raise SystemExit('broken code')\n")
+    app._save_editor_addons.return_value = False
+    session.add_folder(app, root)
+    assert session.save_error and not session.folders
+    app._save_editor_addons.return_value = True
+    session.add_folder(app, root)
+    other = tmp_path / "other" / "broken"
+    other.mkdir(parents=True)
+    (other / "addon.py").write_text("raise AssertionError('wrong source')\n")
+    session.add_folder(app, other)
+    assert "already registered" in session.folder_message
+    session.set_enabled(app, "broken", True)
+    app._editor_addons = list(session.saved)
+    app._editor_addon_folders = [str(root)]
+    Editor._setup_workspaces(app)
+    assert app.registry.errors == {"broken": "broken code"}
+    assert "_ke_addon_broken" not in sys.modules
+    root.rename(tmp_path / "moved")
+    app._editor_addon_folders.append(str(other))
+    Editor._setup_workspaces(app)
+    assert root in app.registry.folder_errors and not app.registry.errors
+    assert app.registry.addon_status("broken") == "Off"
+    app.registry.remove_folder(app, root)
+    app._save_editor_addons.assert_called_with([], [str(other)])
 
 
 def test_installed_permissions_follow_source_not_just_id(addons, monkeypatch):
@@ -130,7 +304,7 @@ def test_only_enabled_local_modules_run_in_id_order(addons):
     assert app.registry.panels["Stats"].owner == "a"
     assert app.registry.workspaces["Camera"].owner == "b"
     assert set(app.registry.errors) == {"../outside"}
-    assert app.registry.addon_status("a") == "Active"
+    assert app.registry.addon_status("a") == "Active until restart"
     assert app.registry.addon_status("disabled") == "Off"
     assert app.registry.addon_status("../outside") == "Missing"
     assert not marker.exists()
@@ -298,7 +472,7 @@ def test_scene_failure_blocks_only_its_own_panels_until_recovery(addons, monkeyp
     assert "stale preview" in message.call_args.args[0]
 
     session.notify(app, "on_scene_replaced")
-    assert session.addon_status("preview") == "Active" and not session.errors
+    assert session.addon_status("preview") == "Active until restart" and not session.errors
     Editor._draw_panel(app, "Preview")
     app.preview.assert_called_once()
     session.notify(app, "on_scene_replaced")

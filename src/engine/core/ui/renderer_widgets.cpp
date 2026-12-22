@@ -942,6 +942,11 @@ void debug(Renderer& renderer, bool topDown, bool* wireframe,
     }
 }
 
+bool openFolder(const char* folderUri) {
+    auto open = ImGui::GetPlatformIO().Platform_OpenInShellFn;
+    return open && open(GImGui, folderUri);
+}
+
 bool RenderResultView::select(bool hasPrevious) {
     if (!GImGui || !GImGui->WithinFrameScope)
         return false;
@@ -981,8 +986,7 @@ void RenderResultView::draw(Backend::Texture* texture, std::string path,
     }
     ImGui::SameLine();
     if (ImGui::Button("Open Folder")) {
-        auto open = ImGui::GetPlatformIO().Platform_OpenInShellFn;
-        _status = open && open(GImGui, folderUri) ? nullptr : "Cannot open folder";
+        _status = openFolder(folderUri) ? nullptr : "Cannot open folder";
     }
     if (_status) {
         ImGui::SameLine();

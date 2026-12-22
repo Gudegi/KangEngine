@@ -31,7 +31,7 @@ python python/tools/kangengine_editor --enable-addon training --workspace Traini
 
 Open **View** to use the same panel in any tab. To keep the usual starting
 tab, omit `--workspace Training`. Repeat `--enable-addon ID` to load more
-modules for this run. Use **View → Add-ons → Enable on next start** to
+modules for this run. Use **Settings → Add-ons → Enable on next start** to
 save your choice in personal preferences. Changes take effect on restart.
 Only enable trusted files. They run with the editor's permissions.
 

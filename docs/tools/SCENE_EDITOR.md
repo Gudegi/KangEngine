@@ -115,14 +115,35 @@ python python/tools/kangengine_editor --studio --motion walk.bvh --headless --sc
 The studio creates a new scene. To preview motion in an existing scene with
 its own up axis, use `python python/tools/kangengine_editor robot.kscene --workspace Animation`.
 
+### Register a source folder
+
+Open **Settings → Add-ons → Add Folder** and select the add-on's project
+directory. Registration reads the folder without running its Python code.
+Review the path, check **Enable on next start** and restart the editor.
+Only enable trusted projects. Their Python code runs with your permissions.
+
+- For a small tool, save the module below as `review/addon.py` and choose
+  `review`. The folder name is the ID. Use relative imports for adjacent files.
+- For a package, choose the folder containing `pyproject.toml`. Use one
+  `kangengine.editor_addons` entry as shown below. Put the module or package
+  under `src/` or directly under the project folder. Packages need an
+  `__init__.py` file.
+
+Install any dependencies into the editor's Python environment. The add-on
+itself needs no installation. Restart after editing the source. **Open Folder**
+shows the files. **Remove** forgets the folder and its permission, leaving
+the files and current session intact. To keep the registration while disabling
+the tool, uncheck **Enable on next start**.
+
 ### Install an add-on
 
 Use the same Python environment for KangEngine and the add-on. Install a
 trusted wheel with `python -m pip install path/to/addon.whl`. Inspect the
-distribution name, version and location in **View → Add-ons**. Enable it
+distribution name, version and location in **Settings → Add-ons**. Enable it
 there and restart, or pass `--enable-addon ID` for a single session.
-Two sources with the same ID block each other. Remove the duplicate and
-explicitly enable a replacement from a different package.
+Registering the same source folder as an editable installation keeps its
+enabled setting. Different sources with the same ID block each other. Remove
+the duplicate and explicitly enable a replacement from a different package.
 
 To develop a panel, put this `pyproject.toml` in an empty project folder.
 
@@ -218,7 +239,7 @@ The **Training** tab opens with **Training Monitor** and the shared **Timeline**
 Open the same panel from **View** in other workspaces. Use **More** to
 reach tabs that do not fit across the window.
 
-To keep the add-on enabled, open **View → Add-ons** and check **Enable on
+To keep the add-on enabled, open **Settings → Add-ons** and check **Enable on
 next start** for `training`. Restart the editor to apply changes. The panel
 shows the current status and any loading errors. Uncheck an entry to stop
 loading it. Use **Forget source** if its file has been removed.

@@ -301,26 +301,55 @@ def check_workspaces(app, directory):
     assert "Angle" in app._scene_open_warning()
 
 
-def toggle_training(app):
-    x, y = widget_position(app, "Enable on next start##training", "checkbox")
+def toggle_addon(app, name):
+    x, y = widget_position(app, f"Enable on next start##{name}", "checkbox")
     click(app, x + 8, y + 7)
 
 
-def check_enable(app, directory):
+def open_addons(app):
     for _ in range(3):
         app.update_and_draw()
-    open_and_move(app, "Add-ons", 331)
+    click(app, 107, 10)  # Settings
+    click(app, 132, 51)  # Add-ons
+    assert app._panel_layout.is_panel_open("Add-ons")
+
+
+def check_enable(app, directory):
+    # Layout kept this panel open when we registered the folder, even though
+    # the intervening session used only the new add-on's workspace.
+    for _ in range(3):
+        app.update_and_draw()
+    assert app._panel_layout.is_panel_open("Add-ons")
     assert not app._editor_addons
 
     # Block the temporary file, then retry without restarting.
     blocker = preferences_path(directory).with_suffix(".yaml.tmp")
     blocker.mkdir(parents=True)
-    toggle_training(app)
+    toggle_addon(app, "training")
     assert app.registry.save_error and not app._editor_addons
     blocker.rmdir()
-    toggle_training(app)
+    toggle_addon(app, "training")
     assert not app.registry.save_error and app._editor_addons == ["training"]
     assert not app._panel_layout.has_panel("Training Monitor")
+
+
+def check_folder(app, root):
+    open_addons(app)
+    with patch.object(Path, "home", return_value=root):
+        click_button(app, "Add Folder", colored=True)
+    assert app.registry.picking_folder
+    click(app, 226, 602)  # Confirm the current folder in the directory dialog.
+    assert app._editor_addon_folders == [str(root)] and not app._editor_addons
+    toggle_addon(app, root.name)
+    assert app._editor_addons and "Local" not in app.registry.workspaces
+
+
+def check_unregister(app, root):
+    open_addons(app)
+    assert app._panel_layout.workspace == "Local"
+    click_button(app, f"Remove##{root}")
+    assert not app._editor_addon_folders and not app._editor_addons
+    assert app._panel_layout.workspace == "Local" and (root / "addon.py").is_file()
 
 
 def check_tool_failures(app):
@@ -392,7 +421,7 @@ def check_addon(app, directory, events):
                 assert app.monitor_frame == frame
 
     edit._seek(17)
-    open_from_view(app, "Training Monitor", 349)
+    open_from_view(app, "Training Monitor", 331)
     assert layout.workspace == "Layout" and not app.playback_controller.playing
     assert app.monitor_frame == app.timeline_frame() == 17
     assert app.playback_controller.get_targets() == [edit.timeline]
@@ -412,7 +441,7 @@ def check_addon(app, directory, events):
     layout.set_panel_open("Add-ons", True)
     app.update_and_draw()
     app.start_video_recording(directory / "toggle.mp4")
-    toggle_training(app)
+    toggle_addon(app, "training")
     assert app.is_video_recording()
     app.stop_video_recording()
     assert not app._editor_addons and layout.workspace == "Training"
@@ -520,7 +549,7 @@ def check_layout_restore(app, rects, reset):
         assert timeline_rect(app) == rects["Layout"]
         assert not layout.is_panel_open("Inspector")
         click(app, 165, 10)
-        click(app, 200, 353)  # View -> Reset Dock Layout
+        click(app, 200, 335)  # View -> Reset Dock Layout
     for _ in range(3):
         app.update_and_draw()
     assert not layout.is_panel_open("Timeline") and layout.is_panel_open("Inspector")
@@ -541,6 +570,11 @@ def main():
         run_session([], check_welcome)
         run_session(["--studio"], check_studio)
         run_session([], check_workspaces, directory)
+        root = directory / "local_demo"
+        root.mkdir()
+        (root / "addon.py").write_text('def register(editor): editor.register_workspace("Local")\n')
+        run_session(["--workspace", "Layout"], check_folder, root)
+        run_session(["--workspace", "Local"], check_unregister, root)
         imported = directory / "training.loaded"
         (directory / "training.py").write_text(
             'from pathlib import Path\n'

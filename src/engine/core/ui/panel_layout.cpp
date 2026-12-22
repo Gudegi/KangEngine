@@ -556,6 +556,12 @@ void PanelLayout::render() {
     }
 }
 
+void PanelLayout::panelMenuItem(const Panel& panel) {
+    const char* name = panel.name().c_str();
+    if (canShow(panel) && ImGui::MenuItem(name, nullptr, panel.isOpen()))
+        setPanelOpen(name, !panel.isOpen());
+}
+
 void PanelLayout::viewMenu() {
     if (!ImGui::BeginMenu("View"))
         return;
@@ -571,22 +577,18 @@ void PanelLayout::viewMenu() {
             setLayoutMode(UILayoutMode::Overlay);
         ImGui::EndMenu();
     }
-    const auto menuItem = [this](const Panel& panel) {
-        const char* name = panel.name().c_str();
-        if (canShow(panel) && ImGui::MenuItem(name, nullptr, panel.isOpen()))
-            setPanelOpen(name, !panel.isOpen());
-    };
     ImGui::Separator();
     for (const char* name :
          {PANEL_VIEWPORT, PANEL_CAMERA_VIEW, PANEL_SCENE, PANEL_RENDERER_DEBUG,
           PANEL_PERFORMANCE, PANEL_INSPECTOR}) {
         if (const Panel* panel = findPanel(name))
-            menuItem(*panel);
+            panelMenuItem(*panel);
     }
     if (!_tools.empty()) {
         ImGui::Separator();
         for (const auto* tool : _tools)
-            menuItem(*tool);
+            if (tool->name() != PANEL_ADDONS)
+                panelMenuItem(*tool);
     }
     ImGui::Separator();
     if (ImGui::MenuItem("Reset Dock Layout"))

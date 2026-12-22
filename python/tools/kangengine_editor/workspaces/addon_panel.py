@@ -1,16 +1,41 @@
 """Manage trusted modules without changing the running layout."""
 
+from pathlib import Path
+
 from kangengine import imgui
 
+from .. import ui
 from ..tool import EditorTool
-from . import registry
+from .folders import Folder
+
+
+def _folder_actions(editor, root):
+    if imgui.button(f"Open Folder##{root}"):
+        if not root.is_dir() or not imgui._open_folder(root.as_uri()):
+            editor.registry.folder_message = f"Cannot open {root}"
+    ui.same_line_if_fits("Remove")
+    if imgui.button(f"Remove##{root}"):
+        editor.registry.remove_folder(editor, root)
+        return True
+    return False
 
 
 def draw_addons(editor):
     session = editor.registry
-    imgui.text_heading("Add-ons")
-    imgui.text_wrapped("Only enable trusted code. Changes apply after restarting the editor.")
-    imgui.text_wrapped(str(registry.ADDON_DIR))
+    ui.heading("Sources")
+    ui.same_line_if_fits("Add Folder")
+    if ui.button("Add Folder", "primary"):
+        imgui.open_directory_dialog("editor_addon", "Select add-on folder", str(Path.home()))
+        session.picking_folder = True
+    if session.picking_folder:
+        finished, path = imgui.display_file_dialog("editor_addon")
+        if finished:
+            session.picking_folder = False
+            if path:
+                session.add_folder(editor, path)
+    imgui.text_wrapped("Only enable trusted code. Restart to apply changes.")
+    if session.folder_message:
+        imgui.text_wrapped(session.folder_message)
     if session.save_error:
         imgui.text_wrapped(session.save_error)
 
@@ -20,24 +45,34 @@ def draw_addons(editor):
             if imgui.button(f"Retry {name}"):
                 tool._callback_error = ""
 
-    if not session.addon_ids:
+    for root, error in session.folder_errors.items():
+        ui.section("Unavailable folder")
+        imgui.text_wrapped(f"{root}\n{error}")
+        if _folder_actions(editor, root):
+            return
+
+    if not session.addon_ids and not session.folder_errors:
         imgui.text_disabled("No add-ons found.")
-    for addon_id in session.addon_ids:
-        imgui._section(addon_id)
+    for addon_id in session.display_order:
+        ui.section(addon_id)
         sources = session.addons.get(addon_id, ())
-        imgui.text(f"This session    {session.addon_status(addon_id)}")
+        saved = session.saved_sources.get(addon_id, ())
+        status = session.addon_status(addon_id)
+        enabled = addon_id in session.enabled_next
+        if len(sources) == 1:
+            changed, enabled = imgui.checkbox(f"Enable on next start##{addon_id}", enabled)
+            if changed:
+                session.set_enabled(editor, addon_id, enabled)
+                return
+            ui.same_line_if_fits(status)
+        ui.hint(status)
         for source in sources:
             imgui.text_wrapped(source.description)
+            if isinstance(source.origin, Folder) and _folder_actions(editor, source.origin.root):
+                return
         for message in session.addon_errors(addon_id):
             imgui.text_wrapped(message)
-        saved = [key for key in session.saved if key.split(":")[-1] == addon_id]
-        if saved and (len(sources) != 1 or sources[0].key not in saved):
+        if saved and not enabled:
             imgui.text_wrapped("Previously enabled source unavailable: " + ", ".join(saved))
             if imgui.button(f"Forget source##{addon_id}"):
                 session.set_enabled(editor, addon_id, False)
-        if len(sources) == 1:
-            changed, enabled = imgui.checkbox(
-                f"Enable on next start##{addon_id}", sources[0].key in saved
-            )
-            if changed:
-                session.set_enabled(editor, addon_id, enabled)
