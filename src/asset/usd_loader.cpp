@@ -3,6 +3,7 @@
 #include "asset/mesh_loader.hpp"
 #include "engine/graphics/material/material.hpp"
 #include "geometry/mesh_utils.hpp"
+#include "geometry/primitive_mesh.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -13,6 +14,7 @@
 #include <unordered_set>
 
 #ifdef KANGENGINE_USE_USD
+#include <pxr/usd/usdPhysics/massProperties.h>
 #include "engine/scene/usd/usd_reader.hpp"
 #include "engine/scene/usd/usd_physics_reader.hpp"
 #include <pxr/base/vt/array.h>
@@ -49,6 +51,79 @@ void applyScale(Scene::MeshData& mesh, float scale) {
 
 #ifdef KANGENGINE_USE_USD
 namespace USDReader = Scene::USDReader;
+
+// Combine primitive inertias in the link frame, including offset colliders.
+InertialDesc primitiveInertia(const std::vector<CollisionGeomDesc>& shapes,
+                              const std::vector<float>& densities,
+                              const InertialDesc& authored,
+                              const std::string& path) {
+    using namespace Eigen;
+    using Type = CollisionGeomDesc::Type;
+    double mass = 0;
+    Vector3d moment = Vector3d::Zero();
+    Matrix3d tensor = Matrix3d::Zero();
+    auto parallelAxis = [](const Vector3d& v) -> Matrix3d {
+        return v.squaredNorm() * Matrix3d::Identity() - v * v.transpose();
+    };
+    for (size_t i = 0; i < shapes.size(); ++i) {
+        const auto& g = shapes[i];
+        if (g.type != Type::Box && g.type != Type::Sphere &&
+            g.type != Type::Capsule)
+            throw std::runtime_error(
+                "USD mesh requires explicit mass and inertia: " + path);
+        const double density = densities.at(i);
+        const double r = g.size[0];
+        double m;
+        Vector3d diagonal;
+        if (g.type == Type::Box) {
+            const Vector3d half(r, g.size[1], g.size[2]);
+            m = 8 * density * half.prod();
+            diagonal = (Vector3d::Constant(half.squaredNorm()) -
+                        half.cwiseProduct(half)) *
+                       (m / 3);
+        } else {
+            // A sphere is a capsule with zero cylinder length.
+            const double h = g.type == Type::Capsule ? g.size[1] : 0;
+            const double caps = density * M_PI * r * r * r * 4 / 3;
+            const double cylinder = density * M_PI * r * r * 2 * h;
+            m = caps + cylinder;
+            const double axial = (0.4 * caps + 0.5 * cylinder) * r * r;
+            const double radial = cylinder * (r * r / 4 + h * h / 3) +
+                                  caps * (0.4 * r * r + h * h + 0.75 * h * r);
+            diagonal = Vector3d(radial, radial, axial);
+        }
+        const auto rot = g.quat.cast<double>().normalized().toRotationMatrix();
+        const Vector3d pos = g.pos.cast<double>();
+        tensor += rot * diagonal.asDiagonal() * rot.transpose() +
+                  m * parallelAxis(pos);
+        moment += m * pos;
+        mass += m;
+    }
+    if (!(mass > 0) || !std::isfinite(mass))
+        throw std::runtime_error("Expected positive USD mass: " + path);
+    InertialDesc result = authored;
+    const Vector3d center = moment / mass;
+    if (result.mass == 0)
+        result.mass = mass;
+    if (!result.com.allFinite())
+        result.com = center.cast<float>();
+    if (result.diagInertia.isZero(0)) {
+        tensor += mass * (parallelAxis(center - result.com.cast<double>()) -
+                          parallelAxis(center));
+        tensor *= result.mass / mass;
+        pxr::GfMatrix3f inertia;
+        for (int row = 0; row < 3; ++row)
+            for (int col = 0; col < 3; ++col)
+                inertia[row][col] = tensor(row, col);
+        pxr::GfQuatf frame;
+        const auto diag =
+            pxr::UsdPhysicsMassProperties::GetMassSpaceInertia(inertia, frame);
+        const auto v = frame.GetImaginary();
+        result.quat = Quaternionf(frame.GetReal(), v[0], v[1], v[2]);
+        result.diagInertia = Vector3f(diag[0], diag[1], diag[2]);
+    }
+    return result;
+}
 
 pxr::UsdShadeMaterial boundMaterial(const pxr::UsdPrim& prim) {
     pxr::UsdShadeMaterialBindingAPI binding(prim);
@@ -399,7 +474,7 @@ USDLoader::parseArticulation(const std::string& usdPath,
             continue;
         auto type = p.GetTypeName().GetString();
         if (type != "PhysicsFixedJoint" && type != "PhysicsRevoluteJoint" &&
-            type != "PhysicsPrismaticJoint")
+            type != "PhysicsPrismaticJoint" && type != "PhysicsJoint")
             throw std::runtime_error("Unsupported USD joint: " +
                                      p.GetPath().GetString());
         bool enabled = true;
@@ -446,6 +521,7 @@ USDLoader::parseArticulation(const std::string& usdPath,
     std::vector<Eigen::Vector3f> positions;
     std::vector<Eigen::Quaternionf> rotations;
     std::map<std::string, int> indices;
+    std::map<int, std::vector<float>> densities;
     std::function<void(std::string, int)> visit = [&](std::string path,
                                                       int parent) {
         if (indices.count(path))
@@ -485,13 +561,18 @@ USDLoader::parseArticulation(const std::string& usdPath,
         // frames. The root stays at identity; its world pose is caller-owned.
         if (parent >= 0) {
             auto j = inbound.at(path);
-            auto edge = USDReader::readJoint(j);
-            edge.validateAndNormalize(j.GetPath().GetString());
-            rot = edge.relativeRotation();
-            pos = edge.relativeTranslation();
-            if (edge.joint.type != JointDesc::Type::Fixed) {
-                out.joints[i].push_back(edge.childJoint());
-                n = 1;
+            // Multiple angular descriptors on one child form a PhysX spherical
+            // joint.
+            const bool d6 = j.GetTypeName() == TfToken("PhysicsJoint");
+            for (int axis = 0; axis < (d6 ? 3 : 1); ++axis) {
+                auto edge = USDReader::readJoint(j, d6 ? axis : -1);
+                edge.validateAndNormalize(j.GetPath().GetString());
+                rot = edge.relativeRotation();
+                pos = edge.relativeTranslation();
+                if (edge.joint.type != JointDesc::Type::Fixed) {
+                    out.joints[i].push_back(edge.childJoint());
+                    ++n;
+                }
             }
         }
         positions.push_back(pos);
@@ -499,7 +580,7 @@ USDLoader::parseArticulation(const std::string& usdPath,
         counts.push_back(n);
         // Import explicit mass, COM and principal inertia in the body frame.
         InertialDesc mass;
-        mass.mass = scalar(p, "physics:mass", -1);
+        mass.mass = scalar(p, "physics:mass", 0);
         mass.com = vec(p, "physics:centerOfMass");
         mass.quat = quat(p, "physics:principalAxes");
         mass.diagInertia = vec(p, "physics:diagonalInertia");
@@ -523,6 +604,21 @@ USDLoader::parseArticulation(const std::string& usdPath,
             result.diagnostics.warnings.push_back(
                 "USD collider-free body uses origin COM: " + path);
         }
+        if (hasCollider && (mass.mass == 0 || mass.diagInertia.isZero(0) ||
+                            !mass.com.allFinite())) {
+            densities[i] = {};
+        }
+        out.inertials[i] = mass;
+        for (auto child : children[path])
+            visit(child, i);
+    };
+    // Finish the skeleton only after every collected body has been reached.
+    visit(roots[0], -1);
+    if (indices.size() != bodies.size())
+        throw std::runtime_error("Disconnected USD bodies");
+    out.skeletonTree = std::make_shared<Animation::SkeletonTree>(
+        names, parents, positions, rotations, counts);
+    auto validateInertia = [](InertialDesc& mass, const std::string& path) {
         if (mass.quat.squaredNorm() < 1e-12f &&
             mass.diagInertia.isApprox(
                 Eigen::Vector3f::Constant(mass.diagInertia.x()))) {
@@ -536,17 +632,8 @@ USDLoader::parseArticulation(const std::string& usdPath,
             !mass.com.allFinite() || mass.mass <= 0 ||
             mass.diagInertia.minCoeff() <= 0)
             throw std::runtime_error(
-                "Explicit positive USD mass and inertia required: " + path);
-        out.inertials[i] = mass;
-        for (auto child : children[path])
-            visit(child, i);
+                "Expected positive USD mass and inertia: " + path);
     };
-    // Finish the skeleton only after every collected body has been reached.
-    visit(roots[0], -1);
-    if (indices.size() != bodies.size())
-        throw std::runtime_error("Disconnected USD bodies");
-    out.skeletonTree = std::make_shared<Animation::SkeletonTree>(
-        names, parents, positions, rotations, counts);
     std::map<std::string, std::shared_ptr<Material>> visualMaterials;
     std::unordered_set<std::string> inspectedMaterials;
     // 5. Attach mesh geometry to its nearest rigid-body ancestor. Geometry
@@ -561,11 +648,44 @@ USDLoader::parseArticulation(const std::string& usdPath,
         if (p.HasAPI<UsdPhysicsCollisionAPI>())
             UsdPhysicsCollisionAPI(p).GetCollisionEnabledAttr().Get(&collision);
         if (!p.IsA<UsdGeomMesh>()) {
-            if (collision && p.GetParent() == owner &&
-                (p.GetTypeName() == TfToken("Cube") ||
-                 p.GetTypeName() == TfToken("Sphere"))) {
-                out.collisionGeoms[indices.at(owner.GetPath().GetString())]
-                    .push_back(USDReader::readCollider(p, false));
+            if (p.GetTypeName() == TfToken("Cube") ||
+                p.GetTypeName() == TfToken("Sphere") ||
+                p.GetTypeName() == TfToken("Capsule")) {
+                const int i = indices.at(owner.GetPath().GetString());
+                if (!collision && (p.HasAPI<UsdPhysicsCollisionAPI>() ||
+                                   UsdGeomImageable(p).ComputeVisibility() ==
+                                       UsdGeomTokens->invisible))
+                    continue;
+                const auto shape =
+                    USDReader::readCollider(p, p == owner, owner);
+                if (collision) {
+                    out.collisionGeoms[i].push_back(shape);
+                    if (densities.count(i)) {
+                        float density = scalar(p, "physics:density", 0);
+                        if (!density)
+                            density = scalar(owner, "physics:density", 0);
+                        if (density < 0 || !std::isfinite(density))
+                            throw std::runtime_error("Invalid USD density: " +
+                                                     p.GetPath().GetString());
+                        densities[i].push_back(density ? density : 1000.f);
+                    }
+                } else {
+                    VisualGeomDesc visual;
+                    visual.bodyIndex = i;
+                    visual.bodyName = names[i];
+                    visual.pos = shape.pos;
+                    visual.quat = shape.quat;
+                    const auto& s = shape.size;
+                    using Type = CollisionGeomDesc::Type;
+                    visual.meshData = std::make_shared<Scene::MeshData>(
+                        shape.type == Type::Box
+                            ? Geometry::createBox(2 * s[0], 2 * s[1], 2 * s[2])
+                        : shape.type == Type::Sphere
+                            ? Geometry::createSphere(s[0], 24, 12)
+                            : Geometry::createCapsule(s[0], 2 * s[1],
+                                                      UpAxis::Z));
+                    out.visualGeoms.push_back(std::move(visual));
+                }
                 continue;
             }
             if (collision)
@@ -656,6 +776,11 @@ USDLoader::parseArticulation(const std::string& usdPath,
             out.visualGeoms.push_back(d);
         }
     }
+    for (const auto& [i, values] : densities)
+        out.inertials[i] = primitiveInertia(out.collisionGeoms.at(i), values,
+                                            out.inertials.at(i), names[i]);
+    for (auto& [i, mass] : out.inertials)
+        validateInertia(mass, names[i]);
     // 6. Report the settings left to the caller instead of silently implying
     // that the imported descriptor reproduces every USD simulation property.
     result.diagnostics.warnings.push_back(

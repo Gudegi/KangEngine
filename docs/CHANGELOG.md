@@ -50,6 +50,7 @@
   Preview the scene with PhysX or Newton in the desktop Scene Editor.
 - Add `set_velocity_limits()` to set joint speed limits for an entire
   articulation or individual DOFs, including spherical joint axes.
+- Support rotational D6 joints and capsule colliders in USD articulations.
 - Add viewport physics inspection for CPU/GPU colliders, contacts, centers of mass,
   and coordinate axes, with body/shape selection on Native and OVRTX.
 - Add viewport RGB, depth, world-normal, and instance-color inspection views.

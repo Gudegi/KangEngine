@@ -62,10 +62,7 @@ class ArticulationComponent : public PhysicsComponentBase {
     const std::string& meshAssetBasePath() const { return _meshAssetBasePath; }
     void setMeshAssetBasePath(std::string meshAssetBasePath);
 
-    int bodyCount() const {
-        return hasJointTree() ? static_cast<int>(_joints.size() + 1)
-                              : _bodyCount;
-    }
+    int bodyCount() const { return _bodyCount; }
     void setBodyCount(int bodyCount);
 
     int renderPrimCount() const { return _renderPrimCount; }

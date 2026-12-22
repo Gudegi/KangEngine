@@ -6,6 +6,8 @@
 #include "engine/scene/component/rigid_body_component.hpp"
 #include "engine/scene/io/scene_validation.hpp"
 #include <pxr/usd/usdGeom/cube.h>
+#include <pxr/usd/usdGeom/capsule.h>
+#include <pxr/usd/usdGeom/xformCache.h>
 #include <pxr/usd/usdGeom/sphere.h>
 #include <pxr/usd/usdPhysics/collisionAPI.h>
 #include <pxr/usd/usdPhysics/massAPI.h>
@@ -64,7 +66,8 @@ namespace USDReader {
 using USDSceneIO::reject;
 using USDSceneIO::value;
 
-Asset::CollisionGeomDesc readCollider(const UsdPrim& prim, bool onBody) {
+Asset::CollisionGeomDesc readCollider(const UsdPrim& prim, bool onBody,
+                                      const UsdPrim& owner) {
     if (!prim.IsActive() ||
         !value(UsdPhysicsCollisionAPI(prim).GetCollisionEnabledAttr(), true))
         reject(prim, "disabled collision is unsupported");
@@ -75,6 +78,8 @@ Asset::CollisionGeomDesc readCollider(const UsdPrim& prim, bool onBody) {
     if (!onBody) {
         for (const auto& schema : prim.GetAppliedSchemas())
             if (schema != TfToken("PhysicsCollisionAPI") &&
+                !(owner && (schema == TfToken("PhysicsMeshCollisionAPI") ||
+                            schema == TfToken("PhysicsMassAPI"))) &&
                 schema != TfToken("MaterialBindingAPI"))
                 reject(prim,
                        "unsupported collider schema " + schema.GetString());
@@ -89,8 +94,12 @@ Asset::CollisionGeomDesc readCollider(const UsdPrim& prim, bool onBody) {
         // local orientation, keeping the box dimensions in the body frame.
         GfMatrix4d local;
         bool reset = false;
-        if (!UsdGeomXformable(prim).GetLocalTransformation(&local, &reset) ||
-            reset)
+        if (owner)
+            local = UsdGeomXformCache().ComputeRelativeTransform(prim, owner,
+                                                                 &reset);
+        else if (!UsdGeomXformable(prim).GetLocalTransformation(&local, &reset))
+            reject(prim, "invalid collider transform");
+        if (reset)
             reject(prim, "invalid collider transform");
         Eigen::Matrix3f rotation;
         for (int i = 0; i < 3; ++i) {
@@ -117,9 +126,32 @@ Asset::CollisionGeomDesc readCollider(const UsdPrim& prim, bool onBody) {
         shape.type = Shape::Type::Sphere;
         shape.size[0] = value(sphere.GetRadiusAttr(), 1.) * scale[0];
     } else {
-        reject(prim, "expected a Cube or Sphere collider");
+        const UsdGeomCapsule capsule(prim);
+        if (!capsule || !scale.isConstant(scale[0], 1e-5f))
+            reject(prim, "expected a box, sphere or uniformly scaled capsule");
+        shape.type = Shape::Type::Capsule;
+        shape.size[0] = value(capsule.GetRadiusAttr(), 0.5) * scale[0];
+        shape.size[1] = value(capsule.GetHeightAttr(), 1.) * scale[0] * 0.5;
+        const auto axis = value(capsule.GetAxisAttr(), TfToken("Z"));
+        if (axis == TfToken("X"))
+            shape.quat =
+                shape.quat *
+                Eigen::AngleAxisf(float(M_PI_2), Eigen::Vector3f::UnitY());
+        else if (axis == TfToken("Y"))
+            shape.quat =
+                shape.quat *
+                Eigen::AngleAxisf(-float(M_PI_2), Eigen::Vector3f::UnitX());
+        else if (axis != TfToken("Z"))
+            reject(prim, "invalid capsule axis");
     }
-    readMaterial(prim, shape);
+    const int dimensions = shape.type == Shape::Type::Box       ? 3
+                           : shape.type == Shape::Type::Capsule ? 2
+                                                                : 1;
+    for (int i = 0; i < dimensions; ++i)
+        if (!(shape.size[i] > 0) || !std::isfinite(shape.size[i]))
+            reject(prim, "invalid primitive dimensions");
+    if (!owner || prim.HasAPI<UsdPhysicsCollisionAPI>())
+        readMaterial(prim, shape);
     return shape;
 }
 
@@ -135,6 +167,12 @@ void writeCollider(const Shape& shape, const UsdStageWeakPtr& stage,
         const auto cube = UsdGeomCube::Define(stage, path);
         cube.CreateSizeAttr().Set(2.);
         prim = cube.GetPrim();
+    } else if (shape.type == Shape::Type::Capsule) {
+        const auto capsule = UsdGeomCapsule::Define(stage, path);
+        capsule.CreateAxisAttr().Set(TfToken("Z"));
+        capsule.CreateRadiusAttr().Set(double(shape.size[0]));
+        capsule.CreateHeightAttr().Set(2. * shape.size[1]);
+        prim = capsule.GetPrim();
     } else {
         const auto sphere = UsdGeomSphere::Define(stage, path);
         sphere.CreateRadiusAttr().Set(double(shape.size[0]));

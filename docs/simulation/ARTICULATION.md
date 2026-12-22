@@ -26,7 +26,7 @@ For material support and limitations, see
 | --- | --- | --- |
 | MJCF | Fixed, Revolute (hinge), Spherical (ball) | Spherical or 3 orthogonal Revolute joints on one body |
 | URDF | Fixed, Revolute, Prismatic | 3 Revolute joints with intermediate links |
-| USD | Fixed, Revolute, Prismatic | 3 Revolute joints with intermediate links |
+| USD | Fixed, Revolute, Prismatic, rotational D6 | 3 angular axes on one link |
 
 MJCF `ball` imports as a spherical joint with three free rotational DOFs;
 rotation-angle limits are not supported. MJCF `slide` and USD Spherical
@@ -274,8 +274,10 @@ python ./python/examples/mjcf_dof_control.py /path/to/robot.xml
 Prepare a USD robot with:
 
 - Z-up, `metersPerUnit = 1`, and `kilogramsPerUnit = 1`.
-- One connected body tree with explicit positive mass and inertia.
-- `convexHull` collision meshes and no joint connecting the root to the world.
+- One connected body tree with a free base.
+- For rotational D6 joints, lock all three translation axes.
+- Box, sphere, uniformly scaled capsule, or `convexHull` mesh colliders.
+  Mesh links require explicit mass and inertia.
 
 Configure initial states, drives, simulation settings, and materials after
 loading. These scene settings are not fully reproduced by the importer.

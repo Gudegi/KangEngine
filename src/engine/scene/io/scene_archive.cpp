@@ -873,16 +873,21 @@ void readRigidBody(const Node& node, Prim& prim) {
     for (const auto& item : shapes) {
         checkMap(item, path,
                  {"type", "name", "position", "rotation", "halfExtents",
-                  "radius", "material"});
+                  "radius", "halfHeight", "material"});
         auto& shape = data.collisionGeoms.emplace_back();
         shape.name = item["name"].as<std::string>("");
         const auto type = item["type"].as<std::string>();
-        if (type == "Box" && !item["radius"]) {
+        if (type == "Box" && !item["radius"] && !item["halfHeight"]) {
             shape.type = Type::Box;
             const auto size = readVector<glm::vec3>(item["halfExtents"]);
             for (int i = 0; i < 3; ++i)
                 shape.size[i] = size[i];
-        } else if (type == "Sphere" && !item["halfExtents"]) {
+        } else if (type == "Capsule" && !item["halfExtents"]) {
+            shape.type = Type::Capsule;
+            shape.size[0] = number(item["radius"]);
+            shape.size[1] = number(item["halfHeight"]);
+        } else if (type == "Sphere" && !item["halfExtents"] &&
+                   !item["halfHeight"]) {
             shape.type = Type::Sphere;
             shape.size[0] = number(item["radius"]);
         } else {
@@ -948,7 +953,11 @@ Node writeRigidBody(const RigidBodyComponent& body) {
             item["halfExtents"] = writeVector(
                 glm::vec3(shape.size[0], shape.size[1], shape.size[2]));
         } else {
-            item["type"] = "Sphere";
+            const bool capsule =
+                shape.type == Asset::CollisionGeomDesc::Type::Capsule;
+            item["type"] = capsule ? "Capsule" : "Sphere";
+            if (capsule)
+                item["halfHeight"] = shape.size[1];
             item["radius"] = shape.size[0];
         }
         item["position"] = writeVector(Animation::toGlm(shape.pos));

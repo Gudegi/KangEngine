@@ -24,11 +24,15 @@ void RigidBodyComponent::setData(const Asset::RigidDesc& data, bool dynamic) {
 
     using Type = Asset::CollisionGeomDesc::Type;
     for (const auto& shape : data.collisionGeoms) {
-        if ((shape.type != Type::Box && shape.type != Type::Sphere) ||
+        if ((shape.type != Type::Box && shape.type != Type::Sphere &&
+             shape.type != Type::Capsule) ||
             shape.hasFromTo || shape.isFallback || shape.condim != -1 ||
             shape.margin != -1)
             throw std::invalid_argument(path + ": unsupported rigid collider");
-        for (int i = 0; i < (shape.type == Type::Box ? 3 : 1); ++i)
+        const int dimensions = shape.type == Type::Box       ? 3
+                               : shape.type == Type::Capsule ? 2
+                                                             : 1;
+        for (int i = 0; i < dimensions; ++i)
             if (!std::isfinite(shape.size[i]) || shape.size[i] <= 0)
                 throw std::invalid_argument(path + ": invalid collider size");
         if (!shape.pos.allFinite() || !shape.quat.coeffs().allFinite() ||
