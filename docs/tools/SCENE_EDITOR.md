@@ -22,9 +22,27 @@ is handling the key. Press **Esc** again to cancel.
 
 Use **File → Open Scene** to switch scenes. Select an object in **Scene** to edit
 its properties in **Inspector**. Use **File → Save Scene As** to save a copy.
-The inspector shows world position, rotation in degrees, and scale by axis.
+For editable scene objects, drag the local position, rotation in degrees or scale
+in **Inspector**. Read-only previews show world transforms.
 Use **Edit** in the viewport to move or rotate an editable selection.
 Expand **Object details** or **Selection details** for scene metadata.
+
+### Undo and save status
+
+Use **Edit → Undo** (Ctrl+Z) and **Edit → Redo** (Ctrl+Shift+Z or Ctrl+Y).
+Check the document name in the menu bar. An asterisk marks changes since the
+last save. Each scene, motion project, retarget configuration and participating
+add-on has its own history. The Edit menu identifies the action and its origin,
+including changes made through MCP. One drag creates one entry. Press **Esc**
+to cancel a preview before applying it.
+
+Scene history covers local transforms, visibility, active state, manipulation
+policy and tint. Deleting a scene object permanently removes its subtree and
+the corresponding changes from history. You can still undo edits to other
+objects. Save a scene, motion project or retarget config to mark its
+current contents saved. Exporting a motion leaves the project status unchanged.
+Undo can return to the saved state. Editing after Undo clears Redo. Reopening
+a document starts a fresh history. File writes cannot be undone.
 
 ## Switch workspaces
 
@@ -78,8 +96,8 @@ applies the preview and **Backspace** cancels it even if **Timeline** is closed.
 
 Choose **Back to Viewer** to pause editing and return to the viewer's frame.
 **Resume Editing** restores the project, edits, and editing frame. To start a
-different project, save any changes and choose **Close Project...**. If a
-motion project is open or paused, **File → Open Scene** asks before replacing it.
+different project, save any changes and choose **Close Project...**. **File → Open Scene**
+asks before replacing a motion project with unsaved changes, even while paused.
 Choose **Cancel** to keep editing or **Discard and Open** to switch scenes.
 Use **File → Save Motion Project** to keep your edits in an NPZ file or
 **File → Export BVH** to share the motion.
@@ -224,6 +242,51 @@ it. Unsaved work raises `RuntimeError` unless you pass `discard=True` after
 confirmation. Stop physics and recording before changing documents.
 Release workers in `close()`, including on failed setup or scene replacement.
 The editor owns removal of the preview root.
+
+### Add undoable commands
+
+Register a command after its tool in the same add-on. Use the add-on ID as the
+name prefix. The following example assumes the ID `review`.
+
+```python
+from kangengine_editor import EditorTool
+
+
+class ReviewTool(EditorTool):
+    def setup(self):
+        self.score = 0
+        self.bind_commands(self.score, install=self.show_score)
+
+    def show_score(self, value):
+        self.score = value
+
+
+def set_score(previous, *, value):
+    if type(value) is not int or not 0 <= value <= 5:
+        raise ValueError("Score must be an integer from 0 to 5")
+    return value
+
+
+def register(editor):
+    editor.register_tool("Review", ReviewTool)
+    editor.register_command(
+        "Review", "review.set_score", set_score,
+        label="Set score", schema={"value": "integer from 0 to 5"},
+    )
+```
+
+From a panel, use `tool = editor.open_tool("Review")` and
+`tool.command_doc.ui("review.set_score", value=4)`. Scripts running on the
+editor thread can call `editor.execute(tool.command_doc.id, "review.set_score", {"value": 4})`.
+Return a new immutable value from the command. Perform any fallible work in
+the optional `prepare` callback before `install` updates the display.
+Call `tool.command_doc.saved()` after a successful save. Register change
+listeners with `tool.on_change(callback)` so closing the tool detaches them.
+
+Commands are local by default. Pass `remote=True` only for operations that
+validate plain arguments and are safe to expose through the editor MCP group.
+Remote history queries and navigation require all edits on that document to
+be exposed. For mixed documents, only MCP requests appear in the remote change log.
 
 ### Enable a local add-on
 

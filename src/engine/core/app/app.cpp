@@ -1727,6 +1727,24 @@ bool App::isPreviewPrim(const Scene::Prim* prim) const {
     return prim && _sceneDocument && _sceneDocument->editor.isPreview(prim->getPath());
 }
 
+Scene::Prim& App::editablePrim(const std::string& path) {
+    auto* prim = _scene ? _scene->getPrimAtPath(path) : nullptr;
+    if (!prim || path == "/" || SceneTree::isResource(path) ||
+        isPreviewPrim(prim) || physicsPreviewActive() ||
+        !prim->hasTransformComponent())
+        throw std::invalid_argument("Expected an editable scene prim");
+    for (auto* p = prim; p; p = p->getParent()) {
+        auto selection = p->getSelectionComponent();
+        auto render = p->getRenderComponent();
+        TransformSource source = TransformSource::SceneGraph;
+        if ((selection && selection->batchInstanceCount()) ||
+            (render && render->transformSource() == TransformSource::ExternalBuffer) ||
+            (getPrimTransformSource(p, source) && source == TransformSource::ExternalBuffer))
+            throw std::invalid_argument("Transform belongs to an external buffer");
+    }
+    return *prim;
+}
+
 SceneColliders* App::sceneColliders() {
     auto* root = _scene->getRootPrim();
     return root && !_colliders.bodies(*root).empty() ? &_colliders : nullptr;
@@ -2012,9 +2030,14 @@ bool App::removePrim(const std::string& path) {
                 editor.timeline->tracks.erase(name);
         }
     }
+    // The input path can refer to the prim's own storage.
+    const std::string removedPath = _editorAction && !isPreviewPrim(prim) ? path : "";
     const bool removed = _scene->removePrim(path);
-    if (removed)
+    if (removed) {
         _sceneResourceManager.invalidateUsageCache();
+        if (!removedPath.empty())
+            _editorAction("removed", removedPath);
+    }
     return removed;
 }
 
@@ -2626,7 +2649,11 @@ void App::processInput() {
     }
 
     const bool uiOwnsEscape = !_hideUI && (_io->remoteWidgetActive || widgetOwnsKeyboard());
-    if (escape == Shortcut::Cancel && !uiOwnsEscape) {
+    const bool cancelEdit = escape == Shortcut::Cancel && !_hideUI && _editorAction &&
+                            !ImGui::GetIO().WantTextInput &&
+                            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
+                            _editorAction("cancel", "");
+    if (escape == Shortcut::Cancel && !uiOwnsEscape && !cancelEdit) {
         _renderer.cancelPick();
         _mousePickRequested = false;
         _io->pointer.begin(InputController::Action::None);
@@ -2832,24 +2859,6 @@ Scene::Prim* App::manipulationTarget(const RayPickResult& result) const {
                : nullptr;
 }
 
-bool App::getPickTransform(const RayPickResult& result,
-                           glm::mat4& outTransform) const {
-    auto* target = manipulationTarget(result);
-    if (!target)
-        return false;
-    outTransform = target->computeModelMatrix();
-    return true;
-}
-
-bool App::setPickTransform(const RayPickResult& result,
-                           const glm::mat4& transform) {
-    auto* target = manipulationTarget(result);
-    if (!target)
-        return false;
-    target->setWorldMatrix(transform);
-    return true;
-}
-
 void App::renderSelectedLightOverlay() {
     if (_hideUI || !getRasterizer() || !_interaction.hasSelection()) {
         clearDebugLines(SelectedLightOverlayPath);
@@ -3005,13 +3014,16 @@ void App::renderSelectionGizmo(Camera& camera, const ImVec2& rectMin,
          _editorViewportPanel->viewGuizmoCapturesMouse()))
         return;
 
-    glm::mat4 transform(1.0f);
-    if (!getPickTransform(_interaction.selection(), transform))
+    auto* target = manipulationTarget(_interaction.selection());
+    if (!target)
         return;
+    glm::mat4 transform = target->computeModelMatrix();
 
     if (_gizmo.manipulateTransform(camera, transform, rectMin.x, rectMin.y,
                                    rectSize.x, rectSize.y, drawList)) {
-        setPickTransform(_interaction.selection(), transform);
+        if (!_editorAction || _editorAction(isPreviewPrim(target) ? "preview" : "transform",
+                                             target->getPath()))
+            target->setWorldMatrix(transform);
     }
     if (_gizmo.isUsing() &&
         _io->pointer.action != InputController::Action::None)

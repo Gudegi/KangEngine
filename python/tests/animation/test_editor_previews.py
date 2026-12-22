@@ -246,6 +246,101 @@ def test_pending_ik_solve_allows_scrubbing_and_discards_late_result(ik):
     assert ik._solution_range() is None and ik.solve_result is None
 
 
+def test_ik_command_history_rejects_late_solve_after_undo(ik, mapped_ik):
+    from kangengine_editor.animation.retarget_commands import RobotEdits
+    from kangengine_editor.commands import Commands
+
+    commands = Commands()
+    ik.config = mapped_ik.config
+    ik._saved_config = ik.config
+    ik._current_config = IKRetargetConfigEditor._current_config.__get__(ik)
+    ik._reset_all()
+    ik.editing = RobotEdits(commands, ik)
+    doc = ik.editing.doc
+    task = commands.remote("app", dict(
+        app_session_id="app", document_id=doc.id, expected_revision=0, request_id="solve",
+        command="retarget.ik.solve", args={"start": 0, "count": 1},
+    ))
+    assert task["status"] == "started", task
+    item = ik.link_mappings[0]
+    doc.ui("retarget.ik.set_weight", source_joint=item.source_joint, target_link=item.target_link,
+           position_weight=3)
+    assert ik.link_mappings[0].position_weight == 3
+    doc.ui("history.undo")
+    assert ik.link_mappings[0] == item and not doc.history.dirty
+    ik._finish_solve()
+    job = commands.query("editor_job", job_id=task["job_id"])
+    assert job["status"] == "discarded" and job["input_revision"] == 0
+    assert (job["start"], job["end"]) == (0, 1)
+    events = [event for event in commands.changes()["events"] if event.get("job_id") == task["job_id"]]
+    assert [event["status"] for event in events] == ["started", "discarded"]
+    assert all(event["origin"] == "mcp" and event["request_id"] == "solve" for event in events)
+    assert ik.solve_result is None and ik._solution_range() is None
+
+    # A slider produces one transaction even when sampled across multiple frames.
+    for value in (0.2, 0.3, 0.4):
+        ik.root_height_offset = value
+        ik.editing.poll(dragging=True)
+        assert commands.execute(doc.id, "history.redo")["code"] == "BUSY"
+    ik.editing.sync()
+    assert len(doc.history.past) == 1 and not doc.history.future
+    doc.ui("history.undo")
+    assert ik.root_height_offset == 0
+    doc.ui("history.redo")
+    assert ik.root_height_offset == 0.4
+
+
+def test_ik_listener_undo_restores_controls_and_redo(mapped_ik):
+    from kangengine_editor.animation.retarget_commands import RobotEdits
+    from kangengine_editor.commands import Commands
+
+    commands = Commands()
+    binding = RobotEdits(commands, mapped_ik)
+    doc = binding.doc
+
+    def undo_first(event):
+        if event["revision"] == 1:
+            commands.execute(doc.id, "history.undo")
+
+    commands.subscribe(undo_first)
+    mapped_ik.root_height_offset = 0.25
+    binding.poll(dragging=False)
+    binding.poll(dragging=False)
+    assert mapped_ik.root_height_offset == 0 and doc.history.revision == 2
+    doc.ui("history.redo")
+    assert mapped_ik.root_height_offset == 0.25
+
+
+def test_ik_history_targets_exact_link(mapped_ik):
+    from kangengine_editor.animation.retarget_commands import RobotEdits
+    from kangengine_editor.commands import Commands
+
+    tool = mapped_ik
+    ankle = tool.link_mappings[0]
+    tool.link_mappings.append(replace(ankle, target_link="foot"))
+    binding = RobotEdits(Commands(), tool)
+    doc = binding.doc
+    doc.ui("retarget.ik.set_weight", source_joint=ankle.source_joint, target_link="foot",
+           position_weight=2)
+    assert tool.link_mappings[0] == ankle
+    assert tool.link_mappings[1].position_weight == 2
+    doc.ui("retarget.ik.set_config", contact_links=["foot"], root_height_offset=0.1)
+    assert tool.contact_links == ["foot"] and tool.root_height_offset == 0.1
+    doc.ui("history.undo")
+    assert not tool.contact_links and tool.root_height_offset == 0.0
+    doc.ui("history.undo")
+    assert not doc.history.dirty
+
+    points = [
+        dict(name=name, source_joint=ankle.source_joint, target_link="foot", target_offset=[x, 0, 0])
+        for name, x in (("heel", -0.1), ("toe", 0.1))
+    ]
+    doc.ui("retarget.ik.set_config", auxiliary_points=points)
+    points[0]["weight"] = 2.0
+    receipt = doc.ui("retarget.ik.set_config", auxiliary_points=points)
+    assert len(receipt["changes"]) == 1 and receipt["changes"][0]["after"]["name"] == "heel"
+
+
 def test_failed_ik_solve_keeps_inputs_and_drops_previous_result(ik):
     solve_frame(ik, 0)
     assert ik._solution_range() == range(1)

@@ -16,12 +16,35 @@ class EditorTool:
         self.path = path
         self.sequencer = ke.MotionSequencerPanel()
         self._callback_error = ""
+        self.command_doc = None
+        self._subscriptions = []
+
+    def bind_commands(self, state, *, install, prepare=None, describe=None):
+        """Bind immutable authored state during setup. Install only prepared results."""
+        editor = self.editor
+        name = next(key for key, tool in editor.tools.items() if tool is self)
+        commands = {key: op for key, (owner, op) in editor.registry.commands.items() if owner == name}
+        self.command_doc = editor.commands.open(
+            name, state, commands, prepare=prepare, install=install, describe=describe
+        )
+        return self.command_doc
+
+    def on_change(self, listener):
+        self._subscriptions.append(self.editor.commands.subscribe(listener))
+
+    def _detach_commands(self):
+        for remove in self._subscriptions:
+            remove()
+        self._subscriptions.clear()
+        if self.command_doc:
+            self.editor.commands.close(self.command_doc.name)
+            self.command_doc = None
 
     def setup(self) -> None:
         """Create preview resources below path and configure the sequencer."""
 
     def has_unsaved_edits(self) -> bool:
-        return False
+        return self.command_doc is not None and self.command_doc.history.dirty
 
     def poll(self) -> None:
         """Collect background work even when the document is suspended."""

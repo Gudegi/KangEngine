@@ -11,6 +11,7 @@ import sys
 from typing import TYPE_CHECKING, Callable
 import weakref
 
+from ..commands import Command
 from .folders import ADDON_ID, ENTRY_GROUP, Folder
 
 if TYPE_CHECKING:
@@ -80,6 +81,7 @@ class Registration:
     def __init__(self, owner):
         self.owner = owner
         self.tools = {}
+        self.commands = {}
         self.panels = {}
         self.workspaces = {}
 
@@ -98,6 +100,18 @@ class Registration:
         if not callable(factory):
             raise TypeError(f"Tool {name} needs a factory")
         self.tools[name] = (self.owner, factory)
+
+    def register_command(self, tool, name, apply, *, label, schema, remote=False):
+        """Register a pure edit for a tool declared by this add-on."""
+        _check_name(name)
+        _check_name(label)
+        if tool not in self.tools or not callable(apply) or not isinstance(schema, dict):
+            raise ValueError("Expected a registered tool, edit function and schema")
+        if not name.startswith(self.owner + ".") or name.startswith("history."):
+            raise ValueError(f"Use the {self.owner}. command namespace")
+        if name in self.commands:
+            raise ValueError(f"Duplicate command: {name}")
+        self.commands[name] = (tool, Command(label, schema, apply, remote))
 
     def register_workspace(
         self, name: str, *, left: tuple[str, ...] = (), bottom: str = "",
@@ -141,6 +155,7 @@ class Registry:
         self.workspaces = {}
         self.builtin_panels = ()
         self.tools = {}
+        self.commands = {}
         self.addons = {}
         self.folders = {}
         self.folder_errors = {}
@@ -158,10 +173,12 @@ class Registry:
             ("panel", self.panels, declarations.panels),
             ("workspace", self.workspaces, declarations.workspaces),
             ("tool", self.tools, declarations.tools),
+            ("command", self.commands, declarations.commands),
         ):
             for name in new:
                 if name in existing:
                     raise ValueError(f"Duplicate {kind}: {name}")
+        self.commands.update(declarations.commands)
         self.tools.update(declarations.tools)
         self.panels.update(declarations.panels)
         self.workspaces.update(declarations.workspaces)

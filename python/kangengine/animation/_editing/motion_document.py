@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from ..._core import _ke
+from ..._edit_history import EditHistory
 
 if TYPE_CHECKING:
     from .. import SkeletonMotion
@@ -130,10 +131,12 @@ class Edits:
         if old is not None and old.pinned != target.pinned:
             raise ValueError("Remove the conflicting pin or target first")
 
-        remaining = tuple(other for other in self.targets if other != old)
-        for other in remaining:
-            target.check_overlap(other)
-        return replace(self, targets=remaining + (target,))
+        for other in self.targets:
+            if other is not old:
+                target.check_overlap(other)
+        if old is None:
+            return replace(self, targets=self.targets + (target,))
+        return replace(self, targets=tuple(target if item is old else item for item in self.targets))
 
     def translate_trail(
         self,
@@ -211,21 +214,16 @@ class Edits:
         if not delta:
             return self
 
-        # Vacate the whole group before checking destinations within it.
-        remaining = self.remove(items)
-        keys = list(remaining.keys)
-        targets = list(remaining.targets)
-        occupied_keys = {(key.frame, key.channel) for key in keys}
+        # Replace in place in the ordering so moving back restores the saved state.
+        moved_keys = {}
+        moved_targets = {}
         moved_joints = set()
         for item in items:
             frame = item.frame + delta
             if not 0 <= frame < frame_count:
                 raise ValueError("Key outside clip")
             if isinstance(item, PoseKey):
-                if (frame, item.channel) in occupied_keys:
-                    raise ValueError("Destination already has a pose key")
-                occupied_keys.add((frame, item.channel))
-                keys.append(replace(item, frame=frame))
+                moved_keys[item.frame, item.channel] = replace(item, frame=frame)
                 continue
 
             if item.pinned:
@@ -236,11 +234,24 @@ class Edits:
                 start, end = item.start, item.end
                 if not start <= frame < end:
                     raise ValueError("Target must be inside the edit range")
-            targets.append(replace(item, frame=frame, start=start, end=end))
+            moved_targets[item.frame, item.joint] = replace(item, frame=frame, start=start, end=end)
             moved_joints.add(item.joint)
 
+        keys = self.keys
+        if moved_keys:
+            # Uniform translation preserves distinct destinations inside the group.
+            updated = []
+            for key in keys:
+                moved = moved_keys.get((key.frame, key.channel))
+                if moved is None and (key.frame - delta, key.channel) in moved_keys:
+                    raise ValueError("Destination already has a pose key")
+                updated.append(moved or key)
+            keys = tuple(updated)
+
         # In a valid track, overlapping intervals must be identical unpinned ranges.
+        targets = self.targets
         if moved_joints:
+            targets = tuple(moved_targets.get((item.frame, item.joint), item) for item in targets)
             ordered = sorted(
                 (target for target in targets if target.joint in moved_joints),
                 key=lambda target: (target.joint, target.start, target.frame),
@@ -248,7 +259,7 @@ class Edits:
             for previous, current in pairwise(ordered):
                 previous.check_overlap(current)
 
-        return replace(self, keys=tuple(keys), targets=tuple(targets))
+        return replace(self, keys=keys, targets=targets)
 
 
 def pose_key(
@@ -270,6 +281,16 @@ def pose_keys(
         yield pose_key(motion, frame, channel, interpolation)
 
 
+def _edit_size(edits):
+    # Count tuple slots and sparse records conservatively, even when shared.
+    from sys import getsizeof
+
+    return sum(
+        getsizeof(items) + len(items) * (getsizeof(items[0]) + getsizeof(vars(items[0])))
+        for items in (edits.keys, edits.targets, edits.hinges) if items
+    )
+
+
 class MotionDocument:
     """Keep the immutable input clip out of the undo stack."""
 
@@ -277,25 +298,20 @@ class MotionDocument:
         self, source: SkeletonMotion, edits: Edits = Edits(smoothing=1.0)
     ) -> None:
         self.source = source
-        self.edits = edits
-        self._past: list[Edits] = []
-        self._future: list[Edits] = []
+        self.history = EditHistory(edits, measure=_edit_size)
+
+    @property
+    def edits(self):
+        return self.history.state
 
     def commit(self, edits: Edits) -> None:
-        if edits != self.edits:
-            self._past.append(self.edits)
-            self._future.clear()
-            self.edits = edits
+        self.history.commit(edits)
 
     def undo(self) -> None:
-        if self._past:
-            self._future.append(self.edits)
-            self.edits = self._past.pop()
+        self.history.undo()
 
     def redo(self) -> None:
-        if self._future:
-            self._past.append(self.edits)
-            self.edits = self._future.pop()
+        self.history.redo()
 
     def save(self, path: Path) -> None:
         """Atomically store JSON edits and the original rig and clip in one NPZ."""
@@ -312,13 +328,14 @@ class MotionDocument:
             translations.append([translation.x, translation.y, translation.z])
             rotations.append([rotation.w, rotation.x, rotation.y, rotation.z])
 
+        snapshot = self.edits
         metadata = dict(
             version=3,
             name=motion.motion_name(),
             fps=motion.fps(),
             names=tree.node_names(),
             parents=tree.parent_indices(),
-            edits=asdict(self.edits),
+            edits=asdict(snapshot),
         )
 
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -333,6 +350,7 @@ class MotionDocument:
             )
             file.close()
             Path(file.name).replace(path)
+        self.history.saved = snapshot
 
     @classmethod
     def load(cls, path: Path) -> MotionDocument:

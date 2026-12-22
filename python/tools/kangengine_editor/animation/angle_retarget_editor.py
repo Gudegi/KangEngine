@@ -23,6 +23,7 @@ from kangengine.utils.batched_rotations import (
 
 from .. import ui
 from .preview_stage import PreviewStage
+from .retarget_commands import Calibration
 from .retarget_editor_common import (
     JOINT_RADIUS,
     PREVIEW_FRAMES,
@@ -46,6 +47,16 @@ from .retarget_editor_common import (
     validate_same_skeleton,
     viewport_controls,
 )
+
+
+def _mapped_joints(mapping, source_name, target_name):
+    result = {
+        source: target for source, target in mapping.items()
+        if source != source_name and target != target_name
+    }
+    if target_name is not None:
+        result[source_name] = target_name
+    return result
 
 
 class EditMode(Enum):
@@ -434,6 +445,7 @@ class RetargetEditor:
         self.ascend_fps = ascend_fps
         self.config: animation.AngleRetargetConfig | None = None
         self._saved_config = None
+        self.editing = None
         self._calibration_dirty = False
         self._result_config = None
 
@@ -556,6 +568,7 @@ class RetargetEditor:
         )
 
     def _replace_inputs(self, *, source=None, target=None, pair=None):
+        loading_pair = pair is not None
         settings = replace(self.source_settings)
         axes = self.target_coordinates
         if pair is not None:
@@ -672,6 +685,8 @@ class RetargetEditor:
         else:
             self.config = pair
             self._set_edit_mode(EditMode.MAPPING)
+        if self.editing and not loading_pair:
+            self.editing.reopen()
 
     def _load_source(self) -> None:
         try:
@@ -759,6 +774,8 @@ class RetargetEditor:
         self.source_edit = None
         self.target_edit = None
         self.config = self._saved_config = None
+        if self.editing:
+            self.editing.reopen()
         self.selected_source_joint = None
         self.selected_target_joint = None
         self.selected_side = None
@@ -832,6 +849,11 @@ class RetargetEditor:
         )
         self.overlapped = True
 
+    def _calibration_changed(self):
+        self.preview_needs_rebuild = True
+        if self.editing:
+            self.editing.pending = True
+
     def _multiply_scale(self, side: str, factor: float) -> None:
         editable = self.source_edit if side == "A" else self.target_edit
         if editable is None:
@@ -842,7 +864,7 @@ class RetargetEditor:
         self.frame_requested = True
         if self.showing_result:
             self._show_calibration()
-        self.preview_needs_rebuild = True
+        self._calibration_changed()
         self.status = (
             f"Scaled {side} by {factor:g}; current scale is {value:g}. "
             "Recompute preview to apply the new retarget scale."
@@ -860,7 +882,7 @@ class RetargetEditor:
         )
         rotation = quat_wxyz_multiply(delta, current)
         self.target_edit.root_prim.set_local_quat_wxyz(ke.Quat(*rotation.tolist()))
-        self.preview_needs_rebuild = True
+        self._calibration_changed()
         self.status = f"Rotated target B facing by {degrees:+g} degrees around Y."
 
     def _match_target_root_height(self) -> None:
@@ -875,30 +897,32 @@ class RetargetEditor:
         self._invalidate_result()
         self.target_edit.set_bind_root(tuple(target))
         self.target_edit.align_floor()
-        self.preview_needs_rebuild = True
+        self._calibration_changed()
         self.status = f"Matched target B bind-root height to A: Y={target[1]:g}."
 
     def has_unsaved_edits(self) -> bool:
         return self.config is not None and self._working_config() != self._saved_config
 
-    def _copy_config(self) -> animation.AngleRetargetConfig:
+    @staticmethod
+    def _copy_config(source: animation.AngleRetargetConfig) -> animation.AngleRetargetConfig:
         # The mapping is edited in place. Keep snapshots independent of the UI.
-        config = copy(self.config)
-        config.joint_map = self.config.joint_map.copy()
+        config = copy(source)
+        config.joint_map = source.joint_map.copy()
         return config
 
     def _working_config(self) -> animation.AngleRetargetConfig:
+        return self._calibration().config
+
+    def _calibration(self) -> Calibration:
         if self.source_edit is None or self.target_edit is None or self.config is None:
             raise RuntimeError("source and target are not ready")
-        config = self._copy_config()
+        config = self._copy_config(self.config)
         source_rotations = self.source_edit.local_rotations()
         target_rotations = self.target_edit.local_rotations()
-        facing = torch.tensor(
-            _quat_tuple(self.target_edit.root_prim.get_local_quat()),
-            dtype=torch.float32,
-        )
+        facing = _quat_tuple(self.target_edit.root_prim.get_local_quat())
+        root_rotation = tuple(target_rotations[0].tolist())
         target_rotations[0] = quat_wxyz_multiply(
-            facing, torch.from_numpy(target_rotations[0])
+            torch.tensor(facing, dtype=torch.float32), torch.from_numpy(target_rotations[0])
         ).numpy()
         config.source_bind_local_wxyz = {
             name: tuple(float(v) for v in source_rotations[i])
@@ -931,7 +955,7 @@ class RetargetEditor:
             coordinate_system=self.target_coordinates.value,
         )
         config.output_coordinate_system = self.output_coordinates.value
-        return config
+        return Calibration(config, facing, root_rotation, source_scale, target_scale)
 
     def _load_config(self) -> None:
         try:
@@ -956,6 +980,8 @@ class RetargetEditor:
             self._replace_inputs(source=source, target=target, pair=config)
             self.output_coordinates = output
             self._saved_config = self._working_config()
+            if self.editing:
+                self.editing.reopen()
             self._calibration_dirty = False
             self.status = f"Loaded {config_path.name}"
         except Exception as error:
@@ -967,15 +993,23 @@ class RetargetEditor:
                 self.config_path_text = "retarget_config_angle_retarget.json"
             output_path = config_output_path(self._path(self.config_path_text), "angle")
             self.config_path_text = str(output_path)
-            config = self._working_config()
+            if self.editing:
+                self.editing.before_save()
+                config = self._copy_config(self.editing.doc.history.state.config)
+            else:
+                config = self._working_config()
             # Save As must not rewrite profiles referenced by the original pair.
             config.source_profile_path = config.target_profile_path = ""
             path = config.save(output_path)
             self.config = config
-            self._saved_config = self._copy_config()
+            self._saved_config = self._copy_config(self.config)
+            if self.editing:
+                self.editing.saved()
             self._calibration_dirty = False
             self.status = f"Config saved: {path}"
         except Exception as error:
+            if self.editing:
+                self.editing.file_failed("file.save", error)
             self.status = f"Config save failed: {error}"
 
     def _map_pair(self) -> None:
@@ -990,13 +1024,11 @@ class RetargetEditor:
             return
         source_name = self.source_edit.tree.node_name(self.selected_source_joint)
         target_name = self.target_edit.tree.node_name(self.selected_target_joint)
-        self.config.joint_map = {
-            source: target
-            for source, target in self.config.joint_map.items()
-            if source != source_name and target != target_name
-        }
-        self.config.joint_map[source_name] = target_name
-        self._invalidate_result()
+        if self.editing:
+            self.editing.doc.ui("retarget.angle.map_joint", source_joint=source_name, target_joint=target_name)
+        else:
+            self.config.joint_map = _mapped_joints(self.config.joint_map, source_name, target_name)
+            self._invalidate_result()
         self.status = f"Mapped {source_name} -> {target_name}"
 
     def _auto_map_names(self) -> None:
@@ -1033,6 +1065,8 @@ class RetargetEditor:
                 unmatched += 1
         if added:
             self._invalidate_result()
+            if self.editing:
+                self.editing.sync()
         self.status = (
             f"Auto-mapped {added} joints; {unmatched} unmatched, "
             f"{ambiguous} ambiguous. Existing mappings were preserved."
@@ -1046,7 +1080,11 @@ class RetargetEditor:
             if self.selected_source_joint is None or self.source_edit is None
             else self.source_edit.tree.node_name(self.selected_source_joint)
         )
-        if self.config.joint_map.pop(source_name, None) is not None:
+        if self.editing and source_name in self.config.joint_map:
+            self.editing.doc.ui("retarget.angle.map_joint", source_joint=source_name, target_joint=None)
+            self.selected_target_joint = None
+            self.status = f"Unmapped {source_name}."
+        elif self.config.joint_map.pop(source_name, None) is not None:
             self._invalidate_result()
             self.selected_target_joint = None
             self.status = f"Unmapped {source_name}."
@@ -1238,8 +1276,12 @@ class RetargetEditor:
             )
             path = save_motion_bvh(output_path, output_motion)
             self.saved_motion = path
+            if self.editing:
+                self.editing.commands.record(self.editing.doc, "file.export", "exported")
             self.status = f"Motion saved: {path}"
         except Exception as error:
+            if self.editing:
+                self.editing.file_failed("file.export", error)
             self.status = f"Motion save failed: {error}"
 
     def _picked_joint(self, prim):
@@ -1456,10 +1498,12 @@ class RetargetEditor:
                     self.source_edit.reset_joint(self.selected_source_joint)
                 elif self.selected_side == "B":
                     self.target_edit.reset_joint(self.selected_target_joint)
+                self._calibration_changed()
             ui.same_line_if_fits("Reset all binds")
             if _button("Reset all binds", "danger"):
                 self.source_edit.reset_all()
                 self.target_edit.reset_all()
+                self._calibration_changed()
         elif self.edit_mode == EditMode.FACING:
             if _button("Rotate Y -90 deg"):
                 self._rotate_target_facing_y(-90.0)

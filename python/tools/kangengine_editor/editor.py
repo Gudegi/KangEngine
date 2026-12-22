@@ -14,6 +14,8 @@ from kangengine.app.playback_controller import _motion_frame
 from kangengine.utils._example_args import render_example_parser
 
 from .animation.motion_viewer import Clip, MotionTools, MotionViewer, PreviewVisual, add_motion_arguments
+from .commands import Commands
+from .scene.commands import SceneEdits
 from .scene.scene_editor import SceneEditor, parse_scene_args, run_editor
 from .tool import EditorTool
 from .workspaces import BUILTINS, Registry, WorkspaceError, animation, simulation
@@ -45,6 +47,7 @@ def _call_tool(tool, event, *args):
 
 class Editor(MotionTools, SceneEditor):
     GRID_PATH = "editor/grid"
+    _DOCUMENT_TITLES = {"Edit": "Motion", "IK": "Robot IK", "Angle": "Angle Retarget"}
 
     def __init__(self, args):
         super().__init__(args.path, backend=args.backend)
@@ -57,12 +60,89 @@ class Editor(MotionTools, SceneEditor):
         self._opening_motion = False
         self.output = None
         self.registry = None
+        self.commands = Commands(self._check_document_change)
+        self.scene_edits = None
+        self._history_error = ""
+        self._suppress_drag = False
+
+    def execute(self, document_id, command, args=None, *, expected_revision=None):
+        return self.commands.execute(document_id, command, args, expected_revision=expected_revision)
+
+    def _editor_request(self, session, command, arguments):
+        if command == "editor_execute":
+            return self.commands.remote(session, arguments["request"], frame_id=int(self.frame_index))
+        return self.commands.query(command, **arguments)
+
+    def _focused_document(self):
+        if self.registry is not None and self._panel_layout.workspace in ("Layout", "Simulation"):
+            return self.commands.documents["Scene"]
+        return self.commands.documents.get(self.active, self.commands.documents["Scene"])
+
+    def _editor_action(self, action, path):
+        scene = self.scene_edits
+        if action == "preview":
+            if self._suppress_drag or self.is_video_recording():
+                return False
+            if self.active == "Angle":
+                self.tools["Angle"].editing.pending = True
+            elif self.active == "Edit":
+                self.tools["Edit"].gizmo_changed = True
+            return True
+        if action in ("transform", "state", "tint"):
+            try:
+                return scene.begin(action, path)
+            except (ValueError, RuntimeError) as error:
+                self._history_error = str(error)
+                return False
+        if action == "removed":
+            scene.removed(path)
+            return True
+        if action == "saving":
+            return not scene.doc.preview
+        if action == "saved":
+            scene.doc.saved()
+            return True
+        doc = self._focused_document()
+        if action == "cancel":
+            active = self.commands.documents.get(self.active)
+            if scene.doc.cancel_preview() or (active and active.cancel_preview()):
+                self._suppress_drag = True
+                return True
+            return False
+        h = doc.history
+        if action == "title":
+            name = self._DOCUMENT_TITLES.get(doc.name, doc.name)
+            imgui.text(name + (" *" if h.dirty else ""))
+            return True
+        blocked = self._physics_preview_active or doc.preview or self.is_video_recording()
+        for key, stack in (("undo", h.past), ("redo", h.future)):
+            enabled = bool(stack) and not blocked
+            if action == "menu":
+                label = key.title()
+                if stack:
+                    label += f" {stack[-1].label} ({stack[-1].origin})"
+                if not imgui._menu_item(label, enabled):
+                    continue
+            elif action != key or not enabled:
+                continue
+            result = self.commands.execute(doc.id, "history." + key, origin="ui")
+            self._history_error = result.get("reason", "")
+            break
+        if action == "menu":
+            if blocked:
+                imgui.text("Finish the current edit, simulation or recording first.")
+            if self._history_error:
+                imgui.text_wrapped(self._history_error)
+        return True
 
     def setup(self) -> None:
         super().setup()
+        if self.scene_edits is None:
+            self.scene_edits = SceneEdits(self)
+        owner = weakref.ref(self)
+        self._set_editor_action(lambda action, path: owner()._editor_action(action, path))
         if not self.hide_ui:
             self._setup_workspaces()
-            owner = weakref.ref(self)
             self._set_editor_controls(
                 lambda: animation.draw_file_menu(owner()),
                 lambda prim: owner()._draw_inspector(prim),
@@ -116,10 +196,11 @@ class Editor(MotionTools, SceneEditor):
     def _scene_open_warning(self) -> str:
         edits = [
             name for name, tool in self.tools.items()
-            if name != "Edit" and _call_tool(tool, "has_unsaved_edits")
+            if _call_tool(tool, "has_unsaved_edits")
         ]
-        if "Edit" in self.tools:
-            edits.insert(0, "motion")
+        scene = getattr(self, "scene_edits", None)
+        if scene and scene.doc.history.dirty:
+            edits.insert(0, "scene")
         return f"Discard unsaved {', '.join(edits)} edits?" if edits else ""
 
     def _on_scene_replaced(self, up_axis) -> None:
@@ -133,6 +214,9 @@ class Editor(MotionTools, SceneEditor):
         if self.output is not None:
             self._unlock_output_camera()
         self._clear_tools()
+        if self.scene_edits:
+            self.scene_edits.gesture = None
+        self.scene_edits = SceneEdits(self)
         if self.registry is not None:
             self.registry.notify(self, "on_scene_replaced")
 
@@ -174,24 +258,33 @@ class Editor(MotionTools, SceneEditor):
 
     def _clear_tools(self):
         self.playback_controller.detach_targets()
-        for tool in self.tools.values():
+        for name, tool in self.tools.items():
+            if name in ("Angle", "IK") and tool.editing:
+                tool.editing.pending = False
+                if name == "IK" and tool._pending_solve:
+                    tool._clear_solution()
             if isinstance(tool, EditorTool):
+                tool._detach_commands()
                 _call_tool(tool, "close")
+            self.commands.close(name)
         self.tools.clear()
         self._suspended.clear()
         self.active = "Viewer"
         self._confirm_close = False
 
     def cleanup(self):
+        self._set_editor_action(None)
+        if "IK" in self.tools:
+            self.tools["IK"]._release_loaded_assets()
+        self._clear_tools()
+        if self.scene_edits:
+            self.commands.close("Scene")
         if self.registry is not None:
             self.registry.notify(self, "on_close")
             self.registry = None
         if self.output is not None:
             self.output.reset(self)
-        if "IK" in self.tools:
-            self.tools["IK"]._release_loaded_assets()
         super().cleanup()
-        self._clear_tools()
 
     def _show(self, name, visible):
         if name == "Viewer":
@@ -300,6 +393,7 @@ class Editor(MotionTools, SceneEditor):
             self.activate(resume)
         self._suspended.pop(name, None)
         tool = self.tools.pop(name)
+        tool._detach_commands()
         try:
             _call_tool(tool, "close")
         finally:
@@ -317,6 +411,8 @@ class Editor(MotionTools, SceneEditor):
         if controller.has_targets:
             controller.set_playing(False)
             self._suspended[self.active] = controller.detach_targets()
+        if self.active in self.commands.documents:
+            self.commands.documents[self.active].cancel_preview()
         self._show(self.active, False)
         self.clear_selection()
         self.set_interaction_mode(ke.InteractionMode.INSPECT)
@@ -360,7 +456,8 @@ class Editor(MotionTools, SceneEditor):
     def _edit_document(self, document, *, frame=0):
         from .animation.motion_editor import MotionEditor
 
-        editor = MotionEditor(self, document, frame=frame)
+        # Construction evaluates the new clip before replacing the old document.
+        editor = MotionEditor(self, document, frame=frame, commands=self.commands)
         if "Edit" in self.tools:
             self.close_motion()
         self.activate("Edit")
@@ -370,6 +467,8 @@ class Editor(MotionTools, SceneEditor):
 
     def close_motion(self):
         self.activate("Viewer")
+        if self.tools["Edit"].command_doc.session:
+            self.commands.close("Edit")
         self._suspended.pop("Edit", None)
         self.remove_prim(self.tools.pop("Edit").stage.path)
 
@@ -383,9 +482,16 @@ class Editor(MotionTools, SceneEditor):
             tool = Tool(self, **options)
             self.tools[mode] = tool
             tool.setup()
+            from .animation.retarget_commands import AngleEdits, RobotEdits
+
+            binding = AngleEdits if mode == "Angle" else RobotEdits
+            tool.editing = binding(self.commands, tool)
         return self.tools[mode]
 
     def pre_render(self):
+        robot = self.tools.get("IK")
+        if robot and self.active != "IK" and robot._pending_solve and robot._pending_solve.future.done():
+            robot._finish_solve()
         for tool in self.tools.values():
             if isinstance(tool, EditorTool):
                 _call_tool(tool, "poll")
@@ -439,6 +545,18 @@ class Editor(MotionTools, SceneEditor):
 
     def post_render(self):
         super().post_render()
+        dragging = imgui._editing_value()
+        if not dragging:
+            self._suppress_drag = False
+        if self.active in ("Angle", "IK") and not self._physics_preview_active:
+            tool = self.tools[self.active]
+            if tool.editing:
+                tool.editing.poll(dragging)
+        if self.scene_edits and not dragging:
+            try:
+                self.scene_edits.finish()
+            except (ValueError, RuntimeError) as error:
+                self._history_error = str(error)
         if self.output is not None:
             self.output.save_pending(self)
 

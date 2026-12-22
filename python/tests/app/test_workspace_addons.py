@@ -25,6 +25,36 @@ def make_editor(*args):
     return app
 
 
+def test_addon_commands_follow_tool_lifetime():
+    from kangengine_editor import EditorTool
+    from kangengine_editor.commands import Commands
+
+    pending = registry.Registration("review")
+    pending.register_tool("Review", EditorTool)
+    pending.register_command("Review", "review.set", lambda old, value: value,
+                             label="Set score", schema={"value": "int"})
+    with pytest.raises(ValueError, match="Duplicate"):
+        pending.register_command("Review", "review.set", int, label="Invalid", schema={})
+    with pytest.raises(ValueError, match="namespace"):
+        pending.register_command("Review", "other.set", int, label="Invalid", schema={})
+
+    app = SimpleNamespace(registry=registry.Registry(), commands=Commands())
+    app.registry.include(pending)
+    tool = EditorTool(app, "/Review")
+    app.tools = {"Review": tool}
+    scores, events = [], []
+    doc = tool.bind_commands(0, install=scores.append)
+    tool.on_change(events.append)
+    doc.ui("review.set", value=3)
+    assert tool.has_unsaved_edits()
+    assert not app.commands.query("editor_documents")["documents"]
+    doc.ui("history.undo")
+    assert scores == [3, 0] and not tool.has_unsaved_edits()
+    tool._detach_commands()
+    assert app.commands.execute(doc.id, "review.set", {"value": 1})["code"] == "STALE_DOCUMENT"
+    assert len(events) == 2
+
+
 def test_builtin_panel_and_workspace_order():
     app = make_editor("--workspace", "Rendering")
     Editor._setup_workspaces(app)

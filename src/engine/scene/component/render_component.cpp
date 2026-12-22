@@ -66,6 +66,14 @@ void RenderComponent::setDisplayColor(glm::vec4 color) {
     ComponentBase::markChanged();
 }
 
+void RenderComponent::clearDisplayColor() {
+    requireAttached();
+    if (_displayColor) {
+        _displayColor.reset();
+        ComponentBase::markChanged();
+    }
+}
+
 bool RenderComponent::isDoubleSided() const {
     requireAttached();
     return _doubleSided;

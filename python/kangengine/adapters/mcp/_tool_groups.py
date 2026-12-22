@@ -2,8 +2,11 @@
 
 import os
 
+from ...app.automation import EDITOR_COMMANDS
+
 
 TOOL_GROUPS = {
+    "editor": frozenset(EDITOR_COMMANDS),
     "scene": frozenset(
         {
             "scene_inspect",
@@ -39,7 +42,7 @@ TOOL_GROUPS = {
         }
     ),
 }
-DEFAULT_GROUPS = frozenset(TOOL_GROUPS) - {"scenario"}
+DEFAULT_GROUPS = frozenset(TOOL_GROUPS) - {"scenario", "editor"}
 
 
 def configured_groups():

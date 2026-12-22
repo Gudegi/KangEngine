@@ -252,6 +252,8 @@ void App::saveScene(const std::string& path) {
     if (!_initialized || !_sceneDocument)
         throw std::runtime_error("Saving requires an initialized Native scene");
 
+    if (_editorAction && !_editorAction("saving", ""))
+        throw std::runtime_error("Finish the current scene edit before saving");
     const auto file = sceneFile(path);
     auto& editor = _sceneDocument->editor;
     _sceneRenderSystem.validateSceneRegistrations(editor);
@@ -272,6 +274,8 @@ void App::saveScene(const std::string& path) {
         replaceFile(file, text);
     }
     _scenePath = file.string();
+    if (_editorAction)
+        _editorAction("saved", "");
     if (_sceneAuthoring && _preferences)
         _preferences->rememberFile(_scenePath);
 }

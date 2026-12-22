@@ -13,7 +13,7 @@ from kangengine.adapters.mcp._tool_groups import configured_groups, enabled_tool
 from kangengine.adapters.mcp.tools import register_tools
 
 
-@pytest.mark.parametrize("selection", [None, "scene,camera", "scenario,capture"])
+@pytest.mark.parametrize("selection", [None, "scene,camera", "scenario,capture", "editor"])
 def test_tool_groups_limit_registration_and_calls(monkeypatch, selection):
     if selection is None:
         monkeypatch.delenv("KANGENGINE_MCP_TOOLS", raising=False)
@@ -33,6 +33,7 @@ def test_tool_groups_limit_registration_and_calls(monkeypatch, selection):
     asyncio.run(check())
     if selection is None:
         assert "scenario_start" not in enabled_tools(groups)
+        assert "editor_execute" not in enabled_tools(groups)
 
 
 @pytest.mark.parametrize("selection", ["", "scene,typo", "all"])

@@ -692,6 +692,10 @@ inline void primSummary(const char* name, const char* path, const char* type,
 }
 
 
+inline constexpr float positionSpeed = 0.01f;
+inline constexpr float rotationSpeed = 0.1f;
+inline constexpr float scaleSpeed = 0.01f;
+
 inline bool decomposeTransform(const glm::mat4& matrix, glm::vec3& translation,
                                glm::vec3& rotationDegrees, glm::vec3& scale) {
     glm::quat rotation;
@@ -712,10 +716,10 @@ inline void transform(glm::vec3& translation, glm::vec3& rotationDegrees,
                              ImGui::GetStyle().ItemInnerSpacing.x;
     ImGui::PushItemWidth(
         std::max(available * minControlRatio, available - labelWidth));
-    ImGui::DragFloat3("Position", &translation.x, 0.01f);
-    ImGui::DragFloat3("Rotation(deg)", &rotationDegrees.x, 0.1f, 0.0f, 0.0f,
+    ImGui::DragFloat3("Position", &translation.x, positionSpeed);
+    ImGui::DragFloat3("Rotation(deg)", &rotationDegrees.x, rotationSpeed, 0.0f, 0.0f,
                       "%.2f");
-    ImGui::DragFloat3("Scale", &scale.x, 0.01f);
+    ImGui::DragFloat3("Scale", &scale.x, scaleSpeed);
     ImGui::PopItemWidth();
 }
 

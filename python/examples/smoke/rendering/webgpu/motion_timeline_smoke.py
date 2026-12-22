@@ -54,7 +54,7 @@ def check_timeline(directory):
             assert edit.frame == frame and app.is_simulation_paused()
 
         # Anchor the native ruler and tracks to the docked timeline toolbar.
-        _, toolbar_y = widget_position(app, "Undo")
+        _, toolbar_y = widget_position(app, "Undo", "_editor_button")
         ruler_y = toolbar_y + 64
         pose_y = ruler_y + 34
         path_y = pose_y + 26
@@ -70,9 +70,24 @@ def check_timeline(directory):
         before = doc.edits
         drag(app, frame_x(24), pose_y, round(5 * frame_width))
         assert {key.frame for key in doc.edits.keys} == {29}
-        click_button(app, "Undo")
-        assert doc.edits == before
-        click_button(app, "Redo")
+        session = app.automation
+        history = doc.history
+        request = dict(
+            app_session_id=session.app_session_id, document_id=edit.command_doc.id,
+            request_id="undo-timeline", expected_revision=history.revision, command="history.undo", args={},
+        )
+        # Retrying an in-flight request must not undo a second edit.
+        undo = session.submit("editor_execute", request=request)
+        retry = session.submit("editor_execute", request=request)
+        app.update_and_draw()
+        receipt = undo.result(timeout=1)
+        assert receipt == retry.result(timeout=1) and receipt["status"] == "applied", receipt
+        assert receipt["processed_before_frame_id"] < app.frame_index
+        assert doc.edits == before and edit.result.edits is doc.edits
+        click_button(app, "Redo", colored=True)
+        retry = session.submit("editor_execute", request=request)
+        app.update_and_draw()
+        assert retry.result(timeout=1) == receipt
         assert {key.frame for key in doc.edits.keys} == {29}
 
         drag(app, frame_x(40), path_y, round(6 * frame_width))
@@ -143,6 +158,13 @@ def check_timeline(directory):
                 text.assert_any_call(f"Saved {path}")
             dialog.assert_called_once()
 
+        assert not doc.history.dirty and not app._scene_open_warning()
+        app.send_key_event(key=ke.keys.LEFT_CONTROL, down=True)
+        press(app, ord("Z"))
+        assert doc.history.dirty and app._scene_open_warning()
+        press(app, ord("Y"))
+        app.send_key_event(key=ke.keys.LEFT_CONTROL, down=False)
+        assert not doc.history.dirty and doc.edits == saved
         reopened = MotionDocument.load(path)
         reopened.undo()
         assert reopened.edits == doc.edits

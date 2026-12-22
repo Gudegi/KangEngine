@@ -40,8 +40,8 @@ def tool_row(app, name):
 
 
 def open_from_view(app, name, menu_y):
-    click(app, 165, 10)
-    click(app, 195, menu_y)
+    click(app, 205, 10)
+    click(app, 235, menu_y)
     assert app._panel_layout.is_panel_open(name)
 
 
@@ -69,6 +69,8 @@ def check_motion_tools(app, motion):
     click_button(app, "Edit Motion", colored=True)
     edit = app.tools["Edit"]
     assert app.active == "Edit" and edit.frame == 35
+    assert not app._scene_open_warning()
+    edit.command_doc.ui("motion.set_solver", lock_root=False)
     assert app._scene_open_warning()
     assert app._panel_layout.is_panel_open("Timeline")
     assert edit.source.num_frames() == 90
@@ -169,6 +171,14 @@ def check_retarget(app, directory):
     assert angle.config is not None, angle.status
     click_button(app, "Auto-map matching names", colored=True)
     assert len(angle.config.joint_map) == angle.source_edit.tree.num_joints()
+    doc = angle.editing.doc
+    assert doc.history.dirty
+    with patch.object(angle.source_edit, "set_local_rotations") as update:
+        doc.ui("history.undo")
+        update.assert_not_called()
+    assert not angle.config.joint_map and not doc.history.dirty
+    doc.ui("history.redo")
+    assert len(angle.config.joint_map) == angle.source_edit.tree.num_joints()
     # Equal rigs should line up in both depth and height, regardless of bind origin.
     def positions(rig):
         return np.asarray([np.asarray(j.get_world_translation()) for j in rig.joint_prims])
@@ -191,12 +201,29 @@ def check_retarget(app, directory):
     click(app, x + 12, y + 8)
     assert angle.selected_source_joint == angle.selected_target_joint == 3
     angle.browser.table.query = ""
-    click_button(app, "Overlay##compare", colored=True)
+    with patch.object(angle, "_calibration", wraps=angle._calibration) as snapshot:
+        click_button(app, "Overlay##compare", colored=True)
+        snapshot.assert_not_called()
     np.testing.assert_allclose(positions(angle.source_edit), positions(angle.target_edit), atol=1e-5)
     click_button(app, "Side by side##compare", colored=True)
     np.testing.assert_allclose(positions(angle.target_edit), right, atol=1e-5)
     choose("save_retarget_config", pair)
     assert pair.is_file(), angle.status
+    assert not doc.history.dirty
+    angle._rotate_target_facing_y(90)
+    angle.editing.sync()
+    facing = angle._working_config()
+    rotation = doc.history.state.facing
+    doc.ui("retarget.angle.set_scale", side="target", scale=1.5)
+    doc.ui("history.undo")
+    assert angle._working_config() == facing
+    doc.ui("history.undo")
+    assert not doc.history.dirty and not angle.has_unsaved_edits()
+    receipt = app.execute(doc.id, "retarget.angle.set_calibration", {"facing": rotation})
+    assert receipt["status"] == "applied" and angle._working_config() == facing
+    angle.editing.sync()
+    doc.ui("history.undo")
+    assert not doc.history.dirty and not angle.has_unsaved_edits()
     click_button(app, "Preview full motion", colored=True)
     click_button(app, "Overlay##compare", colored=True)
     np.testing.assert_allclose(angle.source_preview.points(), angle.target_preview.points(), atol=1e-5)
@@ -302,6 +329,118 @@ def check_studio(app):
     for name in ("Floor", "Fill", "Rim"):
         assert app.scene.get_prim_at_path(f"{stage}/{name}") is not None
     assert app.sequencer is not None
+
+
+def check_scene_gestures(app):
+    group = app.scene.define_prim("/Group", ke.scene.PrimType.XFORM)
+    group.set_local_translation(ke.Vec3(1, 0, 0))
+    path = "/Group/Ball"
+    mesh = app.scene.add_mesh(
+        path, ke.geometry.create_sphere_data(0.2, 12, 8), app.create_standard_materials().common
+    )
+    mesh.prim.set_local_translation(ke.Vec3(-1, 0, 1))
+    app.set_camera_view(position=[0, -4, 1.8], target=[0, 0, 1])
+    app.select_prim(mesh.prim)
+    app.set_interaction_mode(ke.InteractionMode.EDIT)
+    app.set_gizmo_operation(ke.GizmoOperation.TRANSLATE)
+    for _ in range(8):
+        app.update_and_draw()
+
+    doc = app.scene_edits.doc
+    original = app._editor_prim(path)
+    # Native controls in the fixed FHD Layout preset, in screen pixels.
+    gizmo_x = (785, 575)
+    inspector_position_x = (1530, 616)
+    drag_pixels = 32
+    for x, y in (gizmo_x, inspector_position_x):
+        drag(app, x, y, drag_pixels, 0)
+        assert len(doc.history.past) == 1
+        assert mesh.prim.get_local_translation().x < 0 < mesh.prim.get_world_translation().x
+        doc.ui("history.undo")
+        assert app._editor_prim(path) == original and not doc.history.dirty
+        app.update_and_draw()
+
+    arrow_x, arrow_y = gizmo_x
+    pointer(app, arrow_x, arrow_y, 0)
+    pointer(app, arrow_x, arrow_y, 1)
+    pointer(app, arrow_x + drag_pixels, arrow_y, 1)
+    assert doc.preview
+    press(app, ke.keys.ESCAPE)
+    pointer(app, arrow_x + drag_pixels, arrow_y, 0)
+    assert not doc.preview and app._editor_prim(path) == original and doc.history.future
+
+    external = app.scene.define_prim("/External", ke.scene.PrimType.XFORM)
+    external.add_render_component().transform_source = ke.render.TransformSource.EXTERNAL_BUFFER
+    assert not app._editor_action("transform", "/External")
+    moved = app.execute(doc.id, "scene.set_local_transform", {
+        "path": "/External", "translation": [1, 2, 3],
+    })
+    assert moved["code"] == "UNSUPPORTED" and not doc.preview and doc.history.future
+
+
+def check_scene_commands(app, directory):
+    parent = app.scene.define_prim("/Group", ke.scene.PrimType.XFORM)
+    path = "/Group/Object"
+    child = app.scene.define_prim(path, ke.scene.PrimType.XFORM)
+    parent.set_local_translation(ke.Vec3(5, 0, 2))
+    child.set_local_translation(ke.Vec3(1, 0, 0))
+    child.set_local_scale(ke.Vec3(2, 1, 1))
+    doc = app.scene_edits.doc
+    original = app._editor_prim(path)
+    for x in (7, 8, 9):
+        assert app._editor_action("transform", path)
+        matrix = np.asarray(child.compute_world_matrix()).copy()
+        matrix[0, 3] = x
+        child.set_world_matrix(matrix.T.copy())
+    assert app.execute(doc.id, "history.undo")["code"] == "BUSY"
+    app.scene_edits.finish()
+    assert doc.history.revision == 1 and child.get_local_translation().x == 4
+    doc.ui("history.undo")
+    assert app._editor_prim(path) == original and not doc.history.dirty
+    assert app._editor_action("transform", path)
+    child.set_local_translation(ke.Vec3(12, 1, 3))
+    assert app._editor_action("cancel", "")
+    app.scene_edits.finish()
+    assert app._editor_prim(path) == original and doc.history.future
+    doc.ui("history.redo")
+    doc.ui("scene.set_local_transform", path=path, translation=[2, 0, 0])
+    assert child.get_world_translation().x == 7
+    doc.ui("scene.set_state", path=path, active=False)
+    assert child.is_visible() and not child.is_active()
+    doc.ui("history.undo")
+    assert child.is_active() and child.is_visible()
+    saved = directory / "local.kscene"
+    app.save_scene(saved)
+    assert not doc.history.dirty
+    doc.ui("history.undo")
+    assert doc.history.dirty
+    app.load_scene(saved)
+    assert app.execute(doc.id, "history.undo")["code"] == "STALE_DOCUMENT"
+    assert not app.scene_edits.doc.history.past
+
+    # The legacy automation API cannot bypass the editor's revision contract.
+    denied = app.automation.submit("scene_set_visibility", path=path, visible=False)
+    app.update_and_draw()
+    assert denied.exception(timeout=1).code == "UNSUPPORTED"
+
+    # A deleted subtree cannot block Undo or redirect it to a replacement at the same path.
+    doc = app.scene_edits.doc
+    other = app.scene.define_prim("/Other", ke.scene.PrimType.XFORM)
+    doc.ui("history.batch", commands=[
+        dict(command="scene.set_state", args=dict(path=p, visible=False)) for p in (path, "/Other")
+    ])
+    doc.ui("scene.set_state", path=path, active=False)
+    app.remove_prim("/Group")
+    replacement = app.scene.define_prim(path, ke.scene.PrimType.XFORM)
+    replacement.set_visible(False)
+    assert len(doc.history.past) == 1
+    doc.ui("history.undo")
+    assert other.is_visible() and not replacement.is_visible() and doc.history.dirty
+    doc.ui("history.redo")
+    assert not other.is_visible()
+    doc.ui("scene.set_state", path=path, visible=True)
+    doc.ui("history.undo")
+    assert not replacement.is_visible()
 
 
 def check_workspaces(app, directory):
@@ -439,8 +578,8 @@ def toggle_addon(app, name):
 def open_addons(app):
     for _ in range(3):
         app.update_and_draw()
-    click(app, 107, 10)  # Settings
-    click(app, 132, 51)  # Add-ons
+    click(app, 147, 10)  # Settings
+    click(app, 172, 51)  # Add-ons
     assert app._panel_layout.is_panel_open("Add-ons")
 
 
@@ -485,6 +624,19 @@ def check_unregister(app, root):
 def check_tool_failures(app):
     background = app.open_tool("Background")
     foreground = app.open_tool("Foreground")
+    displayed = []
+    doc = foreground.bind_commands(0, install=displayed.append)
+    assert app._focused_document() is doc
+    request = dict(
+        app_session_id=app.automation.app_session_id, document_id=doc.id, request_id="score",
+        expected_revision=0, command="training.set_score", args={"value": 5},
+    )
+    pending = app.automation.submit("editor_execute", request=request)
+    app.update_and_draw()
+    assert pending.result(timeout=1)["status"] == "applied"
+    assert doc.history.dirty and doc.history.past[-1].origin == "mcp"
+    app._editor_action("undo", "")
+    assert displayed == [5, 0] and not foreground.has_unsaved_edits()
     foreground.sequencer.set_motion("Preview", 10, 30)
     with (
         patch.object(foreground, "draw_viewport_header", side_effect=lambda: ui.steps(("Open", "Save"), 1)) as header,
@@ -820,8 +972,8 @@ def check_layout_restore(app, rects, reset):
     if reset:
         assert timeline_rect(app) == rects["Layout"]
         assert not layout.is_panel_open("Inspector")
-        click(app, 165, 10)
-        click(app, 200, tool_row(app, "Reset Dock Layout"))
+        click(app, 205, 10)
+        click(app, 240, tool_row(app, "Reset Dock Layout"))
     for _ in range(3):
         app.update_and_draw()
     assert not layout.is_panel_open("Timeline") and layout.is_panel_open("Inspector")
@@ -830,6 +982,12 @@ def check_layout_restore(app, rects, reset):
 
 
 def main():
+    with isolated_preferences():
+        run_session(["--workspace", "Layout"], check_scene_gestures, width=1920, height=1080)
+
+    with isolated_preferences() as directory:
+        run_session(["--workspace", "Layout"], check_scene_commands, directory, width=1920, height=1080)
+
     with isolated_preferences():
         run_session(["--edit"], check_joint_rotation, width=1920, height=1080)
 
@@ -888,6 +1046,8 @@ def main():
             'def register(editor):\n'
             '    editor.register_tool("Background", EditorTool)\n'
             '    editor.register_tool("Foreground", EditorTool)\n'
+            '    editor.register_command("Foreground", "training.set_score", lambda state, value: value,\n'
+            '                            label="Set score", schema={"value": "int"}, remote=True)\n'
             '    editor.register_panel("Training Monitor", draw)\n'
             '    editor.register_panel("Failure", fail)\n'
             '    editor.register_workspace("Training", left=("Training Monitor",), bottom="Timeline")\n'

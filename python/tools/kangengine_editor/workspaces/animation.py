@@ -145,6 +145,9 @@ def _draw_edit_controls(app):
     else:
         ui.hint("Save or export from File or Timeline.")
     if imgui.button("Close Project..."):
+        if not editor.has_unsaved_edits():
+            app.close_motion()
+            return
         app._confirm_close = True
     if app._confirm_close:
         imgui.text_wrapped("Discard unsaved motion edits?")

@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 from operator import attrgetter
 from pathlib import Path
 from time import monotonic
+from uuid import uuid4
 
 # The editor repeatedly recompiles differently shaped preview problems. Let
 # JAX grow its allocation on demand so CUDA Graph instantiation still has room.
@@ -92,6 +93,9 @@ class _PendingSolve:
     request_key: tuple
     progress: deque
     started: float
+    job_id: str
+    revision: int
+    document_id: str | None
 
 
 class IKRetargetConfigEditor:
@@ -105,6 +109,8 @@ class IKRetargetConfigEditor:
         config_path: Path | None = None,
     ) -> None:
         self.app = app
+        self.editing = None
+        self._pending_solve = None
         self.source_path = None
         source_path_text = "" if source_path is None else str(source_path)
         self.output_path_text = (
@@ -175,6 +181,10 @@ class IKRetargetConfigEditor:
         return self.sequencer.current_frame()
 
     def _clear_solution(self) -> None:
+        if self._pending_solve:
+            self._pending_solve.future.cancel()
+            if self.editing:
+                self.editing.commands.job(self.editing.doc, self._pending_solve.job_id, "cancelled")
         self._pending_solve = None
         self.saved_motion = None
         self._result_origin = None
@@ -384,6 +394,8 @@ class IKRetargetConfigEditor:
             validate_same_skeleton(self.source_motion, motion)
         preview = self._stage_source(motion, self._source_multiplier)
         self._install_source(source_path, motion, preview)
+        if self.editing:
+            self.editing.reopen()
 
     def _install_source(self, source_path, motion, preview):
         if self.source_motion is not None:
@@ -449,6 +461,8 @@ class IKRetargetConfigEditor:
         profile_path = Path(path).expanduser().resolve()
         profile = ke.animation.IKTargetProfile.load(profile_path)
         self._create_target(profile, profile_path)
+        if self.editing:
+            self.editing.reopen()
         self.status = f"Loaded target profile: {profile.name}"
 
     def _try_load_target_profile(self) -> None:
@@ -489,6 +503,8 @@ class IKRetargetConfigEditor:
             self._install_source(source_path, source, preview)
         else:
             self.status = ""
+        if self.editing:
+            self.editing.reopen()
 
     def _try_load_config(self) -> None:
         try:
@@ -500,6 +516,8 @@ class IKRetargetConfigEditor:
         try:
             self._save()
         except Exception as error:
+            if self.editing:
+                self.editing.file_failed("file.save", error)
             self.status = f"Config save failed: {error}"
 
     @staticmethod
@@ -530,12 +548,16 @@ class IKRetargetConfigEditor:
         if not self.output_path_text.strip():
             self.status = "Choose an output config path before saving."
             return
+        if self.editing:
+            self.editing.before_save()
         config = self._working_config()
         output_path = config_output_path(
             Path(self.output_path_text).expanduser().resolve(), "ik"
         )
         config.save(output_path)
         self._saved_config = config
+        if self.editing:
+            self.editing.saved()
         self.output_path_text = str(output_path)
         self.status = f"Config saved: {output_path}"
 
@@ -578,18 +600,26 @@ class IKRetargetConfigEditor:
         self.contact_links = list(self.config.contact_links)
         self.status = "Restored the pair settings and link mappings."
 
+    def _cache_config(self, values, config):
+        self._config_inputs = tuple(
+            value.copy() if isinstance(value, (dict, list)) else value for value in values
+        )
+        self._cached_config = config
+        self._config_error = ""
+
+    def _validate_profile(self, config):
+        if self.pyroki_model is not None and self.source_motion is not None:
+            from kangengine.adapters.pyroki import validate_profile
+
+            validate_profile(config, self.pyroki_model)
+
     def _current_config(self):
         # Compare live lists before packing the immutable solver input.
         values = _config_values(self)
         if self._config_inputs != values:
-            self._config_inputs = tuple(
-                value.copy() if isinstance(value, (dict, list)) else value
-                for value in values
-            )
             base, scale, root_scale, *fields = values
             try:
-                self._config_error = ""
-                self._cached_config = replace(
+                config = replace(
                     base,
                     translation_scale=scale,
                     root_position_scale=root_scale,
@@ -598,13 +628,12 @@ class IKRetargetConfigEditor:
                         for name, value in zip(_CONFIG_FIELDS, fields)
                     },
                 )
-                if self.pyroki_model is not None and self.source_motion is not None:
-                    from kangengine.adapters.pyroki import validate_profile
-
-                    validate_profile(self._cached_config, self.pyroki_model)
+                self._validate_profile(config)
             except ValueError as error:
-                self._cached_config = None
+                self._cache_config(values, None)
                 self._config_error = str(error)
+            else:
+                self._cache_config(values, config)
         return self._cached_config
 
     def has_unsaved_edits(self) -> bool:
@@ -724,6 +753,16 @@ class IKRetargetConfigEditor:
         )
 
     def _solve(self, *, start: int, count: int | None) -> None:
+        if self.editing:
+            result = self.editing.commands.execute(
+                self.editing.doc.id, "retarget.ik.solve", dict(start=start, count=count), origin="ui"
+            )
+            if "code" in result:
+                self.status = result["reason"]
+        else:
+            self._start_solve(start=start, count=count)
+
+    def _start_solve(self, *, start: int, count: int | None) -> None:
         if self._pending_solve is not None:
             return
         if self.source_motion is None or self.config is None:
@@ -787,8 +826,11 @@ class IKRetargetConfigEditor:
                 )
             finally:
                 executor.shutdown(wait=False)
+            doc = self.editing.doc if self.editing else None
+            job_id = uuid4().hex
             self._pending_solve = _PendingSolve(
-                future, request_key, progress, monotonic()
+                future, request_key, progress, monotonic(), job_id,
+                doc.history.revision if doc else 0, doc.id if doc else None,
             )
             self.status = ""
         except Exception as error:
@@ -798,6 +840,14 @@ class IKRetargetConfigEditor:
     def _finish_solve(self):
         pending = self._pending_solve
         self._pending_solve = None
+        doc = self.editing.doc if self.editing else None
+        config, _, _, contacts = pending.request_key
+        if (doc and (doc.id != pending.document_id or doc.history.revision != pending.revision)
+                or config != self._current_config() or contacts != self.detect_contacts):
+            if doc:
+                self.editing.commands.job(doc, pending.job_id, "discarded")
+            self.status = "Solve inputs changed. Solve again."
+            return
         try:
             result = pending.future.result()
             self.solve_result = result
@@ -805,8 +855,12 @@ class IKRetargetConfigEditor:
             self._solved_request_key = pending.request_key
             self._displayed_target = None
             self._preview_solution(pending.request_key[1])
+            if doc:
+                self.editing.commands.job(doc, pending.job_id, "completed")
             self.status = ""
         except Exception as error:
+            if doc:
+                self.editing.commands.job(doc, pending.job_id, "failed", reason=str(error))
             self._clear_solution()
             self.status = f"IK solve failed: {error}"
 
@@ -855,9 +909,13 @@ class IKRetargetConfigEditor:
                 self.solve_result.motion, path
             )
             self.saved_motion = saved
+            if self.editing:
+                self.editing.commands.record(self.editing.doc, "file.export", "exported")
             self.motion_output_path_text = str(saved)
             self.status = f"Saved IK motion: {saved}"
         except Exception as error:
+            if self.editing:
+                self.editing.file_failed("file.export", error)
             self.status = f"IK motion save failed: {error}"
 
     def _solution_range(self):
@@ -983,6 +1041,8 @@ class IKRetargetConfigEditor:
     def _clear_all(self) -> None:
         self._release_loaded_assets()
         self.config = self._saved_config = None
+        if self.editing:
+            self.editing.reopen()
         self._reset_source()
         self.target_profile = None
         self.target_profile_path_text = ""

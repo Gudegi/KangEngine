@@ -20,6 +20,7 @@
 #include "py_texture_source.hpp"
 #include "engine/graphics/renderer/render_backend/native/native_render_extension.hpp"
 #include "engine/scene/component/render_component.hpp"
+#include "engine/scene/component/transform_component.hpp"
 #include "engine/scene/io/scene_document.hpp"
 #include "utils/coordinate_system.hpp"
 
@@ -428,6 +429,10 @@ void bind_imgui(py::module& m) {
         if (hasImGuiFrame())
             ImGui::InputInt(label.c_str(), &value, 0, 0);
         return value;
+    });
+    imgui.def("_editing_value", [] {
+        return ImGui::GetCurrentContext() &&
+               (ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::GetIO().WantTextInput);
     });
     imgui.def("begin_disabled", [](bool disabled) {
         if (hasImGuiFrame())
@@ -1100,7 +1105,50 @@ static CameraViewPanel* cameraPanel(App& app) {
         app.panelLayout().findPanel(PanelLayout::PANEL_CAMERA_VIEW));
 }
 
+namespace {
+// History must outlive selection changes without keeping a scene or Prim alive.
+struct EditorPrimState {
+    Scene::TransformComponent::LocalOps ops;
+    glm::mat4 local;
+    Scene::ManipulationPolicy policy;
+    std::optional<glm::vec4> tint;
+    bool active;
+    bool visible;
+
+    bool operator==(const EditorPrimState& other) const {
+        return active == other.active && visible == other.visible &&
+               policy == other.policy && tint == other.tint && ops == other.ops;
+    }
+};
+
+} // namespace
+
 void bind_viewer(py::module& m) {
+    py::class_<EditorPrimState>(m, "_EditorPrimState")
+        .def(py::self == py::self)
+        .def_readonly("local", &EditorPrimState::local)
+        .def_readonly("visible", &EditorPrimState::visible)
+        .def_readonly("active", &EditorPrimState::active)
+        .def_readonly("policy", &EditorPrimState::policy)
+        .def_readonly("tint", &EditorPrimState::tint)
+        .def("with_state", [](EditorPrimState state, bool active, bool visible) {
+            state.active = active;
+            state.visible = visible;
+            return state;
+        })
+        .def("with_matrix", [](EditorPrimState state,
+                               py::array_t<float, py::array::c_style> columns) {
+            if (columns.ndim() != 2 || columns.shape(0) != 4 || columns.shape(1) != 4)
+                throw std::invalid_argument("Expected a 4x4 transform");
+            glm::mat4 local;
+            std::memcpy(&local[0][0], columns.data(), 16 * sizeof(float));
+            if (local != state.local) {
+                state.local = local;
+                Scene::TransformComponent::setMatrixOp(state.ops, local);
+            }
+            return state;
+        });
+
     // The runtime caches these actor-local segments until a shape refresh.
     m.def("_collider_lines", [](ColliderLines::Type type,
                                 const std::array<float, 3>& size, bool simple) {
@@ -1422,6 +1470,29 @@ void bind_viewer(py::module& m) {
              &App::getSimulationHotkeysEnabled)
         .def("_set_playback_toggle_callback", &App::setPlaybackToggleCallback)
         .def("_enable_scene_authoring", &App::enableSceneAuthoring)
+        .def("_set_editor_action", &App::setEditorAction)
+        .def("_editor_prim", [](App& app, const std::string& path) {
+            auto& prim = app.editablePrim(path);
+            return EditorPrimState{prim.getTransformComponent()->localOps(),
+                                   prim.computeLocalMatrix(), prim.getManipulationPolicy(),
+                                   prim.getDisplayColorAlpha(), prim.isActive(), prim.isVisible()};
+        })
+        .def("_restore_editor_prim", [](App& app, const std::string& path,
+                                        const EditorPrimState& state) {
+            auto& prim = app.editablePrim(path);
+            auto transform = prim.getTransformComponent();
+            if (transform->localOps() != state.ops)
+                transform->restoreLocalOps(state.ops);
+            prim.setManipulationPolicy(state.policy);
+            prim.setActive(state.active);
+            prim.setVisible(state.visible);
+            if (auto render = prim.getRenderComponent()) {
+                if (state.tint)
+                    render->setDisplayColor(*state.tint);
+                else
+                    render->clearDisplayColor();
+            }
+        })
         .def("_set_editor_controls", [](App& app, std::function<void()> fileTools,
                                         std::function<bool(Scene::Prim*)> inspect,
                                         std::function<std::string(const RayPickResult&)> describeHover,

@@ -224,10 +224,6 @@ class App {
     bool isEditorViewportInputActive() const;
     bool shouldBlockMouseInput() const;
     glm::vec2 getMouseNDC() const;
-    bool getPickTransform(const RayPickResult& result,
-                          glm::mat4& outTransform) const;
-    bool setPickTransform(const RayPickResult& result,
-                          const glm::mat4& transform);
     void processPlaybackHotkeys();
     void registerBuiltinRenderResources();
 
@@ -446,12 +442,15 @@ class App {
     void setMaxFrameDelta(double seconds);
     double getMaxFrameDelta() const;
     // Scene tools opt in independently of the viewport layout.
+    using EditorAction = std::function<bool(const std::string&, const std::string&)>;
+    void setEditorAction(EditorAction callback) { _editorAction = std::move(callback); }
     void enableSceneAuthoring() { _sceneAuthoring = true; }
     PanelLayout& panelLayout() { return _panelManager; }
     Preferences& preferences();
     bool physicsPreviewActive() const { return _physicsPreview.active(); }
     std::string motionPreviewRoot();
     bool isPreviewPrim(const Scene::Prim* prim) const;
+    Scene::Prim& editablePrim(const std::string& path);
     bool drawPhysicsInspector();
     void setPhysicsPreviewFactory(Scene::ScenePhysicsPreview::Factory factory) {
         requireOwnerThread();
@@ -500,6 +499,7 @@ class App {
     float _renderHz = 0.0f;
     FixedStepClock _fixedStepClock;
     bool _sceneAuthoring = false;
+    EditorAction _editorAction;
     bool _simulationHotkeysEnabled = false;
     std::function<void()> _playbackToggle;
     bool _simulationPauseKeyWasDown = false;

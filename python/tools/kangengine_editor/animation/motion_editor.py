@@ -29,6 +29,8 @@ from kangengine.exports import save_motion_bvh
 from kangengine.utils.batched_rotations import matrix_to_quat_wxyz
 
 from .. import ui
+from ..commands import Commands
+from .motion_commands import describe_motion, inspect_motion, key_ref, motion_commands
 from .retarget_editor_common import RetargetFileDialogs
 
 _DEFAULT_EDIT_SPAN = 60
@@ -78,7 +80,7 @@ def _rotation_wxyz(rotation: np.ndarray) -> tuple[float, float, float, float]:
 class MotionEditor:
     """Preview sparse pose and trajectory edits on the native skeleton viewer."""
 
-    def __init__(self, app, document: MotionDocument, *, frame: int = 0) -> None:
+    def __init__(self, app, document: MotionDocument, *, frame: int = 0, commands=None) -> None:
         self.app = app
         self.document = document
         self.source = document.source
@@ -116,6 +118,7 @@ class MotionEditor:
         self.show_original = False
 
         self.pending: Edits | None = None
+        self.gizmo_changed = False
         self._save_extension: str | None = None
         self._save_paths: dict[str, str] = {}
         self.preview_error: float | None = None
@@ -136,6 +139,24 @@ class MotionEditor:
         self._set_evaluation(
             evaluate(self.source, self.edits, source_matrices=self.source_matrices)
         )
+
+        self.command_doc = (commands or Commands()).open(
+            "Edit", document.history, motion_commands(self.last_frame + 1, len(self.names)),
+            prepare=lambda edits: evaluate(self.source, edits, source_matrices=self.source_matrices),
+            install=self._set_evaluation, describe=describe_motion,
+            busy=self.owns_input,
+            cancel=self._cancel_gesture, inspect=inspect_motion,
+        )
+
+    def has_unsaved_edits(self):
+        return self.document.history.dirty
+
+    def _cancel_gesture(self):
+        self.gizmo_changed = False
+        self._displayed_state = None
+        self.track_drag = None
+        if self.pending is not None:
+            self._cancel_preview()
 
     @property
     def edits(self) -> Edits:
@@ -174,9 +195,7 @@ class MotionEditor:
         self.status = ""
 
     def _commit(self, edits: Edits) -> None:
-        result = evaluate(self.source, edits, source_matrices=self.source_matrices)
-        self.document.commit(edits)
-        self._set_evaluation(result)
+        self.command_doc.ui("motion.apply_preview", edits=edits)
 
     def setup(self) -> None:
         from .preview_stage import PreviewStage
@@ -250,13 +269,14 @@ class MotionEditor:
         apply = self.app.was_key_pressed(ke.keys.ENTER)
         cancel = self.app.was_key_pressed(ke.keys.BACKSPACE)
         try:
+            self.gizmo_changed = False
             self._update_drag_preview()
         except ValueError as error:
             self._cancel_preview()
             self.status = f"Preview failed. {error}"
         if self.pending is not None and not self.app.keyboard_input_captured:
             if cancel:
-                self._cancel_preview()
+                self.command_doc.cancel_preview()
             elif apply:
                 self._apply_preview()
 
@@ -283,7 +303,7 @@ class MotionEditor:
         self._displayed_state = None
 
     def owns_input(self) -> bool:
-        return self.pending is not None or self.track_drag is not None
+        return self.gizmo_changed or self.pending is not None or self.track_drag is not None
 
     def _picked_frame(self, result: ke.RayPickResult) -> int | None:
         trail = self.app.get_scene_render_system()._handle(self.trail.component)
@@ -444,8 +464,11 @@ class MotionEditor:
 
     def _apply_preview(self) -> None:
         try:
-            self._commit(self.pending)
+            candidate, self.pending = self.pending, None
+            self._commit(candidate)
+            self._cancel_preview()
         except ValueError as error:
+            self.pending = candidate
             self.status = f"Apply failed. {error} Adjust the pose and try again."
         else:
             self.status = f"Applied {self.mode} at frame {self.frame}."
@@ -644,6 +667,9 @@ class MotionEditor:
             ui.section("Pose keys")
             self._render_pose_controls()
 
+    def _put_target(self, target):
+        self.command_doc.ui("motion.put_target", **vars(target))
+
     def _render_ik_controls(self) -> None:
         frame_idx = self.frame
         _, self.show_trail = imgui.checkbox("Show path", self.show_trail)
@@ -665,11 +691,7 @@ class MotionEditor:
             return
         ui.same_line_if_fits("Pin range")
         if ui.button("Pin range"):
-            self._commit(
-                self.edits.put_target(
-                    self._new_target(self._control_path()[frame_idx], True)
-                )
-            )
+            self._put_target(self._new_target(self._control_path()[frame_idx], True))
 
         target = self._current_target()
         if target:
@@ -682,7 +704,7 @@ class MotionEditor:
             remove = "Delete pin" if target.pinned else "Delete target"
             ui.same_line_if_fits(remove)
             if ui.button(remove, "danger"):
-                self._commit(self.edits.remove([target]))
+                self.command_doc.ui("motion.remove_keys", keys=[key_ref(target)])
                 return
             changed, lock = imgui.checkbox(
                 "Lock rotation", target.rotation_wxyz is not None
@@ -695,19 +717,13 @@ class MotionEditor:
                     if lock
                     else None
                 )
-                self._commit(
-                    self.edits.put_target(replace(target, rotation_wxyz=rotation))
-                )
+                self._put_target(replace(target, rotation_wxyz=rotation))
             if imgui.collapsing_header("Bend direction"):
                 self._render_bend_controls(target)
         else:
             ui.same_line_if_fits("Add target")
             if ui.button("Add target", "primary"):
-                self._commit(
-                    self.edits.put_target(
-                        self._new_target(self._control_path()[frame_idx])
-                    )
-                )
+                self._put_target(self._new_target(self._control_path()[frame_idx]))
 
         if imgui.collapsing_header("Path settings"):
             _, self.radius = imgui.slider_int(
@@ -721,14 +737,7 @@ class MotionEditor:
                 for axis, value in zip("XYZ", self.offset)
             )
             if target and not target.pinned and imgui.button("Update falloff"):
-                self._commit(
-                    self.edits.put_target(
-                        replace(
-                            target,
-                            falloff_frames=None if self.radius < 0 else self.radius,
-                        )
-                    )
-                )
+                self._put_target(replace(target, falloff_frames=None if self.radius < 0 else self.radius))
 
     def _render_pose_controls(self) -> None:
         frame_idx = self.frame
@@ -738,20 +747,17 @@ class MotionEditor:
         )
         if ui.button("Key channel", "primary"):
             key = pose_key(self.result.motion, frame_idx, channel, self.interpolation)
-            self._commit(self.edits.put_keys([key]))
+            self.command_doc.ui("motion.put_keys", keys=[vars(key)])
         ui.same_line_if_fits("Key pose")
         if ui.button("Key pose"):
-            self._commit(
-                self.edits.put_keys(
-                    pose_keys(self.result.motion, frame_idx, self.interpolation)
-                )
-            )
+            keys = pose_keys(self.result.motion, frame_idx, self.interpolation)
+            self.command_doc.ui("motion.put_keys", keys=[vars(key) for key in keys])
         key = self._keys_by_frame.get(frame_idx, {}).get(channel)
         if key and ui.button("Delete channel key", "danger"):
-            self._commit(self.edits.remove([key]))
+            self.command_doc.ui("motion.remove_keys", keys=[key_ref(key)])
         if frame_idx in self._keys_by_frame and ui.button("Delete pose keys", "danger"):
-            self._commit(
-                self.edits.remove(self._keys_by_frame.get(frame_idx, {}).values())
+            self.command_doc.ui(
+                "motion.remove_keys", keys=[key_ref(item) for item in self._keys_by_frame[frame_idx].values()]
             )
 
     def _render_bend_controls(self, target: Target) -> None:
@@ -762,11 +768,9 @@ class MotionEditor:
                     ui.same_line_if_fits(label)
                 if ui.button(label):
                     direction = tuple((np.eye(3)[axis_idx] * sign).tolist())
-                    self._commit(
-                        self.edits.put_target(replace(target, bend_direction=direction))
-                    )
+                    self._put_target(replace(target, bend_direction=direction))
         if imgui.button("Clear bend"):
-            self._commit(self.edits.put_target(replace(target, bend_direction=None)))
+            self._put_target(replace(target, bend_direction=None))
 
     def _render_solver_panel(self) -> None:
         imgui.text_wrapped(
@@ -776,7 +780,7 @@ class MotionEditor:
         ui.same_line_if_fits("Show original", checkbox=True)
         _, self.show_original = imgui.checkbox("Show original", self.show_original)
         if changed:
-            self._commit(replace(self.edits, lock_root=locked))
+            self.command_doc.ui("motion.set_solver", lock_root=locked)
 
         imgui.text("Temporal smoothing")
         levels = {"Off": 0.0, "Normal": 1.0, "Strong": 4.0}
@@ -786,7 +790,7 @@ class MotionEditor:
         )
         level = ui.choice("smoothing", levels, current)
         if level != current:
-            self._commit(replace(self.edits, smoothing=levels[level]))
+            self.command_doc.ui("motion.set_solver", smoothing=levels[level])
 
         if self.joint_idx and imgui.collapsing_header("Hinge limits"):
             hinge = next(
@@ -806,20 +810,13 @@ class MotionEditor:
             _, self.upper = imgui.slider_float("Max", self.upper, -180.0, 180.0)
             if imgui.button("Set hinge"):
                 axis = tuple(np.eye(3)["XYZ".index(self.axis)].tolist())
-                self._commit(
-                    self.edits.with_hinge(
-                        self.joint_idx,
-                        Hinge(
-                            self.joint_idx,
-                            axis,
-                            np.radians(self.lower),
-                            np.radians(self.upper),
-                        ),
-                    )
+                self.command_doc.ui(
+                    "motion.set_hinge", joint=self.joint_idx, axis=axis,
+                    lower=np.radians(self.lower), upper=np.radians(self.upper),
                 )
             ui.same_line_if_fits("Remove")
             if ui.button("Remove", "danger"):
-                self._commit(self.edits.with_hinge(self.joint_idx, None))
+                self.command_doc.ui("motion.set_hinge", joint=self.joint_idx)
 
     def _render_timeline(self) -> None:
         # Transfer markers only when the evaluation or selected joint changes.
@@ -856,7 +853,9 @@ class MotionEditor:
             self.track_drag = None
             delta = self.frame - start
             if delta:
-                self._commit(self.edits.move(picked, delta, self.last_frame + 1))
+                self.command_doc.ui(
+                    "motion.move_keys", keys=[key_ref(item) for item in picked], delta_frames=delta
+                )
                 self.selected_frames = frozenset()
 
     def _preview_actions(self) -> None:
@@ -864,7 +863,7 @@ class MotionEditor:
             self._apply_preview()
         ui.same_line_if_fits("Cancel")
         if ui.button("Cancel", tooltip="Cancel preview (Backspace)"):
-            self._cancel_preview()
+            self.command_doc.cancel_preview()
 
     def _render_keyframes_panel(self) -> None:
         if self.pending is not None:
@@ -879,24 +878,16 @@ class MotionEditor:
                 imgui.end_disabled()
             return
 
-        for label, action in (
-            ("Undo", self.document.undo),
-            ("Redo", self.document.redo),
-        ):
+        for label, stack in (("Undo", self.document.history.past), ("Redo", self.document.history.future)):
             if label == "Redo":
                 ui.same_line_if_fits(label)
-            if imgui.button(label):
-                previous = self.edits
-                action()
-                if self.edits is previous:
-                    continue
+            imgui.begin_disabled(not stack or self.command_doc.preview)
+            clicked = ui.button(label)
+            imgui.end_disabled()
+            if clicked:
+                self.command_doc.ui("history." + label.lower())
                 self.selected_frames = frozenset()
-                self._set_evaluation(
-                    evaluate(
-                        self.source, self.edits, source_matrices=self.source_matrices
-                    )
-                )
-        self.draw_save_actions()
+        self.draw_save_actions(enabled=not self.command_doc.preview)
 
         field_width = imgui.calc_text_size("00000000")[0]
         ui.same_line_if_fits("Edit start", field_width)
@@ -946,7 +937,9 @@ class MotionEditor:
             else:
                 action = "Save project" if ext == "npz" else label
                 ui.same_line_if_fits(action)
+                imgui.begin_disabled(not enabled)
                 clicked = ui.button(action, "primary" if ext == "npz" else "neutral")
+                imgui.end_disabled()
             if clicked:
                 try:
                     if ext == "bvh":
@@ -973,12 +966,19 @@ class MotionEditor:
             path = Path(filename).with_suffix("." + ext)
             self._save_paths[ext] = str(path)
             if ext == "npz":
+                if self.command_doc.preview:
+                    raise ValueError("Apply or cancel the current preview first")
                 self.document.save(path)
+                self.command_doc.session.record(self.command_doc, "file.save", "saved")
                 self.app._remember_editor_file(str(path))
             else:
                 self.result.check_export()
                 save_motion_bvh(path, self.result.motion)
+                self.command_doc.session.record(self.command_doc, "file.export", "exported")
             self.status = f"Saved {path}"
         except (OSError, ValueError) as error:
+            self.command_doc.session.record(
+                self.command_doc, "file.save" if ext == "npz" else "file.export", "failed", reason=str(error)
+            )
             action = "Save project" if ext == "npz" else "Export BVH"
             self.status = f"Save failed. {error} Choose {action} to retry."

@@ -44,6 +44,8 @@ def _fields(value, names: tuple[str, ...]) -> dict:
 
 def engine_status(app) -> dict:
     """Describe configured axes and backend capabilities without guessing asset units."""
+    scene = app.scene.get_root_prim() is not None
+    editor = hasattr(type(app), "_editor_request")
     return {
         "graphics_backend": app.graphics_backend_type.name,
         "scene_backend": app.scene_backend_type.name,
@@ -57,13 +59,14 @@ def engine_status(app) -> dict:
         "headless": app.headless,
         "render_enabled": app.run_config.render_enabled if app.run_config else True,
         "capabilities": {
-            "scene_inspect": app.scene.get_root_prim() is not None,
-            "scene_authoring": app.scene.get_root_prim() is not None,
+            "scene_inspect": scene,
+            "scene_authoring": scene and not editor,
+            "editor_execute": editor,
             "renderer_profile": True,
             "profile_start": app.run_config.render_enabled if app.run_config else True,
             "camera_get": True,
             "camera_set": not app.has_active_scene_camera(),
-            "scene_set_visibility": app.scene.get_root_prim() is not None,
+            "scene_set_visibility": scene and not editor,
             "recording_start": app.run_config.render_enabled
             if app.run_config
             else True,

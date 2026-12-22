@@ -1347,8 +1347,31 @@ void InspectorPanel::buildPanel() {
     if (drawPreviewInspector) {
         EditorWidgets::heading(prim->getName().c_str());
         EditorWidgets::propertyRow("Type", primTypeLabel(prim->getType()));
-        EditorWidgets::section("World transform");
-        drawWorldTransform();
+        if (!locked && authoring && transform && _app->_editorAction) {
+            EditorWidgets::section("Local transform");
+            glm::vec3 position, rotation, scale;
+            if (SceneWidgets::decomposeTransform(transform->computeLocalMatrix(),
+                                                 position, rotation, scale)) {
+                try {
+                    if (EditorWidgets::vector3("Position", &position.x, SceneWidgets::positionSpeed, false) &&
+                        _app->_editorAction("transform", prim->getPath()))
+                        prim->setLocalTranslation(position);
+                    if (EditorWidgets::vector3("Rotation (degrees)", &rotation.x, SceneWidgets::rotationSpeed, false) &&
+                        _app->_editorAction("transform", prim->getPath()))
+                        prim->setLocalRotation(glm::quat(glm::radians(rotation)));
+                    if (EditorWidgets::vector3("Scale", &scale.x, SceneWidgets::scaleSpeed, false) &&
+                        _app->_editorAction("transform", prim->getPath()))
+                        prim->setLocalScale(scale);
+                } catch (const std::invalid_argument& error) {
+                    EditorWidgets::hint(error.what());
+                }
+            } else {
+                EditorWidgets::hint("Transform decomposition unavailable");
+            }
+        } else {
+            EditorWidgets::section("World transform");
+            drawWorldTransform();
+        }
     }
     if (!drawPreviewInspector || ImGui::CollapsingHeader("Object details")) {
         SceneWidgets::primSummary(
@@ -1404,11 +1427,13 @@ void InspectorPanel::buildPanel() {
         ImGui::BeginDisabled();
     if (authoring) {
         bool active = prim->isActive();
-        if (ImGui::Checkbox("Active", &active))
+        if (ImGui::Checkbox("Active", &active) &&
+            (!_app->_editorAction || _app->_editorAction("state", prim->getPath())))
             prim->setActive(active);
     }
     bool visible = prim->isVisible();
-    if (ImGui::Checkbox("Visible", &visible))
+    if (ImGui::Checkbox("Visible", &visible) &&
+        (!_app->_editorAction || _app->_editorAction("state", prim->getPath())))
         prim->setVisible(visible);
 
     if (authoring) {
@@ -1416,7 +1441,8 @@ void InspectorPanel::buildPanel() {
                                       "Disabled"};
         int policy = static_cast<int>(prim->getManipulationPolicy());
         if (ImGui::Combo("Manipulation", &policy, policyLabels,
-                         static_cast<int>(std::size(policyLabels)))) {
+                         static_cast<int>(std::size(policyLabels))) &&
+            (!_app->_editorAction || _app->_editorAction("state", prim->getPath()))) {
             prim->setManipulationPolicy(
                 static_cast<Scene::ManipulationPolicy>(policy));
         }
@@ -1624,7 +1650,8 @@ void InspectorPanel::buildPanel() {
         EditorWidgets::section("Display color");
         auto color = prim->getDisplayColorAlpha().value_or(glm::vec4(1.0f));
         ImGui::BeginDisabled(locked);
-        if (ImGui::ColorEdit4("Tint", &color.x))
+        if (ImGui::ColorEdit4("Tint", &color.x) &&
+            (!_app->_editorAction || _app->_editorAction("tint", prim->getPath())))
             prim->setDisplayColorAlpha(color);
         ImGui::EndDisabled();
     }
@@ -1962,6 +1989,20 @@ void MenuBarPanel::buildPanel() {
             }
             ImGui::EndMenu();
         }
+        if (_app && _app->_editorAction) {
+            const auto& io = ImGui::GetIO();
+            if (editable && io.KeyCtrl && !io.WantTextInput && !ImGui::IsAnyItemActive() &&
+                !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+                if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
+                    _app->_editorAction(io.KeyShift ? "redo" : "undo", "");
+                else if (ImGui::IsKeyPressed(ImGuiKey_Y, false))
+                    _app->_editorAction("redo", "");
+            }
+            if (ImGui::BeginMenu("Edit")) {
+                _app->_editorAction("menu", "");
+                ImGui::EndMenu();
+            }
+        }
         if (authoring) {
             if (const auto* kind = SceneWidgets::addMenu(editable))
                 addScenePrim(*_app, kind);
@@ -1978,6 +2019,8 @@ void MenuBarPanel::buildPanel() {
             }
             ImGui::EndMenu();
         }
+        if (_app && _app->_editorAction)
+            _app->_editorAction("title", "");
         if (_app && _app->getUILayoutMode() != UILayoutMode::Editor &&
             _app->manipulationTarget(_app->getSelection())) {
             _app->setInteractionMode(RendererWidgets::transformMenuBar(
@@ -2408,7 +2451,8 @@ void ScenePanel::buildPanel() {
                             return "Subtree contains ExternalBuffer prims.";
                         return nullptr;
                     }, _app->_sceneAuthoring && !transient);
-                if (action.toggleVisibility)
+                if (action.toggleVisibility &&
+                    (!_app->_editorAction || _app->_editorAction("state", prim->getPath())))
                     prim->setVisible(!prim->isVisible());
                 if (action.select)
                     _app->selectPrim(prim);

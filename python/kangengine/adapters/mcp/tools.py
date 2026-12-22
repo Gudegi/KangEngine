@@ -102,6 +102,47 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
         result = await invoke(command, **arguments)
         return result if isinstance(result, CallToolResult) else _json_result(result)
 
+    @tool(annotations=read_only)
+    async def editor_documents() -> CallToolResult:
+        """List open editor documents, revisions, previews and save status."""
+        return await json_call("editor_documents")
+
+    @tool(annotations=read_only)
+    async def editor_commands(document_id: str) -> CallToolResult:
+        """Discover allowed operations and arguments for this document."""
+        return await json_call("editor_commands", document_id=document_id)
+
+    @tool(annotations=control)
+    async def editor_execute(
+        app_session_id: str, document_id: str, expected_revision: int,
+        request_id: str, command: str, args: dict,
+    ) -> CallToolResult:
+        """Run a registered edit, batch, solve or history action. Retry with the same ID."""
+        return await json_call("editor_execute", request=dict(
+            app_session_id=app_session_id, document_id=document_id, expected_revision=expected_revision,
+            request_id=request_id, command=command, args=args,
+        ))
+
+    @tool(annotations=read_only)
+    async def editor_history(document_id: str, offset: int = 0, limit: int = 50) -> CallToolResult:
+        """Read Undo and Redo entries, nearest first."""
+        return await json_call("editor_history", document_id=document_id, offset=offset, limit=limit)
+
+    @tool(annotations=read_only)
+    async def editor_changes(after: int = 0, limit: int = 50) -> CallToolResult:
+        """Read session events after a cursor. Refresh state on a gap."""
+        return await json_call("editor_changes", after=after, limit=limit)
+
+    @tool(annotations=read_only)
+    async def editor_inspect(document_id: str, offset: int = 0, limit: int = 50) -> CallToolResult:
+        """Read committed values, excluding uncommitted previews."""
+        return await json_call("editor_inspect", document_id=document_id, offset=offset, limit=limit)
+
+    @tool(annotations=read_only)
+    async def editor_job(job_id: str) -> CallToolResult:
+        """Read the outcome of an editor solve without waiting for completion."""
+        return await json_call("editor_job", job_id=job_id)
+
     @tool(annotations=control)
     async def scene_create_primitive(
         path: str,
