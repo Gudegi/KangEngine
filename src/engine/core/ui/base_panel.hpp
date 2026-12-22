@@ -9,6 +9,10 @@
 #include "scene_tree.hpp"
 #include "camera_view_controls.hpp"
 #include "engine/core/diagnostics/resource_monitor.hpp"
+#include "engine/scene/types/camera.hpp"
+#include <functional>
+#include <memory>
+#include <optional>
 #include <string>
 #include <map>
 
@@ -16,6 +20,9 @@ namespace KE {
 
 class App;
 class Camera;
+struct RenderImage;
+namespace Backend { class Texture; }
+namespace Scene { class Prim; }
 
 class PerformancePanel : public Panel {
   private:
@@ -40,6 +47,7 @@ class PerformancePanel : public Panel {
   public:
     PerformancePanel(App* app = nullptr);
     ~PerformancePanel();
+    void buildProfiler();
     virtual void buildPanel();
 };
 
@@ -59,6 +67,7 @@ class InspectorPanel : public Panel {
 
   public:
     explicit InspectorPanel(App* app);
+    std::function<bool(Scene::Prim*)> drawPreviewInspector;
     ~InspectorPanel();
     virtual void buildPanel();
 };
@@ -67,10 +76,13 @@ class MenuBarPanel : public Panel {
   private:
     App* _app;
     std::string _sceneDialog;
+    std::string _sceneToOpen;
+    void openSceneDialog();
     void saveSceneFile(const std::string& path);
 
   public:
     MenuBarPanel(App* app);
+    std::function<void()> drawFileTools;
     static std::string addScenePrim(App& app, const std::string& kind);
     ~MenuBarPanel();
     virtual void buildPanel();

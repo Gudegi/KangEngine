@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <imgui.h>
+#include <string>
 
 namespace KE {
 class Camera;
@@ -9,6 +10,7 @@ class GizmoController;
 class Renderer;
 class SceneColliders;
 struct PhysicsDisplayOptions;
+struct SelectionOutlineConfig;
 enum class InteractionMode;
 namespace Backend {
 class Texture;
@@ -17,6 +19,7 @@ class Texture;
 namespace RendererWidgets {
 
 void physicsInspector(PhysicsDisplayOptions& options);
+void physicsInspectorContents(SceneColliders* colliders, const std::function<void()>& inspector);
 void viewMenu(ImVec2 origin, ImVec2 size, bool editor, SceneColliders* colliders,
               const std::function<void()>& inspector = {},
               const std::function<void()>& renderOutput = {});
@@ -43,9 +46,18 @@ InteractionMode viewportToolbox(ImVec2 origin, ImVec2 size,
 void performance(Renderer& renderer, int& statistic, int& window,
                  const std::function<void()>& timingPlot,
                  const std::function<void()>& resourceUsage);
+constexpr float maxMoveSpeed = 500.f;
+constexpr float minOutlineRadius = 1.f;
+constexpr float maxOutlineRadius = 8.f;
+bool cameraMoveSpeed(float& speed, const char* label = nullptr);
+void selectionOutline(SelectionOutlineConfig& config,
+                      const char* (*label)(const char*) = nullptr);
+void renderSettings(Renderer& renderer);
+
 void debug(Renderer& renderer, bool topDown, bool* wireframe,
            const std::function<void()>& interaction,
-           const std::function<void()>& lighting);
+           const std::function<void()>& lighting,
+           bool separateSettings = false);
 void viewport(Backend::Texture* texture, bool topDown, ImVec2& contentMin,
               ImVec2& contentSize, ImVec2& imageMin, ImVec2& imageSize);
 

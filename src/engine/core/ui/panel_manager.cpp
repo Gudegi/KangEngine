@@ -1,6 +1,8 @@
 #include "panel_manager.hpp"
 #include "imgui_rhi_renderer.hpp"
 #include "imgui_theme.hpp"
+#include "utils/asset_path.hpp"
+#include <imgui_internal.h>
 #include <ImGuizmo.h>
 #include <GLFW/glfw3.h>
 #include <iostream>
@@ -13,7 +15,7 @@ PanelManager::PanelManager() : _fontSize(panelFontSize) {}
 PanelManager::~PanelManager() { shutdown(); }
 
 void PanelManager::shutdown() {
-    _panels.clear();
+    clearPanels();
     if (!_initialized)
         return;
     _renderer.reset();
@@ -36,7 +38,6 @@ void PanelManager::init(GLFWwindow* window, Backend::GraphicsDevice* device) {
     // io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;      // Enable
     // Gamepad Controls
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-    applyDraculaTheme(ImGui::GetStyle());
 
     if (!device)
         throw std::invalid_argument("PanelManager requires a graphics device");
@@ -67,12 +68,27 @@ void PanelManager::scaleDPI(GLFWwindow* window) {
     if (width > 0 && pixels > 0)
         _fontDensity = float(pixels) / width;
 #elif defined(__linux__)
-    const float dpiScale = getDPIScale(window);
-    ImGuiIO& io = ImGui::GetIO();
-    ImGuiStyle& style = ImGui::GetStyle();
-    style.ScaleAllSizes(dpiScale);
-    io.FontGlobalScale = dpiScale;
+    _dpiScale = getDPIScale(window);
 #endif
+}
+
+void PanelManager::applyAppearance(int theme, float scale, float fontSize) {
+    // Rebuild from unscaled metrics so repeated changes do not compound.
+    auto& style = ImGui::GetStyle();
+    style = ImGuiStyle();
+    applyDraculaTheme(style);
+    if (theme == 1)
+        ImGui::StyleColorsDark();
+    else if (theme == 2)
+        ImGui::StyleColorsLight();
+    auto& io = ImGui::GetIO();
+    io.FontGlobalScale = _dpiScale * scale;
+    style.ScaleAllSizes(io.FontGlobalScale);
+    if (_fontSize != fontSize || io.Fonts->Fonts.empty()) {
+        _fontSize = fontSize;
+        loadFont(getAssetPath("fonts/godoFont/GodoM.ttf"), true);
+        mergeIconFont(getAssetPath("fonts/IconFont/fa-solid-900.ttf"));
+    }
 }
 
 bool PanelManager::loadFont(const std::string& fontPath, bool loadKorean) {
@@ -128,6 +144,15 @@ void PanelManager::preRender(int width, int height, float deltaTime) {
 }
 
 void PanelManager::postRender(Backend::RenderTarget* target) {
+    // All panels share this context. Keep drag previews even with hints off.
+    if (!showTooltips) {
+        auto& context = *ImGui::GetCurrentContext();
+        if (!context.DragDropActive) {
+            for (auto* window : context.Windows)
+                if (window->Flags & ImGuiWindowFlags_Tooltip)
+                    window->Hidden = true;
+        }
+    }
     ImGui::Render();
     _renderer->render(ImGui::GetDrawData(), target);
 }

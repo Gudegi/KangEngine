@@ -414,7 +414,7 @@ void Exporter::writeChildren(const Prim& parent, const UsdPrim& target) {
     if (parent.getType() == PrimType::Mesh && parent.getRigidBody())
         names.insert("Visual");
     for (const auto* child : parent.getChildren()) {
-        if (child->getPath() == "/.Resources")
+        if (child->getPath() == "/.Resources" || editor.isPreview(child->getPath()))
             continue;
         const auto& name = child->getName();
         SceneValidation::checkName(parent, name);

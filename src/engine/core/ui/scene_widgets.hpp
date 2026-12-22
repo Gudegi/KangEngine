@@ -448,7 +448,8 @@ inline void drawContacts(ColliderPreview& preview, SceneColliders& state,
 inline void drawColliders(SceneColliders& state, Scene::Prim& root,
                           Scene::Prim* selected,
                           const glm::mat4& viewProjection, ImVec2 origin,
-                          ImVec2 size, PhysicsWorld* world = nullptr) {
+                          ImVec2 size, PhysicsWorld* world = nullptr,
+                          ImDrawList* drawList = nullptr) {
 #ifdef KANGENGINE_USE_PHYSX
     state.hasContacts = true;
 #endif
@@ -462,7 +463,8 @@ inline void drawColliders(SceneColliders& state, Scene::Prim& root,
 
     const auto tree = selected ? selected->getArticulationComponent() : nullptr;
     const bool links = tree && tree->hasJointTree();
-    ColliderPreview preview{ImGui::GetWindowDrawList(), origin, size, 0};
+    ColliderPreview preview{drawList ? drawList : ImGui::GetWindowDrawList(),
+                            origin, size, 0};
     preview.draw->PushClipRect(origin, {origin.x + size.x, origin.y + size.y},
                                true);
     if (state.bodyAxes || state.bodyCOM || state.jointAxes || state.robotCOM) {

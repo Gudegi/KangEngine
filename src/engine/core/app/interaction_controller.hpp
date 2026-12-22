@@ -148,6 +148,7 @@ class InteractionController {
 
 class GizmoController {
   public:
+    float scale = 1.0f;
     bool isUsing() const;
     bool isOver() const;
     GizmoOperation operation() const { return _operation; }

@@ -15,7 +15,9 @@
 #include "engine/scene/scene_backend.hpp"
 #include "engine/scene/debug_draw.hpp"
 #include "engine/core/ui/base_panel.hpp"
+#include "engine/core/ui/preferences.hpp"
 #include "engine/core/ui/renderer_widgets.hpp"
+#include "engine/core/ui/scene_widgets.hpp"
 #if defined(__APPLE__) && defined(KANGENGINE_USE_WEBGPU)
 #include "engine/core/window/mac_display_link.hpp"
 #endif
@@ -315,6 +317,7 @@ void App::close() {
     _sceneDocument.reset();
     _scene.reset();
     _interaction = InteractionController{};
+    _preferences.reset();
     _panelManager.shutdown();
     _uiReadback.reset();
     _uiOutputTarget.reset();
@@ -481,10 +484,8 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
     _measuredRenderFPS = 0.0f;
     if (_window.getGlfwWindow() || !hideUI) {
         _panelManager.init(this->getWindow(), _graphicsDevice.get());
-        _panelManager.loadFont(KE::getAssetPath("fonts/godoFont/GodoM.ttf"),
-                               true);
-        _panelManager.mergeIconFont(
-            KE::getAssetPath("fonts/IconFont/fa-solid-900.ttf"));
+        if (hideUI)
+            _panelManager.applyAppearance(0, 1.f, _panelManager.getFontSize());
         _panelManager.addPanel(std::make_unique<MenuBarPanel>(this));
         auto viewportPanel = std::make_unique<ViewportPanel>(this, &_camera);
         _editorViewportPanel = viewportPanel.get();
@@ -496,8 +497,8 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
         }
         _panelManager.addPanel(std::make_unique<ScenePanel>(this));
         _panelManager.addPanel(std::make_unique<PerformancePanel>(this));
-        _panelManager.addPanel(std::make_unique<RendererDebugPanel>(this));
         _panelManager.addPanel(std::make_unique<InspectorPanel>(this));
+        _panelManager.addPanel(std::make_unique<RendererDebugPanel>(this));
         if (!getWindow()) {
             _uiReadback = _graphicsDevice->createImageReadback();
             rebuildUIOutput();
@@ -533,7 +534,16 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
         lightPrim->setDirectionalLight(defaultLight);
     else
         getRenderer().setLight(defaultLight);
+    if (!hideUI)
+        _preferences = std::make_unique<Preferences>(*this);
     _initialized = true;
+}
+
+Preferences& App::preferences() {
+    requireOwnerThread();
+    if (!_preferences)
+        throw std::logic_error("Preferences require an initialized UI");
+    return *_preferences;
 }
 
 void App::registerBuiltinRenderResources() {
@@ -1082,6 +1092,10 @@ void App::executeFrame(bool update, bool displayPaced) {
 
     // ImGui::NewFrame() must come before any ImGui widget calls
     if (!_hideUI || _showExitConfirmation || _uiReadback) {
+        if (!_hideUI && !_preferences)
+            _preferences = std::make_unique<Preferences>(*this);
+        if (_preferences)
+            _preferences->beforeFrame();
         _panelManager.preRender(_width, _height,
                                 static_cast<float>(frameDelta));
         frameGuard.uiFrame = true;
@@ -1116,7 +1130,6 @@ void App::executeFrame(bool update, bool displayPaced) {
             _interaction.select(current);
     }
     if (_mousePickRequested && _colliders.picking() && !_physicsInspectorPick &&
-        getUILayoutMode() == UILayoutMode::Editor &&
         _interaction.mode() == InteractionMode::Inspect) {
         auto* hit = _colliders.pickBody(*_scene->getRootPrim(),
                                        _projectionMatrix * _viewMatrix,
@@ -1321,12 +1334,14 @@ void App::executeFrame(bool update, bool displayPaced) {
 }
 
 void App::setVSync(bool enabled) {
+    _vsyncSet = true;
     _vsync = _graphicsDevice ? _graphicsDevice->setVSync(enabled) : enabled;
 }
 
 bool App::getVSync() const { return _vsync; }
 
 void App::setRenderHz(float renderHz) {
+    _renderHzSet = true;
     _renderHz = (renderHz > 0.0f) ? renderHz : 0.0f;
 }
 
@@ -1371,23 +1386,27 @@ void App::setSimulationHotkeysEnabled(bool enabled) {
     _previewResetKeyWasDown = false;
 }
 
-bool App::physicsPreviewAvailable() {
-    return _physicsPreview.active() ||
-           (_sceneDocument && getUILayoutMode() == UILayoutMode::Editor &&
-            !_colliders.bodies(*_scene->getRootPrim()).empty());
+App::PlaybackMode App::playbackMode() {
+    // A running or paused preview keeps control until Stop, even with hidden UI.
+    if (_physicsPreview.active())
+        return PlaybackMode::Preview;
+    if (_playbackToggle)
+        return PlaybackMode::Motion;
+    if (_simulationHotkeysEnabled)
+        return PlaybackMode::Simulation;
+    if (!_hideUI && _sceneAuthoring && _sceneDocument && sceneColliders())
+        return PlaybackMode::Preview;
+    return PlaybackMode::Disabled;
 }
 
 void App::processPlaybackHotkeys() {
-    // Explicit application shortcuts own the keys until a preview starts.
-    const bool application = _simulationHotkeysEnabled || _playbackToggle;
-    const bool preview =
-        _physicsPreview.active() ||
-        (!application && !_hideUI && physicsPreviewAvailable());
-    if (!application && !preview)
-        return;
-
     if (!getWindow() && !_uiReadback)
         return;
+
+    const auto mode = playbackMode();
+    if (mode == PlaybackMode::Disabled)
+        return;
+    const bool preview = mode == PlaybackMode::Preview;
 
     const bool pauseKeyDown =
         isKeyPressed(GLFW_KEY_ENTER) || isKeyPressed(GLFW_KEY_KP_ENTER);
@@ -1414,17 +1433,18 @@ void App::processPlaybackHotkeys() {
     // Consume key edges even while editing, so held keys do not fire on focus
     // loss.
     if (!_hideUI && ImGui::GetCurrentContext()) {
-        if (isKeyboardInputCaptured() || ImGui::IsAnyItemActive() ||
+        if (isKeyboardInputCaptured() || _gizmo.isUsing() ||
+            ImGui::IsAnyItemActive() ||
             ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId |
                                             ImGuiPopupFlags_AnyPopupLevel))
             return;
     }
-    const auto handle = [this, preview](char key) {
+    const auto handle = [this, preview, mode](char key) {
         using Shortcut = InputController::Shortcut;
         const bool paused =
             preview ? !_physicsPreview.running() : isSimulationPaused();
         const auto action = _input->shortcut(
-            key, false, !preview && bool(_playbackToggle), paused);
+            key, false, mode == PlaybackMode::Motion, paused);
         if (preview) {
             if (auto command = _physicsPreview.actionForShortcut(action))
                 _physicsPreview.apply(*command, *_scene->getRootPrim(), _upAxis);
@@ -1436,7 +1456,7 @@ void App::processPlaybackHotkeys() {
                 _playbackToggle();
             break;
         case Shortcut::Pause:
-            setSimulationPaused(!isSimulationPaused());
+            setSimulationPaused(!paused);
             break;
         case Shortcut::Step:
             requestSimulationStep();
@@ -1646,21 +1666,55 @@ bool App::writePixelsPNG(const std::string& path, bool flipY) {
     return writeImagePNG(readImage(flipY), path);
 }
 
+void App::renderSceneColliders(ImVec2 origin, ImVec2 size, ImDrawList* drawList) {
+    if (auto* root = _scene->getRootPrim())
+        SceneWidgets::drawColliders(
+            _colliders, *root, getSelection().prim, _projectionMatrix * _viewMatrix,
+            origin, size, _physicsPreview.world(), drawList);
+}
+
+std::string App::motionPreviewRoot() {
+    if (!_sceneAuthoring || !_sceneDocument)
+        throw std::logic_error("Motion previews require an editable scene");
+    auto& root = _sceneDocument->editor.previewRoot;
+    if (root.empty())
+        root = Scene::PrimPath::nextAvailable(*_scene, "/MotionPreview");
+    return root;
+}
+
+bool App::isPreviewPrim(const Scene::Prim* prim) const {
+    return prim && _sceneDocument && _sceneDocument->editor.isPreview(prim->getPath());
+}
+
+SceneColliders* App::sceneColliders() {
+    auto* root = _scene->getRootPrim();
+    return root && !_colliders.bodies(*root).empty() ? &_colliders : nullptr;
+}
+
+bool App::drawPhysicsInspector() {
+    auto* colliders = sceneColliders();
+    if (!colliders && !_physicsInspector)
+        return false;
+    RendererWidgets::physicsInspectorContents(colliders, _physicsInspector);
+    return true;
+}
+
 void App::renderViewMenu() {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImVec2 origin = viewport->WorkPos;
     ImVec2 size = viewport->WorkSize;
-    SceneColliders* colliders = nullptr;
     const bool editor = getUILayoutMode() == UILayoutMode::Editor;
     if (editor) {
         if (!_editorViewportPanel || !_editorViewportPanel->isOpen())
             return;
         origin = _editorViewportPanel->imageMin();
         size = _editorViewportPanel->imageSize();
-        if (auto* root = _scene->getRootPrim();
-            root && !_colliders.bodies(*root).empty())
-            colliders = &_colliders;
     }
+    auto* colliders = sceneColliders();
+    // The undocked scene fills the framebuffer behind floating panels.
+    if (colliders && !editor)
+        renderSceneColliders(viewport->Pos, viewport->Size,
+                             ImGui::GetBackgroundDrawList());
     const auto renderOutput = [this] {
         const auto settings = _renderer.viewSettings();
         constexpr const char* labels[] = {"RGB", "Depth", "Normals",
@@ -1712,11 +1766,14 @@ void App::renderRecordingIndicator() {
 }
 
 void App::renderShortcutHelp() {
-    RendererWidgets::shortcutHelp(_showShortcutHelp, getCameraKeyboardEnabled(),
-                                  _playbackToggle && !_physicsPreview.active(),
-                                  _simulationHotkeysEnabled ||
-                                      physicsPreviewAvailable(),
-                                  true, true);
+    if (!_showShortcutHelp)
+        return;
+    const auto mode = playbackMode();
+    RendererWidgets::shortcutHelp(
+        _showShortcutHelp, getCameraKeyboardEnabled(),
+        mode == PlaybackMode::Motion,
+        mode == PlaybackMode::Simulation || mode == PlaybackMode::Preview,
+        true, true);
 }
 
 float App::getDeltaTime() const { return _renderVariable->deltaTime; }
@@ -1751,12 +1808,14 @@ void App::updateExternalRenderSize() {
 }
 
 void App::setCameraMoveSpeed(float speed) {
+    _moveSpeedSet = true;
     _input->moveSpeed = std::max(0.0f, speed);
 }
 
 void App::setInputController(std::unique_ptr<InputController> input) {
     if (!input)
         throw std::invalid_argument("Expected an input controller");
+    _inputSet = true;
     _input = std::move(input);
 }
 
@@ -2721,6 +2780,10 @@ Scene::Prim* App::manipulationTarget(const RayPickResult& result) const {
         !isManipulatablePrim(result.prim))
         return nullptr;
     auto* target = result.prim->resolveManipulationTarget();
+    // Only explicit control groups accept gizmo edits in a preview subtree.
+    if (isPreviewPrim(result.prim) &&
+        (!target || target->getManipulationPolicy() != Scene::ManipulationPolicy::Root))
+        return nullptr;
     return isManipulatablePrim(target) && target->isActiveInHierarchy()
                ? target
                : nullptr;

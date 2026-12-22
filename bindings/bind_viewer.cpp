@@ -71,6 +71,13 @@ class PyApp : public App {
   public:
     using App::App;
 
+    std::string sceneOpenWarning() const override {
+        py::gil_scoped_acquire gil;
+        if (auto warning = py::get_override(this, "_scene_open_warning"))
+            return warning().cast<std::string>();
+        return {};
+    }
+
     void onSceneReplaced(const std::shared_ptr<Scene::SceneBackend>& previous,
                          const Scene::SceneDocument* document) override {
         py::gil_scoped_acquire gil;
@@ -1132,6 +1139,19 @@ void bind_viewer(py::module& m) {
         .def("set_show_progress_bar", &MotionSequencerPanel::setShowProgressBar)
         .def("build_panel", &MotionSequencerPanel::buildPanel);
 
+    py::class_<PanelLayout>(m, "_PanelLayout")
+        .def("add_tool_panel", &PanelLayout::addToolPanel)
+        .def("add_workspace", &PanelLayout::addWorkspace, py::arg("name"),
+             py::arg("left") = py::tuple(), py::arg("bottom") = "",
+             py::arg("preview") = py::tuple(), py::arg("hidden") = py::tuple())
+        .def("select_workspace", &PanelLayout::selectWorkspace)
+        .def_property_readonly("workspace", &PanelLayout::workspace)
+        .def("has_panel", [](const PanelLayout& layout, const char* name) {
+            return layout.findPanel(name) != nullptr;
+        })
+        .def("is_panel_open", &PanelLayout::isPanelOpen)
+        .def("set_panel_open", &PanelLayout::setPanelOpen);
+
     // App class with trampoline for Python overrides
     py::class_<App, PyApp>(
         m, "App",
@@ -1236,6 +1256,12 @@ void bind_viewer(py::module& m) {
         .def("get_simulation_hotkeys_enabled",
              &App::getSimulationHotkeysEnabled)
         .def("_set_playback_toggle_callback", &App::setPlaybackToggleCallback)
+        .def("_enable_scene_authoring", &App::enableSceneAuthoring)
+        .def_property_readonly("_panel_layout", &App::panelLayout,
+                               py::return_value_policy::reference_internal)
+        .def_property_readonly("_physics_preview_active", &App::physicsPreviewActive)
+        .def("_motion_preview_root", &App::motionPreviewRoot)
+        .def("_draw_physics_inspector", &App::drawPhysicsInspector)
         .def("_set_physics_preview_factory", [](App& app, py::object factory) {
             if (factory.is_none()) {
                 app.setPhysicsPreviewFactory({});

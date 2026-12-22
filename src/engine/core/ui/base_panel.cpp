@@ -1,4 +1,6 @@
 #include "base_panel.hpp"
+#include "utils/asset_path.hpp"
+#include "preferences.hpp"
 #include "file_dialog.hpp"
 #include "scene_widgets.hpp"
 #include "renderer_widgets.hpp"
@@ -20,6 +22,7 @@
 #include "engine/scene/component/selection_component.hpp"
 #include "engine/scene/component/transform_component.hpp"
 #include "engine/scene/native/xform_token.hpp"
+#include "engine/scene/prim_path.hpp"
 #include <IconsFontAwesome7.h>
 #include <algorithm>
 #include <array>
@@ -34,6 +37,7 @@
 #include <limits>
 #include <type_traits>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace KE {
@@ -1151,7 +1155,7 @@ void PerformancePanel::buildResourceUsage() {
 }
 
 void PerformancePanel::buildPanel() {
-    if (!ImGui::Begin(name().c_str(), openPtr())) {
+    if (!ImGui::Begin(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
         ImGui::End();
         return;
     }
@@ -1161,12 +1165,15 @@ void PerformancePanel::buildPanel() {
             _app->setVSync(vsync);
         ImGui::SameLine();
         ImGui::Text("Displayed FPS: %.2f", _app->getMeasuredRenderFPS());
-        auto& renderer = _app->getRenderer();
-        RendererWidgets::performance(
-            renderer, _profileStatistic, _profileWindow,
-            [this] { buildTimingPlot(); }, [this] { buildResourceUsage(); });
+        buildProfiler();
     }
     ImGui::End();
+}
+
+void PerformancePanel::buildProfiler() {
+    RendererWidgets::performance(
+        _app->getRenderer(), _profileStatistic, _profileWindow,
+        [this] { buildTimingPlot(); }, [this] { buildResourceUsage(); });
 }
 
 RendererDebugPanel::RendererDebugPanel(App* app)
@@ -1178,7 +1185,7 @@ void RendererDebugPanel::buildPanel() {
     if (!_app)
         return;
 
-    if (!ImGui::Begin(name().c_str(), openPtr())) {
+    if (!ImGui::Begin(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
         ImGui::End();
         return;
     }
@@ -1192,8 +1199,7 @@ void RendererDebugPanel::buildPanel() {
             _app->setInteractionMode(
                 static_cast<InteractionMode>(interactionMode));
         }
-        ImGui::DragFloat("Camera Move Speed", &_app->inputController().moveSpeed, 0.2f,
-                         0.0f, 500.0f, "%.2f");
+        RendererWidgets::cameraMoveSpeed(_app->inputController().moveSpeed);
     };
 
     const auto lighting = [this] {
@@ -1220,8 +1226,16 @@ void RendererDebugPanel::buildPanel() {
         if (ImGui::ColorEdit3("Ambient", &light.ambient.x))
             _app->setLightAmbient(light.ambient);
     };
+    auto& layout = _app->panelLayout();
+    const bool separateSettings = layout.findPanel("Render Settings") != nullptr;
     RendererWidgets::debug(_app->getRenderer(), _app->presentedImageTopDown(),
-                           &_app->_renderWireframe, interaction, lighting);
+                           &_app->_renderWireframe, interaction, lighting,
+                           separateSettings);
+    if (separateSettings && ImGui::CollapsingHeader("Draw calls and GPU resources")) {
+        if (auto* performance = dynamic_cast<PerformancePanel*>(
+                layout.findPanel(PanelLayout::PANEL_PERFORMANCE)))
+            performance->buildProfiler();
+    }
     ImGui::End();
 }
 
@@ -1668,51 +1682,68 @@ void MenuBarPanel::saveSceneFile(const std::string& path) {
     }
 }
 
+namespace {
+#ifdef KANGENGINE_USE_USD
+constexpr auto sceneFilters = ".kscene,.usd,.usda,.usdc";
+#else
+constexpr auto sceneFilters = ".kscene";
+#endif
+} // namespace
+
+void MenuBarPanel::openSceneDialog() {
+    _sceneDialog = "OpenScene";
+    FileDialogService::instance().openFile(
+        _sceneDialog, "Open scene", sceneFilters,
+        std::filesystem::path(_app->_scenePath).parent_path().string());
+}
+
 void MenuBarPanel::buildPanel() {
     auto& dialog = FileDialogService::instance();
     if (ImGui::BeginMainMenuBar()) {
-        const bool editable = _app && !_app->_physicsPreview.active();
+        const bool authoring = _app && _app->_sceneAuthoring;
+        const bool editable = authoring && !_app->_physicsPreview.active();
         if (ImGui::BeginMenu("File")) {
-            const bool native = _app && _app->getWindow() && _app->getScene() &&
-                                _app->getScene()->getBackendType() ==
-                                    Scene::BackendType::Native;
-            const std::filesystem::path file = native ? _app->_scenePath : "";
-#ifdef KANGENGINE_USE_USD
-            constexpr auto filters = ".kscene,.usd,.usda,.usdc";
-#else
-            constexpr auto filters = ".kscene";
-#endif
-            if (ImGui::MenuItem("Open...", nullptr, false,
-                                native && _app->getRasterizer())) {
-                _sceneDialog = "OpenScene";
-                dialog.openFile(_sceneDialog, "Open scene", filters,
-                                file.parent_path().string());
+            if (authoring) {
+                const bool native = _app->getWindow() && _app->getScene() &&
+                                    _app->getScene()->getBackendType() ==
+                                        Scene::BackendType::Native;
+                const std::filesystem::path file = native ? _app->_scenePath : "";
+                if (ImGui::MenuItem(drawFileTools ? "Open Scene..." : "Open...", nullptr,
+                                    false, native && _app->getRasterizer()))
+                    openSceneDialog();
+                const bool save =
+                    ImGui::MenuItem(drawFileTools ? "Save Scene" : "Save", nullptr,
+                                    false, native && editable);
+                const bool saveAs =
+                    ImGui::MenuItem(drawFileTools ? "Save Scene As..." : "Save As...",
+                                    nullptr, false, native && editable);
+                if (saveAs || (save && file.empty())) {
+                    _sceneDialog = "SaveScene";
+                    dialog.openSave(_sceneDialog, "Save scene", sceneFilters,
+                                    file.parent_path().string(),
+                                    file.empty() ? "scene.kscene"
+                                                 : file.filename().string());
+                } else if (save) {
+                    saveSceneFile(_app->_scenePath);
+                }
+                ImGui::Separator();
+                if (drawFileTools) {
+                    drawFileTools();
+                    ImGui::Separator();
+                }
             }
-            const bool save =
-                ImGui::MenuItem("Save", nullptr, false, native && editable);
-            const bool saveAs =
-                ImGui::MenuItem("Save As...", nullptr, false, native && editable);
-            if (saveAs || (save && file.empty())) {
-                _sceneDialog = "SaveScene";
-                dialog.openSave(_sceneDialog, "Save scene", filters,
-                                file.parent_path().string(),
-                                file.empty() ? "scene.kscene"
-                                             : file.filename().string());
-            } else if (save) {
-                saveSceneFile(_app->_scenePath);
-            }
-            ImGui::Separator();
             if (ImGui::MenuItem("Exit")) {
                 if (_app)
                     _app->requestClose();
             }
             ImGui::EndMenu();
         }
-        if (const auto* kind = SceneWidgets::addMenu(editable))
-            addScenePrim(*_app, kind);
-        if (ImGui::BeginMenu("Settings")) {
-            ImGui::EndMenu();
+        if (authoring) {
+            if (const auto* kind = SceneWidgets::addMenu(editable))
+                addScenePrim(*_app, kind);
         }
+        if (_app)
+            _app->_preferences->menu();
         if (_app)
             _app->_panelManager.viewMenu();
         if (ImGui::BeginMenu("Help")) {
@@ -1732,9 +1763,8 @@ void MenuBarPanel::buildPanel() {
             _app->_panelManager.layoutButtons([this](float right) {
 #ifdef KANGENGINE_USE_PHYSX
                 using Action = Scene::ScenePhysicsPreview::Action;
-                auto& preview = _app->_physicsPreview;
-                if (!preview.active() && _app->getSimulationHotkeysEnabled() &&
-                    !_app->_playbackToggle) {
+                const auto mode = _app->playbackMode();
+                if (mode == App::PlaybackMode::Simulation) {
                     const bool running = !_app->isSimulationPaused();
                     const auto action =
                         SceneWidgets::physicsControls(right, running);
@@ -1744,7 +1774,8 @@ void MenuBarPanel::buildPanel() {
                         _app->setSimulationPaused(true);
                         _app->requestSimulationStep();
                     }
-                } else if (_app->physicsPreviewAvailable()) {
+                } else if (mode == App::PlaybackMode::Preview) {
+                    auto& preview = _app->_physicsPreview;
                     if (auto action = SceneWidgets::physicsControls(
                             right, preview.running(), preview.active(),
                             preview.error().c_str()))
@@ -1752,27 +1783,50 @@ void MenuBarPanel::buildPanel() {
                                       _app->_upAxis);
                 }
 #endif
-            });
+            }, _app->_preferences->showFPS());
         }
 
         ImGui::EndMainMenuBar();
     }
 
+    if (_app) {
+        _app->_panelManager.workspaceBar();
+        _app->_preferences->draw();
+    }
+
     if (!_sceneDialog.empty()) {
-        const auto available = ImGui::GetMainViewport()->WorkSize;
-        const float font = ImGui::GetFontSize();
-        ImGui::SetNextWindowSize({std::min(42 * font, available.x * 0.9f),
-                                  std::min(28 * font, available.y * 0.9f)},
-                                 ImGuiCond_Appearing);
         const auto result = dialog.display(_sceneDialog);
         if (result.path) {
             if (_sceneDialog == "OpenScene")
-                _app->_pendingScenePath = *result.path;
+                _sceneToOpen = *result.path;
             else
                 saveSceneFile(*result.path);
         }
         if (result.finished)
             _sceneDialog.clear();
+    }
+    if (!_sceneToOpen.empty()) {
+        const auto warning = _app->sceneOpenWarning();
+        bool open = warning.empty();
+        if (!open) {
+            constexpr auto title = "Open another scene?";
+            if (!ImGui::IsPopupOpen(title))
+                ImGui::OpenPopup(title);
+            if (ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                ImGui::TextUnformatted(warning.c_str());
+                const bool cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+                ImGui::SetItemDefaultFocus();
+                ImGui::SameLine();
+                open = !cancel && ImGui::Button("Discard and Open");
+                if (cancel)
+                    _sceneToOpen.clear();
+                if (cancel || open)
+                    ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+        }
+        if (open)
+            _app->_pendingScenePath = std::exchange(_sceneToOpen, {});
     }
     if (_app && !_app->_sceneFileError.empty()) {
         ImGui::OpenPopup("Scene file error");

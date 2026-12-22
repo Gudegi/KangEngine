@@ -508,6 +508,8 @@ RenderableHandle SceneRenderSystem::handle(const RenderComponent& component,
 void SceneRenderSystem::validateSceneRegistrations(
     const SceneEditorState& editor) const {
     for (const auto& [component, registration] : _registrations) {
+        if (registration.prim && editor.isPreview(registration.prim->getPath()))
+            continue;
         if (registration.skinnedMesh) {
             const auto it = editor.skins.find(registration.prim->getPath());
             if (it == editor.skins.end() ||

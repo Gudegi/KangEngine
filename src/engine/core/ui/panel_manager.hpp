@@ -17,6 +17,7 @@ class PanelManager : public PanelLayout {
   private:
     float _fontSize;
     float _fontDensity = 1.0f;
+    float _dpiScale = 1.0f;
     bool _initialized = false;
     std::unique_ptr<ImGuiRhiRenderer> _renderer;
 
@@ -47,6 +48,8 @@ class PanelManager : public PanelLayout {
     // Register a borrowed texture for the current UI frame only.
     ImTextureID textureId(Backend::Texture* texture);
     void shutdown();
+    void applyAppearance(int theme, float scale, float fontSize);
+    bool showTooltips = true;
 
     float getFontSize() { return _fontSize; }
 

@@ -1146,6 +1146,7 @@ struct Reader {
 
 struct Writer {
     const SceneResourceManager& resources;
+    const SceneEditorState& editor;
     bool zUpMeters;
     fs::path directory;
     Node meshes{YAML::NodeType::Map};
@@ -1222,7 +1223,7 @@ struct Writer {
     Node writeChildren(const Prim& parent) {
         Node children(YAML::NodeType::Map);
         for (const auto* prim : parent.getChildren()) {
-            if (prim->getPath() == "/.Resources")
+            if (prim->getPath() == "/.Resources" || editor.isPreview(prim->getPath()))
                 continue;
 
             const auto& name = prim->getName();
@@ -1534,7 +1535,7 @@ std::string write(const SceneResourceManager& resources, UpAxis upAxis,
         throw std::invalid_argument("Expected Y or Z upAxis");
     checkUnits(metersPerUnit);
 
-    Writer writer{resources, upAxis == UpAxis::Z && metersPerUnit == 1.,
+    Writer writer{resources, editor, upAxis == UpAxis::Z && metersPerUnit == 1.,
                   directory.empty()
                       ? fs::path{}
                       : fs::absolute(directory).lexically_normal()};

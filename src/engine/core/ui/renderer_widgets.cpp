@@ -15,6 +15,8 @@
 #include "engine/graphics/renderer/rasterizer.hpp"
 #include "engine/graphics/renderer/selection_outline_processor.hpp"
 #include <algorithm>
+#include <cmath>
+#include <imgui_internal.h>
 #include <map>
 
 namespace KE {
@@ -320,11 +322,35 @@ void physicsInspector(PhysicsDisplayOptions& o) {
         ImGui::TextDisabled("Inspect mode: pick collision surfaces.");
 }
 
+void physicsInspectorContents(SceneColliders* colliders,
+                              const std::function<void()>& inspector) {
+    if (!colliders && !inspector)
+        ImGui::TextDisabled("No physics inspection source connected");
+    if (colliders) {
+        ImGui::PushID("SceneColliders");
+        if (inspector)
+            ImGui::SeparatorText("Scene");
+        physicsInspector(*colliders);
+        if (!colliders->contacts) {
+            colliders->contactDisplay.reset();
+            colliders->contactCount = colliders->sleepingCount = 0;
+        }
+        ImGui::PopID();
+    }
+    if (inspector) {
+        if (colliders)
+            ImGui::SeparatorText("Runtime");
+        inspector();
+    }
+}
+
 void viewMenu(ImVec2 origin, ImVec2 size, bool editor,
               SceneColliders* colliders, const std::function<void()>& inspector,
               const std::function<void()>& renderOutput) {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float margin = style.ItemSpacing.x;
+    if (ImGui::GetTopMostPopupModal())
+        return;
     const float buttonSize = ImGui::GetFrameHeight();
     const ImVec2 padding = style.FramePadding;
     float offsetY = 0.0f;
@@ -353,22 +379,7 @@ void viewMenu(ImVec2 origin, ImVec2 size, bool editor,
             ImGui::SetTooltip("View");
         if (ImGui::BeginPopup("ViewOptions")) {
             if (ImGui::BeginMenu("Physics Inspector", colliders || inspector)) {
-                if (colliders) {
-                    ImGui::PushID("SceneColliders");
-                    if (inspector)
-                        ImGui::SeparatorText("Scene");
-                    physicsInspector(*colliders);
-                    if (!colliders->contacts) {
-                        colliders->contactDisplay.reset();
-                        colliders->contactCount = colliders->sleepingCount = 0;
-                    }
-                    ImGui::PopID();
-                }
-                if (inspector) {
-                    if (colliders)
-                        ImGui::SeparatorText("Runtime");
-                    inspector();
-                }
+                physicsInspectorContents(colliders, inspector);
                 ImGui::EndMenu();
             }
             if (!colliders && !inspector &&
@@ -637,70 +648,84 @@ void performance(Renderer& renderer, int& statistic, int& window,
     }
 }
 
-void debug(Renderer& renderer, bool topDown, bool* wireframe,
-           const std::function<void()>& interaction,
-           const std::function<void()>& lighting) {
-    constexpr ImGuiTreeNodeFlags defaultOpen = ImGuiTreeNodeFlags_DefaultOpen;
+bool cameraMoveSpeed(float& speed, const char* label) {
+    return ImGui::DragFloat(label ? label : "Camera Move Speed", &speed, .2f,
+                            0.f, maxMoveSpeed, label ? "%.2f units/s" : "%.2f",
+                            label ? ImGuiSliderFlags_AlwaysClamp : 0);
+}
+
+void selectionOutline(SelectionOutlineConfig& config,
+                      const char* (*label)(const char*)) {
+    ImGui::Checkbox(label ? label("##Enabled") : "Selection Outline",
+                    &config.enabled);
+    ImGui::ColorEdit4(label ? label("##Color") : "Selection Outline Color",
+                      &config.color.x);
+    ImGui::SliderFloat(label ? label("##Radius") : "Selection Outline Radius",
+                       &config.radius, minOutlineRadius, maxOutlineRadius, "%.1f px",
+                       ImGuiSliderFlags_AlwaysClamp);
+}
+
+namespace {
+void pushRenderWidth() {
     constexpr float minControlRatio = 0.48f;
     constexpr float labelWidthEm = 10.5f;
-    RendererSettings& rendererSettings = renderer.settings();
     const float available = ImGui::GetContentRegionAvail().x;
     ImGui::PushItemWidth(
         std::max(available * minControlRatio,
                  available - ImGui::GetFontSize() * labelWidthEm));
-    Rasterizer* rasterizer = renderer.rasterizer();
-    if (ImGui::CollapsingHeader("Controls", defaultOpen)) {
-        if (wireframe && renderer.capabilities().wireframe)
-            ImGui::Checkbox("Wireframe", wireframe);
-        ImGui::SeparatorText("Background");
-        auto background = rendererSettings.background;
-        const ImGuiColorEditFlags colorFlags =
-            rasterizer ? ImGuiColorEditFlags_None : ImGuiColorEditFlags_NoAlpha;
-        bool groundChanged = ImGui::Checkbox("Show Grid", &background.showGrid);
-        groundChanged |= ImGui::ColorEdit4("Grid Color",
-                                           &background.gridColor.x, colorFlags);
-        if (ImGui::ColorEdit4("Background Color", &background.backgroundColor.x,
-                              colorFlags))
-            renderer.setBackgroundColor(background.backgroundColor);
-        groundChanged |= ImGui::ColorEdit4(
-            "Checker A", &background.checkerColor1.x, colorFlags);
-        groundChanged |= ImGui::ColorEdit4(
-            "Checker B", &background.checkerColor2.x, colorFlags);
-        if (rasterizer) {
-            const char* groundShadingLabels[] = {"Phong", "PBR"};
-            int groundShading = static_cast<int>(background.groundShadingModel);
-            if (ImGui::Combo("Ground Shading", &groundShading,
-                             groundShadingLabels, 2)) {
-                background.groundShadingModel =
-                    static_cast<GroundShadingModel>(groundShading);
-                groundChanged = true;
-            }
+}
+
+void backgroundControls(Renderer& renderer) {
+    auto* rasterizer = renderer.rasterizer();
+    auto background = renderer.settings().background;
+    const ImGuiColorEditFlags colorFlags =
+        rasterizer ? ImGuiColorEditFlags_None : ImGuiColorEditFlags_NoAlpha;
+    bool groundChanged = ImGui::Checkbox("Show Grid", &background.showGrid);
+    groundChanged |= ImGui::ColorEdit4("Grid Color",
+                                       &background.gridColor.x, colorFlags);
+    if (ImGui::ColorEdit4("Background Color", &background.backgroundColor.x,
+                          colorFlags))
+        renderer.setBackgroundColor(background.backgroundColor);
+    groundChanged |= ImGui::ColorEdit4(
+        "Checker A", &background.checkerColor1.x, colorFlags);
+    groundChanged |= ImGui::ColorEdit4(
+        "Checker B", &background.checkerColor2.x, colorFlags);
+    if (rasterizer) {
+        const char* groundShadingLabels[] = {"Phong", "PBR"};
+        int groundShading = static_cast<int>(background.groundShadingModel);
+        if (ImGui::Combo("Ground Shading", &groundShading,
+                         groundShadingLabels, 2)) {
+            background.groundShadingModel =
+                static_cast<GroundShadingModel>(groundShading);
+            groundChanged = true;
         }
-        groundChanged |= ImGui::SliderFloat(
-            "Ground Metallic", &background.groundMetallic, 0.0f, 1.0f);
-        groundChanged |= ImGui::SliderFloat(
-            "Ground Roughness", &background.groundRoughness, 0.04f, 1.0f);
-        groundChanged |= ImGui::DragFloat("Grid Scale", &background.gridScale,
-                                          0.05f, 0.05f, 20.0f);
-        groundChanged |=
-            ImGui::DragFloat("Grid Line Width", &background.gridLineWidth,
-                             0.001f, 0.001f, 0.49f);
-        if (rasterizer)
-            groundChanged |= ImGui::SliderFloat(
-                "Grid Emission", &background.gridEmission, 0.0f, 2.0f);
-        if (groundChanged)
-            renderer.setGroundStyle(background);
-
-        interaction();
     }
+    groundChanged |= ImGui::SliderFloat(
+        "Ground Metallic", &background.groundMetallic, 0.0f, 1.0f);
+    groundChanged |= ImGui::SliderFloat(
+        "Ground Roughness", &background.groundRoughness, 0.04f, 1.0f);
+    groundChanged |= ImGui::DragFloat("Grid Scale", &background.gridScale,
+                                      0.05f, 0.05f, 20.0f);
+    groundChanged |=
+        ImGui::DragFloat("Grid Line Width", &background.gridLineWidth,
+                         0.001f, 0.001f, 0.49f);
+    if (rasterizer)
+        groundChanged |= ImGui::SliderFloat(
+            "Grid Emission", &background.gridEmission, 0.0f, 2.0f);
+    if (groundChanged)
+        renderer.setGroundStyle(background);
+}
 
+void exposureControls(Renderer& renderer) {
+    constexpr ImGuiTreeNodeFlags defaultOpen = ImGuiTreeNodeFlags_DefaultOpen;
+    auto& rendererSettings = renderer.settings();
     if (ImGui::CollapsingHeader("Exposure", defaultOpen)) {
         float exposure = rendererSettings.exposure;
         if (ImGui::SliderFloat("Linear Exposure", &exposure, 0.0f, 5.0f))
             renderer.setExposure(exposure);
     }
 
-    if (rasterizer && ImGui::CollapsingHeader("Post Processing", defaultOpen)) {
+    if (renderer.rasterizer() && ImGui::CollapsingHeader("Post Processing", defaultOpen)) {
         ImGui::SliderFloat("Gamma Correction", &rendererSettings.gamma, 0.f,
                            5.f);
         const char* toneMapLabels[] = {"None", "Reinhard Simple", "Exponential",
@@ -726,25 +751,15 @@ void debug(Renderer& renderer, bool topDown, bool* wireframe,
                              &rendererSettings.bloom.downsample, 1, 8);
         }
     }
+}
 
-    if (renderer.capabilities().selectionOutline &&
-        ImGui::CollapsingHeader("Selection")) {
-        if (SelectionOutlineProcessor* outline = renderer.selectionOutline()) {
-            SelectionOutlineConfig& config = outline->config();
-            ImGui::Checkbox("Selection Outline", &config.enabled);
-            float outlineColor[4] = {config.color.r, config.color.g,
-                                     config.color.b, config.color.a};
-            if (ImGui::ColorEdit4("Selection Outline Color", outlineColor)) {
-                config.color = glm::vec4(outlineColor[0], outlineColor[1],
-                                         outlineColor[2], outlineColor[3]);
-            }
-            ImGui::SliderFloat("Selection Outline Radius", &config.radius, 1.0f,
-                               8.0f, "%.1f px");
-        }
-    }
+void cascadeTint(Rasterizer& rasterizer) {
+    bool tint = rasterizer.getDebugCsmCascadeTint();
+    if (ImGui::Checkbox("Debug CSM Cascade Tint", &tint))
+        rasterizer.setDebugCsmCascadeTint(tint);
+}
 
-    lighting();
-
+void shadowControls(Rasterizer* rasterizer, bool diagnostics) {
     if (rasterizer && ImGui::CollapsingHeader("Shadows")) {
         float distance = rasterizer->getShadowDistance();
         if (ImGui::SliderFloat("Shadow Distance", &distance, 0.0f, 300.0f)) {
@@ -775,18 +790,93 @@ void debug(Renderer& renderer, bool topDown, bool* wireframe,
             if (ImGui::Checkbox("Tight Shadow Fit", &useTightShadowFit)) {
                 rasterizer->setUseTightShadowFit(useTightShadowFit);
             }
-            bool debugCascadeTint = rasterizer->getDebugCsmCascadeTint();
-            if (ImGui::Checkbox("Debug CSM Cascade Tint", &debugCascadeTint)) {
-                rasterizer->setDebugCsmCascadeTint(debugCascadeTint);
-            }
+            if (diagnostics)
+                cascadeTint(*rasterizer);
         }
     }
+}
 
+void qualityPreset(Rasterizer& rasterizer, BloomConfig& bloom) {
+    struct Preset {
+        const char* name;
+        int samples, iterations, downsample;
+    };
+    constexpr Preset presets[] = {
+        {"Preview", 2, 2, 4}, {"Balanced", 8, 4, 2}, {"High", 16, 6, 1}};
+    const auto matches = [&](const Preset& preset) {
+        return rasterizer.getShadowPcfSamples() == preset.samples &&
+               bloom.iterations == preset.iterations &&
+               bloom.downsample == preset.downsample;
+    };
+    const char* current = "Custom";
+    for (const auto& preset : presets)
+        if (matches(preset))
+            current = preset.name;
+    if (ImGui::BeginCombo("Quality", current)) {
+        for (const auto& preset : presets) {
+            if (ImGui::Selectable(preset.name, matches(preset))) {
+                rasterizer.setShadowPcfSamples(preset.samples);
+                bloom.iterations = preset.iterations;
+                bloom.downsample = preset.downsample;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("Adjust shadow filtering and bloom sampling.");
+}
+} // namespace
+
+void renderSettings(Renderer& renderer) {
+    pushRenderWidth();
+    auto* rasterizer = renderer.rasterizer();
+    if (rasterizer)
+        qualityPreset(*rasterizer, renderer.settings().bloom);
+    else {
+        ImGui::BeginDisabled();
+        ImGui::TextWrapped("Quality, post processing and shadows require the native renderer.");
+        ImGui::EndDisabled();
+    }
+    exposureControls(renderer);
+    shadowControls(rasterizer, false);
+    if (ImGui::CollapsingHeader("Background and grid"))
+        backgroundControls(renderer);
+    ImGui::PopItemWidth();
+}
+
+void debug(Renderer& renderer, bool topDown, bool* wireframe,
+           const std::function<void()>& interaction,
+           const std::function<void()>& lighting, bool separateSettings) {
+    constexpr ImGuiTreeNodeFlags defaultOpen = ImGuiTreeNodeFlags_DefaultOpen;
+    pushRenderWidth();
+    Rasterizer* rasterizer = renderer.rasterizer();
+    if (ImGui::CollapsingHeader("Controls", defaultOpen)) {
+        if (wireframe && renderer.capabilities().wireframe)
+            ImGui::Checkbox("Wireframe", wireframe);
+        if (!separateSettings) {
+            ImGui::SeparatorText("Background");
+            backgroundControls(renderer);
+        }
+        interaction();
+    }
+    if (!separateSettings)
+        exposureControls(renderer);
+    if (renderer.capabilities().selectionOutline &&
+        ImGui::CollapsingHeader("Selection")) {
+        if (auto* outline = renderer.selectionOutline())
+            selectionOutline(outline->config());
+    }
+
+    lighting();
+
+    if (!separateSettings)
+        shadowControls(rasterizer, true);
     ImGui::PopItemWidth();
     if (!rasterizer)
         return;
 
     if (ImGui::CollapsingHeader("Diagnostics")) {
+        if (separateSettings && rasterizer->getUseCsm())
+            cascadeTint(*rasterizer);
         bool frustumCulling = rasterizer->isFrustumCullingEnabled();
         if (ImGui::Checkbox("Frustum Culling", &frustumCulling)) {
             rasterizer->setFrustumCullingEnabled(frustumCulling);
