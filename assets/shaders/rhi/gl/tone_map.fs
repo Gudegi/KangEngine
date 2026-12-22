@@ -3,7 +3,7 @@ in vec2 TexCoord;
 out vec4 FragColor;
 
 uniform sampler2D ke_g3_b0;
-layout(std140) uniform ke_g3_b2 { vec4 uToneMapParams; };
+layout(std140) uniform ke_g3_b2 { vec4 uToneMapParams; float straightAlpha; };
 
 // https://knarkowicz.wordpress.com/2016/01/06/aces-filmic-tone-mapping-curve/
 vec3 acesNarkowicz(vec3 x) {
@@ -42,6 +42,9 @@ void main() {
     int toneMapMode = int(uToneMapParams.y);
     float exposure = uToneMapParams.z;
 
+    // Undo MSAA coverage and blending in linear space before PNG encoding.
+    if (straightAlpha > 0.5)
+        color.rgb = color.a > 0.0 ? color.rgb / color.a : vec3(0.0);
     vec3 mapped = color.rgb * uToneMapParams.w;
     if (toneMapMode == 1) {
         mapped = mapped * exposure;

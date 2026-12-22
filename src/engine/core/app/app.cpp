@@ -827,24 +827,24 @@ void App::renderSceneToFramebuffer(Camera& camera, Backend::Framebuffer* target,
 }
 
 Backend::Texture* App::renderActiveSceneCameraPreview(int width, int height,
-                                                      float aspectOverride) {
+                                                      float aspectOverride,
+                                                      RenderImage* capture) {
+    if (!syncActiveSceneCameraView())
+        return nullptr;
+    return renderCameraPreview(_sceneCamera, width, height, aspectOverride,
+                               true, false, capture);
+}
+
+Backend::Texture* App::renderCameraPreview(Camera camera, int width, int height,
+                                          float aspect, bool includeDebug,
+                                          bool transparent,
+                                          RenderImage* capture) {
     if (!_graphicsDevice || !getRasterizer() || width <= 1 || height <= 1)
         return nullptr;
-
-    Scene::Prim* prim = activeSceneCameraPrim();
-    if (!prim || !prim->hasCameraComponent())
-        return nullptr;
-    auto component = prim->getCameraComponent();
-    if (!component || !component->isAttached())
-        return nullptr;
-
-    const float aspect = aspectOverride > 0.0f ? aspectOverride
-                                               : static_cast<float>(width) /
-                                                     static_cast<float>(height);
-    const glm::mat4 view = component->viewMatrix();
-    const glm::mat4 proj = component->projectionMatrix(aspect);
-    getRenderer().syncSceneLights(getScene());
-    return _renderer.renderCameraPreview(view, proj, width, height);
+    camera.setAspectRatio(aspect > 0 ? aspect : float(width) / height);
+    _renderer.syncSceneLights(getScene());
+    return _renderer.renderCameraPreview(camera, _upAxis, width, height,
+                                         includeDebug, transparent, capture);
 }
 
 bool App::writeActiveSceneCameraPreviewPNG(int width, int height,
@@ -853,41 +853,39 @@ bool App::writeActiveSceneCameraPreviewPNG(int width, int height,
         renderActiveSceneCameraPreview(width, height, aspectOverride);
     if (!rendered || rendered->getWidth() <= 0 || rendered->getHeight() <= 0)
         return false;
+    const auto image = _renderer.readCameraPreview();
+    return writeScreenshotFrame(&image);
+}
 
+bool App::writeScreenshotFrame(const RenderImage* camera) {
     namespace fs = std::filesystem;
-    fs::path outDir = fs::path(".") / "tmp" / "camera_view";
+    fs::path directory = fs::path(".") / "tmp";
+    if (camera)
+        directory /= "camera_view";
+    const char* label = camera ? "camera screenshot" : "screenshot";
     std::error_code ec;
-    fs::create_directories(outDir, ec);
+    fs::create_directories(directory, ec);
     if (ec) {
-        fmt::print("Failed to create camera screenshot directory {}: {}\n",
-                   outDir.string(), ec.message());
+        fmt::print("Failed to create {} directory {}: {}\n", label,
+                   directory.string(), ec.message());
         return false;
     }
 
     const auto now = std::chrono::system_clock::now();
-    const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                           now.time_since_epoch()) %
-                       1000;
-    const std::time_t nowTime = std::chrono::system_clock::to_time_t(now);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        now.time_since_epoch()) % 1000;
+    const std::time_t time = std::chrono::system_clock::to_time_t(now);
     std::tm localTime{};
-    localtime_r(&nowTime, &localTime);
+    localtime_r(&time, &localTime);
 
     std::ostringstream name;
-    name << "camera_view_" << _frameIndex << "_"
-         << std::put_time(&localTime, "%Y%m%d_%H%M%S") << "_" << std::setw(3)
-         << std::setfill('0') << nowMs.count() << ".png";
-    const fs::path outPath = outDir / name.str();
-
-    auto image = _renderer.readCameraPreview(true);
-    if (image.pixels.empty())
-        return false;
-    const bool ok =
-        stbi_write_png(outPath.string().c_str(), image.width, image.height, 3,
-                       image.pixels.data(), image.width * 3) != 0;
-    if (ok)
-        fmt::print("Saved camera screenshot: {}\n", outPath.string());
-    else
-        fmt::print("Failed to save camera screenshot: {}\n", outPath.string());
+    if (camera)
+        name << "camera_view_";
+    name << _frameIndex << "_" << std::put_time(&localTime, "%Y%m%d_%H%M%S")
+         << "_" << std::setw(3) << std::setfill('0') << ms.count() << ".png";
+    const auto path = (directory / name.str()).string();
+    const bool ok = camera ? writeImagePNG(*camera, path) : writePixelsPNG(path, true);
+    fmt::print("{} {}: {}\n", ok ? "Saved" : "Failed to save", label, path);
     return ok;
 }
 
@@ -1637,43 +1635,15 @@ std::vector<uint8_t> App::readRgbPixelsResized(int width, int height,
     return _renderer.readImageResized(width, height, flipY).pixels;
 }
 
-bool App::writePixelsPNG(const std::string& path, bool flipY) {
-    auto image = readImage(flipY);
-    if (image.pixels.empty())
+bool App::writeImagePNG(const RenderImage& image, const std::string& path) {
+    if (!image.hasPackedPixels())
         return false;
-    return stbi_write_png(path.c_str(), image.width, image.height, 3,
-                          image.pixels.data(), image.width * 3) != 0;
+    return stbi_write_png(path.c_str(), image.width, image.height, image.channels,
+                          image.pixels.data(), image.width * image.channels) != 0;
 }
 
-bool App::writeScreenshotFrame() {
-    namespace fs = std::filesystem;
-    fs::path outDir = fs::path(".") / "tmp";
-    std::error_code ec;
-    fs::create_directories(outDir, ec);
-    if (ec) {
-        fmt::print("Failed to create screenshot directory {}: {}\n",
-                   outDir.string(), ec.message());
-        return false;
-    }
-
-    const auto now = std::chrono::system_clock::now();
-    const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                           now.time_since_epoch()) %
-                       1000;
-    const std::time_t nowTime = std::chrono::system_clock::to_time_t(now);
-    std::tm localTime{};
-    localtime_r(&nowTime, &localTime);
-
-    std::ostringstream name;
-    name << _frameIndex << "_" << std::put_time(&localTime, "%Y%m%d_%H%M%S")
-         << "_" << std::setw(3) << std::setfill('0') << nowMs.count() << ".png";
-    const fs::path outPath = outDir / name.str();
-    const bool ok = writePixelsPNG(outPath.string(), true);
-    if (ok)
-        fmt::print("Saved screenshot: {}\n", outPath.string());
-    else
-        fmt::print("Failed to save screenshot: {}\n", outPath.string());
-    return ok;
+bool App::writePixelsPNG(const std::string& path, bool flipY) {
+    return writeImagePNG(readImage(flipY), path);
 }
 
 void App::renderViewMenu() {

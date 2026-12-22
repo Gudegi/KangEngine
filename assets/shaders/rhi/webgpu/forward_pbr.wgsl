@@ -79,7 +79,7 @@ struct Material {
     let albedo = max(base.rgb, vec3f(0));
     let direct = directLighting(input, n, albedo, metallic, roughness,
                                 shadowAmount(input, front));
-    return vec4f((lights.ambient.rgb * albedo * ao + direct + emissive) *
+    return forwardColor(vec4f((lights.ambient.rgb * albedo * ao + direct + emissive) *
                      shadowTint(input),
-                 base.a);
+                 base.a));
 }

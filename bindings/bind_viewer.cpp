@@ -1313,31 +1313,15 @@ void bind_viewer(py::module& m) {
         .def(
             "read_rgb_pixels",
             [](App& self, bool flipY) {
-                auto image = self.readImage(flipY);
-                const int width = image.width;
-                const int height = image.height;
-                if (image.pixels.size() !=
-                    static_cast<std::size_t>(width) *
-                        static_cast<std::size_t>(height) * 3)
-                    throw std::runtime_error("Framebuffer RGB readback failed");
-                py::array_t<uint8_t> out({height, width, 3});
-                std::memcpy(out.mutable_data(), image.pixels.data(),
-                            image.pixels.size());
-                return out;
+                return imageArray(self.readImage(flipY));
             },
             py::arg("flip_y") = true,
             "Read the current framebuffer as a uint8 RGB numpy array.")
         .def(
             "read_rgb_pixels_resized",
             [](App& self, int width, int height, bool flipY) {
-                std::vector<uint8_t> pixels =
-                    self.readRgbPixelsResized(width, height, flipY);
-                if (pixels.size() != static_cast<std::size_t>(width) *
-                                         static_cast<std::size_t>(height) * 3)
-                    throw std::runtime_error("Framebuffer RGB readback failed");
-                py::array_t<uint8_t> out({height, width, 3});
-                std::memcpy(out.mutable_data(), pixels.data(), pixels.size());
-                return out;
+                return imageArray({width, height,
+                                   self.readRgbPixelsResized(width, height, flipY)});
             },
             py::arg("width"), py::arg("height"), py::arg("flip_y") = true,
             "Resize the completed frame and return uint8 RGB.")

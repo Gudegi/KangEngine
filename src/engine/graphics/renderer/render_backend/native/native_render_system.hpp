@@ -91,7 +91,8 @@ class NativeRenderSystem final : public RenderBackend {
                   bool presentToScreen) override;
     Backend::Texture* renderCameraPreview(const glm::mat4& view,
                                           const glm::mat4& projection,
-                                          int width, int height);
+                                          int width, int height,
+                                          RenderImage* capture = nullptr);
 
     Backend::Framebuffer* outputFramebuffer() const { return _output; }
     Backend::Framebuffer* previewFramebuffer() const;
@@ -99,7 +100,7 @@ class NativeRenderSystem final : public RenderBackend {
     RenderImage readImageResized(int width, int height, bool flipY) override;
     std::optional<uint64_t> requestImage(bool flipY) override;
     std::optional<RenderImageCapture> pollImage() override;
-    RenderImage readCameraPreview(bool flipY);
+    RenderImage readCameraPreview(bool flipY, bool withAlpha = false);
     int sampleCount() const;
     void rebuildSceneRenderTarget();
     void rebuildSceneClearTarget(const glm::vec4& clearColor);
@@ -160,10 +161,16 @@ class NativeRenderSystem final : public RenderBackend {
     std::unique_ptr<Backend::RenderTarget> _sceneDrawTarget;
     std::unique_ptr<Backend::RenderTarget> _sceneRenderTarget;
     std::unique_ptr<Backend::Framebuffer> _selectionMaskFramebuffer;
-    std::unique_ptr<Backend::Framebuffer> _previewFramebuffer;
-    std::unique_ptr<PostProcessor> _previewPostProcessor;
-    int _previewPostWidth = 0;
-    int _previewPostHeight = 0;
+    struct CameraTarget {
+        std::unique_ptr<Backend::Framebuffer> scene;
+        std::unique_ptr<PostProcessor> post;
+        std::unique_ptr<OffscreenTarget> resources;
+    };
+    CameraTarget _preview;
+    std::unique_ptr<CameraTarget> _capture;
+    bool _capturedLastFrame = false;
+    void postProcess(PostProcessor& post, Backend::Texture* source,
+                     bool straightAlpha = false);
     std::unique_ptr<PostProcessor> _postProcessor;
     std::unique_ptr<SelectionOutlineProcessor> _selectionOutlineProcessor;
     std::unique_ptr<Rasterizer> _rasterizer;

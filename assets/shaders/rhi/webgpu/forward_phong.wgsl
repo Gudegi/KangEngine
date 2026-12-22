@@ -54,5 +54,5 @@ struct Material {
                  input.color.rgb +
              pow(max(dot(n, h), 0.0), max(material.ambientShininess.w, 1.0)) *
                  specular);
-    return vec4f(lit * shadowTint(input), alpha);
+    return forwardColor(vec4f(lit * shadowTint(input), alpha));
 }

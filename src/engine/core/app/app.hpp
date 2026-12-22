@@ -188,11 +188,15 @@ class App {
                                  const Scene::SceneDocument*) {}
 
     Scene::Prim* defaultDirectionalLightPrim();
+    Backend::Texture* renderCameraPreview(Camera camera, int width, int height,
+                                          float aspect, bool includeDebug,
+                                          bool transparent = false,
+                                          RenderImage* capture = nullptr);
     Scene::Prim* activeSceneCameraPrim() const;
     bool syncActiveSceneCameraView();
     void updateExternalRenderSize();
     void registerCallbacks();
-    bool writeScreenshotFrame();
+    bool writeScreenshotFrame(const RenderImage* camera = nullptr);
     void renderRecordingIndicator();
     void renderViewMenu();
     bool physicsPreviewAvailable();
@@ -362,7 +366,8 @@ class App {
                                   int width, int height, bool clear = true);
     Backend::Texture*
     renderActiveSceneCameraPreview(int width, int height,
-                                   float aspectOverride = 0.0f);
+                                   float aspectOverride = 0.0f,
+                                   RenderImage* capture = nullptr);
     bool writeActiveSceneCameraPreviewPNG(int width, int height,
                                           float aspectOverride = 0.0f);
 
@@ -678,6 +683,7 @@ class App {
     std::vector<uint8_t> readRgbPixels(bool flipY = true);
     std::vector<uint8_t> readRgbPixelsResized(int width, int height,
                                               bool flipY = true);
+    static bool writeImagePNG(const RenderImage& image, const std::string& path);
     bool writePixelsPNG(const std::string& path, bool flipY = true);
 };
 

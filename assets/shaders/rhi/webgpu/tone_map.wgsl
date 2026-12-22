@@ -1,5 +1,11 @@
 #import "common/fullscreen.wgsl"
-#import "common/post_single_input.wgsl"
+@group(3) @binding(0) var source: texture_2d<f32>;
+@group(3) @binding(1) var sourceSampler: sampler;
+struct ToneMapParams {
+    values: vec4f,
+    straightAlpha: f32,
+};
+@group(3) @binding(2) var<uniform> toneMap: ToneMapParams;
 
 // Narkowicz ACES approximation and Stephen Hill/MJP BakingLab fitted ACES,
 // with the same coefficients and attribution as tone_map.fs.
@@ -23,7 +29,11 @@ fn acesFitted(input: vec3f) -> vec3f {
 
 @fragment fn fs(input: Vertex) -> @location(0) vec4f {
     let color = textureSample(source, sourceSampler, input.uv);
+    let params = toneMap.values;
     var mapped = color.rgb * params.w;
+    if toneMap.straightAlpha > .5 {
+        mapped = select(vec3f(0), mapped / max(color.a, 1e-8), color.a > 0);
+    }
     switch i32(params.y) {
         case 1: {
             mapped *= params.z;

@@ -47,5 +47,5 @@ fn gridAA(uv: vec2f, lineWidth: f32) -> f32 {
     let lighting =
         lights.ambient.rgb + (1.0 - shadowValue) * diffuse * lights.color.rgb;
     let color = vec4f(base.rgb * lighting * shadowTint(input), base.a);
-    return mix(color, ground.grid * input.color, mask);
+    return forwardColor(mix(color, ground.grid * input.color, mask));
 }

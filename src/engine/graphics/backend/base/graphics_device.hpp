@@ -473,6 +473,9 @@ class CommandEncoder {
     virtual std::unique_ptr<CommandBuffer> finish() = 0;
 };
 
+// CPU framebuffer reads return tightly packed RGB8 or RGBA8.
+constexpr int colorChannels(bool withAlpha) { return withAlpha ? 4 : 3; }
+
 class Framebuffer {
   public:
     virtual ~Framebuffer() = default;
@@ -481,7 +484,8 @@ class Framebuffer {
     virtual void resize(int scrWidth, int scrHeight) = 0;
     virtual void resolve() = 0;
     virtual void blitToScreen(int scrWidth, int scrHeight) = 0;
-    virtual std::vector<uint8_t> readColorPixels(bool flipY = true) = 0;
+    virtual std::vector<uint8_t> readColorPixels(bool flipY = true,
+                                                 bool withAlpha = false) = 0;
     virtual std::vector<uint8_t> readColorPixelsResized(int width, int height,
                                                         bool flipY = true) = 0;
     virtual Texture* getColorTexture() = 0;

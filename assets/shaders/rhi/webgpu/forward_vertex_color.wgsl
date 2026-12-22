@@ -7,8 +7,8 @@
     @builtin(front_facing) front: bool
 ) -> @location(0) vec4f {
     let n = normalAt(input, front, vec3f(0), false);
-    return vec4f(colorLight(n, input.viewPosition, input.color.rgb,
+    return forwardColor(vec4f(colorLight(n, input.viewPosition, input.color.rgb,
                             shadowAmount(input, front)) *
                      shadowTint(input),
-                 input.color.a);
+                 input.color.a));
 }

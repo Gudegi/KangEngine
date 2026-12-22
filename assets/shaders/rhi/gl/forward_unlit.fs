@@ -1,5 +1,5 @@
 #version 410 core
-layout(location = 0) out vec4 outColor;
+#import "forward_output.glsl"
 in vec4 vColor;
 in vec2 TexCoord;
 
@@ -17,5 +17,5 @@ void main() {
         color.a = baseColor.a * vColor.a * texture(ke_g3_b2, TexCoord).r;
     if (int(alphaParams.x + 0.5) == 1 && color.a < alphaParams.y)
         discard;
-    outColor = color;
+    writeForwardColor(color);
 }

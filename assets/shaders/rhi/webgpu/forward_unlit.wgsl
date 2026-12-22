@@ -26,5 +26,5 @@ struct Material {
     if (i32(material.alpha.x + .5) == 1 && color.a < material.alpha.y) {
         discard;
     }
-    return color;
+    return forwardColor(color);
 }

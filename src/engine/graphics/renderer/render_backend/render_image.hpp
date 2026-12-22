@@ -20,8 +20,14 @@ struct CudaRenderImage {
 struct RenderImage {
     int width = 0;
     int height = 0;
-    // Packed RGB8 after configured tone mapping and gamma; no row padding.
+    // Packed RGB8 or straight-alpha RGBA8 after tone mapping and gamma.
     std::vector<uint8_t> pixels;
+    int channels = 3;
+
+    bool hasPackedPixels() const {
+        return width > 0 && height > 0 && (channels == 3 || channels == 4) &&
+               pixels.size() == std::size_t(width) * height * channels;
+    }
 };
 
 struct RenderImageCapture {

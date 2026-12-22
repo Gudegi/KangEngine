@@ -405,7 +405,7 @@ void PostProcessor::ensureBloomCompositeBindings(Backend::Texture* scene,
 
 void PostProcessor::process(Backend::Texture* src, float gamma,
                             ToneMapMode toneMapMode, float tonemapExposure,
-                            const BloomConfig& bloom, float exposure) {
+                            const BloomConfig& bloom, float exposure, bool straightAlpha) {
     if (!src || _width <= 0 || _height <= 0)
         return;
 
@@ -421,7 +421,8 @@ void PostProcessor::process(Backend::Texture* src, float gamma,
         HDRSource = _bloomCompositeFBO->getColorTexture();
     }
 
-    renderToneMapPass(HDRSource, gamma, toneMapMode, tonemapExposure, exposure);
+    renderToneMapPass(HDRSource, gamma, toneMapMode, tonemapExposure, exposure,
+                      straightAlpha);
 }
 
 void PostProcessor::ensureBloomBuffers(const BloomConfig& bloom) {
@@ -567,12 +568,14 @@ void PostProcessor::renderBloomCompositePass(Backend::Texture* scene,
 
 void PostProcessor::renderToneMapPass(Backend::Texture* src, float gamma,
                                       ToneMapMode toneMapMode,
-                                      float tonemapExposure, float exposure) {
+                                      float tonemapExposure, float exposure,
+                                      bool straightAlpha) {
     if (!src || !_toneMapOutputTarget || _width <= 0 || _height <= 0)
         return;
     ensureToneMapBindings(src);
     auto scope = _device->profileContext()->cpuScope("render/post/tone_map");
     ToneMapParams params;
+    params.straightAlpha = straightAlpha ? 1.f : 0.f;
     params.values =
         glm::vec4(gamma < 0.01f ? 1.0f : gamma,
                   static_cast<float>(toneMapMode), tonemapExposure, exposure);

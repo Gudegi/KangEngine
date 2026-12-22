@@ -47,5 +47,5 @@ fn checkerPattern(uv: vec2f) -> f32 {
     let direct = (albedo * max(dot(n, l), 0.0) + spec) * lights.color.rgb;
     let lit = lights.ambient.rgb * albedo +
               (1.0 - shadowAmount(input, front) * .6) * direct;
-    return vec4f(lit * shadowTint(input), input.color.a);
+    return forwardColor(vec4f(lit * shadowTint(input), input.color.a));
 }

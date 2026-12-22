@@ -111,7 +111,7 @@ void ForwardPass::registerPipeline(RasterPipelineKey key,
 Backend::GraphicsPipeline*
 ForwardPass::pipelineFor(const MeshInstancer& inst, bool transparent,
                          const Scene::RenderMaterialData& input,
-                         bool wireframeEdges) {
+                         bool wireframeEdges, bool captureAlpha) {
     RasterPipelineKey key;
     if (!_passSignature)
         throw std::logic_error(
@@ -154,11 +154,15 @@ ForwardPass::pipelineFor(const MeshInstancer& inst, bool transparent,
     if (wireframeEdges)
         key.pass.topology = Backend::PrimitiveTopology::LineList;
     key.hasVertexColors = inst.hasVertexColors();
+    key.captureAlpha = captureAlpha;
     if (auto* pipeline = _pipelines.find(key))
         return pipeline;
     return _pipelines.getOrCreate(key, [&] {
         auto desc = _pipelineDescs.at(descriptorKey);
         desc.primitive.topology = key.pass.topology;
+        // Transparent PNGs need source-over coverage, not squared source alpha.
+        if (key.captureAlpha && transparent && desc.colorTargets[0].blend)
+            desc.colorTargets[0].blend->alpha.srcFactor = Backend::BlendFactorValue::One;
         if (wireframeEdges)
             desc.primitive.cullMode = Backend::CullMode::None;
         if (key.hasVertexColors) {
@@ -172,6 +176,9 @@ ForwardPass::pipelineFor(const MeshInstancer& inst, bool transparent,
             desc.label += "_vertex_colors";
         }
         std::vector<std::string> defines;
+        // Surviving masked and opaque samples have full coverage.
+        if (key.captureAlpha && !transparent)
+            defines.push_back("KE_OPAQUE_COVERAGE");
         if (key.hasVertexColors)
             defines.push_back("KE_HAS_VERTEX_COLORS");
         if (key.skinned)
@@ -479,7 +486,7 @@ Backend::BindGroup* ForwardPass::updateUnlitMaterial(
 
 ForwardPass::PreparedDraws
 ForwardPass::prepare(const std::vector<MeshInstancer*>& drawables,
-                     bool transparent, bool wireframeEdges) {
+                     bool transparent, bool wireframeEdges, bool captureAlpha) {
     PreparedDraws prepared;
     prepared.draws.reserve(drawables.size());
     for (MeshInstancer* inst : drawables) {
@@ -498,7 +505,8 @@ ForwardPass::prepare(const std::vector<MeshInstancer*>& drawables,
 
         PreparedDraw draw;
         draw.instancer = inst;
-        draw.pipeline = pipelineFor(*inst, transparent, input, wireframeEdges);
+        draw.pipeline = pipelineFor(*inst, transparent, input, wireframeEdges,
+                                    captureAlpha);
 
         if (inst->hasSkinning()) {
             auto& group = _skinBindGroups[inst];
@@ -813,12 +821,12 @@ void ForwardPass::initializeResources(
         _texturedColorPipelineLayouts[skin] =
             createPipelineLayout(texturedPipelineLayoutDesc);
     }
-    Backend::BlendState texturedAlphaBlend;
-    texturedAlphaBlend.color.srcFactor = Backend::BlendFactorValue::SrcAlpha;
-    texturedAlphaBlend.color.dstFactor =
+    Backend::BlendState alphaBlend;
+    alphaBlend.color.srcFactor = Backend::BlendFactorValue::SrcAlpha;
+    alphaBlend.color.dstFactor =
         Backend::BlendFactorValue::OneMinusSrcAlpha;
-    texturedAlphaBlend.alpha.srcFactor = Backend::BlendFactorValue::SrcAlpha;
-    texturedAlphaBlend.alpha.dstFactor =
+    alphaBlend.alpha.srcFactor = Backend::BlendFactorValue::SrcAlpha;
+    alphaBlend.alpha.dstFactor =
         Backend::BlendFactorValue::OneMinusSrcAlpha;
 
     for (size_t skin = 0; skin < 2; ++skin) {
@@ -845,7 +853,7 @@ void ForwardPass::initializeResources(
                     Backend::CompareFunction::Less};
                 desc.colorTargets = {{Backend::TextureFormat::RGBA16Float}};
                 if (transparent)
-                    desc.colorTargets[0].blend = texturedAlphaBlend;
+                    desc.colorTargets[0].blend = alphaBlend;
                 desc.sampleCount = 4;
                 registerPipeline({RasterPipelineFamily::TexturedColor,
                                 skin != 0, transparent != 0, doubleSided != 0},
@@ -899,7 +907,7 @@ void ForwardPass::initializeResources(
                     Backend::CompareFunction::Less};
                 desc.colorTargets = {{Backend::TextureFormat::RGBA16Float}};
                 if (transparent)
-                    desc.colorTargets[0].blend = texturedAlphaBlend;
+                    desc.colorTargets[0].blend = alphaBlend;
                 desc.sampleCount = 4;
                 registerPipeline(
                     {family, false, transparent != 0, doubleSided != 0}, desc);
@@ -954,11 +962,6 @@ void ForwardPass::initializeResources(
     registerPipeline({RasterPipelineFamily::Pbr, false, false, true},
                    pipelineDesc);
 
-    Backend::BlendState alphaBlend;
-    alphaBlend.color.srcFactor = Backend::BlendFactorValue::SrcAlpha;
-    alphaBlend.color.dstFactor = Backend::BlendFactorValue::OneMinusSrcAlpha;
-    alphaBlend.alpha.srcFactor = Backend::BlendFactorValue::SrcAlpha;
-    alphaBlend.alpha.dstFactor = Backend::BlendFactorValue::OneMinusSrcAlpha;
     auto createTransparentVariants =
         [&](RasterPipelineFamily family, bool skinned, const char* label,
             Backend::PipelineLayout* layout,

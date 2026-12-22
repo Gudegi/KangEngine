@@ -322,6 +322,20 @@ const CudaRenderImage* Renderer::cudaImage() const {
     return _renderBackend ? _renderBackend->cudaImage() : nullptr;
 }
 
+Backend::Texture* Renderer::renderCameraPreview(Camera& camera, UpAxis upAxis,
+                                                int width, int height,
+                                                bool includeDebug,
+                                                bool transparent,
+                                                RenderImage* capture) {
+    auto& rasterizer = native().rasterizer();
+    Rasterizer::CameraPass pass(rasterizer, includeDebug, transparent);
+    // Camera previews always draw RGB, even when the viewport inspects another
+    // channel.
+    rasterizer.renderShadowMap(camera, upAxis);
+    return nativeRenderSystem().renderCameraPreview(
+        camera.getViewMatrix(), camera.getProjMatrix(), width, height, capture);
+}
+
 Backend::Texture* Renderer::renderCameraPreview(const glm::mat4& view,
                                                 const glm::mat4& projection,
                                                 int width, int height) {
@@ -329,8 +343,8 @@ Backend::Texture* Renderer::renderCameraPreview(const glm::mat4& view,
                                                     height);
 }
 
-RenderImage Renderer::readCameraPreview(bool flipY) {
-    return nativeRenderSystem().readCameraPreview(flipY);
+RenderImage Renderer::readCameraPreview(bool flipY, bool withAlpha) {
+    return nativeRenderSystem().readCameraPreview(flipY, withAlpha);
 }
 
 int Renderer::sampleCount() const {
@@ -470,7 +484,8 @@ void Renderer::renderSceneToFramebuffer(Camera& camera,
 void Renderer::renderSceneToFramebuffer(const glm::mat4& view,
                                         const glm::mat4& projection,
                                         Backend::Framebuffer* target, int width,
-                                        int height, bool clear) {
+                                        int height, bool clear,
+                                        OffscreenTarget* resources) {
     auto& extension = native();
     if (!target || width <= 0 || height <= 0)
         return;
@@ -481,7 +496,7 @@ void Renderer::renderSceneToFramebuffer(const glm::mat4& view,
     else
         extension.rasterizer().updateFrameData(view, projection);
     extension.renderSceneToFramebuffer(view, projection, target, width, height,
-                                       clear);
+                                       clear, resources);
 }
 
 RenderableHandle Renderer::addRenderable(Material* material, Scene::Prim* prim,
