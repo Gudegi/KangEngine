@@ -5,13 +5,28 @@
 // https://github.com/CedricGuillemet/ImGuizmo
 // v1.92.5 WIP
 
+#include <array>
 #include <cstddef>
+#include <optional>
+#include <string>
+#include <vector>
 
 struct ImDrawList;
 struct ImRect;
 
 namespace KE {
 namespace UI {
+
+enum class PlaybackAction { None, Toggle, Step, Reset };
+
+PlaybackAction playbackButtons(bool playing, bool& loop, float playWidth,
+                               bool showStep);
+
+struct TimelineShortcuts {
+    float leftHold = 0.0f, rightHold = 0.0f;
+    std::optional<int> read(int current, int last, bool accelerate,
+                            bool* toggle = nullptr);
+};
 
 enum SequencerOptions {
     SequencerEditNone = 0,
@@ -66,8 +81,28 @@ struct SequencerConfig {
     float rectRounding = 7.0f;
 };
 
+struct FrameTrack {
+    float x, y, height;
+    double frameWidth;
+    int firstFrame = 0;
+
+    float xAt(double frame) const;
+    double frameAt(float pixel) const;
+    void drawInterval(ImDrawList* draw, int start, int end, unsigned int color,
+                      float rounding = 0.f, float keyRadius = 0.f) const;
+};
+
+struct KeyTrack {
+    std::string label;
+    unsigned int color;
+    // Inclusive frame bounds. A single frame represents a key.
+    std::vector<std::array<int, 2>> intervals;
+};
+
 struct SequenceInterface {
     bool focused = false;
+    int activeKeyTrack = -1;
+    bool keyTrackPressed = false;
 
     virtual int GetFrameMin() const = 0;
     virtual int GetFrameMax() const = 0;
@@ -78,6 +113,7 @@ struct SequenceInterface {
     virtual int GetItemTypeCount() const { return 0; }
     virtual const char* GetItemTypeName(int typeIndex) const { return ""; }
     virtual const char* GetItemLabel(int index) const { return ""; }
+    virtual const KeyTrack* GetKeyTrack(int index) const { return nullptr; }
     // Optional cursor for one track, expressed in the shared frame space.
     // A negative value disables the per-track cursor.
     virtual int GetItemCurrentFrame(int index) const { return -1; }

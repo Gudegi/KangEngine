@@ -209,6 +209,7 @@ class PyPhysicsPreview final : public Scene::ScenePhysicsPreview::Session {
     py::object _runtime;
 };
 
+// TODO: Share clip data access with MotionSequencerPanel::MotionSequence while retaining nonzero frame origins.
 class SingleMotionSequence : public UI::SequenceInterface {
   public:
     SingleMotionSequence(int frameMin, int frameMax, const std::string& label)
@@ -541,36 +542,23 @@ void bind_imgui(py::module& m) {
             const bool active = ImGui::IsItemActive();
             const bool pressed = ImGui::IsItemActivated();
             const double count = double(frameMax) - double(frameMin) + 1.0;
-            int frame = std::clamp(currentFrame, frameMin, frameMax);
-            if (active) {
-                const double fraction = std::clamp(
-                    double(ImGui::GetMousePos().x - origin.x) / trackWidth,
-                    0.0, 1.0);
-                frame = static_cast<int>(std::min(double(frameMax),
-                    double(frameMin) + std::floor(fraction * count)));
-            }
+            const UI::FrameTrack row{origin.x, origin.y, height, trackWidth / count, frameMin};
+            const int hovered = static_cast<int>(std::clamp(
+                row.frameAt(ImGui::GetMousePos().x), double(frameMin), double(frameMax)));
+            const int frame = active ? hovered : std::clamp(currentFrame, frameMin, frameMax);
             ImDrawList* draw = ImGui::GetWindowDrawList();
             draw->AddRectFilled(origin, ImVec2(origin.x + trackWidth, origin.y + height),
                                 IM_COL32(38, 42, 49, 255), 3.0f);
-            for (size_t index = 0; index < intervals.size(); ++index) {
-                const auto& interval = intervals[index];
-                if (interval[1] < interval[0] || interval[1] < frameMin || interval[0] > frameMax)
-                    continue;
-                const float left = float((double(std::max(interval[0], frameMin)) - frameMin) / count);
-                const float right = float((double(std::min(interval[1], frameMax)) - frameMin + 1.0) / count);
-                const auto& color = colors[index];
-                draw->AddRectFilled(
-                    ImVec2(origin.x + left * trackWidth, origin.y + 2.0f),
-                    ImVec2(origin.x + right * trackWidth, origin.y + height - 2.0f),
+            for (size_t idx = 0; idx < intervals.size(); ++idx) {
+                const auto& [start, end] = intervals[idx];
+                const auto& color = colors[idx];
+                row.drawInterval(draw, std::max(start, frameMin), std::min(end, frameMax),
                     ImGui::ColorConvertFloat4ToU32(ImVec4(color.r, color.g, color.b, color.a)));
             }
-            const float cursor = origin.x + float((double(frame) - frameMin + 0.5) / count) * trackWidth;
+            const float cursor = row.xAt(frame + 0.5);
             draw->AddLine(ImVec2(cursor, origin.y), ImVec2(cursor, origin.y + height),
                           IM_COL32(255, 255, 255, 255), 2.0f);
             if (ImGui::IsItemHovered()) {
-                const double fraction = std::clamp(double(ImGui::GetMousePos().x - origin.x) / trackWidth, 0.0, 1.0);
-                const int hovered = static_cast<int>(std::min(double(frameMax),
-                    double(frameMin) + std::floor(fraction * count)));
                 ImGui::SetTooltip("Frame %d | click to seek, drag to select", hovered);
             }
             return py::make_tuple(active, frame, pressed);
@@ -774,6 +762,7 @@ void bind_imgui(py::module& m) {
         },
         py::arg("fraction"), py::arg("width") = -1.0f, py::arg("height") = 0.0f,
         py::arg("overlay") = "");
+    // TODO: Share frame clamping and the UI::sequencer call with motion_sequencer_resizable.
     imgui.def(
         "motion_sequencer",
         [](const std::string& label, int currentFrame, int frameMin,
@@ -810,6 +799,7 @@ void bind_imgui(py::module& m) {
         py::arg("frame_max"), py::arg("first_frame") = 0,
         py::arg("expanded") = true, py::arg("selected_entry") = -1,
         py::arg("item_label") = "Motion", py::arg("fit_to_content") = false);
+    // TODO: Use the same helper as motion_sequencer and keep legend_width in the six-value result.
     imgui.def(
         "motion_sequencer_resizable",
         [](const std::string& label, int currentFrame, int frameMin,
@@ -1069,8 +1059,24 @@ void bind_viewer(py::module& m) {
         .def_readonly("distance", &RayPickResult::distance)
         .def_readonly("position", &RayPickResult::position);
 
+    using KeyTrackInput = std::tuple<std::string, glm::vec4,
+                                     std::vector<std::array<int, 2>>>;
     py::class_<MotionSequencerPanel>(m, "MotionSequencerPanel")
         .def(py::init<>())
+        .def("_set_key_tracks", [](MotionSequencerPanel& panel,
+                                   std::vector<KeyTrackInput> inputs) {
+            std::vector<UI::KeyTrack> tracks;
+            tracks.reserve(inputs.size());
+            for (auto& [label, color, intervals] : inputs) {
+                const auto rgba = ImGui::ColorConvertFloat4ToU32(
+                    ImVec4(color.r, color.g, color.b, color.a));
+                tracks.push_back({std::move(label), rgba, std::move(intervals)});
+            }
+            panel.setKeyTracks(std::move(tracks));
+        })
+        .def("_build_timeline", &MotionSequencerPanel::buildTimeline)
+        .def("_view", &MotionSequencerPanel::view)
+        .def("_set_view", &MotionSequencerPanel::setView)
         .def("set_motion", &MotionSequencerPanel::setMotion,
              py::arg("motion_name"), py::arg("num_frames"), py::arg("fps"))
         .def("set_motions", &MotionSequencerPanel::setMotions,
@@ -1089,6 +1095,14 @@ void bind_viewer(py::module& m) {
              "Call instead of build_panel; ignores active widgets and popups. "
              "App-registered panels leave Space to the shared playback controller.")
         .def("duration", &MotionSequencerPanel::duration)
+        .def("_frame_spec", &MotionSequencerPanel::frameSpec)
+        .def("_set_motion_name", &MotionSequencerPanel::setMotionName)
+        .def("_source_frame", &MotionSequencerPanel::sourceFrame)
+        .def_static("_frame_at_time", &MotionSequencerPanel::frameAtTime)
+        .def("_advance", &MotionSequencerPanel::advance,
+             py::arg("dt"), py::arg("bounds") = py::none())
+        .def("_seek_source_frame", &MotionSequencerPanel::seekSourceFrame)
+        .def_property_readonly("_motion_id", &MotionSequencerPanel::motionId)
         .def("set_playing", &MotionSequencerPanel::setPlaying)
         .def("set_playing_changed_callback", &MotionSequencerPanel::setPlayingChangedCallback,
              py::arg("callback"), "Notify a playback owner when the panel changes play/pause state.")

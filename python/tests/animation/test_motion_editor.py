@@ -479,6 +479,13 @@ def test_trail_respects_existing_targets_and_rejects_conflicts() -> None:
     assert edits.targets == (key,)
 
 
+def test_unrelated_npz_reports_a_project_error(tmp_path: Path) -> None:
+    path = tmp_path / "robot.npz"
+    np.savez(path, qpos=np.zeros(3))
+    with pytest.raises(ValueError, match="motion project"):
+        MotionDocument.load(path)
+
+
 @pytest.mark.parametrize("version", [1, 2])
 def test_old_project_keeps_position_only_ik(tmp_path: Path, version: int) -> None:
     path = tmp_path / "old.npz"

@@ -35,13 +35,11 @@ class AnimatedSceneViewer(ke.App):
         self.load_scene(self.path)
         self.panel = ke.MotionSequencerPanel()
         self.panel.set_motion(self.path.name, self.scene_end_frame + 1, 60.0)
-        self.panel.set_current_time(self.scene_frame / 60.0)
+        self.panel.set_current_frame(self.scene_frame)
         self.playback_controller.add_target(self.panel)
 
     def pre_render(self):
-        if self.panel.is_playing():
-            dt = self.get_delta_time() * self.panel.time_scale()
-            self.panel.set_current_time(self.panel.current_time() + dt)
+        self.panel._advance(self.get_delta_time())
         self.set_scene_frame(self.panel.current_frame())
 
     def render(self):

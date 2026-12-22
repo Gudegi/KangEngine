@@ -337,15 +337,24 @@ class MotionDocument:
     @classmethod
     def load(cls, path: Path) -> MotionDocument:
         with np.load(path, allow_pickle=False) as data:
-            meta = json.loads(str(data["metadata"]))
-            if meta["version"] not in (1, 2, 3):
-                raise ValueError("Unsupported motion project version")
-            tree = _ke.animation.SkeletonTree(
-                meta["names"], meta["parents"], data["offsets"], data["bind_wxyz"]
-            )
-            source = _ke.animation.SkeletonMotion.from_arrays(
-                tree, data["roots"], data["local_wxyz"], meta["fps"], meta["name"]
-            )
+            try:
+                return cls._from_archive(data)
+            except KeyError as error:
+                raise ValueError(
+                    f"{path.name} is missing required motion project data."
+                ) from error
+
+    @classmethod
+    def _from_archive(cls, data) -> MotionDocument:
+        meta = json.loads(str(data["metadata"]))
+        if meta["version"] not in (1, 2, 3):
+            raise ValueError("Unsupported motion project version")
+        tree = _ke.animation.SkeletonTree(
+            meta["names"], meta["parents"], data["offsets"], data["bind_wxyz"]
+        )
+        source = _ke.animation.SkeletonMotion.from_arrays(
+            tree, data["roots"], data["local_wxyz"], meta["fps"], meta["name"]
+        )
 
         # Restore tuple-valued fields used as immutable keys and control points.
         raw = meta["edits"]

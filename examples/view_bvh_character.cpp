@@ -39,13 +39,11 @@ class BvhCharacterCppApp : public App {
     SkeletalVisualBridge skeletonVisualBridge;
     MotionSequencerPanel motionPanel;
 
-    bool animate = true;
     bool showSkeleton = true;
     bool showJoints = true;
     bool spaceWasDown = false;
     bool lWasDown = false;
     bool jWasDown = false;
-    float time = 0.0f;
 
     void setup() override {
         getCamera().setCameraPos(glm::vec3(0.0f, 1.2f, 3.0f));
@@ -75,11 +73,7 @@ class BvhCharacterCppApp : public App {
                       .string();
 
         motionPanel.setMotion(motionName, motion.numFrames(), motion.fps());
-        motionPanel.setPlaying(animate);
-        motionPanel.setFrameChangedCallback(
-            [this](int frame) { applyFrame(frame); });
-        motionPanel.setPlayingChangedCallback(
-            [this](bool playing) { animate = playing; });
+        motionPanel.setFrameChangedCallback([this](int) { applyPose(); });
 
         SkeletalVisualConfig visualConfig;
         visualConfig.boneRadius = 0.008f;
@@ -103,47 +97,33 @@ class BvhCharacterCppApp : public App {
         skeletonVisualBridge.applyState(state);
     }
 
-    void applyFrame(int frame) {
-        frame = std::clamp(frame, 0, motion.numFrames() - 1);
-        time = static_cast<float>(frame) / motion.fps();
-        updateSkeleton(motion.sample(time, motionPanel.loop()));
-        motionPanel.setCurrentTime(time);
-        time = motionPanel.currentTime();
-    }
-
-    void applyVisibility() {
-        updateSkeleton(motion.sample(time, motionPanel.loop()));
+    void applyPose() {
+        updateSkeleton(motion.sample(motionPanel.currentTime(), motionPanel.loop()));
     }
 
     void preRender() override {
         const bool spaceDown =
             glfwGetKey(getWindow(), GLFW_KEY_SPACE) == GLFW_PRESS;
-        if (spaceDown && !spaceWasDown) {
-            animate = !animate;
-            motionPanel.setPlaying(animate);
-        }
+        if (spaceDown && !spaceWasDown)
+            motionPanel.setPlaying(!motionPanel.isPlaying());
         spaceWasDown = spaceDown;
 
         const bool lDown = glfwGetKey(getWindow(), GLFW_KEY_L) == GLFW_PRESS;
         if (lDown && !lWasDown) {
             showSkeleton = !showSkeleton;
-            applyVisibility();
+            applyPose();
         }
         lWasDown = lDown;
 
         const bool jDown = glfwGetKey(getWindow(), GLFW_KEY_J) == GLFW_PRESS;
         if (jDown && !jWasDown) {
             showJoints = !showJoints;
-            applyVisibility();
+            applyPose();
         }
         jWasDown = jDown;
 
-        if (animate) {
-            time += getDeltaTime() * motionPanel.timeScale();
-            motionPanel.setCurrentTime(time);
-            time = motionPanel.currentTime();
-            updateSkeleton(motion.sample(time, motionPanel.loop()));
-        }
+        if (motionPanel.advance(getDeltaTime()))
+            applyPose();
         checkError();
     }
 
@@ -153,19 +133,17 @@ class BvhCharacterCppApp : public App {
         ImGui::Text("joints=%d frames=%d fps=%.2f", motion.numJoints(),
                     motion.numFrames(), motion.fps());
         ImGui::Text("Space: pause/resume    L: skeleton    J: joints");
+        bool animate = motionPanel.isPlaying();
         if (ImGui::Checkbox("animate", &animate))
             motionPanel.setPlaying(animate);
         if (ImGui::Checkbox("show skeleton", &showSkeleton))
-            applyVisibility();
+            applyPose();
         if (ImGui::Checkbox("show joints", &showJoints))
-            applyVisibility();
+            applyPose();
 
-        const float duration = std::max(motion.duration(), 1e-6f);
-        const float playbackDuration = std::max(
-            static_cast<float>(motion.numFrames()) / motion.fps(), 1e-6f);
-        const float displayTime =
-            std::min(std::fmod(time, playbackDuration), duration);
-        ImGui::Text("time %.3f / %.3f", displayTime, duration);
+        const double duration = motionPanel.duration();
+        ImGui::Text("time %.3f / %.3f", std::min(motionPanel.currentTime(), duration),
+                    duration);
         ImGui::End();
 
         motionPanel.buildPanel();

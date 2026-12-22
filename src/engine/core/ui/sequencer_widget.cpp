@@ -2,8 +2,10 @@
 // https://github.com/CedricGuillemet/ImGuizmo
 // v1.92.5 WIP
 #include "sequencer_widget.hpp"
+#include "editor_widgets.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include <cmath>
 #include <cstdlib>
 #include <string>
 
@@ -13,6 +15,62 @@ static ImVec2 operator+(const ImVec2& a, const ImVec2& b) {
     return ImVec2(a.x + b.x, a.y + b.y);
 }
 #endif
+
+PlaybackAction playbackButtons(bool playing, bool& loop, float playWidth,
+                               bool showStep) {
+    auto action = PlaybackAction::None;
+    if (EditorWidgets::button(playing ? "Pause" : "Play", "primary", playWidth))
+        action = PlaybackAction::Toggle;
+    if (showStep) {
+        ImGui::SameLine();
+        if (ImGui::Button("Step"))
+            action = PlaybackAction::Step;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Reset"))
+        action = PlaybackAction::Reset;
+    ImGui::SameLine();
+    ImGui::Checkbox("Loop", &loop);
+    return action;
+}
+
+std::optional<int> TimelineShortcuts::read(int current, int last,
+                                           bool accelerate, bool* toggle) {
+    if (toggle)
+        *toggle = false;
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.WantTextInput || ImGui::IsAnyItemActive() || io.KeyCtrl ||
+        io.KeyAlt || io.KeySuper ||
+        ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId |
+                                        ImGuiPopupFlags_AnyPopupLevel)) {
+        leftHold = rightHold = 0.0f;
+        return {};
+    }
+    if (toggle)
+        *toggle = ImGui::IsKeyPressed(ImGuiKey_Space, false);
+    if (ImGui::IsKeyPressed(ImGuiKey_Home, false))
+        return 0;
+    if (ImGui::IsKeyPressed(ImGuiKey_End, false))
+        return last;
+    leftHold =
+        ImGui::IsKeyDown(ImGuiKey_LeftArrow) ? leftHold + io.DeltaTime : 0.0f;
+    rightHold =
+        ImGui::IsKeyDown(ImGuiKey_RightArrow) ? rightHold + io.DeltaTime : 0.0f;
+
+    constexpr float accelerateAfterSeconds = 5.0f;
+    constexpr int acceleratedStep = 30;
+    const auto step = [accelerate](float held) {
+        return accelerate && held >= accelerateAfterSeconds ? acceleratedStep : 1;
+    };
+    const int leftPresses = ImGui::GetKeyPressedAmount(
+        ImGuiKey_LeftArrow, io.KeyRepeatDelay, io.KeyRepeatRate);
+    const int rightPresses = ImGui::GetKeyPressedAmount(
+        ImGuiKey_RightArrow, io.KeyRepeatDelay, io.KeyRepeatRate);
+    const int stepOffset = rightPresses * step(rightHold) - leftPresses * step(leftHold);
+    if (stepOffset == 0)
+        return {};
+    return ImClamp(current + stepOffset, 0, last);
+}
 
 static std::string ellipsizeText(const char* text, float maxWidth) {
     if (!text || maxWidth <= 0.0f)
@@ -61,24 +119,59 @@ static bool SequencerAddDelButton(ImDrawList* draw_list, ImVec2 pos,
     return clickedBtn;
 }
 
+// Keep subpixel keys visible and pick the closest marker under the press.
+float FrameTrack::xAt(double frame) const {
+    return x + float((frame - firstFrame) * frameWidth);
+}
+
+double FrameTrack::frameAt(float pixel) const {
+    return firstFrame + std::floor((pixel - x) / frameWidth);
+}
+
+void FrameTrack::drawInterval(ImDrawList* draw, int start, int end,
+                              unsigned int color, float rounding,
+                              float keyRadius) const {
+    if (end < start)
+        return;
+    const bool key = start == end && keyRadius > 0.f;
+    const float left = key ? xAt(start + 0.5) - keyRadius : xAt(start);
+    const float right = key ? xAt(start + 0.5) + keyRadius : xAt(end + 1.0);
+    const ImRect rect(left, y + 2.f, right, y + height - 2.f);
+    if (rect.Overlaps(ImRect(draw->GetClipRectMin(), draw->GetClipRectMax())))
+        draw->AddRectFilled(rect.Min, rect.Max, color, rounding);
+}
+
+static int drawKeyTrack(const KeyTrack& track, ImDrawList* draw, ImVec2 origin,
+                        float frameWidth, float height, float pressX) {
+    const FrameTrack row{origin.x, origin.y, height, frameWidth};
+    const float radius = ImMax(3.0f, frameWidth * 0.5f);
+    int frame = static_cast<int>(row.frameAt(pressX));
+    float closest = radius;
+    for (const auto& [start, end] : track.intervals) {
+        if (start == end) {
+            const float distance = ImAbs(pressX - row.xAt(start + 0.5));
+            if (distance < closest) {
+                frame = start;
+                closest = distance;
+            }
+        }
+        row.drawInterval(draw, start, end, track.color, 2.f, radius);
+    }
+    return frame;
+}
+
 bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
                int* selectedEntry, int* firstFrame, int sequenceOptions,
                const SequencerConfig& config) {
     bool ret = false;
+    sequence->activeKeyTrack = -1;
+    sequence->keyTrackPressed = false;
     ImGuiIO& io = ImGui::GetIO();
     int cx = (int)(io.MousePos.x);
     int cy = (int)(io.MousePos.y);
-    static float framePixelWidth = 10.f;
-    static float framePixelWidthTarget = 10.f;
-    static float framePixelWidthBeforeFit = 10.f;
-    static float framePixelWidthTargetBeforeFit = 10.f;
-    static int firstFrameBeforeFit = 0;
     int legendWidth = ImMax(config.legendWidth, 0);
     const float rectRounding = ImMax(config.rectRounding, 0.0f);
 
-    static int movingEntry = -1;
-    static int movingPos = -1;
-    static int movingPart = -1;
     int delEntry = -1;
     int dupEntry = -1;
     const int itemHeight = ImMax(config.itemHeight, 1);
@@ -89,12 +182,31 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
         return false;
     ImGui::BeginGroup();
 
+    // Use the caller's ID scope. Sequences can be rebuilt on every frame.
+    ImGuiStorage* storage = ImGui::GetStateStorage();
+    const ImGuiID widthId = ImGui::GetID("##frameWidth");
+    const ImGuiID targetId = ImGui::GetID("##targetWidth");
+    float framePixelWidth = storage->GetFloat(widthId, 10.f);
+    float framePixelWidthTarget = storage->GetFloat(targetId, 10.f);
+    const ImGuiID entryId = ImGui::GetID("##movingEntry");
+    const ImGuiID posId = ImGui::GetID("##movingPos");
+    const ImGuiID partId = ImGui::GetID("##movingPart");
+    int movingEntry = storage->GetInt(entryId, -1);
+    int movingPos = storage->GetInt(posId);
+    int movingPart = storage->GetInt(partId);
+    if (movingEntry >= sequenceCount || !(sequenceOptions & SequencerEditStartEnd))
+        movingEntry = -1;
+
     ImDrawList* draw_list = ImGui::GetWindowDrawList();
     ImVec2 canvas_pos =
         ImGui::GetCursorScreenPos(); // ImDrawList API uses screen coordinates!
     ImVec2 canvas_size =
         ImGui::GetContentRegionAvail(); // Resize canvas to what's available
-    int firstFrameUsed = firstFrame ? *firstFrame : 0;
+    if (sequence->GetKeyTrack(0)) {
+        const float minHeight = (sequenceCount + 1) * itemHeight +
+            config.childBottomPadding + 2.0f * ImGui::GetStyle().FramePadding.y;
+        canvas_size.y = ImMax(canvas_size.y, minHeight);
+    }
     bool legendResizeHovered = false;
     bool legendResizeHeld = false;
     if (config.legendWidthValue && canvas_size.x > 1.0f) {
@@ -135,15 +247,19 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
         controlHeight += int(sequence->GetCustomHeight(i));
     int frameCount =
         ImMax(sequence->GetFrameMax() - sequence->GetFrameMin(), 1);
-    if (config.requestFitToContent && firstFrame) {
-        framePixelWidthBeforeFit = framePixelWidth;
-        framePixelWidthTargetBeforeFit = framePixelWidthTarget;
-        firstFrameBeforeFit = *firstFrame;
-    }
-    if (config.requestRestoreView && firstFrame) {
-        framePixelWidth = framePixelWidthBeforeFit;
-        framePixelWidthTarget = framePixelWidthTargetBeforeFit;
-        *firstFrame = firstFrameBeforeFit;
+    if (firstFrame && (config.requestFitToContent || config.requestRestoreView)) {
+        const ImGuiID restoreWidth = ImGui::GetID("##restoreWidth");
+        const ImGuiID restoreTarget = ImGui::GetID("##restoreTarget");
+        const ImGuiID restoreFirst = ImGui::GetID("##restoreFirst");
+        if (config.requestFitToContent) {
+            storage->SetFloat(restoreWidth, framePixelWidth);
+            storage->SetFloat(restoreTarget, framePixelWidthTarget);
+            storage->SetInt(restoreFirst, *firstFrame);
+        } else {
+            framePixelWidth = storage->GetFloat(restoreWidth, 10.f);
+            framePixelWidthTarget = storage->GetFloat(restoreTarget, 10.f);
+            *firstFrame = storage->GetInt(restoreFirst, sequence->GetFrameMin());
+        }
     }
     if ((config.fitToContent || config.requestFitToContent) && firstFrame) {
         // Keep the rounded final edge away from the content clip boundary.
@@ -158,8 +274,12 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
         }
     }
 
-    static bool MovingScrollBar = false;
-    static bool MovingCurrentFrame = false;
+    const ImGuiID scrollId = ImGui::GetID("##scrollDrag");
+    enum ScrollDrag { Idle, Pan, ResizeLeft, ResizeRight };
+    int scrollDrag = config.showScrollBar ? storage->GetInt(scrollId) : Idle;
+    if (!io.MouseDown[0])
+        scrollDrag = Idle;
+    const bool movingScrollBar = scrollDrag == Pan;
     struct CustomDraw {
         int index;
         ImRect customRect;
@@ -179,23 +299,18 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
 
     ImRect regionRect(canvas_pos, canvas_pos + canvas_size);
 
-    static bool panningView = false;
-    static ImVec2 panningViewSource;
-    static int panningViewFrame;
-    if (ImGui::IsWindowFocused() && io.KeyAlt && io.MouseDown[2]) {
-        if (!panningView) {
-            panningViewSource = io.MousePos;
-            panningView = true;
-            panningViewFrame = *firstFrame;
+    if (firstFrame && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) &&
+        io.MouseDown[2] && regionRect.Contains(io.MouseClickedPos[2])) {
+        const ImGuiID panId = ImGui::GetID("##panFirst");
+        if (ImGui::IsMouseClicked(2))
+            storage->SetInt(panId, *firstFrame);
+        if (io.KeyAlt) {
+            const float dx = io.MousePos.x - io.MouseClickedPos[2].x;
+            *firstFrame = ImClamp(
+                storage->GetInt(panId, *firstFrame) - int(dx / framePixelWidth),
+                sequence->GetFrameMin(),
+                ImMax(sequence->GetFrameMin(), sequence->GetFrameMax() - visibleFrameCount));
         }
-        *firstFrame =
-            panningViewFrame -
-            int((io.MousePos.x - panningViewSource.x) / framePixelWidth);
-        *firstFrame = ImClamp(*firstFrame, sequence->GetFrameMin(),
-                              sequence->GetFrameMax() - visibleFrameCount);
-    }
-    if (panningView && !io.MouseDown[2]) {
-        panningView = false;
     }
     const float minFramePixelWidth =
         config.fitToContent ? 1e-4f : config.minFramePixelWidth;
@@ -209,35 +324,32 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
     if (visibleFrameCount >= frameCount && firstFrame)
         *firstFrame = sequence->GetFrameMin();
 
-    // --
+    const int firstFrameUsed = firstFrame ? *firstFrame : 0;
+    const auto surface = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+    const auto text = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+    const auto ruler = ImGui::GetColorU32(ImLerp(surface, text, 0.13f));
+    const auto accent = ImGui::GetColorU32(ImGuiCol_CheckMark);
     if (expanded && !*expanded) {
         ImGui::InvisibleButton(
             "canvas", ImVec2(canvas_size.x - canvas_pos.x, (float)itemHeight));
         draw_list->AddRectFilled(
             canvas_pos,
             ImVec2(canvas_size.x + canvas_pos.x, canvas_pos.y + itemHeight),
-            0xFF3D3837, 0);
+            ruler, 0);
         char tmps[512];
         ImFormatString(tmps, IM_ARRAYSIZE(tmps), sequence->GetCollapseFmt(),
                        frameCount, sequenceCount);
         draw_list->AddText(ImVec2(canvas_pos.x + 26, canvas_pos.y + 2),
-                           0xFFFFFFFF, tmps);
+                           ImGui::GetColorU32(ImGuiCol_Text), tmps);
     } else {
         // Shows the bottom timeline viewport bar used for panning and zooming.
-        bool hasScrollBar = config.showScrollBar;
-        /*
-        int framesPixelWidth = int(frameCount * framePixelWidth);
-        if ((framesPixelWidth + legendWidth) >= canvas_size.x)
-        {
-            hasScrollBar = true;
-        }
-        */
+        const bool hasScrollBar = config.showScrollBar && firstFrame &&
+                                  frameCount > 0 && barWidthInPixels > 0.0f;
         // test scroll area
         ImVec2 headerSize(canvas_size.x, (float)itemHeight);
         ImVec2 scrollBarSize(canvas_size.x, config.scrollBarHeight);
         ImGui::InvisibleButton("topBar", headerSize);
-        draw_list->AddRectFilled(canvas_pos, canvas_pos + headerSize,
-                                 0xFFFF0000, 0);
+        const bool headerActive = ImGui::IsItemActive();
         ImVec2 childFramePos = ImGui::GetCursorScreenPos();
         ImVec2 childFrameSize(
             canvas_size.x,
@@ -250,14 +362,17 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
         sequence->focused = ImGui::IsWindowFocused();
         ImGui::InvisibleButton("contentBar",
                                ImVec2(canvas_size.x, float(controlHeight)));
-        const ImVec2 contentMin = ImGui::GetItemRectMin();
+        const bool trackActive = ImGui::IsItemActive();
+        const bool trackPressed = ImGui::IsItemActivated();
+        // Child padding must not shift the tracks relative to the ruler.
+        const ImVec2 contentMin(canvas_pos.x, ImGui::GetItemRectMin().y);
         const ImVec2 contentMax = ImGui::GetItemRectMax();
         const ImRect contentRect(contentMin, contentMax);
         const float contentHeight = contentMax.y - contentMin.y;
 
         // full background
         draw_list->AddRectFilled(canvas_pos, canvas_pos + canvas_size,
-                                 0xFF242424, 0);
+                                 ImGui::GetColorU32(ImGuiCol_WindowBg), 0);
         if (config.legendWidthValue) {
             const unsigned int splitterColor = legendResizeHeld ? 0xFF9F8CFF
                                                : legendResizeHovered
@@ -275,35 +390,25 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
             ImVec2(canvas_pos.x + legendWidth, canvas_pos.y),
             ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + itemHeight));
 
-        if (!MovingCurrentFrame && !MovingScrollBar && movingEntry == -1 &&
-            !legendResizeHovered && !legendResizeHeld &&
-            sequenceOptions & SequencerChangeFrame && currentFrame &&
-            *currentFrame >= 0 && topRect.Contains(io.MousePos) &&
-            io.MouseDown[0]) {
-            MovingCurrentFrame = true;
-        }
-        if (MovingCurrentFrame) {
-            if (frameCount) {
-                const int previousFrame = *currentFrame;
-                *currentFrame =
-                    (int)((io.MousePos.x - topRect.Min.x) / framePixelWidth) +
-                    firstFrameUsed;
-                if (*currentFrame < sequence->GetFrameMin())
-                    *currentFrame = sequence->GetFrameMin();
-                if (*currentFrame >= sequence->GetFrameMax())
-                    *currentFrame = sequence->GetFrameMax();
-                if (*currentFrame != previousFrame)
-                    ret = true;
-            }
-            if (!io.MouseDown[0])
-                MovingCurrentFrame = false;
+        const bool movingCurrentFrame =
+            headerActive && topRect.Contains(io.MouseClickedPos[0]) &&
+            !movingScrollBar && movingEntry == -1 &&
+            (sequenceOptions & SequencerChangeFrame) && currentFrame &&
+            *currentFrame >= 0;
+        if (movingCurrentFrame && frameCount) {
+            const int previousFrame = *currentFrame;
+            const int frame = firstFrameUsed +
+                int((io.MousePos.x - topRect.Min.x) / framePixelWidth);
+            *currentFrame = ImClamp(frame, sequence->GetFrameMin(),
+                                    sequence->GetFrameMax());
+            ret = *currentFrame != previousFrame;
         }
 
         // header
         draw_list->AddRectFilled(
             canvas_pos,
             ImVec2(canvas_size.x + canvas_pos.x, canvas_pos.y + itemHeight),
-            0xFF3D3837, 0);
+            ruler, 0);
         if (sequenceOptions & SequencerAdd) {
             if (SequencerAddDelButton(
                     draw_list,
@@ -363,8 +468,8 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
                 const float textX =
                     ImClamp((float)px + 3.f, canvas_pos.x + legendWidth + 3.f,
                             canvas_pos.x + canvas_size.x - textSize.x - 3.f);
-                draw_list->AddText(ImVec2(textX, canvas_pos.y), 0xFFBBBBBB,
-                                   tmps);
+                draw_list->AddText(ImVec2(textX, canvas_pos.y),
+                                   ImGui::GetColorU32(ImGuiCol_Text), tmps);
             }
         };
 
@@ -407,8 +512,6 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
         // draw item names in the legend rect on the left
         size_t customHeight = 0;
         for (int i = 0; i < sequenceCount; i++) {
-            int type;
-            sequence->Get(i, NULL, NULL, &type, NULL);
             const float labelPaddingX = 3.0f;
             const float textHeight = ImGui::GetTextLineHeight();
             const float rowTop = contentMin.y + i * itemHeight + customHeight;
@@ -424,7 +527,7 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
             draw_list->PushClipRect(
                 ImVec2(contentMin.x, rowTop),
                 ImVec2(contentMin.x + legendWidth, rowTop + itemHeight), true);
-            draw_list->AddText(tpos, 0xFFFFFFFF, label.c_str());
+            draw_list->AddText(tpos, ImGui::GetColorU32(ImGuiCol_Text), label.c_str());
             draw_list->PopClipRect();
 
             if (sequenceOptions & SequencerDel) {
@@ -447,9 +550,11 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
         }
 
         // slots background
+        const ImU32 trackColors[] = {ImGui::GetColorU32(ImLerp(surface, text, 0.10f)),
+                                     ImGui::GetColorU32(ImLerp(surface, text, 0.06f))};
         customHeight = 0;
         for (int i = 0; i < sequenceCount; i++) {
-            unsigned int col = (i & 1) ? 0xFF3A3636 : 0xFF413D3D;
+            ImU32 col = trackColors[i & 1];
 
             size_t localCustomHeight = sequence->GetCustomHeight(i);
             ImVec2 pos =
@@ -461,7 +566,7 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
                 cy < pos.y + (itemHeight + localCustomHeight) &&
                 movingEntry == -1 && cx > contentMin.x &&
                 cx < contentMin.x + canvas_size.x) {
-                col += 0x80201008;
+                col = ImGui::GetColorU32(ImGuiCol_HeaderHovered);
                 pos.x -= legendWidth;
             }
             draw_list->AddRectFilled(pos, sz, col, 0);
@@ -497,14 +602,34 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
         // slots
         customHeight = 0;
         for (int i = 0; i < sequenceCount; i++) {
-            int *start, *end;
-            unsigned int color;
-            sequence->Get(i, &start, &end, NULL, &color);
             size_t localCustomHeight = sequence->GetCustomHeight(i);
 
             ImVec2 pos = ImVec2(
                 contentMin.x + legendWidth - firstFrameUsed * framePixelWidth,
                 contentMin.y + itemHeight * i + 1 + customHeight);
+            if (const auto* track = sequence->GetKeyTrack(i)) {
+                const ImVec2 press = io.MouseClickedPos[0];
+                const bool active = trackActive && press.x >= topRect.Min.x &&
+                    press.y >= pos.y - 1 && press.y < pos.y - 1 + itemHeight;
+                const int anchor = drawKeyTrack(
+                    *track, draw_list, pos, framePixelWidth, float(itemHeight),
+                    active ? press.x : pos.x);
+                if (active && currentFrame && (sequenceOptions & SequencerChangeFrame)) {
+                    sequence->activeKeyTrack = i;
+                    sequence->keyTrackPressed = trackPressed;
+                    const float delta = (io.MousePos.x - press.x) / framePixelWidth;
+                    const int frame = ImClamp(anchor + int(roundf(delta)),
+                                              frameMin, frameMax);
+                    ret = trackPressed || frame != *currentFrame;
+                    *currentFrame = frame;
+                }
+                customHeight += localCustomHeight;
+                continue;
+            }
+
+            int *start, *end;
+            unsigned int color;
+            sequence->Get(i, &start, &end, NULL, &color);
             ImVec2 slotP1(pos.x + *start * framePixelWidth, pos.y + 2);
             ImVec2 slotP2(pos.x + *end * framePixelWidth + framePixelWidth,
                           pos.y + itemHeight - 2);
@@ -575,8 +700,8 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
                     if (!ImRect(childFramePos, childFramePos + childFrameSize)
                              .Contains(io.MousePos))
                         continue;
-                    if (ImGui::IsMouseClicked(0) && !MovingScrollBar &&
-                        !MovingCurrentFrame) {
+                    if (ImGui::IsMouseClicked(0) && !movingScrollBar &&
+                        !movingCurrentFrame) {
                         movingEntry = i;
                         movingPos = cx;
                         movingPart = j + 1;
@@ -677,29 +802,27 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
             }
         }
 
-        // cursor
+        draw_list->PopClipRect();
+        draw_list->PopClipRect();
+
+        // The playhead spans the ruler and the clipped tracks.
         if (currentFrame && firstFrame && *currentFrame >= *firstFrame &&
             *currentFrame <= sequence->GetFrameMax()) {
             const float cursorWidth = config.cursorWidth;
             float cursorOffset =
                 contentMin.x + legendWidth +
                 (*currentFrame - firstFrameUsed) * framePixelWidth +
-                framePixelWidth / 2 - cursorWidth * 0.5f;
-            draw_list->AddLine(ImVec2(cursorOffset, canvas_pos.y),
-                               ImVec2(cursorOffset, contentMax.y), 0xA02A2AFF,
-                               cursorWidth);
-            char tmps[512];
-            ImFormatString(tmps, IM_ARRAYSIZE(tmps), "%d", *currentFrame);
-            const ImVec2 textSize = ImGui::CalcTextSize(tmps);
-            const float textX =
-                ImClamp(cursorOffset + 10, canvas_pos.x + legendWidth + 3.f,
-                        canvas_pos.x + canvas_size.x - textSize.x - 3.f);
-            draw_list->AddText(ImVec2(textX, canvas_pos.y + 2), 0xFF2A2AFF,
-                               tmps);
+                framePixelWidth / 2;
+            const float top = canvas_pos.y + itemHeight - cursorWidth;
+            draw_list->PushClipRect({canvas_pos.x + legendWidth, canvas_pos.y},
+                                    childFramePos + childFrameSize, true);
+            draw_list->AddLine({cursorOffset, top}, {cursorOffset, contentMax.y},
+                               accent, cursorWidth * 0.25f);
+            draw_list->AddTriangleFilled({cursorOffset - cursorWidth, top},
+                                         {cursorOffset + cursorWidth, top},
+                                         {cursorOffset, top + cursorWidth}, accent);
+            draw_list->PopClipRect();
         }
-
-        draw_list->PopClipRect();
-        draw_list->PopClipRect();
 
         for (auto& customDraw : customDraws)
             sequence->CustomDraw(customDraw.index, draw_list,
@@ -767,7 +890,7 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
                               scrollBarMax.y - 2);
             draw_list->AddRectFilled(
                 scrollBarC, scrollBarD,
-                (inScrollBar || MovingScrollBar) ? 0xFF606060 : 0xFF505050, 6);
+                (inScrollBar || movingScrollBar) ? 0xFF606060 : 0xFF505050, 6);
 
             ImRect barHandleLeft(scrollBarC,
                                  ImVec2(scrollBarC.x + 14, scrollBarD.y));
@@ -777,8 +900,8 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
             bool onLeft = barHandleLeft.Contains(io.MousePos);
             bool onRight = barHandleRight.Contains(io.MousePos);
 
-            static bool sizingRBar = false;
-            static bool sizingLBar = false;
+            const bool sizingRBar = scrollDrag == ResizeRight;
+            const bool sizingLBar = scrollDrag == ResizeLeft;
 
             draw_list->AddRectFilled(
                 barHandleLeft.Min, barHandleLeft.Max,
@@ -789,120 +912,67 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
 
             ImRect scrollBarThumb(scrollBarC, scrollBarD);
             const float minBarWidth = config.minScrollBarWidth;
+            const ImGuiID scrollFirst = ImGui::GetID("##scrollFirst");
             if (sizingRBar) {
-                if (!io.MouseDown[0]) {
-                    sizingRBar = false;
-                } else {
-                    float barNewWidth =
-                        ImMax(barWidthInPixels + io.MouseDelta.x, minBarWidth);
-                    float barRatio = barNewWidth / barWidthInPixels;
+                float barNewWidth =
+                    ImMax(barWidthInPixels + io.MouseDelta.x, minBarWidth);
+                float barRatio = barNewWidth / barWidthInPixels;
+                framePixelWidthTarget = framePixelWidth =
+                    framePixelWidth / barRatio;
+                int newVisibleFrameCount = int(
+                    (canvas_size.x - legendWidth) / framePixelWidthTarget);
+                int lastFrame = *firstFrame + newVisibleFrameCount;
+                if (lastFrame > sequence->GetFrameMax() &&
+                    *firstFrame < sequence->GetFrameMax()) {
                     framePixelWidthTarget = framePixelWidth =
-                        framePixelWidth / barRatio;
-                    int newVisibleFrameCount = int(
-                        (canvas_size.x - legendWidth) / framePixelWidthTarget);
-                    int lastFrame = *firstFrame + newVisibleFrameCount;
-                    if (lastFrame > sequence->GetFrameMax()) {
-                        framePixelWidthTarget = framePixelWidth =
-                            (canvas_size.x - legendWidth) /
-                            float(sequence->GetFrameMax() - *firstFrame);
-                    }
+                        (canvas_size.x - legendWidth) /
+                        float(sequence->GetFrameMax() - *firstFrame);
                 }
-            } else if (sizingLBar) {
-                if (!io.MouseDown[0]) {
-                    sizingLBar = false;
+            } else if (sizingLBar && fabsf(io.MouseDelta.x) > FLT_EPSILON) {
+                float barNewWidth = ImMax(
+                    barWidthInPixels - io.MouseDelta.x, minBarWidth);
+                float barRatio = barNewWidth / barWidthInPixels;
+                float previousFramePixelWidthTarget =
+                    framePixelWidthTarget;
+                framePixelWidthTarget = framePixelWidth =
+                    framePixelWidth / barRatio;
+                int newVisibleFrameCount =
+                    int(visibleFrameCount / barRatio);
+                int newFirstFrame = *firstFrame + newVisibleFrameCount -
+                                    visibleFrameCount;
+                newFirstFrame = ImClamp(
+                    newFirstFrame, sequence->GetFrameMin(),
+                    ImMax(sequence->GetFrameMax() - visibleFrameCount,
+                          sequence->GetFrameMin()));
+                if (newFirstFrame == *firstFrame) {
+                    framePixelWidth = framePixelWidthTarget =
+                        previousFramePixelWidthTarget;
                 } else {
-                    if (fabsf(io.MouseDelta.x) > FLT_EPSILON) {
-                        float barNewWidth = ImMax(
-                            barWidthInPixels - io.MouseDelta.x, minBarWidth);
-                        float barRatio = barNewWidth / barWidthInPixels;
-                        float previousFramePixelWidthTarget =
-                            framePixelWidthTarget;
-                        framePixelWidthTarget = framePixelWidth =
-                            framePixelWidth / barRatio;
-                        int newVisibleFrameCount =
-                            int(visibleFrameCount / barRatio);
-                        int newFirstFrame = *firstFrame + newVisibleFrameCount -
-                                            visibleFrameCount;
-                        newFirstFrame = ImClamp(
-                            newFirstFrame, sequence->GetFrameMin(),
-                            ImMax(sequence->GetFrameMax() - visibleFrameCount,
-                                  sequence->GetFrameMin()));
-                        if (newFirstFrame == *firstFrame) {
-                            framePixelWidth = framePixelWidthTarget =
-                                previousFramePixelWidthTarget;
-                        } else {
-                            *firstFrame = newFirstFrame;
-                        }
-                    }
+                    *firstFrame = newFirstFrame;
                 }
-            } else {
-                if (MovingScrollBar) {
-                    if (!io.MouseDown[0]) {
-                        MovingScrollBar = false;
-                    } else {
-                        float framesPerPixelInBar =
-                            barWidthInPixels / (float)visibleFrameCount;
-                        *firstFrame =
-                            int((io.MousePos.x - panningViewSource.x) /
-                                framesPerPixelInBar) -
-                            panningViewFrame;
-                        *firstFrame = ImClamp(
-                            *firstFrame, sequence->GetFrameMin(),
-                            ImMax(sequence->GetFrameMax() - visibleFrameCount,
-                                  sequence->GetFrameMin()));
-                    }
-                } else {
-                    if (scrollBarThumb.Contains(io.MousePos) &&
-                        ImGui::IsMouseClicked(0) && firstFrame &&
-                        !MovingCurrentFrame && movingEntry == -1) {
-                        MovingScrollBar = true;
-                        panningViewSource = io.MousePos;
-                        panningViewFrame = -*firstFrame;
-                    }
-                    if (!sizingRBar && onRight && ImGui::IsMouseClicked(0))
-                        sizingRBar = true;
-                    if (!sizingLBar && onLeft && ImGui::IsMouseClicked(0))
-                        sizingLBar = true;
-                }
+            } else if (movingScrollBar && barWidthInPixels > 0.0f) {
+                const float dx = io.MousePos.x - io.MouseClickedPos[0].x;
+                const int offset = int(dx * visibleFrameCount / barWidthInPixels);
+                *firstFrame = ImClamp(
+                    storage->GetInt(scrollFirst) + offset, sequence->GetFrameMin(),
+                    ImMax(sequence->GetFrameMax() - visibleFrameCount,
+                          sequence->GetFrameMin()));
+            } else if (ImGui::IsItemActivated() && scrollBarThumb.Contains(io.MousePos) &&
+                       firstFrame && !movingCurrentFrame && movingEntry == -1) {
+                scrollDrag = onRight ? ResizeRight : onLeft ? ResizeLeft : Pan;
+                storage->SetInt(scrollFirst, *firstFrame);
             }
+            storage->SetInt(scrollId, scrollDrag);
         }
     }
 
     ImGui::EndGroup();
-
-    if (regionRect.Contains(io.MousePos)) {
-        bool overCustomDraw = false;
-        for (auto& custom : customDraws) {
-            if (custom.customRect.Contains(io.MousePos)) {
-                overCustomDraw = true;
-            }
-        }
-        if (overCustomDraw) {
-        } else {
-#if 0
-            frameOverCursor = *firstFrame + (int)(visibleFrameCount * ((io.MousePos.x - (float)legendWidth - canvas_pos.x) / (canvas_size.x - legendWidth)));
-            //frameOverCursor = max(min(*firstFrame - visibleFrameCount / 2, frameCount - visibleFrameCount), 0);
-
-            /**firstFrame -= frameOverCursor;
-            *firstFrame *= framePixelWidthTarget / framePixelWidth;
-            *firstFrame += frameOverCursor;*/
-            if (io.MouseWheel < -FLT_EPSILON)
-            {
-               *firstFrame -= frameOverCursor;
-               *firstFrame = int(*firstFrame * 1.1f);
-               framePixelWidthTarget *= 0.9f;
-               *firstFrame += frameOverCursor;
-            }
-
-            if (io.MouseWheel > FLT_EPSILON)
-            {
-               *firstFrame -= frameOverCursor;
-               *firstFrame = int(*firstFrame * 0.9f);
-               framePixelWidthTarget *= 1.1f;
-               *firstFrame += frameOverCursor;
-            }
-#endif
-        }
+    storage->SetFloat(widthId, framePixelWidth);
+    storage->SetFloat(targetId, framePixelWidthTarget);
+    if (sequenceOptions & SequencerEditStartEnd) {
+        storage->SetInt(entryId, movingEntry);
+        storage->SetInt(posId, movingPos);
+        storage->SetInt(partId, movingPart);
     }
 
     if (expanded) {

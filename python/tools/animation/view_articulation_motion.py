@@ -12,10 +12,9 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-import numpy as np
-
 import kangengine as ke
 from kangengine.adapters.physx import PhysXMotionAdapter
+from kangengine.app.playback_controller import _motion_frame
 
 
 def _default_g1_mjcf() -> Path:
@@ -104,14 +103,9 @@ class ArticulationMotionViewer(ke.App):
         self._applied_frame = -1
         self.rendered_frames = 0
         self.sequencer = ke.MotionSequencerPanel()
-        self.sequencer.set_motion(
-            self.motion_path.name,
-            self.motion.num_frames(),
-            fps,
-        )
         self.sequencer.set_overlay(True)
         self.sequencer.set_overlay_width_ratio(1.0)
-        self.sequencer.set_playing(True)
+        self.playback_controller.add_target(self.sequencer)
         self.sequencer.set_loop(self.loop)
         self.source_motion = None
         self.source_visual = None
@@ -139,6 +133,8 @@ class ArticulationMotionViewer(ke.App):
                 [self.motion.num_frames(), self.source_motion.num_frames()],
                 [fps, self.source_motion.fps()],
             )
+        else:
+            self.sequencer.set_motion(self.motion_path.name, self.motion.num_frames(), fps)
         self._apply_frame()
         print(
             f"ArticulationMotion viewer: {self.motion_path}\n"
@@ -193,19 +189,9 @@ class ArticulationMotionViewer(ke.App):
         del fixed_dt
 
     def pre_render(self) -> None:
-        fps = float(self.motion.fps())
-        frame_count = self.motion.num_frames()
-        playback_duration = frame_count / fps
-        current_time = float(self.sequencer.current_time())
-        if self.sequencer.is_playing():
-            current_time += self.get_delta_time() * self.sequencer.time_scale()
-            if self.sequencer.loop():
-                current_time %= playback_duration
-            elif current_time >= playback_duration:
-                current_time = max((frame_count - 1) / fps, 0.0)
-                self.sequencer.set_playing(False)
-            self.sequencer.set_current_time(current_time)
-        self.frame = max(0, min(frame_count - 1, int(current_time * fps)))
+        self.sequencer._advance(self.get_delta_time())
+        current_time = self.sequencer.current_time()
+        self.frame = _motion_frame(self.motion, current_time, self.sequencer.loop())
         if self.frame != self._applied_frame:
             self._apply_frame()
         if self.source_visual is not None:
@@ -218,9 +204,11 @@ class ArticulationMotionViewer(ke.App):
             self.request_close()
 
     def cleanup(self) -> None:
-        if hasattr(self, "sim_visual"):
+        if getattr(self, "sim_visual", None) is not None:
+            self.sim_visual.release()
             self.sim_visual = None
-        if hasattr(self, "world") and self.world is not None:
+        if getattr(self, "world", None) is not None:
+            self.robot = None
             self.world.release()
             self.world = None
 

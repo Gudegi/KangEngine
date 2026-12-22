@@ -5,6 +5,13 @@ import weakref
 from .._core import _ke
 
 
+def _motion_frame(motion, time, loop):
+    """Resolve a clip's local frame on a shared, possibly mixed-rate timeline."""
+    return _ke.MotionSequencerPanel._frame_at_time(
+        time, motion.fps(), motion.num_frames(), loop
+    )
+
+
 class PlaybackController:
     def __init__(self, app=None):
         self.playing = True

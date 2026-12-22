@@ -157,9 +157,8 @@ class ArticulationMotionComparison(ke.App):
             ),
         )
 
-        self.frame = 0
-        self.time = 0.0
-        self.paused = False
+        self.editor = ke.motion_module.MotionEditor(self.source_motion)
+        self.playback_controller.add_target(self.editor)
         self.show_skeletons = True
         self._apply_frame()
         print(
@@ -173,6 +172,10 @@ class ArticulationMotionComparison(ke.App):
         root = state.root_translation()
         state.set_root_translation((root.x + x_offset, root.y, root.z))
         return state
+
+    @property
+    def frame(self):
+        return self.editor.player.frame_index
 
     def _apply_frame(self):
         source = self._offset_state(
@@ -188,19 +191,11 @@ class ArticulationMotionComparison(ke.App):
         self.round_trip_skeleton.apply_state(reconstructed)
 
     def pre_render(self):
-        if self.was_key_pressed(keys.SPACE):
-            self.paused = not self.paused
+        previous = self.frame
         if self.was_key_pressed(keys.R):
-            self.time = 0.0
-            self.frame = 0
-            self._apply_frame()
-        if self.paused:
-            return
-        self.time += self.get_delta_time()
-        frame = int(self.time * self.source_motion.fps())
-        frame %= self.source_motion.num_frames()
-        if frame != self.frame:
-            self.frame = frame
+            self.editor.reset()
+        self.editor.update(self.get_delta_time())
+        if self.frame != previous:
             self._apply_frame()
 
     def render(self):
