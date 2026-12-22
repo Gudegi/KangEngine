@@ -54,6 +54,20 @@ void selectionOutline(SelectionOutlineConfig& config,
                       const char* (*label)(const char*) = nullptr);
 void renderSettings(Renderer& renderer);
 
+class RenderResultView {
+  public:
+    bool select(bool hasPrevious);
+    void draw(Backend::Texture* texture, std::string path, const char* folderUri,
+              int frame, bool hasAlpha);
+
+  private:
+    bool _previous = false;
+    float _zoom = 1.f;
+    // Fraction of the scaled image shared by both results.
+    ImVec2 _pan{};
+    const char* _status = nullptr;
+};
+
 void debug(Renderer& renderer, bool topDown, bool* wireframe,
            const std::function<void()>& interaction,
            const std::function<void()>& lighting,

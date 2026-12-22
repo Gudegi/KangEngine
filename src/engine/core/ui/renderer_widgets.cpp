@@ -942,6 +942,119 @@ void debug(Renderer& renderer, bool topDown, bool* wireframe,
     }
 }
 
+bool RenderResultView::select(bool hasPrevious) {
+    if (!GImGui || !GImGui->WithinFrameScope)
+        return false;
+    const bool before = _previous;
+    if (ImGui::RadioButton("A Latest", !_previous))
+        _previous = false;
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!hasPrevious);
+    if (ImGui::RadioButton("B Previous", _previous))
+        _previous = true;
+    ImGui::EndDisabled();
+    if (!hasPrevious)
+        ImGui::SetItemTooltip("Render the same frame again to compare.");
+    if (before != _previous)
+        _status = nullptr;
+    return _previous;
+}
+
+void RenderResultView::draw(Backend::Texture* texture, std::string path,
+                            const char* folderUri, int frame, bool hasAlpha) {
+    if (!GImGui || !GImGui->WithinFrameScope)
+        return;
+    if (texture) {
+        const int width = texture->getWidth(), height = texture->getHeight();
+        if (frame >= 0)
+            ImGui::TextDisabled("%d x %d    Frame %d", width, height, frame);
+        else
+            ImGui::TextDisabled("%d x %d    Still", width, height);
+    }
+    ImGui::SetNextItemWidth(-1.f);
+    ImGui::InputText("##ResultPath", path.data(), path.size() + 1,
+                     ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_AutoSelectAll);
+    ImGui::SetItemTooltip("%s", path.c_str());
+    if (ImGui::Button("Copy Path")) {
+        ImGui::SetClipboardText(path.c_str());
+        _status = "Copied";
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Open Folder")) {
+        auto open = ImGui::GetPlatformIO().Platform_OpenInShellFn;
+        _status = open && open(GImGui, folderUri) ? nullptr : "Cannot open folder";
+    }
+    if (_status) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", _status);
+    }
+    if (!texture)
+        return;
+
+    ImGui::Separator();
+    if (ImGui::Button("Fit")) {
+        _zoom = 1.f;
+        _pan = {};
+    }
+    ImGui::SameLine();
+    float steps = ImGui::Button(" - ") ? -1.f : 0.f;
+    ImGui::SameLine();
+    if (ImGui::Button(" + "))
+        steps = 1.f;
+    ImGui::SameLine();
+    ImGui::TextDisabled("%.0f%% of fit", _zoom * 100.f);
+
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const ImVec2 area = ImGui::GetContentRegionAvail();
+    if (area.x <= 1.f || area.y <= 1.f)
+        return;
+    ImVec2 start, size;
+    CameraViewControls{}.fit(start, size, float(texture->getWidth()) / texture->getHeight());
+    ImGui::InvisibleButton("##ResultImage", area);
+    ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+    const auto& io = ImGui::GetIO();
+    const ImVec2 center(start.x + size.x / 2, start.y + size.y / 2);
+    ImVec2 anchor, drag;
+    if (ImGui::IsItemHovered() && io.MouseWheel != 0.f) {
+        steps = io.MouseWheel;
+        anchor = {io.MousePos.x - center.x, io.MousePos.y - center.y};
+    }
+    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+        drag = io.MouseDelta;
+
+    const float before = _zoom;
+    if (steps != 0.f)
+        _zoom = std::clamp(_zoom * std::pow(1.25f, steps), 0.25f, 32.f);
+    // Clamp only the visible offset when the other image has less room to pan.
+    auto offset = [&](float& pan, float fit, float extent, float pivot, float delta) {
+        auto limit = [&](float value, float zoom) {
+            const float bound = std::max(0.f, 0.5f * (1.f - extent / (fit * zoom)));
+            return std::clamp(value, -bound, bound);
+        };
+        float visible = limit(pan, before);
+        if (before != _zoom || delta != 0.f) {
+            // Hold the pixel under the pointer fixed while zooming.
+            const float shift = pivot * (1.f / _zoom - 1.f / before) + delta / _zoom;
+            visible = limit(visible + shift / fit, _zoom);
+            pan = visible;
+        }
+        return visible * fit * _zoom;
+    };
+    const float x = center.x + offset(_pan.x, size.x, area.x, anchor.x, drag.x);
+    const float y = center.y + offset(_pan.y, size.y, area.y, anchor.y, drag.y);
+    const ImVec2 half(size.x * _zoom / 2, size.y * _zoom / 2);
+    const ImVec2 min(x - half.x, y - half.y);
+    const ImVec2 max(x + half.x, y + half.y);
+    const ImVec2 end(origin.x + area.x, origin.y + area.y);
+    auto* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(origin, end, true);
+    if (hasAlpha)
+        ImGui::RenderColorRectWithAlphaCheckerboard(
+            draw, ImMax(min, origin), ImMin(max, end), 0, ImGui::GetFontSize() * 0.65f, {});
+    draw->AddImage(ImGuiRhiRenderer::current().textureId(texture), min, max);
+    draw->PopClipRect();
+}
+
 void viewport(Backend::Texture* texture, bool topDown, ImVec2& contentMin,
               ImVec2& contentSize, ImVec2& imageMin, ImVec2& imageSize) {
     contentMin = ImGui::GetCursorScreenPos();

@@ -2143,8 +2143,76 @@ CameraViewPanel::CameraViewPanel(App* app, std::string name)
 
 CameraViewPanel::~CameraViewPanel() {}
 
+void CameraViewPanel::configureOutput(int width, int height, bool includeDebug) {
+    constexpr int minPixels = 2, maxPixels = 8192;
+    if (width < minPixels || height < minPixels ||
+        width > maxPixels || height > maxPixels)
+        throw std::invalid_argument("Output dimensions must be " +
+            std::to_string(minPixels) + " to " + std::to_string(maxPixels) + " pixels");
+    _outputWidth = width;
+    _outputHeight = height;
+    _includeDebug = includeDebug;
+}
+
+const Camera& CameraViewPanel::currentView() const {
+    return _app->syncActiveSceneCameraView() ? _app->_sceneCamera : _app->getCamera();
+}
+
+Backend::Texture* CameraViewPanel::renderPreview(int width, int height,
+                                                float aspect, bool transparent,
+                                                RenderImage* capture) {
+    if (!_outputWidth)
+        return _app->renderActiveSceneCameraPreview(width, height, aspect, capture);
+    return _app->renderCameraPreview(_locked ? _locked->camera : currentView(),
+                                     width, height, aspect, _includeDebug,
+                                     transparent, capture);
+}
+
+RenderImage CameraViewPanel::captureOutput(bool transparent) {
+    RenderImage image;
+    if (!_outputWidth ||
+        !renderPreview(_outputWidth, _outputHeight, 0, transparent, &image))
+        throw std::runtime_error("Camera output unavailable");
+    return image;
+}
+
+void CameraViewPanel::drawFraming(Scene::Prim*& activeCamera) {
+    ImGui::BeginDisabled(!_app->_sceneAuthoring || _app->physicsPreviewActive() ||
+                         _locked.has_value());
+    if (ImGui::Button("New from View")) {
+        if (auto* camera = addCameraPrim(_app)) {
+            _app->setActiveSceneCamera(camera);
+            activeCamera = camera;
+        }
+    }
+    ImGui::EndDisabled();
+    if (activeCamera) {
+        ImGui::SameLine();
+        if (ImGui::Button("Inspect")) {
+            _app->selectPrim(activeCamera);
+            auto& layout = _app->panelLayout();
+            layout.setPanelOpen(PanelLayout::PANEL_INSPECTOR, true);
+            if (auto* inspector = layout.findPanel(PanelLayout::PANEL_INSPECTOR))
+                ImGui::SetWindowFocus(inspector->windowName());
+        }
+        ImGui::SetItemTooltip("Edit the lens or apply the viewport in Inspector.");
+    }
+    bool locked = _locked.has_value();
+    if (ImGui::Checkbox("Lock view", &locked)) {
+        if (locked)
+            _locked = LockedView{currentView(), _app->activeSceneCameraPath()};
+        else
+            unlock();
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox("Thirds", &_thirds);
+    ImGui::Checkbox("Match output", &_matchOutput);
+    ImGui::SameLine();
+    ImGui::TextDisabled("%d x %d", _outputWidth, _outputHeight);
+}
+
 void CameraViewPanel::buildPanel() {
-    if (!ImGui::Begin(name().c_str(), openPtr())) {
+    if (!ImGui::Begin(windowName(), openPtr())) {
         ImGui::End();
         return;
     }
@@ -2155,20 +2223,28 @@ void CameraViewPanel::buildPanel() {
         return;
     }
 
-    std::vector<Scene::Prim*> cameras = collectCameraPrims(_app->getScene());
-    Scene::Prim* activeCamera = nullptr;
-    for (Scene::Prim* camera : cameras) {
-        if (camera && camera->getPath() == _app->activeSceneCameraPath()) {
-            activeCamera = camera;
-            break;
-        }
-    }
+    auto* scene = _app->getScene();
+    Scene::Prim* activeCamera = _locked
+        ? (_locked->path.empty() ? nullptr : scene->getPrimAtPath(_locked->path))
+        : _app->activeSceneCameraPrim();
+    if (!isCameraPrim(activeCamera))
+        activeCamera = nullptr;
 
-    const std::string currentLabel = activeCamera
-                                         ? cameraDisplayName(activeCamera)
-                                         : "No active scene camera";
-    ImGui::SetNextItemWidth(std::min(360.0f, ImGui::GetContentRegionAvail().x));
-    if (ImGui::BeginCombo("Camera", currentLabel.c_str())) {
+    std::string currentLabel = _outputWidth ? "Viewport Camera" : "No active scene camera";
+    if (activeCamera)
+        currentLabel = cameraDisplayName(activeCamera);
+    else if (_locked && !_locked->path.empty())
+        currentLabel = _locked->path + " (snapshot)";
+    bool hasCamera = activeCamera != nullptr;
+    ImGui::BeginDisabled(_locked.has_value());
+    ImGui::SetNextItemWidth(_outputWidth ? -1.f : std::min(360.f, ImGui::GetContentRegionAvail().x));
+    if (ImGui::BeginCombo(_outputWidth ? "##Camera" : "Camera", currentLabel.c_str())) {
+        const auto cameras = collectCameraPrims(scene);
+        hasCamera = !cameras.empty();
+        if (_outputWidth && ImGui::Selectable("Viewport Camera", !activeCamera)) {
+            _app->clearActiveSceneCamera();
+            activeCamera = nullptr;
+        }
         for (Scene::Prim* camera : cameras) {
             const bool selected = camera == activeCamera;
             const std::string label = cameraDisplayName(camera);
@@ -2180,30 +2256,38 @@ void CameraViewPanel::buildPanel() {
                 ImGui::SetItemDefaultFocus();
         }
         ImGui::EndCombo();
+    } else if (!_outputWidth && !activeCamera) {
+        // The standalone panel distinguishes an empty scene from no selection.
+        hasCamera = hasCameraPrim(scene->getRootPrim());
     }
 
-    if (cameras.empty()) {
+    ImGui::EndDisabled();
+    if (_outputWidth)
+        drawFraming(activeCamera);
+    else if (!hasCamera) {
         ImGui::TextDisabled("No CameraComponent in scene");
         ImGui::End();
         return;
     }
 
-    const bool screenshotRequested = _controls.draw();
+    const bool match = _outputWidth && _matchOutput;
+    const bool screenshotRequested = !match && _controls.draw();
 
-    if (!activeCamera) {
+    if (!activeCamera && !_outputWidth) {
         ImGui::TextDisabled("Select a camera to preview");
         ImGui::End();
         return;
     }
 
     ImVec2 imageMin, imageSize;
-    _controls.fit(imageMin, imageSize);
-    const float aspectOverride = _controls.aspect();
+    const float aspectOverride = match ? float(_outputWidth) / _outputHeight
+                                       : _controls.aspect();
+    _controls.fit(imageMin, imageSize, aspectOverride);
 
     const int width = std::max(1, static_cast<int>(imageSize.x));
     const int height = std::max(1, static_cast<int>(imageSize.y));
     Backend::Texture* texture =
-        _app->renderActiveSceneCameraPreview(width, height, aspectOverride);
+        renderPreview(width, height, aspectOverride);
     if (!texture || texture->getWidth() <= 0 || texture->getHeight() <= 0) {
         ImGui::TextDisabled("Camera preview unavailable");
         ImGui::End();
@@ -2213,17 +2297,12 @@ void CameraViewPanel::buildPanel() {
         const ImVec2 captureSize = _controls.captureSize(imageSize);
         const int captureWidth = std::max(1, static_cast<int>(captureSize.x));
         const int captureHeight = std::max(1, static_cast<int>(captureSize.y));
-        const float captureAspect = aspectOverride > 0.0f
-                                        ? aspectOverride
-                                        : static_cast<float>(captureWidth) /
-                                              static_cast<float>(captureHeight);
-        const bool saved = _app->writeActiveSceneCameraPreviewPNG(
-            captureWidth, captureHeight, captureAspect);
+        RenderImage image;
+        const bool saved = renderPreview(captureWidth, captureHeight,
+                                         aspectOverride, false, &image) &&
+                           _app->writeScreenshotFrame(&image);
         _lastSaveStatus = saved ? "Saved Camera View screenshot"
                                 : "Failed to save screenshot";
-        // Capturing at a different resolution replaces the preview texture.
-        texture =
-            _app->renderActiveSceneCameraPreview(width, height, aspectOverride);
     }
 
     _imageMin = imageMin;
@@ -2236,7 +2315,19 @@ void CameraViewPanel::buildPanel() {
     ImGui::SetCursorScreenPos(
         ImVec2(_imageMin.x + ImGui::GetStyle().ItemSpacing.x,
                _imageMin.y + ImGui::GetStyle().ItemSpacing.y));
-    ImGui::TextDisabled("%s", activeCamera->getPath().c_str());
+    if (_thirds) {
+        auto* draw = ImGui::GetWindowDrawList();
+        const auto color = ImGui::GetColorU32(ImGuiCol_Text, 0.55f);
+        const float x = _imageMin.x, y = _imageMin.y;
+        const float w = _imageSize.x, h = _imageSize.y;
+        for (int i = 1; i <= 2; ++i) {
+            const float u = x + w * i / 3.f, v = y + h * i / 3.f;
+            draw->AddLine({u, y}, {u, y + h}, color);
+            draw->AddLine({x, v}, {x + w, v}, color);
+        }
+    }
+    if (!_outputWidth)
+        ImGui::TextDisabled("%s", activeCamera->getPath().c_str());
     if (!_lastSaveStatus.empty()) {
         ImGui::SetCursorScreenPos(
             ImVec2(_imageMin.x + ImGui::GetStyle().ItemSpacing.x,

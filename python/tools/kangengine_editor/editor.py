@@ -105,6 +105,9 @@ class Editor(MotionTools, SceneEditor):
         )
 
     def _setup_workspaces(self) -> None:
+        from .rendering.render_output import RenderOutput
+
+        self.output = RenderOutput(self, self._video_capture)
         self.registry = Registry()
         self.registry.install(self, BUILTINS, self.args.workspace)
 

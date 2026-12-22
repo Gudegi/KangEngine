@@ -260,6 +260,10 @@ static bool hasImGuiFrame() {
 void bind_imgui(py::module& m) {
     py::module imgui =
         m.def_submodule("imgui", "Small Dear ImGui wrapper for Python apps");
+    py::class_<RendererWidgets::RenderResultView>(imgui, "_RenderResultView")
+        .def(py::init<>())
+        .def("select", &RendererWidgets::RenderResultView::select)
+        .def("draw", &RendererWidgets::RenderResultView::draw);
 
     imgui.attr("WindowFlags_None") =
         py::int_(static_cast<int>(ImGuiWindowFlags_None));
@@ -310,6 +314,32 @@ void bind_imgui(py::module& m) {
         return py::make_tuple(changed, values);
     }, py::arg("label"), py::arg("values"), py::kw_only(), py::arg("speed") = 0.01f,
        py::arg("read_only") = false);
+    imgui.def("_animation_progress", [](int done, int total, int frame,
+                                         const std::string& path) {
+        if (!hasImGuiFrame())
+            return false;
+        constexpr auto title = "Render Animation";
+        if (total && !ImGui::IsPopupOpen(title))
+            ImGui::OpenPopup(title);
+        if (!ImGui::BeginPopupModal(title, nullptr,
+                                    ImGuiWindowFlags_AlwaysAutoResize |
+                                    ImGuiWindowFlags_NoSavedSettings))
+            return false;
+        bool cancel = false;
+        if (total) {
+            const float width = 26.f * ImGui::GetFontSize();
+            ImGui::Text("Frame %d     %d / %d saved", frame, done, total);
+            ImGui::ProgressBar(float(done) / total, ImVec2(width, 0.f));
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+            ImGui::TextUnformatted(path.c_str());
+            ImGui::PopTextWrapPos();
+            cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+        }
+        if (!total || cancel)
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return cancel;
+    });
     imgui.def("_combo", [](const std::string& label, int index,
                            const std::vector<std::string>& choices) {
         if (hasImGuiFrame() && ImGui::BeginCombo(label.c_str(), choices.at(index).c_str())) {
@@ -988,6 +1018,11 @@ void bind_keys(py::module& m) {
     keys.attr("MENU") = GLFW_KEY_MENU;
 }
 
+static CameraViewPanel* cameraPanel(App& app) {
+    return dynamic_cast<CameraViewPanel*>(
+        app.panelLayout().findPanel(PanelLayout::PANEL_CAMERA_VIEW));
+}
+
 void bind_viewer(py::module& m) {
     // The runtime caches these actor-local segments until a shape refresh.
     m.def("_collider_lines", [](ColliderLines::Type type,
@@ -1327,6 +1362,40 @@ void bind_viewer(py::module& m) {
                 throw std::runtime_error("Welcome requires an active editor UI frame");
             return menu->welcome();
         })
+        .def("_draw_render_settings", [](App& app) {
+            if (hasImGuiFrame())
+                RendererWidgets::renderSettings(app.getRenderer());
+        })
+        .def("_configure_camera_output", [](App& app, int width, int height, bool debug) {
+            auto* panel = cameraPanel(app);
+            if (!panel || !app.getRasterizer())
+                return false;
+            panel->configureOutput(width, height, debug);
+            return true;
+        })
+        .def("_unlock_output_camera", [](App& app) {
+            if (auto* panel = cameraPanel(app))
+                panel->unlock();
+        })
+        .def("_result_texture", [](App& app, const py::array& pixels) {
+            // The result tab owns this transient UI image, outside the authored scene.
+            auto* device = app.getGraphicsDevice();
+            if (!device)
+                throw std::runtime_error("Render Result requires a UI graphics device");
+            return device->createTexture(textureViewFromArray(pixels), Backend::SamplerDesc{});
+        })
+        .def("_capture_camera_output", [](App& app, const std::string& pngPath,
+                                          bool transparent) -> py::object {
+            auto* panel = cameraPanel(app);
+            if (!panel)
+                throw std::runtime_error("Camera output requires the native renderer");
+            auto image = panel->captureOutput(transparent);
+            if (pngPath.empty())
+                return imageArray(std::move(image));
+            if (!App::writeImagePNG(image, pngPath))
+                throw std::runtime_error("Cannot write " + pngPath);
+            return py::none();
+        }, py::arg("png_path") = "", py::arg("transparent") = false)
         .def_property_readonly("_panel_layout", &App::panelLayout,
                                py::return_value_policy::reference_internal)
         .def_property_readonly("_physics_preview_active", &App::physicsPreviewActive)

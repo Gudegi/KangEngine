@@ -46,7 +46,7 @@ def open_file(app, path):
 
 def draw_file_menu(app):
     project = app.tools.get("Edit")
-    available = not app._physics_preview_active
+    available = not app._physics_preview_active and not app.output.animation
     if imgui._menu_item("Open Motion or Project...", available and project is None):
         choose_motion(app)
     if project is None:

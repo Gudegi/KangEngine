@@ -1,6 +1,6 @@
 """Declare built-in panels once, independently of the native UI and add-ons."""
 
-from . import animation, retarget, simulation
+from . import animation, rendering, retarget, simulation
 from .registry import Registration, Registry, WorkspaceError
 
 
@@ -10,7 +10,7 @@ def _builtins():
     common.register_workspace("Layout")
     common.register_panel("Timeline", lambda app: app._draw_timeline(), menu_order=2)
     builtins.include(common)
-    for module in (animation, retarget, simulation):
+    for module in (animation, retarget, simulation, rendering):
         pending = Registration(module.__name__)
         module.register(pending)
         builtins.include(pending)
