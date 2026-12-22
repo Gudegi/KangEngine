@@ -12,6 +12,7 @@ class Preferences {
   public:
     explicit Preferences(App& app);
     ~Preferences();
+    static std::filesystem::path settingsPath(const char* filename);
     void beforeFrame();
     void menu();
     void draw();

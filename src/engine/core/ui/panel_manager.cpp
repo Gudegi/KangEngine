@@ -1,6 +1,7 @@
 #include "panel_manager.hpp"
 #include "imgui_rhi_renderer.hpp"
 #include "imgui_theme.hpp"
+#include "preferences.hpp"
 #include "utils/asset_path.hpp"
 #include <imgui_internal.h>
 #include <ImGuizmo.h>
@@ -15,15 +16,16 @@ PanelManager::PanelManager() : _fontSize(panelFontSize) {}
 PanelManager::~PanelManager() { shutdown(); }
 
 void PanelManager::shutdown() {
+    if (_initialized) {
+        _renderer.reset();
+        if (ImGui::GetIO().BackendPlatformUserData)
+            ImGui_ImplGlfw_Shutdown();
+        ImPlot::DestroyContext();
+        // ImGui writes the last frame's settings while destroying the context.
+        ImGui::DestroyContext();
+        _initialized = false;
+    }
     clearPanels();
-    if (!_initialized)
-        return;
-    _renderer.reset();
-    if (ImGui::GetIO().BackendPlatformUserData)
-        ImGui_ImplGlfw_Shutdown();
-    ImPlot::DestroyContext();
-    ImGui::DestroyContext();
-    _initialized = false;
 }
 
 void PanelManager::init(GLFWwindow* window, Backend::GraphicsDevice* device) {
@@ -31,6 +33,7 @@ void PanelManager::init(GLFWwindow* window, Backend::GraphicsDevice* device) {
     ImGui::CreateContext();
     ImPlot::CreateContext();
     _initialized = true;
+    _workspaceIni = Preferences::settingsPath("layout.ini").u8string();
     ImGuiIO& io = ImGui::GetIO();
     (void)io;
     io.ConfigFlags |=

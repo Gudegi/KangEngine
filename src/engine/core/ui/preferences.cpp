@@ -11,22 +11,22 @@
 #include <iostream>
 
 namespace KE {
-namespace {
 namespace fs = std::filesystem;
 
-fs::path preferencesPath() {
+fs::path Preferences::settingsPath(const char* filename) {
 #ifdef _WIN32
     if (const char* path = std::getenv("APPDATA"); path && *path)
-        return fs::path(path) / "KangEngine/preferences.yaml";
+        return fs::path(path) / "KangEngine" / filename;
 #else
     if (const char* path = std::getenv("XDG_CONFIG_HOME"); path && *path)
-        return fs::path(path) / "kangengine/preferences.yaml";
+        return fs::path(path) / "kangengine" / filename;
     if (const char* home = std::getenv("HOME"); home && *home)
-        return fs::path(home) / ".config/kangengine/preferences.yaml";
+        return fs::path(home) / ".config/kangengine" / filename;
 #endif
     return {};
 }
 
+namespace {
 SelectionOutlineConfig* outlineConfig(App& app) {
     if (app.getRenderer().capabilities().selectionOutline)
         if (auto* outline = app.getSelectionOutlineProcessor())
@@ -79,7 +79,7 @@ const char* row(const char* id) {
 
 } // namespace
 
-Preferences::Preferences(App& app) : _app(app), _path(preferencesPath()) {
+Preferences::Preferences(App& app) : _app(app), _path(settingsPath("preferences.yaml")) {
     if (std::ifstream file(_path); file) {
         try {
             _values = YAML::Load(file);

@@ -2,9 +2,12 @@
 
 #include "panel.hpp"
 #include <imgui.h>
+#include <array>
 #include <functional>
 #include <list>
+#include <map>
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace KE {
@@ -38,13 +41,13 @@ class PanelLayout {
     void selectWorkspace(const std::string& name);
     std::string workspace() const;
     void workspaceBar();
-    UILayoutMode getLayoutMode() const { return _layoutMode; }
+    UILayoutMode getLayoutMode() const { return current().mode; }
     void setLayoutMode(UILayoutMode mode);
     Panel* findPanel(const char* name) const;
     bool isPanelOpen(const char* name) const;
     void setPanelOpen(const char* name, bool open);
     void resetLayout();
-    ImGuiID dockSpaceId() const { return _dockSpaceId; }
+    ImGuiID dockSpaceId() const { return current().dock().id; }
     void beginDockSpace(float scale = 1.0f);
     void render();
     void viewMenu();
@@ -55,28 +58,43 @@ class PanelLayout {
 
   protected:
     void clearPanels();
+    std::string _workspaceIni;
     std::list<std::unique_ptr<Panel>> _panels;
 
   private:
     static constexpr float DefaultSidebarRatio = 0.24f;
+    struct Dock {
+        ImGuiID id = 0, sidebar = 0;
+        float ratio = DefaultSidebarRatio;
+        bool initialized = false;
+    };
     struct Workspace {
         std::string name, bottom;
         std::vector<std::string> left, preview;
-        ImGuiID dock = 0, sidebar = 0;
-        float ratio = DefaultSidebarRatio;
-        UILayoutMode mode = UILayoutMode::Editor;
-        std::vector<bool> open;
+        UILayoutMode mode = UILayoutMode::Viewer;
+        std::array<Dock, 3> docks;
+        std::set<std::string> defaults;
+        std::map<std::string, bool> visibility;
+
+        size_t dockIndex() const { return name.empty() ? 0 : static_cast<size_t>(mode); }
+        Dock& dock() { return docks[dockIndex()]; }
+        const Dock& dock() const { return docks[dockIndex()]; }
+        std::string windowScope() const;
+        bool isOpen(const std::string& panel) const;
+        void setOpen(const std::string& panel, bool open);
     };
-    std::vector<Workspace> _workspaces;
+    Workspace _standalone;
+    // Only registered workspaces get tabs. Disabled add-ons keep their settings.
+    std::map<std::string, Workspace> _settings;
+    std::vector<Workspace*> _tabs;
     std::vector<Panel*> _tools;
     int _active = -1, _requested = -1;
-    void switchWorkspace();
-    UILayoutMode _layoutMode = UILayoutMode::Viewer;
-    ImGuiID _dockSpaceId = 0;
-    ImGuiID _sidebarId = 0;
-    float _sidebarRatio = DefaultSidebarRatio;
+    bool _applyPending = false;
+    Workspace& current() { return _active < 0 ? _standalone : *_tabs[_active]; }
+    const Workspace& current() const { return _active < 0 ? _standalone : *_tabs[_active]; }
+    void loadWorkspaceSettings();
+    void applyWorkspace();
     float _lastWidth = 0, _lastScale = 0;
-    bool _layoutInitialized = false;
     bool canShow(const Panel& panel) const;
     void initLayout(ImVec2 viewportSize, float sidebarWidth);
 };

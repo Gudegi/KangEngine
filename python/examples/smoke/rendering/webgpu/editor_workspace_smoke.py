@@ -32,14 +32,18 @@ def open_from_view(app, name, menu_y):
     assert app._panel_layout.is_panel_open(name)
 
 
+def drag(app, x, y, dx, dy):
+    pointer(app, x, y, 0)
+    pointer(app, x, y, 1)
+    pointer(app, x + dx // 2, y + dy // 2, 1)
+    pointer(app, x + dx, y + dy, 1)
+    pointer(app, x + dx, y + dy, 0)
+
+
 def open_and_move(app, name, menu_y):
     open_from_view(app, name, menu_y)
     # Move the floating panel by its title bar. Its close button moves with it.
-    pointer(app, 170, 70, 0)
-    pointer(app, 170, 70, 1)
-    pointer(app, 220, 110, 1)
-    pointer(app, 270, 150, 1)
-    pointer(app, 270, 150, 0)
+    drag(app, 170, 70, 100, 80)
 
 
 def check_motion_tools(app, motion):
@@ -424,6 +428,19 @@ def check_addon(app, directory, events):
     assert app.scene.get_prim_at_path("/MotionPreview") is not None
     assert app.get_selection().prim is None and not app.tools
     assert not app.playback_controller.has_targets
+    layout.set_panel_open("Timeline", False)
+    layout.select_workspace("Layout")
+    layout.set_panel_open("Training Monitor", True)
+    app.update_and_draw()
+
+
+def check_reenabled(app):
+    app.events = []
+    layout = app._panel_layout
+    app.update_and_draw()
+    assert layout.workspace == "Training" and not layout.is_panel_open("Timeline")
+    switch(app, "Layout")
+    assert layout.is_panel_open("Training Monitor")
 
 
 def check_overflow(app):
@@ -453,7 +470,73 @@ def run_session(args, check, *params, width=1000):
         app.close()
 
 
+def timeline_rect(app):
+    rects = []
+
+    def measure():
+        rects.append((*ke.imgui.cursor_screen_pos(), *ke.imgui.content_region_avail()))
+
+    with patch.object(app, "_draw_timeline", measure):
+        for _ in range(3):
+            app.update_and_draw()
+    return rects[-1]
+
+
+def customize_layout(app, rects):
+    for _ in range(3):
+        app.update_and_draw()
+    open_and_move(app, "Timeline", 187)
+    before = timeline_rect(app)
+    drag(app, 638, 439, 62, 51)
+    app._panel_layout.set_panel_open("Inspector", False)
+    rects["Layout"] = timeline_rect(app)
+    assert rects["Layout"][2] > before[2]
+    switch(app, "Animation")
+    before = timeline_rect(app)
+    # Resize both splits, including a sidebar narrower than the default minimum.
+    drag(app, 460, 569, 0, -50)
+    drag(app, 719, 200, 60, 0)
+    rects["Animation"] = timeline_rect(app)
+    assert rects["Animation"][2] > before[2]
+    assert rects["Animation"][3] > before[3]
+    layout = app._panel_layout
+    layout.set_panel_open("Camera View", True)
+    for _ in range(3):
+        app.update_and_draw()
+    assert layout.is_panel_open("Camera View")
+    layout.set_panel_open("Camera View", False)
+    assert timeline_rect(app) == rects["Animation"]
+    for mode in (ke.UILayoutMode.VIEWER, ke.UILayoutMode.OVERLAY, ke.UILayoutMode.EDITOR):
+        app.set_ui_layout_mode(mode)
+        for _ in range(3):
+            app.update_and_draw()
+        assert app.get_ui_layout_mode() == mode
+    assert timeline_rect(app) == rects["Animation"]
+
+
+def check_layout_restore(app, rects, reset):
+    layout = app._panel_layout
+    if reset:
+        assert timeline_rect(app) == rects["Layout"]
+        assert not layout.is_panel_open("Inspector")
+        click(app, 165, 10)
+        click(app, 200, 353)  # View -> Reset Dock Layout
+    for _ in range(3):
+        app.update_and_draw()
+    assert not layout.is_panel_open("Timeline") and layout.is_panel_open("Inspector")
+    switch(app, "Animation")
+    assert timeline_rect(app) == rects["Animation"]
+
+
 def main():
+    with isolated_preferences() as directory, patch.object(registry, "entry_points", return_value=[]):
+        rects = {}
+        start = ["--workspace", "Layout"]
+        run_session(start, customize_layout, rects)
+        assert preferences_path(directory).with_name("layout.ini").is_file()
+        run_session(start, check_layout_restore, rects, True)
+        run_session(start, check_layout_restore, rects, False)
+
     with isolated_preferences() as directory, patch.object(registry, "ADDON_DIR", directory):
         run_session([], check_welcome)
         run_session(["--studio"], check_studio)
@@ -503,6 +586,7 @@ def main():
         )
         run_session(["--enable-addon", "tabs"], check_overflow, width=640)
         assert not imported.exists()
+        run_session(["--enable-addon", "training", "--workspace", "Training"], check_reenabled)
     print("PASS: shared editor workspaces, add-ons, motion playback and physics restore")
 
 

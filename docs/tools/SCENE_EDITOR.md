@@ -34,7 +34,15 @@ workspaces share the scene, camera, selection, unsaved edits, and playback
 state. Workspace tools appear on the left. **Scene** and **Inspector** stay
 on the right, with **Performance** and **Renderer Debug** in adjacent tabs.
 Use **View** to open a panel and drag its title bar to dock it.
-Each workspace keeps its own arrangement for the session.
+Each workspace remembers its open panels and last layout mode across projects
+and restarts. **Editor**, **Viewer**, and **Overlay** each keep their own
+panel positions and sizes. Opening **Camera View** keeps the other docks in
+place. New add-on workspaces start with the layout defined by the add-on.
+Disabling an add-on keeps its layout for the next time you enable it.
+
+Choose **View → Reset Dock Layout** to return to **Editor** and restore the
+current workspace's default panels and arrangements for all three modes.
+Other workspaces keep their layouts.
 
 To start with a motion, run the following command with your BVH or FBX file.
 
@@ -329,7 +337,9 @@ asks for confirmation and leaves scene and motion data intact.
 
 Preferences are stored in `$XDG_CONFIG_HOME/kangengine/preferences.yaml`
 (default `~/.config/kangengine/preferences.yaml`) or
-`%APPDATA%\KangEngine\preferences.yaml` on Windows.
+`%APPDATA%\KangEngine\preferences.yaml` on Windows. Workspace layouts are
+stored in `layout.ini` in the same directory. **Restore Defaults** leaves
+these layouts intact.
 
 ## Preview physics
 
