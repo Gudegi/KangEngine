@@ -31,18 +31,27 @@ assets/retarget/
 
 > TODO: Add a detailed visual guide for the angle and IK editor workflows.
 
-Use the shared launcher to select an editor mode:
+Open the **Retarget** workspace and choose **Angle** or **IK**. To select
+the mode at launch, use either command below.
 
 ```bash
-python python/tools/animation/retarget_editor.py --mode angle
+python python/tools/kangengine_editor --retarget angle
+python python/tools/kangengine_editor --retarget ik
 ```
 
-```bash
-python python/tools/animation/retarget_editor.py --mode ik
-```
+Use `--motion` for the source clip. For Angle, pass the target skeleton with
+`--model`. For IK, pass the pair configuration with `--config`.
+Use `--output` to preset the motion export path in Angle or the pair configuration
+path in IK. Save from the editor when ready.
+
+The IK editor expects a Z-up, X-forward target profile (`z_up_x_forward`).
+Set the source axes to match the input file. The editor converts the source
+motion to the target axes on import.
 
 A source clip can be replaced without changing its motion-family profile or
-pair config.
+pair config. Loading another clip clears the previous IK result. When you solve
+a range, the timeline marks it at its original frame numbers and jumps to the
+first solved frame. The loop range stays unchanged.
 
 For angle retargeting, load source and target references, adjust
 their bind poses, map joints, preview the result, and export the config.

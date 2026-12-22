@@ -1,0 +1,45 @@
+"""Lifecycle for a document sharing the editor's viewport and timeline."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import kangengine as ke
+
+if TYPE_CHECKING:
+    from .editor import Editor
+
+
+class EditorTool:
+    def __init__(self, editor: Editor, path: str):
+        self.editor = editor
+        self.path = path
+        self.sequencer = ke.MotionSequencerPanel()
+        self._callback_error = ""
+
+    def setup(self) -> None:
+        """Create preview resources below path and configure the sequencer."""
+
+    def has_unsaved_edits(self) -> bool:
+        return False
+
+    def poll(self) -> None:
+        """Collect background work even when the document is suspended."""
+
+    def pre_render(self) -> None:
+        """Evaluate the current pose after the editor advances playback."""
+
+    def draw_timeline(self) -> None:
+        """Append tracks to the native timeline."""
+
+    def draw_inspector(self, prim) -> None:
+        """Append selection details to the inspector."""
+
+    def on_ray_picked(self, result) -> None:
+        """Handle a viewport pick when this document is active."""
+
+    def clear_debug(self) -> None:
+        """Clear overlays on suspension or scene replacement."""
+
+    def close(self) -> None:
+        """Release workers and non-scene resources, including after failed setup."""

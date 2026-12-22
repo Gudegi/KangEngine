@@ -1,0 +1,782 @@
+"""Check editor playback with the native clock and no graphics context."""
+
+from dataclasses import replace
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import numpy as np
+import pytest
+import torch
+
+import kangengine as ke
+from kangengine.adapters import pyroki
+from kangengine.animation._editing.sample_motion import walking_clip
+from kangengine.animation.retarget.ik import AuxiliaryRetargetPoint, IKEffectorMapping
+from kangengine.animation.retarget.ik_profile import IKRetargetConfig
+from kangengine.app.playback_controller import PlaybackController
+from kangengine.exports import save_motion_bvh
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from animation.dataset_motion_viewer import DatasetMotionViewer
+from animation.view_articulation_motion import ArticulationMotionViewer
+from kangengine_editor.animation import ik_retarget_editor
+from kangengine_editor.animation.angle_retarget_editor import RetargetEditor
+from kangengine_editor.animation.ik_retarget_editor import IKRetargetConfigEditor
+from kangengine_editor.animation.motion_editor import MotionDocument, MotionEditor
+from kangengine_editor.animation.motion_viewer import Clip, MotionTools
+from kangengine_editor.animation.preview_stage import PreviewStage
+from kangengine_editor.animation.retarget_editor_common import RetargetMotionPreview, RetargetViewMode
+from kangengine_editor.editor import Editor
+
+
+def frame_number_motion(count, fps):
+    tree = walking_clip().skeleton_tree
+    roots = np.zeros((count, 3), dtype=np.float32)
+    roots[:, 0] = np.arange(count)
+    rotations = np.tile((1., 0., 0., 0.), (count, tree.num_joints(), 1))
+    return ke.animation.SkeletonMotion.from_arrays(tree, roots, rotations, fps)
+
+
+@pytest.mark.parametrize("count", [31, 35, 50, 63, 64])
+def test_viewer_samples_the_timeline_at_loop_boundaries(count):
+    motion = frame_number_motion(count, 30)
+    clip = Clip(Path("clip"), motion, Mock())
+    panel = ke.MotionSequencerPanel()
+    panel.set_motions(["clip", "fast"], [count, 600], [30, 60])
+    panel.set_loop(True)
+    for frame, expected in (
+        (2 * count, 0), (2 * count + 1, 0.5), (6 * count, 0)
+    ):
+        panel.set_current_frame(frame)
+        clip.apply(panel.current_time(), panel.loop())
+        (state,) = clip.visual.apply_state.call_args.args
+        assert panel._source_frame(count, 30) == int(expected)
+        assert state.root_translation().x == pytest.approx(expected)
+    for time, expected in ((-0.5 / 30, count - 1), ((count - 1e-7) / 30, count - 1)):
+        motion.sample_into(time, state, loop=True)
+        assert state.root_translation().x == pytest.approx(expected)
+    for sign in (-1, 1):
+        time = float(np.float32(sign * count / 30))
+        assert motion.sample(time, loop=True).root_translation().x == 0
+        clip.apply(time, True)
+        assert clip.visual.apply_state.call_args.args[0].root_translation().x == 0
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+@pytest.mark.parametrize("fps", [30, 60, 59.94])
+def test_shared_seek_across_editors_samplers_and_matching(device, fps):
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    count = 65 if fps == 30 else 129
+    motion = frame_number_motion(count, fps)
+    fps = motion.fps()
+    db = ke.animation.MotionMatchingDatabase.from_motions(
+        [motion], config=ke.animation.MotionMatchingConfig(
+            position_joints=("Chest",), velocity_joints=("Pelvis", "Chest"),
+            trajectory_times=(0.1,),
+        )
+    )
+    matching = ke.animation.MotionMatchingController(db)
+    search = ke.animation.MotionMatchingBatchSearch(db, device=device)
+    library = ke.animation.MotionLibrary([motion], device=device)
+    native = ke.animation.SkeletonMotionPlayer([motion])
+    editor = MotionEditor(Mock(), MotionDocument(motion))
+    player = editor.timeline.player
+    player.loop = False
+    panel = ke.MotionSequencerPanel()
+    panel.set_motion("motion", count, fps)
+    panel.set_loop(False)
+    viewer = Mock(sequencer=panel, motion=motion, source_visual=None)
+    viewer.get_delta_time.return_value = 0.0
+    preview = Mock(motion=motion)
+    preview.apply_time.side_effect = lambda t, loop: RetargetMotionPreview.apply_time(preview, t, loop=loop)
+    viewer.source_preview = preview
+    viewer.view_mode = RetargetViewMode.PREVIEW_SOURCE
+    clip = Clip(Path("clip"), motion, Mock())
+    viewer.clips = {"motion": clip}
+    ik = IKRetargetConfigEditor(Mock())
+    ik.app.get_delta_time.return_value = 0.0
+    ik.sequencer = panel
+    ik.source_motion = motion
+    ik.source_visual = Mock(motion=motion)
+    state = motion.frame(0)
+    boundary = np.float32(47 / fps)
+    previous = float(np.nextafter(boundary, np.float32(0)))
+    for time, expected in (
+        (0, 0), (previous, previous * fps), (float(boundary), 47),
+        (47 / fps, 47), (47.5 / fps, 47.5), (motion.duration(), count - 1),
+    ):
+        panel.set_current_time(time)
+        player.time = time
+        ArticulationMotionViewer.pre_render(viewer)
+        ik.pre_render()
+        ik.source_visual.apply_frame.assert_called_with(int(expected))
+        RetargetEditor._apply_preview_time(viewer, panel.current_time())
+        preview.apply_frame.assert_called_with(int(expected))
+        assert panel.current_frame() == editor.frame == viewer.frame == int(expected)
+        MotionTools._apply_pose(viewer)
+        dataset = DatasetMotionViewer._sample_with_offset(viewer, motion, time, (0, 0, 0))
+        motion.sample_into(time, state, loop=False)
+        native.reset_placed(
+            motion_index=0, time=time, rotation_wxyz=(1, 0, 0, 0), translation=(0, 0, 0)
+        )
+        matching.reset(time=time)
+        sample = library.sample_skel_state(0, time, loop=False)
+        assert int(sample.frame_indices) == int(expected)
+        assert float(sample.blend) == pytest.approx(expected % 1, abs=1e-7)
+        for position in (
+            clip.visual.apply_state.call_args.args[0].root_translation().x,
+            dataset.root_translation().x,
+            state.root_translation().x, motion.sample(time, loop=False).root_translation().x,
+            native.root_position[0], db.root_position(0, time)[0], sample.root_pos[0].item(),
+        ):
+            assert position == pytest.approx(expected, abs=1e-5)
+        assert matching.time == native.time
+        if expected < db.num_frames:
+            # Continuation search uses the nearest sample, including half-frame ties.
+            nearest = int(expected + 0.5)
+            for backend in ("native", "python"):
+                result = db.search(
+                    db.features[0], current_motion_index=0, current_time=time,
+                    continuation_bias=1e6, backend=backend,
+                )
+                assert result.frame_index == nearest
+            result = search.search(
+                search.features[:1], current_motion_ids=search.motion_ids[:1],
+                current_times=torch.tensor([time], device=device, dtype=torch.float64),
+                continuation_bias=1e6,
+            )
+            assert result.frame_ids.item() == nearest
+
+
+@pytest.fixture
+def ik(monkeypatch):
+    app = Mock()
+    app.get_delta_time.return_value = 1 / 60
+    app.playback_controller = PlaybackController()
+    editor = IKRetargetConfigEditor(app)
+    editor.stage = SimpleNamespace(path="/IK", app=app, display_state=lambda state: state)
+    app.scene.native.get_prim_at_path.return_value = None
+    monkeypatch.setattr(ke.visual.SkeletalVisual, "define", Mock(side_effect=Mock))
+    editor._source_loader = Mock(
+        return_value=SimpleNamespace(load=lambda path: walking_clip())
+    )
+    editor._load_source_motion("a.bvh")
+    editor.config = SimpleNamespace(
+        translation_scale=1.0,
+        link_mappings=[],
+        auxiliary_points=[],
+        local_alignment_pairs=[],
+        foot_shape_pairs=[],
+        contact_links=[],
+    )
+    editor._current_config = lambda: editor.config
+    editor.pyroki_model = Mock()
+    editor.layout = Mock()
+    monkeypatch.setattr(pyroki, "validate_profile", Mock())
+
+    def solve(source, *args, **kwargs):
+        motion = SimpleNamespace(num_frames=source.num_frames, fps=source.fps, q=[42])
+        stats = SimpleNamespace(
+            initial_position_rmse=0.1, position_rmse=0.01, iterations=2, converged=True
+        )
+        return SimpleNamespace(motion=motion, solve=stats)
+
+    monkeypatch.setattr(pyroki, "retarget_motion_offline", Mock(side_effect=solve))
+    return editor
+
+
+def test_failed_source_replacement_keeps_solution_and_playback(ik):
+    ik._solve(start=0, count=1)
+    ik.sequencer.set_current_frame(7)
+    before = ik.source_motion, ik.source_visual, ik.source_path, ik.solve_result
+    ke.visual.SkeletalVisual.define.side_effect = RuntimeError("source preview")
+    ik.source_path_text = "b.bvh"
+    ik._try_load_source_motion()
+    assert "source preview" in ik.status
+    assert (ik.source_motion, ik.source_visual, ik.source_path, ik.solve_result) == before
+    assert ik.frame == 7 and ik.app.playback_controller.get_targets() == [ik.sequencer]
+    ik.app.remove_prim.assert_called_once_with("/IK/Source_1")
+    ik.source_visual.visual.remove.assert_not_called()
+
+
+def test_replacing_same_length_source_invalidates_result(ik):
+    ik._solve(start=0, count=1)
+    assert ik.solve_result is not None, ik.status
+    ik._solve(start=0, count=1)
+    assert pyroki.retarget_motion_offline.call_count == 1
+    ik._load_source_motion("b.bvh")
+    assert ik.solve_result is None
+    ik._solve(start=0, count=1)
+    assert pyroki.retarget_motion_offline.call_count == 2
+
+
+def test_changed_settings_block_stale_result_and_save(ik, monkeypatch):
+    save = Mock()
+    monkeypatch.setattr(ke.animation, "save_articulation_motion_npz", save)
+    ik._solve(start=0, count=1)
+    ik.detect_contacts = not ik.detect_contacts
+    with pytest.raises(ValueError, match="current IK settings"):
+        ik.check_output_range(range(1))
+    ik._set_view_mode(RetargetViewMode.EDIT_MAPPING)
+    ik._set_view_mode(RetargetViewMode.PREVIEW_RESULT)
+    ik._save_solved_motion()
+    save.assert_not_called()
+    assert ik.view_mode is RetargetViewMode.EDIT_MAPPING
+
+    ik.detect_contacts = not ik.detect_contacts
+    ik._save_solved_motion()
+    save.assert_called_once()
+
+
+@pytest.fixture
+def mapped_ik():
+    editor = IKRetargetConfigEditor(Mock())
+    editor.stage = Mock()
+    editor.app.get_delta_time.return_value = 0.0
+    editor.source_motion = walking_clip()
+    root, joint = editor.source_motion.node_names()[:2]
+    editor.source_root_joint = root
+    editor.target_root_link = "target"
+    editor.link_mappings = [
+        IKEffectorMapping(joint, "target", position_scale=(2.0, 2.0, 2.0))
+    ]
+    editor.config = IKRetargetConfig(
+        Mock(), Mock(), tuple(editor.link_mappings), root, "target"
+    )
+    return editor
+
+
+def test_ik_preview_follows_source_root(mapped_ik):
+    editor = mapped_ik
+    editor._update_target_preview()
+    first = editor._target_preview_positions.copy()
+    editor._update_target_preview()
+    editor.app.log_debug_points.assert_called_once()
+    assert editor.app.log_debug_points.call_args.args[2].shape == (1, 4)
+    editor.clear_debug()
+    editor._update_target_preview()
+    assert editor.app.log_debug_points.call_count == 2
+    editor.source_root_joint = editor.source_motion.node_names()[1]
+    editor._update_target_preview()
+    assert not np.array_equal(first, editor._target_preview_positions)
+    config = editor._working_config()
+    assert config is editor._working_config()
+    editor.region_scales["arms"] = (1.0, 2.0, 1.0)
+    assert editor._working_config() != config
+    assert "arms" not in config.region_scales
+
+
+@pytest.fixture
+def g1_editor(monkeypatch):
+    editor = IKRetargetConfigEditor(Mock())
+    editor.stage = SimpleNamespace(path="/IK", app=editor.app, display_state=lambda state: state)
+    editor.app.scene.native.get_prim_at_path.return_value = None
+    pair = Path(__file__).resolve().parents[3] / "assets/retarget/ik/pairs"
+    load = Mock(return_value=Mock())
+    monkeypatch.setitem(sys.modules, "jax", Mock())
+    monkeypatch.setattr(pyroki, "load_urdf_model", load)
+    create = Mock(side_effect=Mock)
+    monkeypatch.setattr(ke.visual.ArticulatedSurfaceAsset, "create", create)
+    editor._load_config(pair / "mixamo_to_g1_ik_retarget.json")
+    return editor
+
+
+def test_scene_open_warns_for_unsaved_retarget_edits(tmp_path, g1_editor):
+    angle = RetargetEditor(Mock(), tmp_path / "source.bvh", tmp_path / "target.bvh")
+    angle._set_edit_mode = Mock()
+    angle.source_edit, angle.target_edit = Mock(), Mock()
+    for side in (angle.source_edit, angle.target_edit):
+        side.tree.node_names.return_value = ["root"]
+        side.local_rotations.side_effect = lambda: np.array([[1, 0, 0, 0]], np.float32)
+        side.root_prim.get_local_quat.return_value = SimpleNamespace(w=1, x=0, y=0, z=0)
+        side.uniform_root_scale.return_value = 1.0
+        side.bind_root = (0.0, 0.0, 0.0)
+    angle._check_loaded()
+    app = SimpleNamespace(tools={"Angle": angle, "IK": g1_editor})
+    assert not Editor._scene_open_warning(app)
+    g1_editor.root_height_offset += 0.12
+    assert "IK" in Editor._scene_open_warning(app)
+    angle.config.joint_map["root"] = "root"
+    assert "Angle" in Editor._scene_open_warning(app)
+    g1_editor._reset_all()
+    angle.config_path_text = str(tmp_path / "pair_angle_retarget.json")
+    for side in (angle.source_edit, angle.target_edit):
+        side.local_rotations.reset_mock()
+    angle._export_config()
+    for side in (angle.source_edit, angle.target_edit):
+        side.local_rotations.assert_called_once_with()
+    assert not Editor._scene_open_warning(app), angle.status
+    del angle.config.joint_map["root"]
+    assert angle.has_unsaved_edits()
+    angle.config.joint_map["root"] = "root"
+    angle.target_edit.uniform_root_scale.return_value = 2.0
+    assert "Angle" in Editor._scene_open_warning(app)
+    angle.target_edit.uniform_root_scale.return_value = 1.0
+    assert not Editor._scene_open_warning(app)
+
+
+def test_target_profile_replacement_round_trips_and_rejects_mismatch(tmp_path, g1_editor):
+    editor = g1_editor
+    load = pyroki.load_urdf_model
+    editor.root_height_offset = 0.12
+    profile = replace(editor.target_profile, name="alternate")
+    path = profile.save(tmp_path / "alternate_ik_target.json")
+    editor._load_target_profile(path)
+    assert editor.has_unsaved_edits()
+    editor.output_path_text = str(tmp_path / "new_ik_retarget.json")
+    editor._save()
+    assert not editor.has_unsaved_edits()
+    saved = IKRetargetConfig.load(editor.output_path_text)
+    assert saved.target_profile.name == editor.target_profile.name == "alternate"
+    assert saved.target_profile_path == path
+    assert saved.root_height_offset == 0.12
+    assert load.call_args.args[0].target_profile == profile
+    assert editor._target_path == "/IK/Target_1"
+    editor.target_link_names = ("hip",)
+    hit = Mock(hit=True)
+    hit.prim.get_articulation_binding_component.return_value = SimpleNamespace(
+        articulation_root_path=editor._target_path, body_name="hip"
+    )
+    editor.on_ray_picked(hit)
+    assert editor.selected_target_link_name == "hip"
+
+    old = editor.target_visual
+    load.side_effect = ValueError("missing link")
+    with pytest.raises(ValueError, match="missing link"):
+        editor._load_target_profile(replace(profile, name="invalid").save(tmp_path / "bad_ik_target.json"))
+    assert editor.target_visual is old
+    assert editor._working_config().target_profile == profile
+
+
+def test_target_replacement_preserves_solution_on_failure(tmp_path, g1_editor):
+    editor = g1_editor
+    path = editor.target_profile_path_text
+    old = editor.target_visual
+    editor.solve_result = result = object()
+    bad_axes = replace(editor.target_profile, coordinate_system="y_up_z_forward")
+    with pytest.raises(ValueError, match="z_up_x_forward"):
+        editor._create_target(bad_axes, path, pair=replace(editor.config, target_profile=bad_axes))
+    failed = Mock()
+    failed.apply_state.side_effect = RuntimeError("initial pose")
+    ke.visual.ArticulatedSurfaceAsset.create.side_effect = [RuntimeError("registration"), failed]
+    for message in ("registration", "initial pose"):
+        with pytest.raises(RuntimeError, match=message):
+            editor._load_target_profile(path)
+        editor.app.remove_prim.assert_called_with("/IK/Target_1")
+        assert editor.solve_result is result
+        assert editor.target_visual is old
+        old.remove.assert_not_called()
+
+    editor.source_path_text = str(tmp_path / "missing.bvh")
+    with pytest.raises(RuntimeError, match="Failed to open BVH"):
+        editor._load_config(editor.config_path_text)
+    assert editor.solve_result is result
+    assert editor.target_visual is old
+
+
+def test_clear_restores_import_defaults_for_a_typed_bvh_path(g1_editor, tmp_path):
+    path = save_motion_bvh(tmp_path / "walk.bvh", walking_clip())
+    fresh = IKRetargetConfigEditor(Mock(), source_path=path)
+    g1_editor.source_settings.has_armature_joint = True
+    g1_editor._clear_all()
+    g1_editor.source_path_text = str(path)
+    assert g1_editor.source_settings == fresh.source_settings
+    motion = g1_editor._source_loader(path, None, g1_editor.source_settings).load(path)
+    np.testing.assert_allclose(motion.root_translations()[0], [-0.87, 0, 0.882], atol=1e-6)
+
+
+def test_source_replacement_enters_mapping_once(ik):
+    ik.target_visual = Mock()
+    ik._set_view_mode(RetargetViewMode.PREVIEW_SOURCE)
+    ik.target_visual.set_visible.assert_called_once_with(False)
+    ik._load_source_motion("b.bvh")
+    assert ik.view_mode is RetargetViewMode.EDIT_MAPPING
+    ik.target_visual.set_visible.assert_called_with(True)
+    visual = ik.source_visual.visual
+    visual.set_joint_pickable.assert_called_once_with(True)
+    visual.set_visible.assert_not_called()
+    ik._set_view_mode(RetargetViewMode.PREVIEW_SOURCE)
+    visual.set_joint_pickable.assert_called_with(False)
+
+
+def test_clear_then_load_source_stages_preview_at_unit_scale(g1_editor, monkeypatch):
+    editor = g1_editor
+    editor.app.playback_controller = PlaybackController()
+    editor._multiply_source_scale(2)
+    editor._clear_all()
+    assert editor.source_scale == editor.default_source_scale == 1
+    assert not editor.has_unsaved_edits()
+    source = walking_clip()
+    monkeypatch.setattr(ik_retarget_editor.RetargetSourceLoader, "load", lambda *_: source)
+    define = Mock(side_effect=[RuntimeError("source preview"), Mock()])
+    monkeypatch.setattr(ke.visual.SkeletalVisual, "define", define)
+    spec = editor.sequencer._frame_spec()
+    editor.source_path_text = "new.bvh"
+    editor._try_load_source_motion()
+    assert "source preview" in editor.status
+    assert editor.source_motion is editor.source_visual is editor.source_path is None
+    assert not editor.app.playback_controller.has_targets
+    assert editor.sequencer._frame_spec() == spec
+    editor.app.remove_prim.assert_called_with("/IK/Source")
+    editor._load_source_motion(editor.source_path_text)
+    assert editor.source_visual.motion is editor._scaled_source() is source
+    assert editor.app.playback_controller.get_targets() == [editor.sequencer]
+
+
+def test_pair_stages_source_and_target_before_replacing_either(g1_editor, monkeypatch):
+    editor = g1_editor
+    editor.source_path_text = "source.bvh"
+    monkeypatch.setattr(ik_retarget_editor.RetargetSourceLoader, "load", lambda *_: walking_clip())
+    define = Mock(side_effect=[Mock(), RuntimeError("source preview"), Mock()])
+    monkeypatch.setattr(ke.visual.SkeletalVisual, "define", define)
+    editor._load_config(editor.config_path_text)
+    source, target = editor.source_visual, editor.target_visual
+    editor.sequencer.set_current_frame(4)
+    with pytest.raises(RuntimeError, match="source preview"):
+        editor._load_config(editor.config_path_text)
+    assert editor.source_visual is source and editor.target_visual is target
+    assert editor.frame == 4
+    source.visual.remove.assert_not_called()
+    target.remove.assert_not_called()
+    editor._load_config(editor.config_path_text)
+    assert editor.source_visual.path != source.path
+    source.visual.remove.assert_called_once()
+    target.remove.assert_called_once()
+
+
+def test_ik_shares_scaled_source_and_only_copies_requested_rows(mapped_ik, monkeypatch):
+    editor = mapped_ik
+    editor.stage.app = editor.app
+    monkeypatch.setattr(ke.visual.SkeletalVisual, "define", Mock())
+    editor.source_visual = editor._build_source_visual("/IK/Source/Skeleton", editor.source_motion)
+    scale = Mock(wraps=ke.animation.scale_skeleton_motion)
+    monkeypatch.setattr(ke.animation, "scale_skeleton_motion", scale)
+    editor.source_scale = 1.1
+    editor.pre_render()
+    source = editor.source_visual.motion
+    one = editor._source_slice(5, 6)
+    full = editor._source_slice(0, source.num_frames())
+    scale.assert_called_once()
+    np.testing.assert_array_equal(one.root_translations(), source.root_translations()[5:6])
+    np.testing.assert_array_equal(one.local_rotations_wxyz(), source.local_rotations_wxyz()[5:6])
+    np.testing.assert_array_equal(full.root_translations(), source.root_translations())
+    assert one.motion_name().endswith("_000005_000006")
+    for bounds in [(-1, 2), (3, 3), (0, source.num_frames() + 1)]:
+        with pytest.raises(IndexError):
+            editor._source_slice(*bounds)
+
+
+def test_preview_only_rebuilds_for_position_changes_and_retries_after_fix(mapped_ik, monkeypatch):
+    editor = mapped_ik
+    build = Mock(wraps=ik_retarget_editor.build_ik_target_motion)
+    monkeypatch.setattr(ik_retarget_editor, "build_ik_target_motion", build)
+    editor._update_target_preview()
+    editor.contact_links.append("target")
+    editor._update_target_preview()
+    build.assert_called_once()
+    editor.source_root_joint = "missing"
+    for _ in range(10):
+        editor.pre_render()
+    assert build.call_count == 2
+    assert "missing" in editor._preview_error
+    editor.source_root_joint = editor.config.source_root_joint
+    editor.pre_render()
+    assert not editor._preview_error
+    assert editor.app.log_debug_points.call_count == 2
+
+
+def test_auxiliary_region_updates_only_the_affected_positions(mapped_ik):
+    editor = mapped_ik
+    editor.auxiliary_points.append(AuxiliaryRetargetPoint(
+        "mark", editor.source_motion.node_names()[1], "target", (0, 0, 0), region="aux"
+    ))
+    editor.region_scales["aux"] = (1, 1, 1)
+    editor.pre_render()
+    previous = editor._target_preview_positions.copy()
+    editor.region_scales["aux"] = (2, 2, 2)
+    editor.pre_render()
+    expected = ik_retarget_editor.build_ik_target_motion(
+        editor._scaled_source(), editor._working_config()
+    ).positions
+    np.testing.assert_array_equal(editor._target_preview_positions, expected)
+    np.testing.assert_array_equal(previous[:, 0], expected[:, 0])
+    assert not np.array_equal(previous[:, 1], expected[:, 1])
+
+
+def test_root_scale_moves_mapping_and_auxiliary_together(mapped_ik):
+    editor = mapped_ik
+    joint = editor.link_mappings[0].source_joint
+    editor.link_mappings[0] = IKEffectorMapping(joint, "target")
+    editor.auxiliary_points.append(AuxiliaryRetargetPoint("mark", joint, "target", (0, 0, 0)))
+    editor.root_scale = (1.0, 1.0, 2.0)
+    editor.pre_render()
+    points = editor._target_preview_positions
+    np.testing.assert_array_equal(points[:, 0], points[:, 1])
+
+
+def test_preview_retries_transient_failure_and_caches_invalid_edits(mapped_ik, monkeypatch):
+    editor = mapped_ik
+    targets = ik_retarget_editor.build_ik_target_motion(
+        editor.source_motion, editor._working_config()
+    )
+    build = Mock(side_effect=[RuntimeError("transient"), targets])
+    monkeypatch.setattr(ik_retarget_editor, "build_ik_target_motion", build)
+    editor.pre_render()
+    assert "transient" in editor._preview_error
+    editor.pre_render()
+    assert not editor._preview_error
+    editor.app.log_debug_points.assert_called_once()
+    validate = Mock(wraps=replace)
+    monkeypatch.setattr(ik_retarget_editor, "replace", validate)
+    editor.source_root_joint = ""
+    for _ in range(5):
+        editor.pre_render()
+    validate.assert_called_once()
+    assert "root names" in editor._preview_error
+    editor.app.clear_debug_points.assert_called_once()
+
+
+def test_scale_buttons_and_reset_reuse_matching_solution(mapped_ik):
+    editor = mapped_ik
+    editor._solved_request_key = (editor._working_config(), 0, 1, editor.detect_contacts)
+    editor._set_view_mode(RetargetViewMode.PREVIEW_RESULT)
+    editor._multiply_source_scale(2)
+    editor.pre_render()
+    assert editor.view_mode is RetargetViewMode.EDIT_MAPPING
+    assert editor._tracked_solution is None
+    assert editor._solution_range() is None
+    editor._reset_source()
+    editor.pre_render()
+    assert editor._tracked_solution == range(1)
+    assert editor._solution_range() == range(1)
+
+
+def test_idle_controls_keep_mapping_and_auxiliary_objects(mapped_ik, monkeypatch):
+    editor = mapped_ik
+    mapping = editor.link_mappings[0] = replace(editor.link_mappings[0], position_weight=0.1)
+    point = AuxiliaryRetargetPoint("mark", mapping.source_joint, "target", (0, 0, 0), weight=0.1)
+    editor.auxiliary_points.append(point)
+    editor.selected_mapping = editor.selected_auxiliary = 0
+    ui = Mock()
+    ui.selectable.return_value = False
+    ui.input_text.side_effect = ui.checkbox.side_effect = lambda label, value: (False, value)
+    ui.slider_float.side_effect = lambda label, value, *_: (False, float(np.float32(value)))
+    monkeypatch.setattr(ik_retarget_editor, "imgui", ui)
+    monkeypatch.setattr(ik_retarget_editor, "retarget_button", Mock(return_value=False))
+    editor._render_mapping_panel()
+    editor._render_auxiliary_panel()
+    assert editor.link_mappings[0] is mapping
+    assert editor.auxiliary_points[0] is point
+
+
+def test_ik_target_shares_one_mjcf_description(monkeypatch):
+    app = Mock()
+    app.scene.native = ke.scene.create_backend(ke.scene.BackendType.NATIVE)
+    editor = IKRetargetConfigEditor(app)
+    editor.stage = SimpleNamespace(path="/IK")
+    mjcf = Path(ke.__file__).resolve().parent / "assets/characters/kw/kw5.xml"
+    profile = SimpleNamespace(
+        visual_skeleton=mjcf, joint_order=(), rest_configuration=(),
+        coordinate_system="z_up_x_forward",
+    )
+    monkeypatch.setattr(pyroki, "load_urdf_model", Mock())
+    load = Mock(wraps=ke.asset.MJCFLoader.load)
+    from_data = Mock(wraps=ke.visual.ArticulationVisualAsset.from_data)
+    monkeypatch.setattr(ke.asset.MJCFLoader, "load", load)
+    monkeypatch.setattr(ke.visual.ArticulationVisualAsset, "from_data", from_data)
+    editor._create_target(profile, "kw.json")
+    load.assert_called_once()
+    from_data.assert_called_once()
+    root = app.scene.native.get_prim_at_path("/IK/Target")
+    assert root.get_articulation_component().asset_path == str(mjcf)
+    surface = editor.target_visual
+    assert surface.asset.num_bodies == surface.skeleton_tree.num_joints()
+
+
+def test_preview_stage_points_keep_identity_and_convert_axes():
+    app = Mock(up_axis=ke.UpAxis.Z)
+    points = np.asarray([[1, 2, 3]], dtype=np.float32)
+    assert PreviewStage(app, "Z", ke.UpAxis.Z).points(points) is points
+    converted = PreviewStage(app, "Y", ke.UpAxis.Y).points(points)
+    np.testing.assert_array_equal(converted, [[1, -3, 2]])
+
+
+def test_ik_rest_pose_only_updates_when_placement_changes():
+    editor = IKRetargetConfigEditor(Mock())
+    editor.target_visual = Mock()
+    editor.mapper = Mock()
+    editor.rest_q = np.zeros(7)
+    for _ in range(60):
+        editor.pre_render()
+    editor.mapper.to_skeleton_state.assert_called_once()
+    editor.target_visual.apply_state.assert_called_once()
+    editor.overlap_preview = not editor.overlap_preview
+    editor.pre_render()
+    assert editor.target_visual.apply_state.call_count == 2
+
+
+def test_replacing_a_solution_updates_the_same_frame_once(ik):
+    ik.target_visual = Mock()
+    ik.mapper = Mock()
+    for contacts in (True, False):
+        ik.detect_contacts = contacts
+        ik._solve(start=0, count=1)
+        ik.solved_q = np.zeros((1, 7))
+        ik.pre_render()
+        ik.pre_render()
+    assert ik.mapper.to_skeleton_state.call_count == 2
+    assert ik.target_visual.apply_state.call_count == 2
+
+
+def test_partial_solve_stays_on_source_frame(ik):
+    ik.sequencer.set_loop_range(40, 55)
+    ik.sequencer.set_current_frame(45)
+    ik._solve(start=45, count=1)
+    assert ik.solve_result is not None, ik.status
+    assert ik.sequencer.current_frame() == 45
+    assert ik.sequencer.loop_range() == (40, 55)
+    ik.check_output_range(range(45, 47, 2))
+    with pytest.raises(ValueError, match="IK result"):
+        ik.check_output_range(range(45, 47))
+    ik._apply_target_pose = Mock()
+    ik.pre_render()
+    ik._apply_target_pose.assert_called_once_with(42)
+    ik.sequencer.set_current_frame(50)
+    ik.pre_render()
+    ik._apply_target_pose.assert_called_with()
+    ik._set_view_mode(RetargetViewMode.EDIT_MAPPING)
+    ik.check_output_range(range(45, 47))
+    ik._solve(start=45, count=1)
+    assert ik.sequencer.current_frame() == 45
+    assert ik.view_mode is RetargetViewMode.PREVIEW_RESULT
+
+
+@pytest.mark.parametrize("fps", [30, 60, 120])
+def test_retarget_seeks_exact_frames_and_stops(ik, fps):
+    panel = ik.sequencer
+    ik.config = None
+    ik._source_loader.return_value.load = lambda _: frame_number_motion(125, fps)
+    ik._load_source_motion("long.bvh")
+    panel.set_current_frame(123)
+    ik.pre_render()
+    assert ik.frame == panel.current_frame() == 123
+    panel.set_loop(False)
+    panel.set_playing(True)
+    ik.app.get_delta_time.return_value = 0.1
+    ik.pre_render()
+    assert ik.frame == 124 and not panel.is_playing()
+
+
+@pytest.mark.parametrize(
+    "render",
+    [
+        MotionTools.pre_render,
+        RetargetEditor.pre_render,
+        DatasetMotionViewer.pre_render,
+        ArticulationMotionViewer.pre_render,
+    ],
+)
+def test_preview_end_and_loop_range(render):
+    panel = ke.MotionSequencerPanel()
+    panel.set_motion("Preview", 120, 30)
+    tool = Mock(sequencer=panel, showing_result=True)
+    tool.get_delta_time.return_value = tool.app.get_delta_time.return_value = 0.1
+    tool.loaded = [Mock()]
+    tool.motion = walking_clip()
+    panel.set_loop(True)
+    panel.set_current_frame(116)
+    panel.set_playing(True)
+    render(tool)
+    assert panel.current_frame() == 119 and panel.is_playing()
+    panel.set_loop_range(10, 19)
+    panel.set_current_frame(18)
+    panel.set_playing(True)
+    render(tool)
+    assert panel.current_frame() == 11 and panel.is_playing()
+    panel.set_loop(False)
+    panel.set_current_frame(118)
+    panel.set_playing(True)
+    render(tool)
+    assert panel.current_frame() == 119 and not panel.is_playing()
+
+
+@pytest.mark.parametrize("frame", [0, 60, 75, 89])
+def test_entry_window_allows_ik_without_a_seek(frame):
+    editor = MotionEditor(Mock(), MotionDocument(walking_clip()), frame=frame)
+    assert editor.frame == frame
+    assert editor.range_end - editor.range_start == 60
+    if frame <= 60:
+        assert editor.range_start == 0
+    target = editor._new_target(editor._control_path()[frame])
+    editor._commit(editor.edits.put_target(target))
+    assert editor.edits.target(frame, editor.joint_idx) == target
+
+
+@pytest.mark.parametrize("loop", [True, False])
+def test_mixed_rate_previews_use_the_source_clock(loop):
+    panel = ke.MotionSequencerPanel()
+    panel.set_motions(["source", "fast"], [25, 600], [24, 60])
+    panel.set_loop(loop)
+    panel.set_playing(False)
+    motion = SimpleNamespace(fps=lambda: 24, num_frames=lambda: 25)
+    preview = Mock(motion=motion)
+    viewer = Mock(sequencer=panel, motion=motion, source_visual=None)
+    viewer.get_delta_time.return_value = 1 / 60
+    for sample, expected in ((24.75, 24), (25, 0), (75, 0), (78.75, 3)):
+        panel.set_current_time(sample / 24)
+        RetargetMotionPreview.apply_time(preview, panel.current_time(), loop=loop)
+        ArticulationMotionViewer.pre_render(viewer)
+        assert viewer.frame == (expected if loop else 24)
+        preview.apply_frame.assert_called_with(viewer.frame)
+
+
+@pytest.mark.parametrize("child", ["skin", "surface"])
+def test_preview_samples_once_in_local_space_before_world_conversion(
+    monkeypatch, child
+):
+    stage = Mock()
+
+    def world_space(state):
+        state.set_root_translation((5.0, 6.0, 7.0))
+        return state
+
+    stage.display_state.side_effect = world_space
+    clip = walking_clip()
+    motion = Mock(wraps=clip)
+    monkeypatch.setattr(ke.visual.SkeletalVisual, "define", Mock())
+    preview = RetargetMotionPreview(stage, None, "/A", motion, offset=(1.5, 0.0, 0.0))
+    attachment = Mock()
+    setattr(preview, child, attachment)
+    local = []
+    attachment.apply_state.side_effect = lambda state: local.append(
+        state.root_translation().x
+    )
+    motion.frame.reset_mock()
+    preview.apply_time(123 / 30)
+    preview.apply_time(123 / 30)
+    index = 123 % clip.num_frames()
+    motion.frame.assert_called_once_with(index)
+    expected = clip.frame(index).root_translation().x + 1.5
+    if child == "skin":
+        root, frame = attachment.apply_pose.call_args.args
+        assert root[0] == pytest.approx(expected)
+        assert (frame == clip.local_rotations_wxyz()[index]).all()
+    else:
+        assert local == pytest.approx([expected])
+        motion.local_rotations_wxyz.assert_not_called()
+    (world,) = preview.visual.apply_state.call_args.args
+    assert world.root_translation().x == 5.0
+    preview.offset = (0.0, 0.0, 0.0)
+    preview.apply_frame(index)
+    assert motion.frame.call_count == 2
+    preview.set_motion(clip)
+    preview.set_motion(ke.animation.scale_skeleton_motion(clip, 2.0))
+    preview.apply_frame(0)
+    assert preview.visual.apply_state.call_count == 4
+    preview.set_visible(False)
+    attachment.set_visible.assert_called_once_with(False)
+    preview.remove()
+    attachment.remove.assert_called_once()

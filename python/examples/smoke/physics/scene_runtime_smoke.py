@@ -11,8 +11,8 @@ from articulation_scene_smoke import author as author_robot
 from rigid_scene_smoke import author as author_boxes
 from scene_physics_system_smoke import box as box_body, reject
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools" / "scene"))
-from scene_editor_newton import make_newton_solver
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from kangengine_editor.scene.scene_editor_newton import make_newton_solver
 
 
 def author(app):

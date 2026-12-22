@@ -8,7 +8,8 @@ that data is displayed.
 
 ## Editable scenes
 
-Use **File → Open** or **Save As** in the Native App for `.kscene` files.
+Use **File → Open** or **Save As** in the [Scene Editor](../tools/SCENE_EDITOR.md)
+for `.kscene` files. Switching a regular App to the Editor layout only rearranges panels.
 USD-enabled builds also open and save USD scenes. Choose `.usda` for text
 or `.usd` and `.usdc` for binary output.
 

@@ -8,20 +8,15 @@ from unittest.mock import patch
 
 import kangengine as ke
 import numpy as np
-from remote_ui_smoke import capture, pointer
+from remote_ui_smoke import capture, click, pointer, press
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from sim_world_minimal import MinimalSimWorldApp
 from sim_world_multi_env import MultiEnvSimWorldApp
 from simulation.scene_editor_ball_drop import BallDrop
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools" / "scene"))
-from scene_editor import SceneEditor
-
-
-def click(app, x, y):
-    for buttons in (0, 1, 0, 0):
-        pointer(app, x, y, buttons)
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools"))
+from kangengine_editor.scene.scene_editor import SceneEditor
 
 
 def grab(app, x, y):
@@ -48,14 +43,51 @@ def pull_ball(app, ball, x, y):
     assert ball.get_world_translation().x >= 0.42
 
 
-def check_preview(app, path):
-    def key(code):
-        # Keep keyboard focus in the viewport after a toolbar click.
-        pointer(app, 545, 289, 0)
-        for down in (True, False):
-            app.send_key_event(key=code, down=down)
-            app.update_and_draw()
+def layouts(app):
+    for mode in (ke.UILayoutMode.VIEWER, ke.UILayoutMode.EDITOR):
+        app.set_ui_layout_mode(mode)
+        for _ in range(4):
+            pointer(app, 545, 289, 0)
+        click(app, 545, 289)
+        yield mode
 
+
+def check_runtime_scene(path):
+    app = ke.App()
+    try:
+        app.initialize(
+            width=1000, height=850, up_axis=ke.UpAxis.Z, headless=True,
+            graphics_backend_type=ke.render.BackendType.WEBGPU,
+        )
+        app.load_scene(path)
+        body = app.scene.get_prim_at_path("/Ball").get_rigid_body_component()
+        for mode in layouts(app):
+            press(app, ke.keys.SPACE)
+            assert not body.registered, mode
+        app.save_scene(path.with_name("runtime.kscene"))
+
+        # Motion owns Space even when the app has enabled simulation controls.
+        app.set_simulation_hotkeys_enabled(True)
+        panel = ke.MotionSequencerPanel()
+        panel.set_motion("test", 30, 30.0)
+        app.playback_controller.add_target(panel)
+        for mode in layouts(app):
+            press(app, ke.keys.SPACE)
+            assert not panel.is_playing() and app.is_simulation_paused(), mode
+            press(app, ke.keys.ENTER)
+            assert app.is_simulation_paused() and not app.consume_simulation_step()
+            press(app, ke.keys.SPACE)
+            assert panel.is_playing() and not app.is_simulation_paused(), mode
+            assert not body.registered
+        app.playback_controller.remove_target(panel)
+        press(app, ke.keys.SPACE)
+        assert app.is_simulation_paused() and panel.is_playing()
+        assert not body.registered
+    finally:
+        app.close()
+
+
+def check_preview(app, path):
     play, step, reset, stop = 457, 485, 514, 541
     ball = app.scene.get_prim_at_path("/Ball")
     body = ball.get_rigid_body_component()
@@ -78,7 +110,8 @@ def check_preview(app, path):
 
     click(app, play, 10)
     assert ball.get_world_translation().z < height
-    key(ke.keys.R)
+    pointer(app, 545, 289, 0)
+    press(app, ke.keys.R)
     assert abs(ball.get_world_translation().z - 2.6) < 1e-5
     click(app, step, 10)
     app.update_and_draw()
@@ -100,8 +133,11 @@ def check_preview(app, path):
     assert not body.registered
     body = app.scene.get_prim_at_path("/Ball").get_rigid_body_component()
     assert not body.registered
-    key(ke.keys.SPACE)
-    assert body.registered
+    for mode in layouts(app):
+        press(app, ke.keys.SPACE)
+        assert body.registered, mode
+        click(app, stop, 10)
+        assert not body.registered, mode
 
 
 def check_newton_drag(app):
@@ -234,6 +270,20 @@ def check(app, path=None):
         click(app, step, 10)
         assert app.consume_simulation_step()
         assert not app.consume_simulation_step()
+
+        for mode in layouts(app):
+            press(app, ke.keys.ENTER)
+            assert not app.is_simulation_paused(), mode
+            press(app, ke.keys.SPACE)
+            assert app.is_simulation_paused(), mode
+            # Live physics has no recording to scrub or rewind.
+            paused_time = app.world.sim_time
+            for key in (ke.keys.LEFT, ke.keys.RIGHT, ke.keys.HOME, ke.keys.END):
+                press(app, key)
+                assert app.is_simulation_paused() and app.world.sim_time == paused_time
+            with patch.object(app, "_reset", wraps=app._reset) as reset:
+                press(app, ke.keys.R)
+                reset.assert_called_once_with()
     finally:
         app.close()
 
@@ -245,6 +295,7 @@ if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "preview.kscene"
         check(BallDrop(), path)
+        check_runtime_scene(path)
         check(SceneEditor(path, backend="newton"), path)
     check(BallDrop(backend="newton"))
     print("physics_ui_smoke: PASS")

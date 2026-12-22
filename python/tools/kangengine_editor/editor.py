@@ -1,0 +1,567 @@
+"""Edit scenes, motions and retarget configurations in one application."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+import sys
+from typing import Callable, Literal
+import weakref
+
+import kangengine as ke
+from kangengine import imgui
+from kangengine.app.playback_controller import _motion_frame
+from kangengine.utils._example_args import render_example_parser
+
+from .animation.motion_viewer import Clip, MotionTools, MotionViewer, PreviewVisual, add_motion_arguments
+from .scene.scene_editor import SceneEditor, parse_scene_args, run_editor
+from .tool import EditorTool
+from .workspaces import BUILTINS, Registry, WorkspaceError, animation, simulation
+
+
+@dataclass(frozen=True)
+class _Timeline:
+    """Snapshot the track identity so exports can detect replacement on the same panel."""
+
+    panel: ke.MotionSequencerPanel
+    motion_id: int
+
+
+def _call_tool(tool, event, *args):
+    if not isinstance(tool, EditorTool):
+        return getattr(tool, event)(*args)
+
+    # A paused document can still be closed and must release its overlays and workers.
+    if tool._callback_error and event not in ("has_unsaved_edits", "clear_debug", "close"):
+        return
+    try:
+        return getattr(tool, event)(*args)
+    except (Exception, SystemExit) as error:
+        tool._callback_error = f"{event}: {str(error) or type(error).__name__}"
+        print(f"Add-on tool {type(tool).__name__} failed in {tool._callback_error}", file=sys.stderr)
+        # Require explicit discard when the tool cannot report unsaved changes.
+        return event == "has_unsaved_edits"
+
+
+class Editor(MotionTools, SceneEditor):
+    GRID_PATH = "editor/grid"
+
+    def __init__(self, args):
+        super().__init__(args.path, backend=args.backend)
+        self.args = args
+        self.tools = {}
+        self.active = "Viewer"
+        self._suspended = {}
+        self._confirm_close = False
+        self._welcome = False
+        self._opening_motion = False
+        self.output = None
+        self.registry = None
+
+    def setup(self) -> None:
+        super().setup()
+        if not self.hide_ui:
+            self._setup_workspaces()
+            owner = weakref.ref(self)
+            self._set_editor_controls(
+                lambda: animation.draw_file_menu(owner()),
+                lambda prim: owner()._draw_inspector(prim),
+            )
+            if self.args.path is None and not self.args.studio:
+                self.set_background_color(ke.Vec4(0.035, 0.046, 0.074, 1.0))
+                if self.args.edit is None and not self.args.retarget:
+                    self._show_grid()
+        if self.args.path is None and (
+            self.args.edit is not None or self.args.retarget
+        ):
+            self.scene.add_ground(path=f"{self._motion_preview_root()}/Ground")
+        if self.args.edit is not None:
+            self.open_motion(
+                self.args.edit,
+                scale=self.args.scale,
+                still_frames=self.args.still_frames,
+            )
+        elif self.args.retarget:
+            mode = "Angle" if self.args.retarget == "angle" else "IK"
+            self.open_retarget(mode, **self.args.retarget_options)
+        else:
+            self._start_motion_tools()
+
+    def _show_grid(self):
+        # One persistent batch in the empty Z-up viewport, outside the scene file.
+        import numpy as np
+
+        radius = 12
+        ticks = np.arange(-radius, radius + 1, dtype=np.float32)
+        starts = np.column_stack((ticks, np.full_like(ticks, -radius), np.zeros_like(ticks)))
+        ends = starts.copy()
+        ends[:, 1] = radius
+        colors = np.full((2 * len(ticks), 4), (0.12, 0.15, 0.21, 1.0), np.float32)
+        colors[radius] = ke.preset_rgba(ke.ColorType.SEA_GREEN)
+        colors[len(ticks) + radius] = ke.preset_rgba(ke.ColorType.PASTEL_RED)
+        self.log_debug_lines(
+            self.GRID_PATH, np.vstack((starts, starts[:, [1, 0, 2]])),
+            np.vstack((ends, ends[:, [1, 0, 2]])), colors,
+        )
+
+    def _setup_workspaces(self) -> None:
+        self.registry = Registry()
+        self.registry.install(self, BUILTINS, self.args.workspace)
+
+    def _scene_open_warning(self) -> str:
+        edits = [
+            name for name, tool in self.tools.items()
+            if name != "Edit" and _call_tool(tool, "has_unsaved_edits")
+        ]
+        if "Edit" in self.tools:
+            edits.insert(0, "motion")
+        return f"Discard unsaved {', '.join(edits)} edits?" if edits else ""
+
+    def _on_scene_replaced(self, up_axis) -> None:
+        # Clear the viewport overlay without removing prims in the new document.
+        self.clear_debug_lines(self.GRID_PATH)
+        if self.output is not None:
+            self.output.reset(self, scene_replaced=True)
+        if self.active in self.tools:
+            _call_tool(self.tools[self.active], "clear_debug")
+        super()._on_scene_replaced(up_axis)
+        if self.output is not None:
+            self._unlock_output_camera()
+        self._clear_tools()
+
+    def _draw_inspector(self, prim):
+        tool = self.tools.get(self.active)
+        if isinstance(tool, EditorTool):
+            _call_tool(tool, "draw_inspector", prim)
+            return False
+        return animation.draw_inspector(self, prim)
+
+    def _clear_tools(self):
+        self.playback_controller.detach_targets()
+        for tool in self.tools.values():
+            if isinstance(tool, EditorTool):
+                _call_tool(tool, "close")
+        self.tools.clear()
+        self._suspended.clear()
+        self.active = "Viewer"
+        self._confirm_close = False
+
+    def cleanup(self):
+        if self.output is not None:
+            self.output.reset(self)
+        if "IK" in self.tools:
+            self.tools["IK"]._release_loaded_assets()
+        super().cleanup()
+        self._clear_tools()
+
+    def _show(self, name, visible):
+        if name == "Viewer":
+            if self.sequencer is not None and self.clips:
+                subjects = self.scene.get_prim_at_path(
+                    f"{self._motion_preview_root()}/Subjects"
+                )
+                subjects.set_visible(visible)
+        elif name in self.tools:
+            tool = self.tools[name]
+            if isinstance(tool, EditorTool):
+                root = self.scene.get_prim_at_path(tool.path)
+                if root is not None:
+                    root.set_visible(visible)
+            else:
+                tool.stage.root.set_visible(visible)
+            if not visible:
+                _call_tool(tool, "clear_debug")
+
+    def _check_document_change(self):
+        if self._physics_preview_active or self.is_video_recording() or (
+            self.output is not None and self.output.animation
+        ):
+            raise RuntimeError("Stop physics and recording before changing documents.")
+
+    def preview_motion(
+        self, source: str | Path, motion: ke.animation.SkeletonMotion,
+        create_visual: Callable[[str], PreviewVisual], *,
+        slot: Literal["articulation", "skeletal"] = "articulation",
+    ) -> PreviewVisual:
+        """Attach a motion in stage coordinates. The visual is the ownership token."""
+        self._check_document_change()
+        self._ensure_motion_tools()
+        if self.active != "Viewer" or slot in self.clips or slot not in ("skeletal", "articulation"):
+            raise RuntimeError("Select Motion Viewer and free the requested preview slot.")
+
+        def load(path):
+            visual = create_visual(path)
+            return Clip(Path(source), motion, visual, coordinates=self.stage_coordinates), ""
+
+        return self._install_clip(slot, load)
+
+    def _preview_slot(self, visual):
+        if self.sequencer is not None:
+            for slot, clip in self.clips.items():
+                if clip.visual is visual:
+                    return slot
+        return None
+
+    def has_preview(self, visual: PreviewVisual) -> bool:
+        return self._preview_slot(visual) is not None
+
+    def preview_frame(self, visual: PreviewVisual) -> int | None:
+        slot = self._preview_slot(visual)
+        if self.active != "Viewer" or slot is None or not self.clips[slot].visible:
+            return None
+        motion = self.clips[slot].motion
+        return self.sequencer._source_frame(motion.num_frames(), motion.fps())
+
+    def release_preview(self, visual: PreviewVisual) -> None:
+        """A replaced visual no longer owns its former slot."""
+        slot = self._preview_slot(visual)
+        if slot is None:
+            return
+        self._check_document_change()
+        if self.active != "Viewer":
+            raise RuntimeError("Select Motion Viewer before releasing a preview.")
+        self._remove(slot)
+        self._arrange()
+
+    def open_tool(self, name: str, *args, **kwargs) -> EditorTool:
+        """Create a document once. Further calls resume its playback targets."""
+        self._check_document_change()
+        _, factory = self.registry.tools[name]
+        if name in self.tools:
+            if args or kwargs:
+                raise RuntimeError(f"Close the current {name} document first.")
+            self.activate(name)
+            return self.tools[name]
+
+        previous = self.active
+        path = f"{self._motion_preview_root()}/Tool_{list(self.registry.tools).index(name)}"
+        tool = factory(self, path, *args, **kwargs)
+        if not isinstance(tool, EditorTool):
+            raise TypeError("Expected an EditorTool")
+        self.activate(name)
+        self.tools[name] = tool
+        try:
+            tool.setup()
+            self.playback_controller.add_target(tool.sequencer, initial_playing=False)
+        except BaseException:
+            self._release_tool(name, previous)
+            raise
+        return tool
+
+    def close_tool(self, name: str, *, discard: bool = False) -> None:
+        self._check_document_change()
+        if name not in self.registry.tools:
+            raise KeyError(name)
+        if not discard and _call_tool(self.tools[name], "has_unsaved_edits"):
+            raise RuntimeError("Save or explicitly discard unsaved edits first.")
+        self._release_tool(name, "Viewer")
+
+    def _release_tool(self, name, resume):
+        if self.active == name:
+            self.activate(resume)
+        self._suspended.pop(name, None)
+        tool = self.tools.pop(name)
+        try:
+            _call_tool(tool, "close")
+        finally:
+            if self.scene.get_prim_at_path(tool.path) is not None:
+                self.remove_prim(tool.path)
+
+    def activate(self, name):
+        if self.active == name:
+            return
+        if self._physics_preview_active:
+            raise RuntimeError("Stop scene physics before switching tools.")
+        if self.output is not None:
+            self.output.cancel_animation(self)
+        controller = self.playback_controller
+        if controller.has_targets:
+            controller.set_playing(False)
+            self._suspended[self.active] = controller.detach_targets()
+        self._show(self.active, False)
+        self.clear_selection()
+        self.set_interaction_mode(ke.InteractionMode.INSPECT)
+        self._confirm_close = False
+        self.active = name
+        if name == "Edit" and self.output is not None:
+            self._panel_layout.set_panel_open("Timeline", True)
+        self._show(name, True)
+        for target in self._suspended.pop(name, ()):
+            controller.add_target(target, initial_playing=False)
+        if name in ("Edit", "Angle") and name in self.tools:
+            self.tools[name].resume()
+        if self.registry is not None:
+            self.registry.clear_tool_errors()
+
+    def open_motion(self, path=None, *, scale=None, still_frames=None):
+        from .animation.motion_editor import _open_document
+
+        document = _open_document(Path(path) if path else None, scale, still_frames)
+        editor = self._edit_document(document)
+        if path and not self.hide_ui:
+            self._remember_editor_file(str(path))
+        return editor
+
+    def edit_loaded_motion(self):
+        from kangengine.animation._editing.motion_document import MotionDocument
+
+        clip = self.clips["skeletal"]
+        motion = clip.motion
+        target = ke.utils.CoordinateSystem.Y_UP_Z_FORWARD
+        if clip.coordinates != target:
+            motion = ke.animation.convert_motion_coordinates(
+                motion, source=clip.coordinates, target=target
+            )
+        # The viewer can loop a shorter skeletal clip alongside a longer robot clip.
+        frame = _motion_frame(
+            motion, self.sequencer.current_time(), self.sequencer.loop()
+        )
+        return self._edit_document(MotionDocument(motion), frame=frame)
+
+    def _edit_document(self, document, *, frame=0):
+        from .animation.motion_editor import MotionEditor
+
+        editor = MotionEditor(self, document, frame=frame)
+        if "Edit" in self.tools:
+            self.close_motion()
+        self.activate("Edit")
+        editor.setup()
+        self.tools["Edit"] = editor
+        return editor
+
+    def close_motion(self):
+        self.activate("Viewer")
+        self._suspended.pop("Edit", None)
+        self.remove_prim(self.tools.pop("Edit").stage.path)
+
+    def open_retarget(self, mode, **options):
+        if mode == "Angle":
+            from .animation.angle_retarget_editor import RetargetEditor as Tool
+        else:
+            from .animation.ik_retarget_editor import IKRetargetConfigEditor as Tool
+        self.activate(mode)
+        if mode not in self.tools:
+            tool = Tool(self, **options)
+            self.tools[mode] = tool
+            tool.setup()
+        return self.tools[mode]
+
+    def pre_render(self):
+        for tool in self.tools.values():
+            if isinstance(tool, EditorTool):
+                _call_tool(tool, "poll")
+        if self.output is not None and self.output.prepare_frame(self):
+            return
+        self._evaluate_motion()
+
+    def _evaluate_motion(self):
+        if self.active == "Viewer":
+            super().pre_render()
+        elif self.active in self.tools and not self._physics_preview_active:
+            tool = self.tools[self.active]
+            if not isinstance(tool, EditorTool):
+                tool.pre_render()
+                return
+            if not tool._callback_error:
+                tool.sequencer._advance(self.get_delta_time())
+                _call_tool(tool, "pre_render")
+            if tool._callback_error:
+                if self.output.animation:
+                    # RenderOutput must not publish a stale pose as a new frame.
+                    raise RuntimeError(tool._callback_error)
+                if self.playback_controller.playing:
+                    self.playback_controller.set_playing(False)
+
+    def on_ray_picked(self, result):
+        if self.active in self.tools and not self._physics_preview_active:
+            _call_tool(self.tools[self.active], "on_ray_picked", result)
+
+    def render(self):
+        if self._welcome:
+            action, path = self._editor_welcome()
+            self._welcome = not action
+            if action == "physics":
+                simulation.start_sample(self)
+            elif action == "retarget":
+                self._panel_layout.select_workspace("Retarget")
+            elif action == "motion":
+                animation.open_file(self, path)
+            elif action in ("walk", "edit"):
+                self._panel_layout.select_workspace("Animation")
+                if action == "walk":
+                    self.open_motion()
+                else:
+                    animation.choose_motion(self)
+        if self._opening_motion:
+            animation.process_open_dialog(self)
+        if self.active == "Edit":
+            self.tools["Edit"].process_save_dialog()
+        super().render()
+
+    def post_render(self):
+        super().post_render()
+        if self.output is not None:
+            self.output.save_pending(self)
+
+    def _draw_panel(self, name):
+        session = self.registry
+        panel = session.panels[name]
+        if name not in ("Motion Tools", "Solver", "Retarget", "Timeline"):
+            return panel.draw(self)
+        if self._physics_preview_active:
+            imgui.text_wrapped(
+                "Live physics does not support seeking."
+                if name == "Timeline"
+                else "Stop scene physics to use motion tools."
+            )
+            return
+        if name == "Timeline":
+            return panel.draw(self)
+        self._show_panel_error(name)
+        handled = (OSError, ValueError, RuntimeError)
+
+        try:
+            panel.draw(self)
+        except handled as error:
+            session.panel_errors[name] = str(error) or type(error).__name__
+
+    def _show_panel_error(self, name, *, retry=False):
+        errors = self.registry.panel_errors
+        if name in errors:
+            imgui.text_wrapped(f"Panel error: {errors[name]}" if retry else errors[name])
+            if retry and imgui.button("Retry"):
+                del errors[name]
+
+    def _active_timeline(self) -> _Timeline | None:
+        if self._physics_preview_active or not self.playback_controller.has_targets:
+            return None
+        target = self.playback_controller.get_targets()[0]
+        panel = target.panel if self.active == "Edit" else target
+        return _Timeline(panel, panel._motion_id)
+
+    def timeline_frame(self) -> int | None:
+        timeline = self._active_timeline()
+        return timeline.panel.current_frame() if timeline else None
+
+    def _draw_timeline(self):
+        timeline = self._active_timeline()
+        if timeline is None:
+            imgui.text_wrapped("Load or show a motion to use the timeline.")
+            if not self._panel_layout.is_panel_open("Motion Tools") and imgui.button(
+                "Open Motion Tools"
+            ):
+                self._panel_layout.set_panel_open("Motion Tools", True)
+        elif self.active == "Edit":
+            self.tools["Edit"].draw("Timeline")
+        else:
+            timeline.panel._build_timeline()
+            tool = self.tools.get(self.active)
+            if isinstance(tool, EditorTool):
+                _call_tool(tool, "draw_timeline")
+
+
+def parse_args(argv=None):
+    parser = render_example_parser(description=__doc__)
+    parser.add_argument(
+        "--workspace",
+        help=f"Starting tab: {', '.join(BUILTINS.workspaces)}",
+    )
+    add_motion_arguments(parser)
+    tool = parser.add_mutually_exclusive_group()
+    tool.add_argument(
+        "--studio", action="store_true",
+        help="Start the Y-up motion studio in Animation (1920 x 1080 by default)",
+    )
+    tool.add_argument(
+        "--edit", nargs="?", const="", metavar="MOTION",
+        help="Edit a motion or project, or start with the sample walk",
+    )
+    tool.add_argument("--retarget", choices=("angle", "ik"))
+    parser.add_argument(
+        "--scale", type=float, help="Meters per input unit (BVH 1, FBX 0.01)"
+    )
+    parser.add_argument(
+        "--still-frames", type=int, help="Repeat the first pose for this many frames"
+    )
+    parser.add_argument("--config", type=Path)
+    parser.add_argument(
+        "--output", type=Path, help="Angle motion or IK configuration output"
+    )
+    parser.add_argument("--ascend-person")
+    parser.add_argument("--ascend-pose-key")
+    parser.add_argument("--ascend-translation-key")
+    parser.add_argument("--ascend-fps", type=float)
+    parser.add_argument(
+        "--screenshot", type=Path, help="Save the startup frame to a PNG"
+    )
+    parser.add_argument("--width", type=int)
+    parser.add_argument("--height", type=int)
+    parser.add_argument("--frames", type=int, default=0)
+    parser.add_argument("--headless", action="store_true")
+    args = parse_scene_args(parser, argv)
+    editing = args.edit is not None
+    # Explicit launch targets and automated captures bypass the start screen.
+    args.welcome = (
+        args.workspace is None and not args.studio and not args.headless
+        and not args.frames and not args.screenshot and args.path is None
+        and not args.motion and not args.articulation and not editing and not args.retarget
+    )
+    if args.frames < 0:
+        parser.error("--frames must be nonnegative")
+    if args.headless and args.screenshot is None and not args.frames:
+        parser.error("--headless requires --screenshot or a positive --frames count")
+    if editing and args.motion:
+        parser.error("Pass the motion path directly to --edit")
+    if (editing or args.retarget) and args.articulation:
+        parser.error("--articulation starts the Motion Viewer")
+    args.y_up = args.path is None and (args.studio or editing or args.retarget == "angle")
+    # UI sessions validate the tab after reading the user's enabled modules.
+    if args.renderer != "native" or (args.headless and args.screenshot is not None):
+        if args.workspace is not None:
+            try:
+                BUILTINS.require_workspace(args.workspace)
+            except WorkspaceError as error:
+                parser.error(str(error))
+    if args.workspace is None:
+        if args.retarget:
+            args.workspace = "Retarget"
+        elif args.studio or editing:
+            args.workspace = "Animation"
+        else:
+            args.workspace = "Layout"
+    ascend = {
+        key: value
+        for key, value in vars(args).items()
+        if key.startswith("ascend_") and value is not None
+    }
+    if ascend and args.retarget != "angle":
+        parser.error("ASCEND options require angle retargeting")
+    if args.retarget:
+        args.retarget_options = dict(
+            source_path=Path(args.motion) if args.motion else None,
+            config_path=args.config,
+            output_path=args.output,
+        )
+        if args.retarget == "angle":
+            args.retarget_options["target_path"] = (
+                Path(args.model) if args.model else None
+            )
+            args.retarget_options.update(ascend)
+        elif args.model:
+            parser.error("IK uses the target model specified in --config")
+    return args
+
+
+def main(argv=None) -> None:
+    args = parse_args(argv)
+    if args.studio and (
+        (args.headless and not args.frames) or args.renderer != "native"
+    ):
+        app = MotionViewer(args)
+    else:
+        app = Editor(args)
+        app._welcome = args.welcome
+    try:
+        run_editor(app, args)
+    except WorkspaceError as error:
+        raise SystemExit(str(error)) from error
