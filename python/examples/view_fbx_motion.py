@@ -49,6 +49,7 @@ class FbxMotionViewer(ke.App):
             scale=self.scale,
         )
         self.editor = ke.motion_module.MotionEditor(self.motion)
+        self.playback_controller.add_target(self.editor)
         self.parents = self.motion.parent_indices()
         self.names = self.motion.node_names()
 
@@ -141,8 +142,6 @@ class FbxMotionViewer(ke.App):
             self.line_view.update_lines(starts_t, ends_t, colors_t)
 
     def pre_render(self):
-        if self.was_key_pressed(keys.SPACE):
-            self.editor.player.playing = not self.editor.player.playing
         if self.was_key_pressed(keys.R):
             self.editor.reset()
             self._apply_time(self.editor.player.time)

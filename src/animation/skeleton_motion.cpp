@@ -1,4 +1,5 @@
 #include "skeleton_motion.hpp"
+#include "frame_time.hpp"
 #include "quaternion_math.hpp"
 #include "skeleton_math.hpp"
 
@@ -108,7 +109,7 @@ int SkeletonMotion::numFrames() const {
 float SkeletonMotion::duration() const {
     if (numFrames() <= 0)
         return 0.0f;
-    return static_cast<float>(numFrames() - 1) / _fps;
+    return static_cast<float>(lastSampleTime(numFrames(), _fps));
 }
 
 Eigen::Vector3f SkeletonMotion::rootTranslation(int frameIndex) const {
@@ -142,14 +143,37 @@ SkeletonState SkeletonMotion::frame(int frameIndex) const {
         _tree, std::move(rotations), rootTranslation(frameIndex), true);
 }
 
-SkeletonState SkeletonMotion::sample(float time, bool loop) const {
+SkeletonMotion SkeletonMotion::slice(int start, int end, std::string name) const {
+    if (start < 0 || start >= end || end > numFrames())
+        throw std::out_of_range("Invalid SkeletonMotion frame range");
+    if (start == 0 && end == numFrames()) {
+        auto result = *this;
+        result._motionName = std::move(name);
+        return result;
+    }
+
+    const auto rows = [start, end](const std::vector<float>& data, size_t stride) {
+        return std::vector<float>(data.begin() + start * stride,
+                                  data.begin() + end * stride);
+    };
+    return SkeletonMotion(_tree, _fps, std::move(name),
+                          rows(rootTranslationsFlat(), 3),
+                          rows(localRotationsWxyzFlat(), size_t(numJoints()) * 4));
+}
+
+SkeletonState SkeletonMotion::sample(double time, bool loop) const {
     SkeletonState output;
-    sampleInto(static_cast<double>(time), output, loop);
+    sampleInto(time, output, loop);
     return output;
 }
 
 void SkeletonMotion::sampleInto(double time, SkeletonState& output,
                                 bool loop) const {
+    sampleIntervalInto(time, output, loop);
+}
+
+FrameInterval SkeletonMotion::sampleIntervalInto(double time, SkeletonState& output,
+                                                 bool loop) const {
     const int frames = numFrames();
     if (frames <= 0)
         throw std::runtime_error("Cannot sample empty SkeletonMotion");
@@ -160,22 +184,8 @@ void SkeletonMotion::sampleInto(double time, SkeletonState& output,
         _tree->localRotations().size() != static_cast<size_t>(numJoints()))
         throw std::invalid_argument("SkeletonMotion sampling requires a nonempty complete skeleton");
 
-    const double maxTime = static_cast<double>(frames - 1) / _fps;
-    const double loopPeriod = static_cast<double>(frames) / _fps;
-    double t = time;
-    if (loop) {
-        t = std::fmod(t, loopPeriod);
-        if (t < 0.0)
-            t += loopPeriod;
-    } else {
-        t = std::clamp(t, 0.0, maxTime);
-    }
-
-    const double frameFloat = t * static_cast<double>(_fps);
-    const int i0 =
-        std::clamp(static_cast<int>(std::floor(frameFloat)), 0, frames - 1);
-    const int i1 = std::min(i0 + 1, frames - 1);
-    const float alpha = i0 == i1 ? 0.0f : static_cast<float>(frameFloat - i0);
+    const auto interval = frameInterval(time, _fps, frames, loop);
+    const auto& [i0, i1, alpha] = interval;
 
     const Eigen::Vector3f root =
         rootTranslation(i0) * (1.0f - alpha) + rootTranslation(i1) * alpha;
@@ -210,6 +220,7 @@ void SkeletonMotion::sampleInto(double time, SkeletonState& output,
         Eigen::Quaternionf q1 = localRotation(i1, j);
         output.setRotation(j, q0.slerp(alpha, alignQuaternion(q0, q1)).normalized());
     }
+    return interval;
 }
 
 std::vector<Transform> SkeletonMotion::globalTransforms() const {

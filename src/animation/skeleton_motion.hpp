@@ -15,6 +15,8 @@
 namespace KE {
 namespace Animation {
 
+struct FrameInterval;
+
 class SkeletonMotion {
   public:
     // Copies share immutable frames and skeleton; sampled states are independent.
@@ -40,7 +42,9 @@ class SkeletonMotion {
     // Allocates a SkeletonState rotation vector. Prefer sample/apply-time paths
     // with reusable buffers for per-frame playback hot loops.
     SkeletonState frame(int frameIndex) const;
-    SkeletonState sample(float time, bool loop = true) const;
+    // [start, end) shares the skeleton and, for a full clip, the frame buffers.
+    SkeletonMotion slice(int start, int end, std::string name) const;
+    SkeletonState sample(double time, bool loop = true) const;
     // Initializes empty output or reuses a compatible local state; otherwise throws.
     // Looping holds the last frame for 1/fps seconds, without blending to the first.
     void sampleInto(double time, SkeletonState& output, bool loop = true) const;
@@ -65,6 +69,9 @@ class SkeletonMotion {
     }
 
   private:
+    friend class SkeletonMotionPlayer;
+    FrameInterval sampleIntervalInto(double time, SkeletonState& output, bool loop) const;
+
     float _fps = 30.0f;
     std::shared_ptr<const SkeletonTree> _tree;
     std::string _motionName;

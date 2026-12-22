@@ -80,6 +80,7 @@ class KangEngineMimicKitMotionApp(ke.App):
     def setup(self) -> None:
         from kangengine.adapters.physx import PhysXMotionAdapter
 
+        self.playback_controller.enable_hotkeys()
         self.set_camera_view([3.5, -5.5, 2.4], [0.0, 0.0, 0.9])
         self.standard_materials = self.create_standard_materials()
         self.scene.add_ground(scale=20.0, material=self.standard_materials.ground)

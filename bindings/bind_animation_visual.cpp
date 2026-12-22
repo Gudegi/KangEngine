@@ -260,7 +260,7 @@ void bind_animation_visual(py::module& m) {
         .def_static(
             "define",
             [](App* app, Material* material, const std::string& basePath,
-               const SkeletonMotion& motion, float time, bool loop,
+               const SkeletonMotion& motion, double time, bool loop,
                const SkeletalVisualConfig& config) {
                 return SkeletalVisualBridge::define(app, material, basePath,
                                                     motion, time, loop, config);

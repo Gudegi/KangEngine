@@ -44,7 +44,7 @@ SkeletalVisualBridge SkeletalVisualBridge::define(
 
 SkeletalVisualBridge SkeletalVisualBridge::define(
     App* app, Material* material, const std::string& basePath,
-    const Animation::SkeletonMotion& motion, float time, bool loop,
+    const Animation::SkeletonMotion& motion, double time, bool loop,
     const SkeletalVisualConfig& config) {
     return define(app, material, basePath, motion.sample(time, loop), config);
 }
@@ -97,7 +97,7 @@ void SkeletalVisualBridge::applyState(const Animation::SkeletonState& state) {
 }
 
 void SkeletalVisualBridge::applyMotion(const Animation::SkeletonMotion& motion,
-                                       float time, bool loop) {
+                                       double time, bool loop) {
     applyState(motion.sample(time, loop));
 }
 

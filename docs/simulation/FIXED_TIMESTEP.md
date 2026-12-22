@@ -103,6 +103,22 @@ self.set_simulation_hotkeys_enabled(True)
 
 The same key meanings are used by KELab and its MimicKit-style viewer.
 
+For motion viewers, register the motion editor or sequencer with
+`self.playback_controller.add_target(target)`. Space then toggles motion and the
+simulation clock together. Enter and single-step controls are inactive.
+Changing the panel layout keeps the same controls.
+
+The first target follows the app clock by default. Pass `initial_playing=False`
+to start paused. Additional targets join the current playback state, and
+registering the same target again leaves playback unchanged. When closing a preview,
+call `self.playback_controller.remove_target(target)`. Removing the last
+target restores the enabled simulation shortcuts and keeps the current pause state.
+
+If the viewer advances its own motion time without a panel, call
+`self.playback_controller.enable_hotkeys()` in `setup()`. Advance time only
+while `self.playback_controller.playing` is true. Use
+`self.playback_controller.set_playing(playing)` for a custom play button.
+
 ## Slow frames and catch-up
 
 The fixed-step clock accumulates elapsed wall time. If a rendered frame is

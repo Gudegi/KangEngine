@@ -17,6 +17,7 @@
 
 #include "asset/articulation_desc.hpp"
 #include "animation/articulation_motion.hpp"
+#include "animation/frame_time.hpp"
 #include "animation/articulation_motion_mapper.hpp"
 #include "animation/skeleton_math.hpp"
 #include "animation/full_body_ik.hpp"
@@ -448,6 +449,7 @@ void bind_animation(py::module& m) {
     py::module anim = m.def_submodule(
         "animation", "Skeleton animation, skinning, and visualization APIs.");
     bindTrajectorySprings(anim);
+    anim.def("_matching_frame", &matchingFrame);
 
     py::enum_<ArticulationCoordinateType>(anim, "ArticulationCoordinateType")
         .value("FIXED", ArticulationCoordinateType::Fixed)
@@ -788,6 +790,8 @@ void bind_animation(py::module& m) {
             "Return the motion's read-only skeleton hierarchy.")
         .def("frame", &SkeletonMotion::frame, py::arg("frame_index"),
              "Return a SkeletonState for a frame.")
+        .def("_slice", &SkeletonMotion::slice, py::arg("start"), py::arg("end"),
+             py::arg("motion_name"))
         .def("sample", &SkeletonMotion::sample, py::arg("time"),
              py::arg("loop") = true,
              "Sample a SkeletonState at time in seconds.")

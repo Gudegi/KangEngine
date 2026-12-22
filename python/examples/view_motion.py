@@ -92,7 +92,7 @@ class MotionViewer(ke.App):
     def setup(self):
         self.root_pos, self.local_rot, self.fps = load_motion(Path(self.motion_file))
         self.frame_idx = 0
-        self.paused = False
+        self.playback_controller.enable_hotkeys()
         self.playback_speed = 1.0
         self._frame_accum = 0.0
 
@@ -136,14 +136,12 @@ class MotionViewer(ke.App):
         self.robot.apply_pose()
 
     def pre_render(self):
-        if self.was_key_pressed(keys.SPACE):
-            self.paused = not self.paused
         if self.was_key_pressed(keys.R):
             self.frame_idx = 0
             self._frame_accum = 0.0
             self._apply_frame(self.frame_idx)
 
-        if self.paused:
+        if not self.playback_controller.playing:
             return
 
         self._frame_accum += max(0.0, self.playback_speed)
@@ -156,7 +154,7 @@ class MotionViewer(ke.App):
         self.check_error()
 
     def render(self):
-        state = "PAUSED" if self.paused else "running"
+        state = "running" if self.playback_controller.playing else "PAUSED"
         total = self.local_rot.shape[0]
         imgui.begin("KW Walking View Motion")
         imgui.text(f"Frame: {self.frame_idx} / {total - 1}  |  {state}")

@@ -94,6 +94,25 @@ def angular_difference(before: np.ndarray, after: np.ndarray, dt: float) -> np.n
 
 
 class SkeletonMotionPlayerTests(unittest.TestCase):
+    def test_pose_and_right_derivatives_share_frame_boundaries(self):
+        roots = np.zeros((125, 3))
+        roots[124, 0] = 1
+        rotations = np.tile((1., 0., 0., 0.), (125, 6, 1))
+        rotations[124, 1] = (math.cos(0.25), 0, 0, math.sin(0.25))
+        for fps in (30, 60):
+            clip = SkeletonMotion.from_arrays(make_tree(), roots, rotations, fps)
+            player = SkeletonMotionPlayer([clip])
+            for time in (123 / fps, float(np.float32(123 / fps))):
+                player.reset(time=time)
+                np.testing.assert_allclose(player.root_linear_velocity, [fps, 0, 0])
+                np.testing.assert_allclose(
+                    player.local_angular_velocities[1], [0, 0, fps / 2], atol=1e-5
+                )
+            player.reset(time=123 / fps - 1e-8)
+            np.testing.assert_array_equal(player.root_linear_velocity, 0)
+            player.reset(time=float(np.float32(124 / fps)))
+            np.testing.assert_array_equal(player.root_linear_velocity, 0)
+
     def test_shared_clips_keep_player_states_independent_and_survive_source_deletion(
         self,
     ):
