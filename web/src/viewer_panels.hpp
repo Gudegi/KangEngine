@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/core/ui/panel_layout.hpp"
+#include "engine/core/ui/sequencer_widget.hpp"
 #include "engine/core/ui/scene_tree.hpp"
 #include "engine/core/ui/scene_colliders.hpp"
 #include "engine/core/ui/camera_view_controls.hpp"
@@ -143,6 +144,9 @@ class ViewerPanels : public Panel {
     void buildCameraView();
     void buildTimeline(SceneEditor& editor);
     bool _timeline = false;
+    UI::TimelineShortcuts _frameShortcuts;
+    UI::KeyTrack _transformKeys{"Transform", 0, {}};
+    std::string _trackPath;
     SceneColliders _colliders;
     CameraViewControls _cameraControls;
     std::string _previewPath;

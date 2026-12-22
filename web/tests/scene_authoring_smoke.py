@@ -29,11 +29,16 @@ def validate(page, output, url):
         for event in ("dragEnter", "dragOver", "drop"):
             page.call("Input.dispatchDragEvent", type=event, x=480, y=490, data=data)
 
+    def key(code):
+        for event in ("keyDown", "keyUp"):
+            page.call("Input.dispatchKeyEvent", type=event, code=code, key=code)
+            page.settle()
+
     def shot(name):
         page.settle()
         return (
             page.screenshot(output / (name + ".png"))
-            .crop((200, 300, 709, 790))
+            .crop((200, 330, 709, 790))
             .tobytes()
         )
 
@@ -70,15 +75,29 @@ def validate(page, output, url):
         click(156, 52)  # Timeline
         click(48, 211)  # Key at frame 0
         start = shot("start")
-        click(307, 162)  # Last frame
+        click(409, 234)  # Last frame
         click(813, 763, dx=90)
         click(753, 836)
         click(48, 211)
         end = shot("end")
         assert end != start
-        click(168, 162)
+        click(258, 234)
         middle = shot("middle")
         assert middle != start and middle != end
+        # The ruler must follow selection even for tracks of equal length.
+        def markers(name):
+            page.settle()
+            return page.screenshot(output / f"{name}.png").crop((105, 251, 410, 271)).tobytes()
+
+        original = markers("first-track")
+        click(793, 216)
+        click(48, 211)
+        click(330, 234)
+        click(48, 211)
+        click(258, 234)
+        assert markers("second-track") != original
+        click(793, 192)
+        assert markers("first-again") == original
         click(23, 52)
         click(72, 131)  # File -> Save scene
         archive = wait_file(folder / "scene.kscene")
@@ -99,8 +118,23 @@ def validate(page, output, url):
         assert shot("reopened") == middle
         click(125, 136)
         assert shot("rewound") == start
-        click(307, 162)
+        click(409, 234)
         assert shot("last") == end
+        key("Home")
+        assert shot("home") == start
+        key("ArrowRight")
+        stepped = shot("stepped")
+        assert stepped != start
+        key("ArrowLeft")
+        assert shot("left") == start
+        click(80, 137)
+        assert shot("button") == stepped
+        key("End")
+        assert shot("end-key") == end
+        click(122, 210)  # Remove the last key and re-evaluate the track.
+        assert shot("removed") == start
+        drop(archive)
+        page.settle()
         click(125, 136)
         click(36, 137)
         time.sleep(0.3)
@@ -120,8 +154,11 @@ def validate(page, output, url):
             "independent preview",
             "FHD PNG",
             "local keys",
+            "switch equal-sized tracks",
             "interpolation",
             "playback",
+            "ruler and keyboard navigation",
+            "remove key",
             "failed load retains state",
             "fresh instance round trip",
             "picking during playback",

@@ -58,10 +58,11 @@ def validate(app, page, root, output, build):
     page.call("Page.navigate", url=f"http://127.0.0.1:{server.port}/?stream=ws")
 
     def pump(expression="true", timeout=12):
+        ready = expression if callable(expression) else lambda: page.evaluate(expression)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             app.update_and_draw()
-            if page.evaluate(expression):
+            if ready():
                 return
             error = page.evaluate("window.viewer?.error || window.viewer?.inputError")
             assert not error, error
@@ -77,6 +78,8 @@ def validate(app, page, root, output, build):
         pump(f"viewer.frames > {previous + 3}")
 
     def click(x, y):
+        # Let the browser apply the last control reply before hit testing.
+        settle()
         page.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
         settle()
         page.call(
@@ -111,15 +114,17 @@ def validate(app, page, root, output, build):
     # Fixed coordinates refer to ImGui widgets in the 800px test viewport.
     click(85, 154)
     pump("window.panelReply?.state?.mode === 2")
-    click(48, 181)
+    click(357, 52)  # Pause, Step and Stop are in the main menu bar.
     pump("window.panelReply?.state?.paused === true")
     paused_ticks = app.ticks
     for _ in range(4):
         app.update_and_draw()
     assert app.ticks == paused_ticks
-    click(111, 181)
-    assert app.ticks == paused_ticks + 1
-    click(165, 181)
+    click(385, 52)
+    pump(lambda: app.ticks > paused_ticks)
+    assert app.ticks == paused_ticks + 1, (paused_ticks, app.ticks)
+    click(441, 52)  # Stop restores the initial paused state.
+    pump(lambda: bool(app.reset_threads))
     assert app.ticks == 0 and app.is_simulation_paused()
     assert app.reset_threads == [threading.get_ident()]
     page.screenshot(output / "controlled.png")
@@ -143,19 +148,20 @@ def validate(app, page, root, output, build):
     settle()
     page.screenshot(output / "filtered.png")
     click(605, 168)
-    pump("window.panelReply?.state?.selected === '/cube'")
+    # The control reply and the frame displaying it arrive independently.
+    pump("window.panelReply?.state?.selected === '/cube' && viewer.selectionVisible")
     assert app.get_selection().prim.get_path() == "/cube"
-    assert page.evaluate("viewer.selectionVisible"), (
-        "Panel selection has no viewport outline"
-    )
     click(539, 168)
-    pump("window.panelReply?.state?.prims.some(p => p.path === '/cube' && !p.visible)")
+    pump(
+        "window.panelReply?.state?.prims.some(p => p.path === '/cube' && !p.visible)"
+        " && !viewer.selectionVisible"
+    )
     assert not cube.prim.is_visible() and cube.prim.is_active()
-    assert not page.evaluate("viewer.selectionVisible"), (
-        "Hidden selection retained an outline"
-    )
     click(539, 168)
-    pump("window.panelReply?.state?.prims.some(p => p.path === '/cube' && p.visible)")
+    pump(
+        "window.panelReply?.state?.prims.some(p => p.path === '/cube' && p.visible)"
+        " && viewer.selectionVisible"
+    )
     assert page.camera() == camera_before
     page.screenshot(output / "selected.png")
 

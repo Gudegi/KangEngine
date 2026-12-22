@@ -31,6 +31,12 @@ def write_scene(folder):
         )
         app.scene.define_prim("/group", ke.scene.PrimType.XFORM)
         app.scene.get_root_prim().set_local_translation(ke.Vec3(0, 0.25, 0))
+        camera = app.scene.define_prim("/shot", ke.scene.PrimType.CAMERA)
+        camera.set_local_translation(ke.Vec3(2, 3, 4))
+        camera.add_camera_component().set_perspective(57, 0.125, 250)
+        sun = ke.scene.DirectionalLight()
+        sun.intensity = 0.625
+        app.scene.define_prim("/sun", ke.scene.PrimType.LIGHT).set_directional_light(sun)
         path = folder / "native.kscene"
         app.save_scene(path)
         assert "source: white.png" in path.read_text()
@@ -46,6 +52,11 @@ def read_scene(path):
         app.load_scene(path)
         left = app.scene.get_prim_at_path("/group/left")
         right = app.scene.get_prim_at_path("/right")
+        camera = app.scene.get_prim_at_path("/shot").get_camera_component()
+        assert camera.position().z == 4 and camera.vertical_fov_degrees() == 57
+        assert camera.near_plane() == 0.125 and camera.far_plane() == 250
+        light = app.scene.get_prim_at_path("/sun").get_light_component()
+        assert light.directional_light().intensity == 0.625
         assert right.get_world_translation().y == 0.25
         assert right.is_dynamic_rigid_body() and left.get_rigid_body() is None
         assert right.get_rigid_body().collision_geoms[0].size == [0.5, 0.25, 0.125]
@@ -222,7 +233,7 @@ def validate(page, output, url):
         page.gesture(797, 921)  # /group
         page.gesture(754, 763, dx=60)
         page.gesture(753, 836)
-        page.gesture(767, 932, dx=-34)  # Stay inside the red channel field.
+        page.gesture(768, 931, dx=-37)  # Stay inside the red channel field.
         page.gesture(810, 953)  # Metallic
         page.screenshot(output / "selected.png")
         page.gesture(156, 52)

@@ -200,7 +200,7 @@ def validate(page, output, url):
 
     # Cover the axis widget with the floating panel's Background Color field.
     page.gesture(1030, 365)
-    drag("left", -146, x=1034, y=365, dy=-258)
+    drag("left", -146, x=1034, y=367, dy=-258)
     before_color = page.screenshot(output / "floating.png").getpixel((275, 305))
     camera = page.camera()
     page.gesture(896, 234, 59)

@@ -17,19 +17,7 @@ def validate(page, output, url):
     page.wait("window.viewer?.frames > 6")
     page.evaluate("Module._viewer_camera(0, 0, 5)")
 
-    def click(x, y):
-        for event in ("mouseMoved", "mousePressed", "mouseReleased"):
-            page.call(
-                "Input.dispatchMouseEvent",
-                type=event,
-                x=x,
-                y=y,
-                button="left",
-                clickCount=1,
-            )
-            frame = page.evaluate("viewer.frames")
-            page.wait(f"viewer.frames > {frame + 2}")
-
+    click = page.gesture
     click(1103, 71)  # Performance tab
     click(991, 136)  # Enable profiling
     page.screenshot(output / "performance.png")
@@ -41,12 +29,16 @@ def validate(page, output, url):
     page.wait("viewer.selectionVisible && viewer.pickCompleted === 1", timeout=4)
     region = (330, 350, 472, 492)
     selected = page.screenshot(output / "editor.png")
-    click(37, 215)  # Edit Transform
+    inspect = (37, 183)
+    edit = (37, 215)
+    scale_button = (130, 215)
+    space = (166, 215)
+    click(*edit)
     editing = page.screenshot(output / "gizmo.png").crop(region)
     assert editing.tobytes() != selected.crop(region).tobytes(), (
         "Edit tool did not show the gizmo"
     )
-    click(37, 183)  # Inspect
+    click(*inspect)
     assert (
         page.screenshot(output / "inspect.png").crop(region).tobytes()
         == selected.crop(region).tobytes()
@@ -54,9 +46,9 @@ def validate(page, output, url):
 
     # A visible handle can still miss input if its draw list belongs to another window.
     camera = page.camera()
-    click(37, 215)
+    click(*edit)
     page.gesture(445, 422, -65)  # Drag the X handle to the left.
-    click(37, 183)
+    click(*inspect)
     moved = page.screenshot(output / "translated.png")
     assert page.camera() == camera, "Dragging the Editor handle moved the camera"
     background = selected.getpixel((280, 420))
@@ -66,16 +58,17 @@ def validate(page, output, url):
     )
 
     # Scale always uses object axes. Returning to Edit restores the chosen space.
-    click(37, 215)
-    space_icon = (116, 206, 134, 224)
+    click(*edit)
+    x, y = space
+    space_icon = (x - 9, y - 9, x + 9, y + 9)
     world = page.screenshot(output / "world.png").crop(space_icon).tobytes()
-    click(125, 215)
-    click(37, 215)
+    click(*space)
+    click(*edit)
     local = page.screenshot(output / "local.png").crop(space_icon).tobytes()
     assert local != world
-    click(89, 215)
+    click(*scale_button)
     page.gesture(344, 422, -35)
-    click(37, 215)
+    click(*edit)
     restored = page.screenshot(output / "scaled.png")
     assert restored.crop(space_icon).tobytes() == local
     assert (

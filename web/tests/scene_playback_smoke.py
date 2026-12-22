@@ -112,15 +112,15 @@ def validate(page, output, site, root):
     page.wait(f"viewer.clip.frame === {min(paused + 1, 239)}")
     click(135, 135)
     page.wait("viewer.clip.frame === 0")
-    click(30, 160)
+    click(165, 135)  # Loop
     page.evaluate("Module._viewer_playback(2, 239); Module._viewer_playback(1, 0)")
     settle()
     page.wait("viewer.clip.frame === 239 && !viewer.clip.playing")
-    click(30, 160)
+    click(165, 135)  # Loop
     page.evaluate("Module._viewer_playback(1, 0)")
     page.wait("viewer.clip.frame < 60 && viewer.clip.playing")
     page.evaluate("Module._viewer_playback(0, 0)")
-    click(135, 184)
+    click(135, 160)
     page.wait(
         "viewer.clip.frame > 80 && viewer.clip.frame < 160 && !viewer.clip.playing"
     )
