@@ -1078,19 +1078,9 @@ void App::executeFrame(bool update, bool displayPaced) {
     const bool useSceneCameraForMainView =
         (_hideUI || _panelManager.getLayoutMode() != UILayoutMode::Editor) &&
         syncActiveSceneCameraView();
-    if (useSceneCameraForMainView) {
-        if (auto* prim = activeSceneCameraPrim()) {
-            auto component = prim->getCameraComponent();
-            const float aspect = _height > 0 ? static_cast<float>(_width) /
-                                                   static_cast<float>(_height)
-                                             : 1.0f;
-            _viewMatrix = component->viewMatrix();
-            _projectionMatrix = component->projectionMatrix(aspect);
-        }
-    } else {
-        _viewMatrix = _camera.getViewMatrix();
-        _projectionMatrix = _camera.getProjMatrix();
-    }
+    Camera& frameCamera = useSceneCameraForMainView ? _sceneCamera : _camera;
+    _viewMatrix = frameCamera.getViewMatrix();
+    _projectionMatrix = frameCamera.getProjMatrix();
 
     // ImGui::NewFrame() must come before any ImGui widget calls
     if (!_hideUI || _showExitConfirmation || _uiReadback) {
@@ -1154,9 +1144,7 @@ void App::executeFrame(bool update, bool displayPaced) {
          (_io->isPickMode && !_renderer.hasPendingPick()))) {
         _pickIsClick = _mousePickRequested;
         _pickForceDrag = _io->forcePickRequested;
-        _pickLookDir = useSceneCameraForMainView
-                           ? _sceneCamera.getCameraLookDir()
-                           : _camera.getCameraLookDir();
+        _pickLookDir = frameCamera.getCameraLookDir();
         const auto ndc = _mousePickRequested ? _io->pickNDC : getMouseNDC();
         // A pick can return after the camera or pointer has moved.
         if (_pickForceDrag && _physicsPreview.active())
@@ -1217,7 +1205,6 @@ void App::executeFrame(bool update, bool displayPaced) {
             }
         }
     }
-    Camera& frameCamera = useSceneCameraForMainView ? _sceneCamera : _camera;
     _renderer.prepareFrame(frameCamera, _upAxis);
     const double renderStart = currentTimeSeconds();
 
@@ -1842,14 +1829,8 @@ bool App::syncActiveSceneCameraView() {
         return false;
     }
 
-    const glm::vec3 position = component->position();
-    const glm::vec3 forward = component->forward();
-    _sceneCamera.setCameraPos(position);
-    _sceneCamera.setTargetPos(position + forward);
-    _sceneCamera.setFoV(component->verticalFovDegrees());
-    _sceneCamera.setNearPlane(component->nearPlane());
-    _sceneCamera.setFarPlane(component->farPlane());
-    _sceneCamera.updateProjMatrix(_width, _height);
+    _sceneCamera.setSceneView(prim->computeWorldMatrix(), component->projection(),
+                              _height > 0 ? float(_width) / _height : 1.0f);
     return true;
 }
 

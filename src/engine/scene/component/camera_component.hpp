@@ -2,6 +2,7 @@
 #define _SCENE_CAMERA_COMPONENT_HPP_
 
 #include "engine/scene/component/component.hpp"
+#include "engine/scene/types/camera_projection.hpp"
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
@@ -10,14 +11,10 @@
 namespace KE {
 namespace Scene {
 
-enum class CameraProjectionType {
-    Perspective,
-    Orthographic,
-};
-
 // Owns projection settings. The Prim supplies the camera pose.
 class CameraComponent : public ComponentBase {
   public:
+    CameraProjection projection() const;
     CameraProjectionType projectionType() const;
 
     void setPerspective(float verticalFovDegrees, float nearPlane,
@@ -47,12 +44,8 @@ class CameraComponent : public ComponentBase {
     explicit CameraComponent(Prim* owner);
     void detach();
 
-    CameraProjectionType _projectionType = CameraProjectionType::Perspective;
+    CameraProjection _projection;
     glm::vec2 _filmAperture = defaultFilmAperture;
-    float _verticalFovDegrees = 45.0f;
-    float _orthographicSize = 5.0f;
-    float _nearPlane = 0.1f;
-    float _farPlane = 100.0f;
 };
 
 } // namespace Scene

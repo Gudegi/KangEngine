@@ -6,6 +6,16 @@
 
 namespace KE {
 
+glm::mat4 Scene::CameraProjection::matrix(float aspect) const {
+    aspect = std::max(0.001f, aspect);
+    if (type == CameraProjectionType::Orthographic) {
+        const float h = orthographicSize * 0.5f;
+        const float w = h * aspect;
+        return glm::ortho(-w, w, -h, h, nearPlane, farPlane);
+    }
+    return glm::perspective(glm::radians(verticalFovDegrees), aspect, nearPlane, farPlane);
+}
+
 Camera::Camera(glm::vec3 cameraPos, glm::vec3 targetPos, UpAxis upAxis)
     : _cameraPos(cameraPos), _targetPos(targetPos),
       _cameraLookDir(0.0f, 0.0f, -1.0f), _cameraUpDir(0.0f, 1.0f, 0.0f),
@@ -13,11 +23,6 @@ Camera::Camera(glm::vec3 cameraPos, glm::vec3 targetPos, UpAxis upAxis)
       _invViewMatrix(1.0f), _invProjMatrix(1.0f), _invViewProjMatrix(1.0f),
       _upAxis(upAxis) {
     _camToLookDistance = glm::length(_targetPos - _cameraPos);
-    _FoV = 45.0f;
-    _nearPlane = 0.1f;
-    _farPlane = 100.0f;
-    _screenWidth = 1920;
-    _screenHeight = 1080;
 
     _upVector = (_upAxis == UpAxis::Z) ? glm::vec3(0.0f, 0.0f, 1.0f)
                                        : glm::vec3(0.0f, 1.0f, 0.0f);
@@ -41,7 +46,7 @@ Camera::Camera(glm::vec3 cameraPos, glm::vec3 targetPos, UpAxis upAxis)
         azimuth = 0.0f;
     }
 
-    this->updateProjMatrix(_screenWidth, _screenHeight);
+    updateProjMatrix(1920, 1080);
     this->updateViewMatrix();
 }
 
@@ -50,10 +55,9 @@ Camera::Camera()
       _cameraLookDir(0.0f, 0.0f, -1.0f), _cameraUpDir(0.0f, 1.0f, 0.0f),
       _cameraRightDir(1.0f, 0.0f, 0.0f), _viewMatrix(1.0f), _projMatrix(1.0f),
       _invViewMatrix(1.0f), _invProjMatrix(1.0f), _invViewProjMatrix(1.0f),
-      _upVector(0.0f, 1.0f, 0.0f), _upAxis(UpAxis::Y), _FoV(45.0f),
-      _camToLookDistance(1.0f), _nearPlane(0.1f), _farPlane(100.0f),
-      _screenWidth(1920), _screenHeight(1080), pole(90.0f), azimuth(0.0f) {
-    updateProjMatrix(_screenWidth, _screenHeight);
+      _upVector(0.0f, 1.0f, 0.0f), _upAxis(UpAxis::Y),
+      _camToLookDistance(1.0f), pole(90.0f), azimuth(0.0f) {
+    setAspectRatio(_aspect);
     updateViewMatrix();
 }
 
@@ -64,11 +68,8 @@ void Camera::init(glm::vec3 cameraPos, glm::vec3 targetPos, UpAxis upAxis) {
     _targetPos = targetPos;
     _upAxis = upAxis;
     _camToLookDistance = glm::length(targetPos - cameraPos);
-    _FoV = 45.0f;
-    _nearPlane = 0.1f;
-    _farPlane = 300.0f;
-    _screenWidth = 1920;
-    _screenHeight = 1080;
+    _projection = {};
+    _projection.farPlane = 300.0f;
 
     _upVector = (_upAxis == UpAxis::Z) ? glm::vec3(0.0f, 0.0f, 1.0f)
                                        : glm::vec3(0.0f, 1.0f, 0.0f);
@@ -89,7 +90,7 @@ void Camera::init(glm::vec3 cameraPos, glm::vec3 targetPos, UpAxis upAxis) {
         azimuth = 0.0f;
     }
 
-    this->updateProjMatrix(_screenWidth, _screenHeight);
+    updateProjMatrix(1920, 1080);
     this->updateViewMatrix();
 }
 
@@ -150,39 +151,47 @@ void Camera::updateViewMatrix() {
     _invViewProjMatrix = glm::inverse(_projMatrix * _viewMatrix);
 }
 
-void Camera::updateProjMatrix(const int scrWidth, const int scrHeight) {
-    _screenWidth = scrWidth;
-    _screenHeight = scrHeight;
+void Camera::setSceneView(const glm::mat4& world,
+                          const Scene::CameraProjection& projection, float aspect) {
+    // Preserve the authored basis, including roll, for both pixels and shadows.
+    _invViewMatrix = world;
+    _viewMatrix = glm::inverse(world);
+    _cameraPos = glm::vec3(world[3]);
+    _cameraLookDir = -glm::normalize(glm::vec3(world[2]));
+    _cameraUpDir = glm::normalize(glm::vec3(world[1]));
+    _cameraRightDir = glm::normalize(glm::vec3(world[0]));
+    _targetPos = _cameraPos + _cameraLookDir;
+    _camToLookDistance = 1.0f;
+    syncOrbitAnglesFromView();
+    _projection = projection;
+    setAspectRatio(aspect);
+}
 
-    if (_screenHeight == 0) {
-        _projMatrix =
-            glm::perspective(glm::radians(_FoV), 1.0f, _nearPlane, _farPlane);
-        _invProjMatrix = glm::inverse(_projMatrix);
-        _invViewProjMatrix = glm::inverse(_projMatrix * _viewMatrix);
-        return;
-    }
+void Camera::updateProjMatrix(int width, int height) {
+    setAspectRatio(height > 0 ? float(width) / height : 1.0f);
+}
 
-    _projMatrix = glm::perspective(glm::radians(_FoV),
-                                   (float)_screenWidth / (float)_screenHeight,
-                                   _nearPlane, _farPlane);
+void Camera::setAspectRatio(float aspect) {
+    _aspect = aspect;
+    _projMatrix = _projection.matrix(_aspect);
     _invProjMatrix = glm::inverse(_projMatrix);
     _invViewProjMatrix = glm::inverse(_projMatrix * _viewMatrix);
 }
 
 void Camera::setFoV(float FoV) {
     FoV = std::clamp(FoV, 10.f, 90.0f);
-    _FoV = FoV;
-    updateProjMatrix(_screenWidth, _screenHeight);
+    _projection.verticalFovDegrees = FoV;
+    setAspectRatio(_aspect);
 }
 
 void Camera::setNearPlane(const float dis) {
-    _nearPlane = dis;
-    updateProjMatrix(_screenWidth, _screenHeight);
+    _projection.nearPlane = dis;
+    setAspectRatio(_aspect);
 }
 
 void Camera::setFarPlane(const float dis) {
-    _farPlane = dis;
-    updateProjMatrix(_screenWidth, _screenHeight);
+    _projection.farPlane = dis;
+    setAspectRatio(_aspect);
 }
 
 float Camera::getCamToLookDistance() { return _camToLookDistance; }
@@ -220,33 +229,9 @@ glm::vec3 Camera::ndcToWorld(glm::vec3 ndc) {
     return glm::vec3(world) / world.w;
 }
 
-WorldFrustumPos Camera::getFrustumPos() {
-    // Convert the 8 NDC frustum corners into world-space corners.
-    WorldFrustumPos frustum;
-    frustum.nearLB = ndcToWorld(frustum.nearLB);
-    frustum.nearLT = ndcToWorld(frustum.nearLT);
-    frustum.nearRB = ndcToWorld(frustum.nearRB);
-    frustum.nearRT = ndcToWorld(frustum.nearRT);
-    frustum.farLB = ndcToWorld(frustum.farLB);
-    frustum.farLT = ndcToWorld(frustum.farLT);
-    frustum.farRB = ndcToWorld(frustum.farRB);
-    frustum.farRT = ndcToWorld(frustum.farRT);
-    return frustum;
-}
-
-WorldFrustumPos Camera::getFrustumPos(float nearPlane, float farPlane) {
-    nearPlane = std::max(0.001f, nearPlane);
-    farPlane = std::max(nearPlane + 0.001f, farPlane);
-
-    float aspect = (_screenHeight == 0) ? 1.0f
-                                        : static_cast<float>(_screenWidth) /
-                                              static_cast<float>(_screenHeight);
-    glm::mat4 clippedProj =
-        glm::perspective(glm::radians(_FoV), aspect, nearPlane, farPlane);
-    glm::mat4 clippedInvViewProj = glm::inverse(clippedProj * _viewMatrix);
-
+static WorldFrustumPos worldFrustum(const glm::mat4& inverseViewProjection) {
     auto toWorld = [&](const glm::vec3& ndc) {
-        glm::vec4 world = clippedInvViewProj * glm::vec4(ndc, 1.0f);
+        glm::vec4 world = inverseViewProjection * glm::vec4(ndc, 1.0f);
         return glm::vec3(world) / world.w;
     };
 
@@ -260,6 +245,17 @@ WorldFrustumPos Camera::getFrustumPos(float nearPlane, float farPlane) {
     frustum.farRB = toWorld(frustum.farRB);
     frustum.farRT = toWorld(frustum.farRT);
     return frustum;
+}
+
+WorldFrustumPos Camera::getFrustumPos() {
+    return worldFrustum(_invViewProjMatrix);
+}
+
+WorldFrustumPos Camera::getFrustumPos(float nearPlane, float farPlane) {
+    auto slice = _projection;
+    slice.nearPlane = std::max(0.001f, nearPlane);
+    slice.farPlane = std::max(slice.nearPlane + 0.001f, farPlane);
+    return worldFrustum(glm::inverse(slice.matrix(_aspect) * _viewMatrix));
 }
 
 } // namespace KE
