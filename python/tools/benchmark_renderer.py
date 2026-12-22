@@ -1,7 +1,8 @@
 """Fixed renderer workloads with optional native CPU/GPU pass capture.
 
-Run with PYTHONPATH=python python/.venv/bin/python python/tools/benchmark_renderer.py.
+Run with PYTHONPATH=python python python/tools/benchmark_renderer.py --output result.json.
 Headless uses a hidden GLFW window and still requires a working display.
+Use rendering/compare_renderer.py for guarded ABBA runs against a saved build.
 """
 from __future__ import annotations
 
@@ -9,15 +10,17 @@ import argparse
 from datetime import datetime, timezone
 import json
 import math
+import os
 from pathlib import Path
 import platform
 import statistics
-import subprocess
 import tempfile
 import time
 
 import kangengine as ke
 import numpy as np
+
+from rendering.benchmark_environment import host_metadata
 
 
 class FixtureApp(ke.App):
@@ -28,10 +31,38 @@ class FixtureApp(ke.App):
             self.update_fixture()
 
 
+def camera_capture(app, args, frame_metadata):
+    """Include camera rendering, post-processing and synchronous RGB readback."""
+    from kangengine_editor.rendering.render_output import RenderOutput
+
+    app.set_video_recording_resolution(args.width, args.height)
+    output = RenderOutput(app, app._video_capture)
+    for _ in range(args.warmup):
+        output._camera_output(app)
+
+    elapsed = []
+    start = time.perf_counter()
+    for _ in range(args.samples):
+        before = time.perf_counter()
+        pixels = output._camera_output(app)
+        elapsed.append((time.perf_counter() - before) * 1000)
+    duration = time.perf_counter() - start
+    if pixels.shape != (args.height, args.width, 3):
+        raise RuntimeError(f"Unexpected camera image size {pixels.shape}")
+    coverage = "camera_render_postprocess_rgb_readback"
+    result = make_result(args, elapsed, {
+        "renderer_settings": frame_metadata,
+        "pacing": "synchronous_capture", "wall_coverage": coverage,
+    })
+    result["completed_interval"] = completed_interval(args.samples, duration, pixels, coverage)
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--graphics-backend", choices=("opengl", "webgpu"), default="opengl")
-    parser.add_argument("--fixture", choices=("static", "external_cpu", "dynamic_geometry"), default="static")
+    parser.add_argument("--fixture", choices=("static", "external_cpu", "dynamic_geometry", "camera"),
+                        default="static", help="Camera enables UI and captures the grid at the requested RGB size.")
     parser.add_argument("--instances", type=int, default=64)
     parser.add_argument("--warmup", type=int, default=30)
     parser.add_argument("--samples", type=int, default=120)
@@ -51,14 +82,30 @@ def main() -> None:
     if args.samples > 240 and args.profiler:
         parser.error("native history currently retains at most 240 frames")
 
-    app: FixtureApp = FixtureApp()
     backend = (ke.render.BackendType.WEBGPU if args.graphics_backend == "webgpu"
                else ke.render.BackendType.OPENGL)
+    if args.fixture == "camera":
+        if args.profiler:
+            parser.error("camera capture does not record the frame profiler")
+        args.ui = True
+
+    app = FixtureApp()
     app.initialize(width=args.width, height=args.height, hide_ui=not args.ui,
                    headless=not args.windowed, graphics_backend_type=backend)
-    if app.should_close():
-        raise RuntimeError("renderer fixture requires a valid GLFW display/context")
-    app.set_vsync(enabled=args.vsync)
+    try:
+        if app.should_close():
+            raise RuntimeError("renderer fixture requires a valid GLFW display/context")
+        app.set_vsync(enabled=args.vsync)
+        result = cube_grid(app, args)
+    finally:
+        app.close()
+
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(result, indent=2) + "\n")
+    print(json.dumps(result["wall_ms"]))
+
+
+def cube_grid(app, args):
     renderer: ke.render.Renderer = app.get_renderer()
     material: ke.material.VertexColorMaterial = app.create_standard_materials().common
     mesh: ke.scene.MeshData = ke.scene.Prim.create_rectangle_data(0.1, 0.1, 0.1)
@@ -70,7 +117,7 @@ def main() -> None:
     transforms[:, 3, 0] = (np.arange(args.instances) % side - side / 2) * 0.15
     transforms[:, 3, 2] = (np.arange(args.instances) // side - side / 2) * 0.15
     batch = None
-    if args.fixture in ("static", "dynamic_geometry"):
+    if args.fixture != "external_cpu":
         views = []
         for i in range(args.instances):
             view = app.scene.add_mesh(f"/fixture/mesh_{i}", mesh, material=material)
@@ -100,6 +147,9 @@ def main() -> None:
     app.draw_frame()
     frame_metadata = dict(renderer.latest_frame_profile().metadata)
     renderer.set_profiler_enabled(enabled=args.profiler)
+    if args.fixture == "camera":
+        return camera_capture(app, args, frame_metadata)
+
     elapsed = []
     for i in range(args.warmup + args.samples):
         if i == args.warmup:
@@ -121,38 +171,13 @@ def main() -> None:
         pixels = app.read_rgb_pixels()
     interval_end = time.perf_counter()
 
-    result = {"schema_version": 1, "metadata": vars(args) | {
-        "output": str(args.output), "python": platform.python_version(),
-        "headless_mode": "hidden_glfw" if not args.windowed else "windowed",
+    result = make_result(args, elapsed, {
         "pacing": "direct_draw_frame", "renderer_settings": frame_metadata,
         "gpu_timing": "pass_timestamps" if renderer.profiler_capabilities.pass_timestamps else "unsupported",
         "gpu_external_timestamps": renderer.profiler_capabilities.external_timestamps,
-        "workload": "cube_grid",
-        "measured_at": datetime.now(timezone.utc).isoformat(),
         "wall_coverage": "fixture_update_and_draw_frame",
         "external_cpu_generation": "outside_native_frame",
-    }, "wall_ms": {"mean": statistics.mean(elapsed), "median": statistics.median(elapsed),
-                   "p95": sorted(elapsed)[math.ceil(len(elapsed) * 0.95) - 1],
-                   "min": min(elapsed), "max": max(elapsed)}, "raw_wall_ms": elapsed}
-    revision = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True)
-    result["metadata"]["source_revision"] = revision.stdout.strip()
-    dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
-                           capture_output=True, text=True)
-    result["metadata"]["tracked_worktree_dirty"] = bool(dirty.stdout.strip())
-    cache = Path(__file__).resolve().parents[2] / "build/release/CMakeCache.txt"
-    if cache.is_file():
-        settings = {}
-        keys = {"CMAKE_BUILD_TYPE", "USE_USD", "USE_PHYSX", "USE_CUDA_INTEROP", "IS_PYTHON_LIB", "USE_WEBGPU"}
-        for line in cache.read_text().splitlines():
-            if ":" in line and "=" in line and line.split(":", 1)[0] in keys:
-                settings[line.split(":", 1)[0]] = line.split("=", 1)[1]
-        result["metadata"]["local_release_cache"] = settings
-    try:
-        gpu = subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"],
-                             capture_output=True, text=True, timeout=5)
-        result["metadata"]["host_gpu_inventory"] = gpu.stdout.strip() or "unavailable"
-    except (OSError, subprocess.TimeoutExpired):
-        result["metadata"]["host_gpu_inventory"] = "unavailable"
+    })
     if args.profiler:
         renderer.set_profiler_enabled(enabled=False)
         deadline = time.monotonic() + 2.0
@@ -172,18 +197,31 @@ def main() -> None:
             result["metadata"]["pending_gpu_frames"] = sum(
                 not f["finalized"] for f in result["native_profile"]["frames"])
     if args.wait_complete:
-        result["completed_interval"] = {
-            "mean_ms": (interval_end - interval_start) * 1000 / args.samples,
-            "fps": args.samples / (interval_end - interval_start),
-            "final_readback_ms": (interval_end - drain_start) * 1000,
-            "coverage": "events_update_draw_and_final_rgb_readback; not_display_latency",
-            "image_shape": list(pixels.shape),
-            "image_std": float(pixels.std()),
-        }
-    app.close()
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(result, indent=2) + "\n")
-    print(json.dumps(result["wall_ms"]))
+        result["completed_interval"] = completed_interval(
+            args.samples, interval_end - interval_start, pixels,
+            "events_update_draw_and_final_rgb_readback; not_display_latency")
+        result["completed_interval"]["final_readback_ms"] = (interval_end - drain_start) * 1000
+    return result
+
+
+def completed_interval(samples, duration, pixels, coverage):
+    return {
+        "mean_ms": duration * 1000 / samples, "fps": samples / duration,
+        "coverage": coverage, "image_shape": list(pixels.shape), "image_std": float(pixels.std()),
+    }
+
+
+def make_result(args, elapsed, metadata):
+    result = {"schema_version": 1, "metadata": vars(args) | metadata | {
+        "output": str(args.output), "python": platform.python_version(), "workload": "cube_grid",
+        "headless_mode": "hidden_glfw" if not args.windowed else "windowed",
+        "measured_at": datetime.now(timezone.utc).isoformat(),
+    }, "wall_ms": {"mean": statistics.mean(elapsed), "median": statistics.median(elapsed),
+                   "p95": sorted(elapsed)[math.ceil(len(elapsed) * 0.95) - 1],
+                   "min": min(elapsed), "max": max(elapsed)}, "raw_wall_ms": elapsed}
+    if not os.environ.get("KANGENGINE_BENCHMARK_WORKER"):
+        result["metadata"].update(host_metadata())
+    return result
 
 
 if __name__ == "__main__":

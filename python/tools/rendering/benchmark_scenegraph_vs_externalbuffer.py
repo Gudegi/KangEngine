@@ -23,8 +23,9 @@ from zoneinfo import ZoneInfo
 import kangengine as ke
 import numpy as np
 
+from benchmark_environment import ROOT, git_revision, query_gpu
 
-ROOT = Path(__file__).resolve().parents[3]
+
 COUNTS = (100, 1000, 4000, 16000)
 REPEATS = 5
 WARMUP = 80
@@ -209,10 +210,6 @@ def plot_results(output, results):
     plt.close(fig)
 
 
-def command_output(*command):
-    return subprocess.run(command, cwd=ROOT, text=True, capture_output=True, check=True).stdout.strip()
-
-
 def collect(args):
     import matplotlib
 
@@ -249,11 +246,11 @@ def collect(args):
             assert all(r["counters"] == cases[0]["counters"] for r in cases), (count, workload)
             assert all(r["image_sha256"] == cases[0]["image_sha256"] for r in cases), (count, workload)
     metadata = {
-        "revision": command_output("git", "rev-parse", "HEAD"),
+        "revision": git_revision(required=True),
         "date": started_at.isoformat(),
         "cpu": next(line.split(":", 1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines()
                     if line.startswith('model name')),
-        "gpu": command_output("nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"),
+        "gpu": query_gpu(required=True),
         "python": platform.python_version(), "platform": platform.platform(),
         "resolution": [WIDTH, HEIGHT], "renderer": "Native / WebGPU / Vulkan, windowless",
         "samples": SAMPLES, "warmup": WARMUP, "repeats": REPEATS,
