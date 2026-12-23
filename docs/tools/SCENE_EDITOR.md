@@ -80,6 +80,13 @@ This leaves the source untouched and starts no editing project.
 For a different scale, axis convention or FBX clip, expand **Import settings**
 and choose **Load character** after changing the settings.
 
+The desktop editor reads BVH and FBX character clips in the background in
+Motion Viewer and Motion Editor. This also applies to Angle source and target
+files and Robot IK source clips. You can keep inspecting the current preview
+while the next file loads. Choose **Cancel** or press **Esc** to keep the
+current clip. Starting another load replaces the pending request. Editing
+the document being replaced also cancels its pending load.
+
 For an FBX with a skinned character, choose **Mesh** for the character,
 **Skeleton** for the joints and bones, or **Both** to see the joints through
 the mesh. The viewer starts in **Mesh**. BVH and motion-only FBX clips
@@ -637,6 +644,36 @@ it. Unsaved work raises `RuntimeError` unless you pass `discard=True` after
 confirmation. Stop physics and recording before changing documents.
 Release workers in `close()`, including on failed setup or scene replacement.
 The editor owns removal of the preview root.
+
+### Load a motion in an add-on
+
+Call `editor.open_motion_async(path)` to open a BVH or FBX in Motion Editor.
+It returns a job ID. For scripts that need the document immediately, use
+`editor.open_motion(path)`.
+
+To load an add-on's own preview, yield a native task from a generator.
+The editor resumes the generator on the App thread when the result is ready.
+
+```python
+from pathlib import Path
+
+import kangengine as ke
+
+
+def load_preview(editor, path: Path, install) -> str:
+    def steps():
+        motion: ke.animation.SkeletonMotion = yield ke.asset.BVHLoader.load_motion_async(
+            tasks=editor.loading.tasks, bvh_path=str(path)
+        )
+        install(motion)
+
+    return editor.loading.start(path.name, steps())
+```
+
+The editor owns the shared task session and runs one file request at a time.
+Pass `document=self.command_doc` to `start` in an editable tool to discard
+the result if the user closes or edits the document. Keep scene changes
+after the last yield so cancellation leaves the previous preview intact.
 
 ### Use the shared timeline in an add-on
 

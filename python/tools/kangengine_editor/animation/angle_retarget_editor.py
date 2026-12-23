@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 from copy import copy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from enum import Enum, auto
 from pathlib import Path
 import re
@@ -22,6 +22,7 @@ from kangengine.utils.batched_rotations import (
 )
 
 from .. import ui
+from .clip_loading import default_scale
 from .preview_stage import PreviewStage
 from .retarget_commands import Calibration
 from .retarget_editor_common import (
@@ -133,6 +134,8 @@ class EditableSkeleton:
         color: tuple[float, float, float, float],
         joint_color: tuple[float, float, float, float],
         initial_local_rotations: np.ndarray | None = None,
+        *,
+        meshes=None,
     ) -> None:
         self.app = app = editor.app
         self.label = label
@@ -153,7 +156,7 @@ class EditableSkeleton:
         self.joint_prims = []
         self.joint_paths: dict[str, int] = {}
         self.handles = []
-        self.skin: visual.SkinVisual | None = None
+        self.skin: visual.SkinnedSurface | None = None
         self.surface: visual.ArticulatedSurface | None = None
         self.bvh_overlay: visual.SkeletalVisual | None = None
         sphere = scene.Prim.create_sphere_data(JOINT_RADIUS, 12, 8)
@@ -189,18 +192,23 @@ class EditableSkeleton:
 
         if asset_path.suffix.lower() == ".fbx":
             try:
-                self.skin = visual.SkinVisual.from_fbx(
-                    app=app,
-                    material=editor.materials.common,
-                    fbx_path=str(asset_path),
-                    path=f"{self.root_path}/skin",
-                    scale=RetargetSourceSettings.default_scale(asset_path),
-                    use_materials=False,
-                )
-                self.skin.set_color((*color[:3], 0.18))
-                self.skin.set_pickable(False)
-                self.sync_skin()
+                if meshes is None:
+                    meshes = asset.FBXLoader.load_skinned_meshes(
+                        str(asset_path), scale=default_scale(asset_path),
+                        skeleton_tree=tree,
+                    )
+                if meshes:
+                    self.skin = visual.SkinnedSurface._from_fbx_meshes(
+                        app, f"{self.root_path}/skin", tree, meshes, material=editor.materials.common,
+                        color=(*color[:3], 0.18), use_imported_materials=False,
+                    )
+                    self.skin.set_alpha(0.18)
+                    for prim in self.skin.prims:
+                        prim.set_pickable(False)
+                    self.sync_skin()
             except Exception as error:
+                self.skin = None
+                app.remove_prim(f"{self.root_path}/skin")
                 editor.status = f"Skeleton loaded; skinned mesh unavailable: {error}"
         elif asset_path.suffix.lower() == ".xml":
             try:
@@ -210,7 +218,7 @@ class EditableSkeleton:
                     mjcf_path=asset_path,
                     material=editor.materials.common,
                     color=(*color[:3], 0.18),
-                    scale=RetargetSourceSettings.default_scale(asset_path),
+                    scale=default_scale(asset_path),
                     order="DFS",
                     target_coordinate_system=ke.utils.CoordinateSystem.Y_UP_Z_FORWARD,
                 )
@@ -322,10 +330,7 @@ class EditableSkeleton:
         for handle in self.handles:
             handle.set_visible(visible)
         if self.skin is not None:
-            if visible:
-                self.skin.set_color((*self.color[:3], 0.18))
-            else:
-                self.skin.set_visible(False)
+            self.skin.set_visible(visible)
         if self.surface is not None:
             self.surface.set_visible(visible)
         if self.bvh_overlay is not None:
@@ -412,6 +417,22 @@ class EditableSkeleton:
         return value
 
 
+@dataclass
+class _Inputs:
+    """Stage a matching pair without changing either currently displayed rig."""
+
+    source: Path | None
+    target: Path | None
+    settings: RetargetSourceSettings
+    axes: ke.utils.CoordinateSystem
+    pair: animation.AngleRetargetConfig | None
+    config_path: Path | None
+    motion: animation.SkeletonMotion | None
+    tree: animation.SkeletonTree | None = None
+    source_meshes: list | None = None
+    target_meshes: list | None = None
+
+
 class RetargetEditor:
     def __init__(
         self,
@@ -449,7 +470,7 @@ class RetargetEditor:
         self._calibration_dirty = False
         self._result_config = None
 
-    def setup(self) -> None:
+    def setup(self, *, background=False) -> None:
         self.stage = PreviewStage(self.app, "Angle", ke.UpAxis.Y)
         self.stage.setup_studio()
         self.materials = self.app.create_standard_materials()
@@ -482,7 +503,13 @@ class RetargetEditor:
         self.status = ""
 
         if self.config_path_text:
-            self._load_config()
+            self._load_config(background=background)
+        elif background and (self.source_path_text or self.target_path_text):
+            self._replace_inputs(
+                source=self._path(self.source_path_text) if self.source_path_text else None,
+                target=self._path(self.target_path_text) if self.target_path_text else None,
+                background=True,
+            )
         else:
             if self.source_path_text:
                 self._load_source()
@@ -552,7 +579,7 @@ class RetargetEditor:
             raise ValueError("Open an Angle config with a reference skeleton first.")
         reference = Path(config.source_profile.reference_skeleton)
         skeleton = animation.convert_skeleton_coordinates(
-            _load_skeleton(reference, RetargetSourceSettings.default_scale(reference)),
+            _load_skeleton(reference, default_scale(reference)),
             source=settings.coordinate_system,
             target=coordinates,
         )
@@ -567,24 +594,58 @@ class RetargetEditor:
             ascend_fps=self.ascend_fps,
         )
 
-    def _replace_inputs(self, *, source=None, target=None, pair=None):
-        loading_pair = pair is not None
-        settings = replace(self.source_settings)
-        axes = self.target_coordinates
+    def _replace_inputs(self, *, source=None, target=None, pair=None, background=False, config_path=None):
+        inputs = _Inputs(
+            source, target, replace(self.source_settings), self.target_coordinates,
+            pair, config_path, self.source_motion,
+        )
         if pair is not None:
-            settings.apply_profile(pair.source_profile)
-            axes = ke.utils.CoordinateSystem(pair.target_profile.coordinate_system)
-        motion = self.source_motion
-        if source is not None:
-            motion = self._read_source(source, settings, pair or self.config)
-        if target is not None:
-            if not target.is_file():
-                raise FileNotFoundError(target)
-            tree = _load_skeleton(target, RetargetSourceSettings.default_scale(target))
-            if target.suffix.lower() != ".xml":
-                tree = animation.convert_skeleton_coordinates(
-                    tree, source=axes, target=ke.utils.CoordinateSystem.Y_UP_Z_FORWARD
+            inputs.settings.apply_profile(pair.source_profile)
+            inputs.axes = ke.utils.CoordinateSystem(pair.target_profile.coordinate_system)
+        if background:
+            return self.app.loading.start(
+                (config_path or source or target).name, self._read_inputs(inputs),
+                document=self.editing and self.editing.doc,
+            )
+        if source:
+            inputs.motion = self._read_source(source, inputs.settings, pair or self.config)
+        if target:
+            inputs.tree = _load_skeleton(target, default_scale(target))
+        self._install_inputs(inputs)
+
+    def _read_inputs(self, inputs):
+        tasks = self.app.loading.tasks
+        source, target = inputs.source, inputs.target
+        if source and source.suffix.lower() in (".bvh", ".fbx"):
+            loader = RetargetSourceLoader(
+                inputs.settings.profile(source), ke.utils.CoordinateSystem.Y_UP_Z_FORWARD
+            )
+            inputs.motion, inputs.source_meshes = yield from loader.load_async(tasks, source, skin=True)
+        elif source:
+            inputs.motion = self._read_source(source, inputs.settings, inputs.pair or self.config)
+        if target:
+            scale = default_scale(target)
+            if target.suffix.lower() == ".fbx":
+                # A bind-only FBX may have no animation clip.
+                inputs.tree = yield asset.FBXLoader.load_skeleton_async(tasks, str(target), scale=scale)
+                inputs.target_meshes = yield asset.FBXLoader.load_skinned_meshes_async(
+                    tasks, str(target), scale=scale, skeleton_tree=inputs.tree
                 )
+            elif target.suffix.lower() == ".bvh":
+                inputs.tree = yield asset.BVHLoader.load_skeleton_async(tasks, str(target), scale=scale)
+            else:
+                inputs.tree = _load_skeleton(target, scale)
+        self._install_inputs(inputs)
+
+    def _install_inputs(self, inputs: _Inputs):
+        source, target, pair = inputs.source, inputs.target, inputs.pair
+        motion, tree = inputs.motion, inputs.tree
+        if pair is not None:
+            output = ke.utils.CoordinateSystem(pair.output_coordinate_system)
+        if target and target.suffix.lower() != ".xml":
+            tree = animation.convert_skeleton_coordinates(
+                tree, source=inputs.axes, target=ke.utils.CoordinateSystem.Y_UP_Z_FORWARD
+            )
 
         # Keep calibration when changing clips, including unsaved manual mappings.
         if pair is None and self.config is not None and self.config.joint_map:
@@ -622,8 +683,9 @@ class RetargetEditor:
                     (0.25, 0.65, 1.0, 1.0),
                     (1.0, 0.82, 0.2, 1.0),
                     motion.local_rotations_wxyz()[0]
-                    if settings.has_armature_joint
+                    if inputs.settings.has_armature_joint
                     else None,
+                    meshes=inputs.source_meshes,
                 )
                 pending.callback(rig_a.remove)
                 if pair is not None:
@@ -643,6 +705,7 @@ class RetargetEditor:
                     PREVIEW_OFFSET,
                     (1.0, 0.55, 0.2, 1.0),
                     (1.0, 0.85, 0.3, 1.0),
+                    meshes=inputs.target_meshes,
                 )
                 pending.callback(rig_b.remove)
                 if pair is not None:
@@ -668,14 +731,14 @@ class RetargetEditor:
             self.source_motion = motion
             self.source_edit = rig_a
             rig_a.align_floor(center=True)
-            self.source_panel.settings = settings
+            self.source_panel.settings = inputs.settings
             self.source_path_text = str(source)
         if target is not None:
             if self.target_edit is not None:
                 self.target_edit.remove()
             self.target_edit = rig_b
             rig_b.align_floor(center=True)
-            self.target_coordinates = axes
+            self.target_coordinates = inputs.axes
             self.target_path_text = str(target)
         self.status = ""
         self.browser = PairBrowser()
@@ -685,7 +748,12 @@ class RetargetEditor:
         else:
             self.config = pair
             self._set_edit_mode(EditMode.MAPPING)
-        if self.editing and not loading_pair:
+        if inputs.pair is not None:
+            self.output_coordinates = output
+            self._saved_config = self._working_config()
+            self._calibration_dirty = False
+            self.status = f"Loaded {inputs.config_path.name}"
+        if self.editing:
             self.editing.reopen()
 
     def _load_source(self) -> None:
@@ -712,10 +780,10 @@ class RetargetEditor:
         self.config = animation.AngleRetargetConfig(
             joint_map={},
             output_coordinate_system=self.output_coordinates.value,
-            source_profile=self.source_settings.profile(self.source_path_text),
+            source_profile=self.source_settings.profile(self.source_edit.asset_path),
             target_profile=animation.AngleTargetProfile(
-                name=Path(self.target_path_text).stem,
-                skeleton=Path(self.target_path_text),
+                name=self.target_edit.asset_path.stem,
+                skeleton=self.target_edit.asset_path,
                 coordinate_system=self.target_coordinates.value,
             ),
         )
@@ -957,7 +1025,7 @@ class RetargetEditor:
         config.output_coordinate_system = self.output_coordinates.value
         return Calibration(config, facing, root_rotation, source_scale, target_scale)
 
-    def _load_config(self) -> None:
+    def _load_config(self, *, background=False) -> None:
         try:
             config_path = self._path(self.config_path_text)
             config = animation.AngleRetargetConfig.load(config_path)
@@ -976,14 +1044,9 @@ class RetargetEditor:
                 source = self._path(self.source_path_text)
             else:
                 source = reference
-            output = ke.utils.CoordinateSystem(config.output_coordinate_system)
-            self._replace_inputs(source=source, target=target, pair=config)
-            self.output_coordinates = output
-            self._saved_config = self._working_config()
-            if self.editing:
-                self.editing.reopen()
-            self._calibration_dirty = False
-            self.status = f"Loaded {config_path.name}"
+            self._replace_inputs(
+                source=source, target=target, pair=config, background=background, config_path=config_path
+            )
         except Exception as error:
             self.status = f"Config load failed: {error}"
 
@@ -1222,7 +1285,7 @@ class RetargetEditor:
                 material=self.materials.common,
                 fbx_path=str(asset_path),
                 path=f"{preview.path}/skin",
-                scale=RetargetSourceSettings.default_scale(asset_path) * scale,
+                scale=default_scale(asset_path) * scale,
                 use_materials=True,
             )
             preview.skin.set_pickable(False)
@@ -1233,7 +1296,7 @@ class RetargetEditor:
                 mjcf_path=asset_path,
                 material=self.materials.common,
                 color=(*color, 0.35),
-                scale=RetargetSourceSettings.default_scale(asset_path),
+                scale=default_scale(asset_path),
                 order="DFS",
                 target_coordinate_system=ke.utils.CoordinateSystem.Y_UP_Z_FORWARD,
             )
@@ -1388,7 +1451,7 @@ class RetargetEditor:
             loaded=self.source_motion is not None,
             use_defaults=self.config is None,
         ):
-            self._load_source()
+            self._replace_inputs(source=self._path(self.source_path_text), background=True)
         target = self.dialogs.choose(
             "target_skeleton",
             "Open target",
@@ -1399,7 +1462,7 @@ class RetargetEditor:
         )
         if target:
             self.target_path_text = target
-            self._load_target()
+            self._replace_inputs(target=self._path(target), background=True)
         for label, rig, formats in (
             ("Source A", self.source_edit, "BVH / FBX / dataset"),
             ("Target B", self.target_edit, "BVH / FBX / MJCF"),
@@ -1658,7 +1721,7 @@ class RetargetEditor:
         )
         if path:
             self.config_path_text = path
-            self._load_config()
+            self._load_config(background=True)
         if self.config is None:
             ui.hint(
                 "A saved config loads the reference skeleton, target and joint pairs."
@@ -1690,11 +1753,11 @@ class RetargetEditor:
             ui.hint("Save config to keep changes to the calibration.")
         if imgui.collapsing_header("Import and output settings"):
             if self.source_panel.render_options():
-                self._load_source()
+                self._replace_inputs(source=self._path(self.source_path_text), background=True)
             self.target_path_text = ui.text_input("Target path", self.target_path_text)
             self._render_coordinate_selector("Target B input", "target_coordinates")
             if _button("Load target with these settings"):
-                self._load_target()
+                self._replace_inputs(target=self._path(self.target_path_text), background=True)
             self._render_coordinate_selector("BVH output", "output_coordinates")
             confirm_clear(self)
         if self.config and not self.showing_result:

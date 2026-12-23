@@ -466,7 +466,10 @@ def g1_editor(monkeypatch):
 def test_scene_open_warns_for_unsaved_retarget_edits(tmp_path, g1_editor):
     angle = RetargetEditor(Mock(), tmp_path / "source.bvh", tmp_path / "target.bvh")
     angle._set_edit_mode = Mock()
-    angle.source_edit, angle.target_edit = Mock(), Mock()
+    angle.source_edit = Mock(asset_path=tmp_path / "source.bvh")
+    angle.target_edit = Mock(asset_path=tmp_path / "target.bvh")
+    # A cancelled file selection must not change the saved rig references.
+    angle.source_path_text = str(tmp_path / "cancelled.bvh")
     for side in (angle.source_edit, angle.target_edit):
         side.tree.node_names.return_value = ["root"]
         side.local_rotations.side_effect = lambda: np.array([[1, 0, 0, 0]], np.float32)
@@ -474,6 +477,7 @@ def test_scene_open_warns_for_unsaved_retarget_edits(tmp_path, g1_editor):
         side.uniform_root_scale.return_value = 1.0
         side.bind_root = (0.0, 0.0, 0.0)
     angle._check_loaded()
+    assert angle.config.source_profile.reference_skeleton == angle.source_edit.asset_path
     app = SimpleNamespace(tools={"Angle": angle, "IK": g1_editor})
     assert not Editor._scene_open_warning(app)
     g1_editor.root_height_offset += 0.12

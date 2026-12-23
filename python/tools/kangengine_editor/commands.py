@@ -22,6 +22,7 @@ _REQUEST_ID_LIMIT = 128
 _CHANGE_LIMIT = 32
 _ARGUMENT_LIMIT = 4096
 _NAVIGATION = {"history.undo": "Undo", "history.redo": "Redo"}
+_ACTION_STATUS = {"view": "displayed", "export": "exported", "cancel": "cancelled"}
 
 
 @dataclass(frozen=True)
@@ -162,6 +163,13 @@ class Commands:
         gap = bool(self._events and after < self._events[0][1]["event_id"] - 1)
         cursor = events[-1]["event_id"] if len(events) == limit else self._event_id
         return dict(events=deepcopy(events), gap=gap, cursor=cursor, latest=self._event_id)
+
+    def start_job(self, command, *, status="running", **fields):
+        job = dict(command=command, status=status, **fields)
+        self.jobs[job["job_id"]] = job
+        if len(self.jobs) > _REQUEST_LIMIT:
+            self.jobs.popitem(last=False)
+        return job
 
     def job(self, doc, job_id, status, **details):
         # Finish the original request with its provenance and input range intact.
@@ -318,21 +326,17 @@ class Commands:
                     raise Rejected("UNAVAILABLE", f"Command unavailable: {name}")
                 if operation.kind == "internal" and origin != "ui":
                     raise Rejected("UNAVAILABLE", "Only the owning tool can commit previews")
-                if batch and operation.kind in ("view", "export", "job"):
+                if batch and (operation.kind in _ACTION_STATUS or operation.kind == "job"):
                     raise ValueError("Only edits can run in a batch")
-                if operation.kind in ("view", "export"):
-                    # Views and file outputs leave the authored state and redo stack intact.
+                if operation.kind in _ACTION_STATUS:
+                    # These actions leave the authored state and redo stack intact.
                     fields.update(operation.apply(origin, **item["args"]))
-                    return "exported" if operation.kind == "export" else "displayed"
+                    return _ACTION_STATUS[operation.kind]
                 if operation.kind == "job":
                     fields.update(operation.apply(**item["args"]))
                     fields["input_revision"] = h.revision
                     completed = fields.get("reused", False)
-                    self.jobs[fields["job_id"]] = dict(
-                        command=name, status="completed" if completed else "running", **fields
-                    )
-                    if len(self.jobs) > _REQUEST_LIMIT:
-                        self.jobs.popitem(last=False)
+                    self.start_job(name, status="completed" if completed else "running", **fields)
                     return "completed" if completed else "started"
                 if not batch:
                     label = operation.label

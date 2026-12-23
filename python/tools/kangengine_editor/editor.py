@@ -15,6 +15,7 @@ from kangengine.utils._example_args import render_example_parser
 
 from .animation.motion_viewer import Clip, MotionTools, MotionViewer, PreviewVisual, add_motion_arguments
 from .commands import Commands
+from .loading import Loading
 from .scene.commands import SceneEdits
 from .scene.scene_editor import SceneEditor, parse_scene_args, run_editor
 from .tool import EditorTool
@@ -62,6 +63,7 @@ class Editor(MotionTools, SceneEditor):
         self.output = None
         self.registry = None
         self.commands = Commands(self._check_document_change)
+        self.loading = Loading(self.commands)
         self.scene_edits = None
         self._history_error = ""
         self._suppress_drag = False
@@ -72,7 +74,10 @@ class Editor(MotionTools, SceneEditor):
     def _editor_request(self, session, command, arguments):
         if command == "editor_execute":
             return self.commands.remote(session, arguments["request"], frame_id=int(self.frame_index))
-        return self.commands.query(command, **arguments)
+        response = self.commands.query(command, **arguments)
+        if command == "editor_documents" and self.loading.job:
+            response["loading"] = self.loading.job.copy()
+        return response
 
     def _focused_document(self):
         if self.registry is not None and self._panel_layout.workspace in ("Layout", "Simulation"):
@@ -105,6 +110,8 @@ class Editor(MotionTools, SceneEditor):
             return True
         doc = self._focused_document()
         if action == "cancel":
+            if self.loading.cancel():
+                return True
             active = self.commands.documents.get(self.active)
             if scene.doc.cancel_preview() or (active and active.cancel_preview()):
                 self._suppress_drag = True
@@ -172,14 +179,16 @@ class Editor(MotionTools, SceneEditor):
         if self.args.path is None and self.args.edit is not None:
             self.scene.add_ground(path=f"{self._motion_preview_root()}/Ground")
         if self.args.edit is not None:
-            self.open_motion(
+            interactive = self._interactive_start and Path(self.args.edit).suffix.lower() in (".bvh", ".fbx")
+            open_clip = self.open_motion_async if interactive else self.open_motion
+            open_clip(
                 self.args.edit,
                 scale=self.args.scale,
                 still_frames=self.args.still_frames,
             )
         elif self.args.retarget:
             mode = "Angle" if self.args.retarget == "angle" else "IK"
-            self.open_retarget(mode, **self.args.retarget_options)
+            self.open_retarget(mode, background=self._interactive_start, **self.args.retarget_options)
         else:
             self._start_motion_tools()
 
@@ -302,6 +311,7 @@ class Editor(MotionTools, SceneEditor):
         self._confirm_close = False
 
     def cleanup(self):
+        self.loading.cancel()
         self._set_editor_action(None)
         if "IK" in self.tools:
             self.tools["IK"]._release_loaded_assets()
@@ -334,10 +344,13 @@ class Editor(MotionTools, SceneEditor):
             if not visible:
                 _call_tool(tool, "clear_debug")
 
-    def _check_document_change(self):
-        if self._physics_preview_active or self.is_video_recording() or (
+    def _document_busy(self):
+        return self._physics_preview_active or self.is_video_recording() or (
             self.output is not None and self.output.animation
-        ):
+        )
+
+    def _check_document_change(self):
+        if self._document_busy():
             raise RuntimeError("Stop physics and recording before changing documents.")
 
     def preview_motion(
@@ -435,6 +448,7 @@ class Editor(MotionTools, SceneEditor):
             return
         if self._physics_preview_active:
             raise RuntimeError("Stop scene physics before switching tools.")
+        self.loading.cancel()
         if self.output is not None:
             self.output.cancel_animation(self)
         # A viewer comparison and an edit can have completely different framing.
@@ -468,8 +482,29 @@ class Editor(MotionTools, SceneEditor):
     def open_motion(self, path=None, *, scale=None, still_frames=None):
         from .animation.motion_editor import _open_document
 
+        self.loading.cancel()
         path = Path(path) if path else None
         document, skin = _open_document(path, scale, still_frames)
+        return self._install_document(path, document, skin)
+
+    def open_motion_async(self, path, *, scale=None, still_frames=None):
+        """Open a BVH or skinned FBX without stopping the current preview."""
+        from .animation.clip_loading import default_scale, load_clip
+        from .animation.motion_editor import _document_from_clip
+
+        self._check_document_change()
+        path = Path(path).expanduser()
+        if scale is None:
+            scale = default_scale(path)
+
+        def load():
+            clip = yield from load_clip(self, path, scale)
+            document, skin = _document_from_clip(clip, path, scale, still_frames)
+            self._install_document(path, document, skin)
+
+        return self.loading.start(path.name, load(), document=self.commands.documents.get("Edit"))
+
+    def _install_document(self, path, document, skin):
         editor = self._edit_document(document, skin=skin)
         if path and path.suffix.lower() == ".npz":
             editor.project_path = path
@@ -522,7 +557,7 @@ class Editor(MotionTools, SceneEditor):
         self._motion_views.pop("Edit", None)
         self.remove_prim(self.tools.pop("Edit").stage.path)
 
-    def open_retarget(self, mode, **options):
+    def open_retarget(self, mode, *, background=False, **options):
         if mode == "Angle":
             from .animation.angle_retarget_editor import RetargetEditor as Tool
         else:
@@ -531,7 +566,7 @@ class Editor(MotionTools, SceneEditor):
         if mode not in self.tools:
             tool = Tool(self, **options)
             self.tools[mode] = tool
-            tool.setup()
+            tool.setup(background=background)
             from .animation.retarget_commands import AngleEdits, RobotEdits
 
             binding = AngleEdits if mode == "Angle" else RobotEdits
@@ -539,6 +574,11 @@ class Editor(MotionTools, SceneEditor):
         return self.tools[mode]
 
     def pre_render(self):
+        if self.loading.job:
+            if self._document_busy():
+                self.loading.cancel()
+            else:
+                self.loading.poll()
         robot = self.tools.get("IK")
         if robot and self.active != "IK" and robot._pending_solve and robot._pending_solve.future.done():
             robot._finish_solve()
@@ -572,6 +612,8 @@ class Editor(MotionTools, SceneEditor):
             _call_tool(self.tools[self.active], "on_ray_picked", result)
 
     def render(self):
+        if not self.hide_ui:
+            self.loading.draw()
         if self._welcome:
             action, path = self._editor_welcome()
             self._welcome = not action

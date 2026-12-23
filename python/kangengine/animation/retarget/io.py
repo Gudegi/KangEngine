@@ -14,15 +14,8 @@ if TYPE_CHECKING:
     from ..coordinates import CoordinateSystem
 
 
-def load_retarget_motion(
-    path: str | Path,
-    profile: MotionSourceProfile,
-    *,
-    target_coordinate_system: CoordinateSystem | str | None = None,
-    pair_scale: float = 1.0,
-) -> SkeletonMotion:
+def _source_options(path, profile, pair_scale):
     from ... import asset
-    from ..coordinates import CoordinateSystem, convert_motion_coordinates
 
     source_path = Path(path).expanduser().resolve()
     scale = profile.translation_unit_scale * float(pair_scale)
@@ -30,25 +23,39 @@ def load_retarget_motion(
         raise ValueError("combined source motion scale must be finite and positive")
     suffix = source_path.suffix.lower()
     if suffix == ".bvh":
-        motion = asset.BVHLoader.load_motion(
+        return asset.BVHLoader, dict(
             bvh_path=str(source_path),
             scale=scale,
             has_armature_joint=profile.has_armature_joint,
         )
-    elif suffix == ".fbx":
-        motion = asset.FBXLoader.load_motion(
-            fbx_path=str(source_path),
-            scale=scale,
-        )
-    else:
-        raise ValueError(f"unsupported source motion format: {suffix}")
+    if suffix == ".fbx":
+        return asset.FBXLoader, dict(fbx_path=str(source_path), scale=scale)
+    raise ValueError(f"unsupported source motion format: {suffix}")
+
+
+def _source_coordinates(motion, profile, target_coordinate_system):
+    from ..coordinates import CoordinateSystem, convert_motion_coordinates
+
     if target_coordinate_system is None:
+        return motion
+    if CoordinateSystem(profile.coordinate_system) == CoordinateSystem(target_coordinate_system):
         return motion
     return convert_motion_coordinates(
         motion,
         source=CoordinateSystem(profile.coordinate_system),
         target=CoordinateSystem(target_coordinate_system),
     )
+
+
+def load_retarget_motion(
+    path: str | Path,
+    profile: MotionSourceProfile,
+    *,
+    target_coordinate_system: CoordinateSystem | str | None = None,
+    pair_scale: float = 1.0,
+) -> SkeletonMotion:
+    loader, options = _source_options(path, profile, pair_scale)
+    return _source_coordinates(loader.load_motion(**options), profile, target_coordinate_system)
 
 
 def load_retarget_dataset_motion(

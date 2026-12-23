@@ -499,6 +499,10 @@ void bind_imgui(py::module& m) {
         return py::make_tuple(changed, values);
     }, py::arg("label"), py::arg("values"), py::kw_only(), py::arg("speed") = 0.01f,
        py::arg("read_only") = false);
+    imgui.def("_loading_status", [](const char* label, const char* stage,
+                                    float fraction, const char* error) {
+        return hasImGuiFrame() && EditorWidgets::loadingStatus(label, stage, fraction, error);
+    });
     imgui.def("_animation_progress", [](int done, int total, int frame,
                                          const std::string& path) {
         if (!hasImGuiFrame())

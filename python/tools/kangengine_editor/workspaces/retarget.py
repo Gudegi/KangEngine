@@ -56,8 +56,8 @@ def draw_retarget(app):
     ui.section("Transfer to a character")
     ui.hint("Map joints to another skeleton and save a BVH.")
     if ui.button("Angle##method", wide=True):
-        app.open_retarget("Angle", source_path=source)
+        app.open_retarget("Angle", source_path=source, background=True)
     ui.section("Fit to a robot")
     ui.hint("Load a robot and link mappings from a pair JSON. Save the motion as NPZ.")
     if ui.button("Robot IK##method", wide=True):
-        app.open_retarget("IK", source_path=source)
+        app.open_retarget("IK", source_path=source, background=True)

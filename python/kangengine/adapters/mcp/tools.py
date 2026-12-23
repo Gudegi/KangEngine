@@ -104,7 +104,7 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
 
     @tool(annotations=read_only)
     async def editor_documents() -> CallToolResult:
-        """List open editor documents, revisions, previews and save status."""
+        """List open documents, revisions, previews, save status and the active file load."""
         return await json_call("editor_documents")
 
     @tool(annotations=read_only)
@@ -117,7 +117,7 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
         app_session_id: str, document_id: str, expected_revision: int,
         request_id: str, command: str, args: dict,
     ) -> CallToolResult:
-        """Run a registered edit, view, export, batch, solve or history action. Retry with the same ID."""
+        """Run an edit, view, export, batch, solve, load cancellation or history action. Retry with the same ID."""
         return await json_call("editor_execute", request=dict(
             app_session_id=app_session_id, document_id=document_id, expected_revision=expected_revision,
             request_id=request_id, command=command, args=args,
@@ -140,7 +140,7 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
 
     @tool(annotations=read_only)
     async def editor_job(job_id: str) -> CallToolResult:
-        """Read the outcome of an editor solve without waiting for completion."""
+        """Read a file load or solve status without waiting for completion."""
         return await json_call("editor_job", job_id=job_id)
 
     @tool(annotations=control)

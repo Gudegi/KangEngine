@@ -33,6 +33,7 @@ from kangengine.utils.batched_rotations import matrix_to_quat_wxyz
 
 from .. import ui
 from ..commands import Commands
+from .clip_loading import LoadedClip, default_scale, read_clip
 from .motion_channels import MotionChannels
 from .motion_commands import describe_motion, inspect_motion, key_ref, motion_commands
 from .motion_key_tools import motion_key_tools
@@ -56,30 +57,20 @@ def _open_document(
     path: Path | None = None,
     scale: float | None = None,
     still_frames: int | None = None,
-) -> tuple[MotionDocument, ke.asset.FBXImportResult | None]:
-    skin = result = None
-    if path is None:
-        motion = walking_clip()
-    elif path.suffix.lower() == ".npz":
+) -> tuple[MotionDocument, LoadedClip | None]:
+    if path is not None and path.suffix.lower() == ".npz":
         if still_frames is not None or scale is not None:
             raise ValueError("Load saved projects without --scale or --still-frames")
         return MotionDocument.load(path), None
-    elif path.suffix.lower() == ".bvh":
-        motion = ke.asset.BVHLoader.load_motion(
-            bvh_path=str(path),
-            scale=1.0 if scale is None else scale,
-            has_armature_joint=False,
-        )
-    elif path.suffix.lower() == ".fbx":
-        scale = 0.01 if scale is None else scale
-        result = ke.asset.FBXLoader.parse(fbx_path=str(path), scale=scale)
-        motion = result.motion
-        if result.skinned_meshes:
-            skin = FBXSkin(str(path.resolve()), scale)
-        else:
-            result = None
-    else:
-        raise ValueError("Expected a BVH, FBX or NPZ file")
+    if path is not None and scale is None:
+        scale = default_scale(path)
+    clip = LoadedClip(walking_clip()) if path is None else read_clip(path, scale)
+    return _document_from_clip(clip, path, scale, still_frames)
+
+
+def _document_from_clip(clip: LoadedClip, path, scale, still_frames):
+    motion = clip.motion
+    skin = FBXSkin(str(path.resolve()), scale) if clip.meshes else None
 
     if still_frames is not None:
         if still_frames < 1:
@@ -91,7 +82,7 @@ def _open_document(
             motion.fps(),
             motion.motion_name(),
         )
-    return MotionDocument(motion, skin=skin), result
+    return MotionDocument(motion, skin=skin), clip if skin else None
 
 
 def _rotation_wxyz(rotation: np.ndarray) -> tuple[float, float, float, float]:
@@ -267,7 +258,7 @@ class MotionEditor:
     def _commit(self, edits: Edits) -> None:
         self.command_doc.ui("motion.apply_preview", edits=edits)
 
-    def setup(self, skin: Clip | ke.asset.FBXImportResult | None = None) -> None:
+    def setup(self, skin: Clip | LoadedClip | None = None) -> None:
         self.stage = PreviewStage(self.app, "Edit", ke.UpAxis.Y)
         self.app.playback_controller.add_target(self.timeline, initial_playing=False)
 
@@ -338,23 +329,19 @@ class MotionEditor:
                 # A saved project owns its animation even when the FBX has moved.
                 if not Path(settings.path).is_file():
                     raise FileNotFoundError(settings.path)
-                skin = ke.asset.FBXLoader.parse(
-                    fbx_path=settings.path, scale=settings.scale, clip_index=settings.clip_index
-                )
+                skin = read_clip(Path(settings.path), settings.scale, clip_index=settings.clip_index)
                 tree = skin.motion.skeleton_tree
                 if self.skin_basis is not None:
                     tree = ke.animation.convert_skeleton_coordinates(
                         tree, source=coordinates, target=_EDIT_COORDINATES
                     )
-                if not skin.skinned_meshes or not self.document.matches_rig(tree):
+                if not skin.meshes or not self.document.matches_rig(tree):
                     raise ValueError("The linked FBX no longer matches the project rig.")
 
             if isinstance(skin, Clip):
                 surface = skin.visual.create_instance(path)
             else:
-                surface = ke.visual.SkinnedSurface.create_from_fbx_result(
-                    app=self.app, path=path, result=skin
-                )
+                surface = skin.create_surface(self.app, path)
         except (OSError, RuntimeError, ValueError) as error:
             if self.app.scene.get_prim_at_path(path) is not None:
                 self.app.remove_prim(path)

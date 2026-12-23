@@ -21,6 +21,12 @@ if TYPE_CHECKING:
     from ..scene import Prim
 
 
+def _fbx_material(mesh):
+    index = mesh.primary_material_index
+    materials = mesh.materials
+    return materials[index] if 0 <= index < len(materials) else None
+
+
 def _mesh_data(
     positions: npt.ArrayLike,
     normals: npt.ArrayLike,
@@ -256,8 +262,13 @@ class SkinnedSurface:
         materials. With ``material``, imported textures use copies of that
         material; its parameters and existing textures remain unchanged.
         """
-        motion = result.motion
-        meshes = result.skinned_meshes
+        return cls._from_fbx_meshes(
+            app, path, result.motion.skeleton_tree, result.skinned_meshes,
+            material=material, color=color, use_imported_materials=use_imported_materials,
+        )
+
+    @classmethod
+    def _from_fbx_meshes(cls, app, path, tree, meshes, *, material, color, use_imported_materials):
         if not meshes:
             raise ValueError("FBX result contains no skinned meshes")
         base_path = path.rstrip("/")
@@ -271,19 +282,13 @@ class SkinnedSurface:
             return app.load_texture(Path(texture_path), flip=True)
 
         for index, mesh_info in enumerate(meshes):
-            materials = list(getattr(mesh_info, "materials", ()))
-            material_index = int(getattr(mesh_info, "primary_material_index", -1))
-            imported_material = (
-                materials[material_index]
-                if 0 <= material_index < len(materials)
-                else None
-            )
+            imported_material = _fbx_material(mesh_info) if use_imported_materials else None
             part_color = color
             part_material = material
 
             diffuse_path = ""
             normal_path = ""
-            if use_imported_materials and imported_material is not None:
+            if imported_material is not None:
                 diffuse_path = imported_material.diffuse_texture_path
                 normal_path = imported_material.normal_texture_path
             diffuse = load_texture(diffuse_path)
@@ -296,7 +301,7 @@ class SkinnedSurface:
             if part_material is None:
                 base_color = _ke.Vec4(1.0, 1.0, 1.0, 1.0)
                 material_key: tuple[Any, ...] = (None,)
-                if use_imported_materials and imported_material is not None:
+                if imported_material is not None:
                     rgba = tuple(float(v) for v in imported_material.diffuse_color)
                     base_color = _ke.Vec4(*rgba)
                     material_key = (
@@ -345,7 +350,7 @@ class SkinnedSurface:
             child = cls.create_from_fbx(
                 app,
                 f"{base_path}/{index}_{name}",
-                motion.skeleton_tree,
+                tree,
                 mesh_info,
                 material=part_material,
                 color=part_color,

@@ -13,9 +13,11 @@ import numpy as np
 import kangengine as ke
 from kangengine import imgui
 from kangengine.animation.retarget import load_retarget_motion
+from kangengine.animation.retarget.io import _source_coordinates, _source_options
 from kangengine.app.playback_controller import _motion_frame
 
 from .. import ui
+from .clip_loading import default_scale
 from .preview_stage import frame_preview
 from ..ui import button as retarget_button, same_line_if_fits
 
@@ -84,6 +86,7 @@ def confirm_clear(editor):
     if editor.confirm_clear_all:
         ui.hint("Discard all inputs, mapping and results?")
         if retarget_button("Discard all", "danger"):
+            editor.app.loading.cancel()
             editor._clear_all()
         same_line_if_fits("Cancel")
         if retarget_button("Cancel"):
@@ -436,6 +439,18 @@ class RetargetSourceLoader:
         self.validate(motion)
         return motion
 
+    def load_async(self, tasks, path, *, skin=False):
+        loader, options = _source_options(path, self.profile, self.pair_scale)
+        meshes = None
+        if skin and loader is ke.asset.FBXLoader:
+            result = yield loader.parse_async(tasks, **options)
+            motion, meshes = result.motion, result.skinned_meshes
+        else:
+            motion = yield loader.load_motion_async(tasks, **options)
+        motion = _source_coordinates(motion, self.profile, self.target_coordinates)
+        self.validate(motion)
+        return motion, meshes
+
     def validate(self, motion) -> None:
         available = set(motion.node_names())
         missing = sorted(set(self.required_joints) - available)
@@ -456,12 +471,8 @@ class RetargetSourceSettings:
     translation_unit_scale: float = 1.0
     has_armature_joint: bool = False
 
-    @staticmethod
-    def default_scale(path: str | Path) -> float:
-        return 0.01 if Path(path).suffix.lower() == ".fbx" else 1.0
-
     def use_file_defaults(self, path: str | Path) -> None:
-        self.translation_unit_scale = self.default_scale(path)
+        self.translation_unit_scale = default_scale(path)
 
     def apply_profile(self, profile: ke.animation.MotionSourceProfile) -> None:
         self.coordinate_system = ke.animation.CoordinateSystem(

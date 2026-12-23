@@ -48,7 +48,10 @@ def process_open_dialog(app):
 def open_file(app, path):
     app._panel_layout.select_workspace("Animation")
     try:
-        app.open_motion(path)
+        if Path(path).suffix.lower() == ".npz":
+            app.open_motion(path)
+        else:
+            app.open_motion_async(path)
     except (OSError, ValueError, RuntimeError) as error:
         app.registry.panel_errors["Motion Tools"] = str(error)
 

@@ -1,0 +1,111 @@
+"""Advance editor file requests on the App thread between frames."""
+
+from uuid import uuid4
+
+from kangengine import imgui, tasks
+
+
+class Loading:
+    """A new file request supersedes the previous one, including pending uploads."""
+
+    def __init__(self, commands):
+        self._commands = commands
+        self._tasks = None
+        self._steps = None
+        self._task = None
+        self.job = None
+        self.error = ""
+
+    @property
+    def tasks(self):
+        if self._tasks is None:
+            self._tasks = tasks.BackgroundTasks()
+        return self._tasks
+
+    def start(self, label, steps, *, document=None):
+        """Yield native tasks or TextureBatch objects. Install after the last yield."""
+        self.cancel()
+        self.error = ""
+        self._label = label
+        self._steps = steps
+        self._document = document
+        self._revision = document.history.revision if document else None
+        # File names and loader errors stay local, even for add-on requests.
+        job_id = uuid4().hex
+        self.job = self._commands.start_job(
+            "file.load", job_id=job_id, stage="queued", completed=0, total=0
+        )
+        self._commands.record(self._commands.documents.get("Scene"), **self.job)
+        self._advance()
+        return job_id
+
+    def _finish(self, status):
+        job_id = self.job["job_id"]
+        self._steps = self._task = self._document = self.job = None
+        self._commands.job(
+            self._commands.documents.get("Scene"), job_id, status,
+            stage=status, completed=0, total=0,
+        )
+
+    def cancel(self):
+        if self._task is None:
+            return False
+        self._task.cancel()
+        self._steps.close()
+        self._finish("cancelled")
+        return True
+
+    def close(self):
+        self.cancel()
+        if self._tasks is not None:
+            self._tasks.close()
+            self._tasks = None
+
+    def poll(self):
+        if self.job is None:
+            return
+        doc = self._document
+        if doc and (not doc.session or doc.preview or doc.history.revision != self._revision):
+            self.cancel()
+            return
+        self._advance()
+
+    def _advance(self):
+        task = self._task
+        try:
+            result = None
+            if isinstance(task, tasks.TextureBatch):
+                if not task.advance():
+                    self._progress()
+                    return
+            elif task is not None:
+                if not task.done():
+                    self._progress()
+                    return
+                result = task.result()
+                if result is None:
+                    self.cancel()
+                    return
+            # Installing a result can itself switch tools.
+            self._task = None
+            self._task = self._steps.send(result)
+            self._progress()
+        except StopIteration:
+            self._finish("completed")
+        except Exception as error:
+            self.error = str(error) or type(error).__name__
+            self._finish("failed")
+
+    def _progress(self):
+        stage, done, total = self._task.progress()
+        self.job.update(stage=stage, completed=done, total=total)
+
+    def draw(self):
+        job = self.job
+        if not job and not self.error:
+            return
+        stage = job["stage"].replace("_", " ").capitalize() if job else ""
+        fraction = job["completed"] / job["total"] if job and job["total"] else -1
+        if imgui._loading_status(self._label, stage or "Loading", fraction, self.error):
+            self.cancel()
+            self.error = ""

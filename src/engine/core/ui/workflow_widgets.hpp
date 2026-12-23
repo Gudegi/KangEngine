@@ -97,6 +97,42 @@ inline void progress(float fraction) {
                        {-1, ImGui::GetFontSize() * 0.42f}, "");
 }
 
+// Keep the viewport interactive while a file is being prepared.
+inline bool loadingStatus(const char* label, const char* stage, float fraction, const char* error) {
+    const auto* viewport = ImGui::GetMainViewport();
+    const float em = ImGui::GetFontSize();
+    const float bottom = viewport->WorkPos.y + viewport->WorkSize.y;
+    ImGui::SetNextWindowPos({viewport->GetWorkCenter().x, bottom - em},
+                            ImGuiCond_Always, {0.5f, 1.f});
+    ImGui::SetNextWindowSize({32.f * em, 0});
+    bool dismiss = false;
+    if (ImGui::Begin("##EditorLoading", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking |
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav)) {
+        const bool failed = *error != '\0';
+        const char* action = failed ? "Dismiss" : "Cancel";
+        ImGui::AlignTextToFramePadding();
+        if (failed)
+            ImGui::TextUnformatted("Load failed");
+        else if (fraction >= 0)
+            ImGui::Text("%s   %.0f%%", stage, fraction * 100.f);
+        else
+            ImGui::Text("%s...", stage);
+        ImGui::SameLine();
+        alignEnd(buttonWidth(action));
+        dismiss = button(action);
+        if (failed)
+            status(error, "danger");
+        else {
+            status(label, "selected", true);
+            progress(fraction);
+        }
+    }
+    ImGui::End();
+    return dismiss;
+}
+
 // Keep the full item list on the widget. A closed picker only reads the selection.
 class SearchPicker {
 public:

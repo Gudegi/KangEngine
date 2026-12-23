@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 import sys
 import time
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import kangengine as ke
 from kangengine.animation._editing.sample_motion import walking_clip
@@ -154,6 +154,95 @@ def check_motion_tools(app, motion):
     app._panel_layout.select_workspace("Animation")
 
 
+def finish_load(app):
+    deadline = time.monotonic() + 10
+    while app.loading.job:
+        assert time.monotonic() < deadline, app.loading.job
+        app.update_and_draw()
+
+
+def check_loading(app, directory):
+    app.save_scene(directory / "empty.kscene")
+    # Keep a request pending for deterministic input and automation checks.
+    task = Mock()
+    task.progress.return_value = ("reading", 1, 4)
+    task.done.return_value = False
+
+    def addon(pending):
+        yield pending
+        raise AssertionError("Cancelled add-on request was published")
+
+    def remote(command, **args):
+        reply = app.automation.submit(command, **args)
+        app.update_and_draw()
+        return reply.result(timeout=1)
+
+    for _ in range(3):
+        app.update_and_draw()
+    job_id = app.loading.start("Add-on preview", addon(task))
+    info = remote("editor_documents")["loading"]
+    assert info["job_id"] == job_id and info["stage"] == "reading"
+    assert info["completed"] == 1 and info["total"] == 4
+    scene = app.scene_edits.doc
+    request = dict(
+        app_session_id=app.automation.app_session_id, document_id=scene.id,
+        request_id="cancel-load", expected_revision=scene.history.revision,
+        command="loading.cancel", args={"job_id": job_id},
+    )
+    receipt = remote("editor_execute", request=request)
+    assert receipt["status"] == "cancelled" and receipt["revision"] == request["expected_revision"]
+    assert remote("editor_job", job_id=job_id)["status"] == "cancelled"
+    task.cancel.assert_called_once()
+    batch = Mock(spec=ke.tasks.TextureBatch)
+    batch.progress.return_value = ("uploading", 1, 2)
+    batch.advance.return_value = False
+    next_id = app.loading.start("Next preview", addon(batch))
+    remote("editor_execute", request=request)
+    stale = remote("editor_execute", request=dict(request, request_id="stale-cancel"))
+    assert stale["code"] == "NOT_FOUND" and app.loading.job["job_id"] == next_id
+    press(app, ke.keys.ESCAPE)
+    batch.cancel.assert_called_once()
+    assert not app.loading.job and app.commands.jobs[next_id]["status"] == "cancelled"
+
+    clip = walking_clip()
+    path = save_motion_bvh(directory / "walk.bvh", clip)
+    installed = []
+
+    def load_preview():
+        motion = yield ke.asset.BVHLoader.load_motion_async(
+            tasks=app.loading.tasks, bvh_path=str(path)
+        )
+        installed.append(motion)
+
+    job_id = app.loading.start(path.name, load_preview())
+    finish_load(app)
+    assert remote("editor_job", job_id=job_id)["status"] == "completed"
+    assert len(installed) == 1 and installed[0].num_frames() == clip.num_frames()
+
+    # Superseding a completed but unconsumed task must not replace the new project.
+    old = app.open_motion_async(path)
+    current = app.open_motion_async(path, still_frames=12)
+    finish_load(app)
+    assert app.commands.jobs[old]["status"] == "cancelled"
+    assert app.commands.jobs[current]["status"] == "completed", app.loading.error
+    edit = app.tools["Edit"]
+    assert edit.source.num_frames() == 12
+    pending = app.open_motion_async(path)
+    edit.command_doc.ui("motion.set_solver", lock_root=False)
+    app.update_and_draw()
+    assert app.commands.jobs[pending]["status"] == "cancelled"
+    assert app.tools["Edit"] is edit and edit.has_unsaved_edits()
+
+    failed = app.open_motion_async(directory / "missing.bvh")
+    finish_load(app)
+    assert app.commands.jobs[failed]["status"] == "failed" and app.loading.error
+    assert app.tools["Edit"] is edit
+    pending = app.open_motion_async(path)
+    app.load_scene(directory / "empty.kscene")
+    assert app.commands.jobs[pending]["status"] == "cancelled"
+    assert not app.loading.job and not app.tools
+
+
 def check_retarget(app, directory):
     def choose(key, path):
         def selection(dialog):
@@ -161,6 +250,7 @@ def check_retarget(app, directory):
 
         with patch.object(ke.imgui, "display_file_dialog", selection):
             app.update_and_draw()
+        finish_load(app)
         assert not app.registry.panel_errors
 
     motion = save_motion_bvh(directory / "Walk.bvh", walking_clip())
@@ -487,6 +577,7 @@ def check_workspaces(app, directory):
 
     with patch.object(ke.imgui, "display_file_dialog", side_effect=choose):
         app.update_and_draw()
+    finish_load(app)
     assert app.active == "Viewer" and "Edit" not in app.commands.documents
     assert app.playback_controller.has_targets, app.status
     panel = app.sequencer
@@ -932,6 +1023,7 @@ def check_motion_viewer(app, directory):
         with patch.object(ke.imgui, "display_file_dialog",
                           side_effect=lambda key: (True, str(path)) if key == "motion" else (False, None)):
             app.update_and_draw()
+        finish_load(app)
         assert app.active == active
         if active == "Viewer":
             assert app.clips["skeletal"].source == path and "Edit" not in app.tools
@@ -1104,7 +1196,9 @@ def check_skinned_motion(app, directory):
     assert reopened.surface is not None and reopened.edits == edit.edits
     np.testing.assert_allclose(reopened.result.matrices[frame], pose, atol=1e-5)
     app.close_motion()
-    direct = app.open_motion(clip.source, still_frames=32)
+    app.open_motion_async(clip.source, still_frames=32)
+    finish_load(app)
+    direct = app.tools["Edit"]
     assert direct.surface is not None and direct.last_frame == 31
 
 
@@ -1248,6 +1342,9 @@ def check_layout_restore(app, rects, reset):
 
 
 def main():
+    with isolated_preferences() as directory:
+        run_session(["--workspace", "Animation"], check_loading, directory, width=1920, height=1080)
+
     if default_fbx_file().is_file():
         with isolated_preferences() as directory:
             run_session(["--motion", str(default_fbx_file())], check_skinned_motion,

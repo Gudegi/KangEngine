@@ -87,13 +87,13 @@ Exposure follows the {ref}`configuration <mcp-configuration>`.
 | Tool | Group | Inputs | Result |
 | --- | --- | --- | --- |
 | `engine_status` | Always available | None | Session, readiness, backends, coordinates, capabilities and limits. Refreshed at a frame boundary once ready. |
-| `editor_documents` | `editor` | None | Open documents with their IDs, revisions and save status. |
+| `editor_documents` | `editor` | None | Open documents with their IDs, revisions and save status. Includes `loading` while a file request is active. |
 | `editor_commands` | `editor` | `document_id` | Allowed commands and arguments. |
 | `editor_inspect` | `editor` | `document_id`, `offset=0`, `limit=50` | Committed motion, retarget or edited scene values. |
-| `editor_execute` | `editor` | `app_session_id`, `document_id`, `expected_revision`, `request_id`, `command`, `args` | Apply an edit, a single-document `history.batch` of commands, Undo, Redo or start a solve. |
+| `editor_execute` | `editor` | `app_session_id`, `document_id`, `expected_revision`, `request_id`, `command`, `args` | Apply an edit or a single-document `history.batch`, undo, redo, start a solve or cancel a file load. |
 | `editor_history` | `editor` | `document_id`, `offset=0`, `limit=50` | Reversible entries nearest the current state first. |
 | `editor_changes` | `editor` | `after=0`, `limit=50` | Session events. Pass the returned cursor as `after`. Refresh state on a gap. |
-| `editor_job` | `editor` | `job_id` | Status of a Robot IK solve. A stale result is discarded. |
+| `editor_job` | `editor` | `job_id` | Status of a file load or Robot IK solve. File progress is local to the current stage. |
 | `scene_inspect` | `scene` | `path="/"`, `max_depth=3`, `max_prims=200` | Copied hierarchy, transforms, active/visible state and resource IDs. |
 | `scene_create_primitive` | `scene` | `path`, `shape`, optional `translation`, `rotation_wxyz`, `scale`, `color` | Create a box, sphere or plane with a registered mesh and material. |
 | `scene_set_transform` | `scene` | `path`, at least one of `translation`, `rotation_wxyz`, `scale` | Edit a static leaf's local transform; omitted/null fields stay unchanged. |
@@ -160,11 +160,17 @@ within the same `app_session_id`, and share the profiler's `frame_index` numberi
 | `observed_before_frame_id` | `scene_inspect`, `renderer_profile` | Observation was taken before this frame's updates/render. It does not identify every frame in a profile history result. |
 | `processed_before_frame_id` | Editor tools, scene tools except `scene_inspect`; all camera and recording tools; `profile_start/status/result/cancel`; `scenario_targets/start/status/cancel` | Command was processed before this frame's updates/render. For job queries this is the query boundary, not the job's measured/captured frame. |
 | `last_frame_id` | `engine_status` | Last completed frame at the status observation; `null` before the first frame. |
-| `job_id` | `editor_execute` for a solve, `editor_job`, `profile_start/status/result/cancel`, `scenario_start/status/cancel` | Opaque handle scoped to that job type and App session; invalid after eviction or App restart. |
+| `job_id` | `editor_documents` for an active load, `editor_execute` for a solve, `editor_job`, `profile_start/status/result/cancel`, `scenario_start/status/cancel` | Opaque handle scoped to that job type and App session; invalid after eviction or App restart. |
 | `truncated` | `editor_execute`, `editor_changes`, `scene_inspect`, `resource_inspect`, `search_docs`, `get_doc`, `get_api_docs` | Content was omitted due to the query or output bound. Narrow the query or use the tool's paging controls where available. |
 | `next_offset` | `profile_result` | Pass as the next `offset`; `null` when no more retained job frames remain. |
 
 ## Ordering edits and captures
+
+While a file is loading, pass `loading.job_id` from `editor_documents` to
+`editor_job`. Use `completed / total` only when `total` is positive. To cancel,
+call `editor_execute` on the **Scene** document with its current revision,
+command `loading.cancel` and args `{"job_id": "<active load ID>"}`. An expired
+ID cannot cancel a newer request. Refresh the documents after a successful load.
 
 Wait for an edit's successful response before calling `viewport_capture`.
 Its frame ID is the edit's `processed_before_frame_id` or later in the same session.

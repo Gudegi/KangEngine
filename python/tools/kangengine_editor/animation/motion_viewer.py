@@ -18,6 +18,8 @@ from kangengine.utils.batched_rotations import matrix_to_quat_wxyz
 
 from .. import ui
 from ..commands import Commands
+from ..loading import Loading
+from .clip_loading import default_scale, load_clip, read_clip
 from .preview_stage import (
     SINGLE_VIEW_OFFSET,
     frame_preview,
@@ -144,6 +146,8 @@ class MotionTools:
         super().setup()
         self._frames_left = self.args.frames
         self.pending_png = self.args.screenshot
+        # Scripted captures and headless callers require a fully loaded first frame.
+        self._interactive_start = not (self.headless or self._frames_left or self.pending_png)
 
     def _start_motion_tools(self) -> None:
         args = self.args
@@ -154,7 +158,10 @@ class MotionTools:
         if args.studio:
             self._create_stage()
         if self.skeletal_path:
-            self._replace("skeletal")
+            if self._interactive_start and self.render_backend == "native":
+                self._try_load("skeletal")
+            else:
+                self._replace("skeletal")
         if self.robot_motion_path:
             self._replace("articulation")
         if args.studio and not self.clips:
@@ -199,10 +206,13 @@ class MotionTools:
         self.sequencer.set_playing(False)
 
     def _on_scene_replaced(self, up_axis) -> None:
+        self.loading.cancel()
+        self.loading.error = ""
         super()._on_scene_replaced(up_axis)
         self._clear_preview()
 
     def cleanup(self):
+        self.loading.close()
         self._clear_preview()
         super().cleanup()
 
@@ -240,51 +250,43 @@ class MotionTools:
         self.fill = self.scene.define_prim(f"{stage}/Fill", scene.PrimType.LIGHT)
         self.rim = self.scene.define_prim(f"{stage}/Rim", scene.PrimType.LIGHT)
 
-    def _load_skeletal(self, path: str) -> tuple[Clip, str]:
+    def _open_skeletal(self, *, background):
         source = _file(self.skeletal_path, "BVH or FBX motion")
         suffix = source.suffix.lower()
-        scale = _scale(self.skeletal_scale, 0.01 if suffix == ".fbx" else 1.0)
-        if suffix == ".fbx":
-            clip_idx = int(self.fbx_clip)
-            result = asset.FBXLoader.parse(
-                fbx_path=str(source),
-                clip_index=clip_idx,
-                scale=scale,
-            )
-            if result.skinned_meshes:
-                parent = self.scene.define_prim(path, scene.PrimType.XFORM)
-                surface = visual.SkinnedSurface.create_from_fbx_result(
-                    app=self,
-                    path=f"{path}/Skin",
-                    result=result,
-                )
-                basis = coordinate_conversion_matrix(
-                    self.skeletal_coordinates, self.stage_coordinates
-                )
-                clip = Clip(
-                    source,
-                    result.motion,
-                    surface,
-                    basis,
-                    parent,
-                    self.skeletal_coordinates,
-                    skin=FBXSkin(str(source), scale, clip_idx, self.skeletal_coordinates),
-                )
-                center = (clip.lower + clip.upper) * 0.5
-                size = max(float((clip.upper - clip.lower).max()), 0.1)
-                light_skin(self, path, center @ basis, size)
-                return clip, ""
-            motion = result.motion
-        elif suffix == ".bvh":
-            motion = asset.BVHLoader.load_motion(
-                bvh_path=str(source),
-                scale=scale,
-                has_armature_joint=self.bvh_armature,
-            )
-        else:
-            raise ValueError("Skeletal motion must be a BVH or FBX file")
+        scale = _scale(self.skeletal_scale, default_scale(source))
+        clip_idx = int(self.fbx_clip) if suffix == ".fbx" else -1
+        coordinates = self.skeletal_coordinates
+        armature = self.bvh_armature
 
-        return self._skeleton_clip(path, source, motion, self.skeletal_coordinates)
+        def install(result):
+            self._install_clip(
+                "skeletal", self._skeletal_clip, source, scale, clip_idx, coordinates, result
+            )
+
+        def load():
+            result = yield from load_clip(
+                self, source, scale, clip_index=clip_idx, armature=armature
+            )
+            install(result)
+
+        if background:
+            return self.loading.start(source.name, load(), document=self.commands.documents.get("Viewer"))
+        install(read_clip(source, scale, clip_index=clip_idx, armature=armature))
+
+    def _skeletal_clip(self, path, source, scale, clip_idx, coordinates, result):
+        if not result.meshes:
+            return self._skeleton_clip(path, source, result.motion, coordinates)
+        parent = self.scene.define_prim(path, scene.PrimType.XFORM)
+        surface = result.create_surface(self, f"{path}/Skin")
+        basis = coordinate_conversion_matrix(coordinates, self.stage_coordinates)
+        clip = Clip(
+            source, result.motion, surface, basis, parent, coordinates,
+            skin=FBXSkin(str(source), scale, clip_idx, coordinates),
+        )
+        center = (clip.lower + clip.upper) * 0.5
+        size = max(float((clip.upper - clip.lower).max()), 0.1)
+        light_skin(self, path, center @ basis, size)
+        return clip, ""
 
     def _walk(self, path):
         from kangengine.animation._editing.sample_motion import walking_clip
@@ -390,14 +392,18 @@ class MotionTools:
         return Clip(source, motion, surface), detail
 
     def _replace(self, slot: str) -> None:
-        load = self._load_skeletal if slot == "skeletal" else self._load_articulation
-        self._install_clip(slot, load)
+        if slot == "skeletal":
+            self._open_skeletal(background=False)
+        else:
+            self._install_clip(slot, self._load_articulation)
 
-    def _install_clip(self, slot, load):
+    def _install_clip(self, slot, load, *args):
+        if slot == "skeletal":
+            self.loading.cancel()
         self.clip_id += 1
         path = f"{self._motion_preview_root()}/Subjects/{slot}_{self.clip_id}"
         try:
-            clip, detail = load(path)
+            clip, detail = load(path, *args)
             clip.align_floor(self, path)
         except Exception:
             self.scene.remove_prim(path)
@@ -535,8 +541,12 @@ class MotionTools:
 
     def _try_load(self, slot):
         try:
+            if slot == "skeletal" and self.render_backend == "native":
+                return self._open_skeletal(background=True)
             self._replace(slot)
         except Exception as error:
+            if slot == "skeletal":
+                self.loading.cancel()
             self.status = f"Load failed. {error}"
             self.status_tone = "danger"
 
@@ -729,6 +739,7 @@ class MotionViewer(MotionTools, ke.App):
         self.args = args
         self.docked = False
         self.commands = Commands()
+        self.loading = Loading(self.commands)
 
     def _motion_preview_root(self) -> str:
         # The standalone viewer owns its entire scene.
@@ -744,10 +755,15 @@ class MotionViewer(MotionTools, ke.App):
             owner = weakref.ref(self)
             self._set_editor_controls(None, None, None, None, None, lambda: owner()._draw_motion_overlay())
 
+    def pre_render(self):
+        self.loading.poll()
+        super().pre_render()
+
     def render(self) -> None:
         super().render()
         if self.hide_ui:
             return
+        self.loading.draw()
         if not self.docked:
             self.docked = imgui.dock_window(_WINDOW, "Inspector")
         if imgui.begin(_WINDOW):

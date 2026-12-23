@@ -207,15 +207,18 @@ class IKRetargetConfigEditor:
         assert self.source_panel.settings is not None
         return self.source_panel.settings
 
-    def setup(self) -> None:
+    def setup(self, *, background=False) -> None:
         self.stage = PreviewStage(self.app, "IK", ke.UpAxis.Z)
         self.stage.setup_studio()
         self.stage.set_camera([2.5, -4.5, 1.8], [0.0, 0.0, 1.0])
         self.app.create_standard_materials()
         if self.config_path_text:
-            self._try_load_config()
+            self._try_load_config(background=background)
         elif self.source_path_text:
-            self._try_load_source_motion()
+            if background:
+                self._request_source()
+            else:
+                self._try_load_source_motion()
 
     def _sync_source_visual(self) -> None:
         source = self._scaled_source()
@@ -389,7 +392,19 @@ class IKRetargetConfigEditor:
     def _load_source_motion(self, path: str | Path) -> None:
         source_path = Path(path).expanduser().resolve()
         loader = self._source_loader(source_path, self.config, self.source_settings)
-        motion = loader.load(source_path)
+        self._replace_source(source_path, loader.load(source_path))
+
+    def _request_source(self):
+        source = Path(self.source_path_text).expanduser().resolve()
+
+        def load():
+            loader = self._source_loader(source, self.config, self.source_settings)
+            motion, _ = yield from loader.load_async(self.app.loading.tasks, source)
+            self._replace_source(source, motion)
+
+        return self.app.loading.start(source.name, load(), document=self.editing and self.editing.doc)
+
+    def _replace_source(self, source_path, motion):
         if self.source_motion is not None:
             validate_same_skeleton(self.source_motion, motion)
         preview = self._stage_source(motion, self._source_multiplier)
@@ -471,19 +486,28 @@ class IKRetargetConfigEditor:
         except Exception as error:
             self.status = f"Target profile load failed: {error}"
 
-    def _load_config(self, path: str | Path) -> None:
+    def _load_config(self, path: str | Path, *, background=False) -> None:
         config_path = Path(path).expanduser().resolve()
         config = ke.animation.IKRetargetConfig.load(config_path)
         settings = RetargetSourceSettings()
         settings.apply_profile(config.source_profile)
-        source = None
+        source = source_path = None
         if self.source_path or self.source_path_text:
             source_path = (
                 self.source_path or Path(self.source_path_text).expanduser().resolve()
             )
-            source = self._source_loader(source_path, config, settings).load(
-                source_path
-            )
+            loader = self._source_loader(source_path, config, settings)
+            if background:
+                def load():
+                    motion, _ = yield from loader.load_async(self.app.loading.tasks, source_path)
+                    self._install_config(config_path, config, settings, source_path, motion)
+
+                self.app.loading.start(config_path.name, load(), document=self.editing and self.editing.doc)
+                return
+            source = loader.load(source_path)
+        self._install_config(config_path, config, settings, source_path, source)
+
+    def _install_config(self, config_path, config, settings, source_path, source):
         preview = self._create_target(
             config.target_profile,
             config.target_profile_path,
@@ -506,9 +530,9 @@ class IKRetargetConfigEditor:
         if self.editing:
             self.editing.reopen()
 
-    def _try_load_config(self) -> None:
+    def _try_load_config(self, *, background=False) -> None:
         try:
-            self._load_config(self.config_path_text)
+            self._load_config(self.config_path_text, background=background)
         except Exception as error:
             self.status = f"Config load failed: {error}"
 
@@ -1399,7 +1423,7 @@ class IKRetargetConfigEditor:
             filters="Motion files{.bvh,.fbx}",
             use_defaults=self.config is None,
         ):
-            self._try_load_source_motion()
+            self._request_source()
         path = self.dialogs.choose(
             "pair_config",
             "Open pair",
@@ -1410,7 +1434,7 @@ class IKRetargetConfigEditor:
         )
         if path:
             self.config_path_text = path
-            self._try_load_config()
+            self._try_load_config(background=True)
         ui.property_row(
             "Source", self.source_path.name if self.source_path else "BVH / FBX"
         )
@@ -1425,7 +1449,7 @@ class IKRetargetConfigEditor:
 
     def _render_options(self):
         if self.source_panel.render_options():
-            self._try_load_source_motion()
+            self._request_source()
         if self.source_motion is not None:
             factor = quick_scale("Source", self._source_multiplier)
             if factor is not None:

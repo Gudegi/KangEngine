@@ -95,6 +95,9 @@ class SceneEdits:
         self.gesture = None
         self.cancelled = False
         operations = {
+            "loading.cancel": Command(
+                "Cancel file load", dict(job_id="active load ID"), self._cancel_load, True, "cancel"
+            ),
             "scene.set_local_transform": Command(
                 "Transform", dict(path="absolute path", translation="optional local XYZ",
                                   rotation_wxyz="optional quaternion", scale="optional XYZ"),
@@ -111,6 +114,13 @@ class SceneEdits:
             "Scene", self.history, operations, install=self._install, busy=lambda: self.gesture is not None,
             cancel=self.cancel, describe=self._describe, inspect=self._inspect,
         )
+
+    def _cancel_load(self, origin, *, job_id):
+        loading = self.editor.loading
+        if not loading.job or loading.job["job_id"] != job_id:
+            raise Rejected("NOT_FOUND", "This load is no longer active")
+        loading.cancel()
+        return dict(job_id=job_id)
 
     def removed(self, path):
         if self.gesture and (self.gesture[1] == path or self.gesture[1].startswith(path + "/")):
