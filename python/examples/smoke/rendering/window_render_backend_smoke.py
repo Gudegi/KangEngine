@@ -36,8 +36,8 @@ class WindowApp(ke.App):
             ke.imgui.end()
 
     def post_render(self):
-        viewport = GL.glGetIntegerv(GL.GL_VIEWPORT)
-        width, height = int(viewport[2]), int(viewport[3])
+        # Render passes restore GL_VIEWPORT, which can predate a window resize.
+        width, height = self.get_width(), self.get_height()
         GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, 0)
         GL.glReadBuffer(GL.GL_BACK)
         GL.glPixelStorei(GL.GL_PACK_ALIGNMENT, 1)

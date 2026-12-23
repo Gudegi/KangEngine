@@ -19,6 +19,8 @@ API overview
 
    SkeletonTree
    SkeletonMotion
+   mirror_joint_pairs
+   mirror_motion
    SkeletonState
    Transform
    cpu_skin
@@ -39,6 +41,10 @@ API overview
 construct edited clips with ``SkeletonMotion.from_arrays()``. Batched FK,
 linear/angular velocity, and acceleration arrays are computed through its
 ``global_*`` and ``root_*`` methods.
+
+.. autofunction:: mirror_joint_pairs
+
+.. autofunction:: mirror_motion
 
 .. autoclass:: Transform
 

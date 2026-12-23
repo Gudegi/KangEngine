@@ -67,7 +67,6 @@ class FbxCharacterCppApp : public App {
     std::vector<glm::vec3> lineEnds;
     std::vector<glm::vec4> lineColors;
 
-    bool animate = true;
     bool showMesh = true;
     bool showSkeleton = true;
     bool castShadows = true;
@@ -75,7 +74,6 @@ class FbxCharacterCppApp : public App {
     bool mWasDown = false;
     bool lWasDown = false;
     bool hWasDown = false;
-    float time = 0.0f;
 
     void setup() override {
         getCamera().setCameraPos(glm::vec3(0.0f, 1.45f, 3.2f));
@@ -108,11 +106,7 @@ class FbxCharacterCppApp : public App {
                 : character.motion().motionName();
         motionPanel.setMotion(motionName, character.motion().numFrames(),
                               character.motion().fps());
-        motionPanel.setFrameChangedCallback(
-            [this](int frame) { applyFrame(frame); });
-        motionPanel.setPlayingChangedCallback(
-            [this](bool playing) { animate = playing; });
-        motionPanel.setPlaying(animate);
+        motionPanel.setFrameChangedCallback([this](int) { applyPose(); });
 
         std::cout << "FBX C++ character loaded: " << fbxPath << "\n";
         std::cout << "meshes=" << character.meshes().size()
@@ -154,27 +148,19 @@ class FbxCharacterCppApp : public App {
     void applyVisibility() {
         character.setVisible(showMesh);
         updateSkeletonLines(
-            character.motion().sample(time, motionPanel.loop()));
+            character.motion().sample(motionPanel.currentTime(), motionPanel.loop()));
     }
 
-    void applyFrame(int frame) {
-        const auto& motion = character.motion();
-        frame = std::clamp(frame, 0, motion.numFrames() - 1);
-        time = static_cast<float>(frame) / motion.fps();
-        const Animation::SkeletonState state =
-            character.applyTime(time, motionPanel.loop());
-        updateSkeletonLines(state);
-        motionPanel.setCurrentTime(time);
-        time = motionPanel.currentTime();
+    void applyPose() {
+        updateSkeletonLines(
+            character.applyTime(motionPanel.currentTime(), motionPanel.loop()));
     }
 
     void preRender() override {
         const bool spaceDown =
             glfwGetKey(getWindow(), GLFW_KEY_SPACE) == GLFW_PRESS;
-        if (spaceDown && !spaceWasDown) {
-            animate = !animate;
-            motionPanel.setPlaying(animate);
-        }
+        if (spaceDown && !spaceWasDown)
+            motionPanel.setPlaying(!motionPanel.isPlaying());
         spaceWasDown = spaceDown;
 
         const bool mDown = glfwGetKey(getWindow(), GLFW_KEY_M) == GLFW_PRESS;
@@ -198,14 +184,8 @@ class FbxCharacterCppApp : public App {
         // }
         // hWasDown = hDown;
 
-        if (animate) {
-            time += getDeltaTime() * motionPanel.timeScale();
-            motionPanel.setCurrentTime(time);
-            time = motionPanel.currentTime();
-            const Animation::SkeletonState state =
-                character.applyTime(time, motionPanel.loop());
-            updateSkeletonLines(state);
-        }
+        if (motionPanel.advance(getDeltaTime()))
+            applyPose();
         checkError();
     }
 
@@ -223,15 +203,12 @@ class FbxCharacterCppApp : public App {
             applyVisibility();
         // if (ImGui::Checkbox("cast shadows", &castShadows))
         //     character.setCastsShadow(castShadows);
+        bool animate = motionPanel.isPlaying();
         if (ImGui::Checkbox("animate", &animate))
             motionPanel.setPlaying(animate);
-        const auto& motion = character.motion();
-        const float duration = std::max(motion.duration(), 1e-6f);
-        const float playbackDuration = std::max(
-            static_cast<float>(motion.numFrames()) / motion.fps(), 1e-6f);
-        const float displayTime =
-            std::min(std::fmod(time, playbackDuration), duration);
-        ImGui::Text("time %.3f / %.3f", displayTime, duration);
+        const double duration = motionPanel.duration();
+        ImGui::Text("time %.3f / %.3f", std::min(motionPanel.currentTime(), duration),
+                    duration);
         ImGui::End();
 
         motionPanel.buildPanel();

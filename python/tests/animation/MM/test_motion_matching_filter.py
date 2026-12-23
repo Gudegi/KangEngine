@@ -157,6 +157,19 @@ def test_reference_frame_query_reproduces_database_row():
     np.testing.assert_allclose(query, db.features[frame], atol=2e-5)
 
 
+def test_reference_velocity_uses_the_same_frame_as_the_pose():
+    db = filtered_database([make_motion(animated=True, duration=5)])
+    controller = animation.MotionMatchingController(db, transition_half_life=0)
+    for time in (123 / 30, float(np.float32(123 / 30))):
+        controller.reset(time=time)
+        position = controller.reference_position
+        velocity = controller.reference_linear_velocity
+        controller._player.advance(dt=1 / 60)
+        np.testing.assert_allclose(
+            (controller.reference_position - position) * 60, velocity, atol=2e-5
+        )
+
+
 def test_placement_preserves_hips_residual_and_reference_derivatives():
     db = filtered_database()
     controller = animation.MotionMatchingController(db, transition_half_life=0)

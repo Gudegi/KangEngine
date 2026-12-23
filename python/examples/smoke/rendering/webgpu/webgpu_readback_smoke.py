@@ -43,6 +43,9 @@ def main():
         ids = [renderer.request_image(flip_y=flip) for flip in (True, False, True)]
         assert all(request_id is not None for request_id in ids)
         assert renderer.request_image() is None
+        # A synchronous read must not consume a pending recording frame.
+        np.testing.assert_array_equal(app.read_rgb_pixels(False), expected[::-1])
+        assert renderer.request_image() is None
         app.resize_headless(width=39, height=27)
 
         # Polling alone must complete; no simulation/draw is needed.

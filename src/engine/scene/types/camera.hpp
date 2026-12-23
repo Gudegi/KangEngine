@@ -6,7 +6,7 @@
 #define _SCENE_TYPES_CAMERA_HPP_
 
 #include <glm/glm.hpp>
-#include <vector>
+#include "engine/scene/types/camera_projection.hpp"
 
 #include "utils/types.hpp"
 
@@ -32,8 +32,9 @@ class Camera {
     glm::mat4 _invViewMatrix, _invProjMatrix, _invViewProjMatrix;
     glm::vec3 _upVector;
     UpAxis _upAxis;
-    float _FoV, _camToLookDistance, _nearPlane, _farPlane;
-    int _screenWidth, _screenHeight;
+    Scene::CameraProjection _projection;
+    float _camToLookDistance;
+    float _aspect = 1920.0f / 1080.0f;
 
   public:
     float pole, azimuth;
@@ -49,7 +50,10 @@ class Camera {
     glm::mat4 getInvProjMatrix() { return _invProjMatrix; }
     glm::mat4 getInvViewProjMatrix() { return _invViewProjMatrix; }
     void updateViewMatrix();
-    void updateProjMatrix(const int scrWidth, const int scrHeight);
+    void updateProjMatrix(int width, int height);
+    void setAspectRatio(float aspect);
+    void setSceneView(const glm::mat4& world, const Scene::CameraProjection& projection,
+                      float aspect);
     void syncOrbitAnglesFromView();
 
     void setCameraPos(glm::vec3 cameraPos);
@@ -58,9 +62,9 @@ class Camera {
     void setNearPlane(const float dis);
     void setFarPlane(const float dis);
 
-    float getFoV() { return _FoV; }
-    float getNearPlane() { return _nearPlane; }
-    float getFarPlane() { return _farPlane; }
+    float getFoV() { return _projection.verticalFovDegrees; }
+    float getNearPlane() { return _projection.nearPlane; }
+    float getFarPlane() { return _projection.farPlane; }
     float getCamToLookDistance();
 
     UpAxis getUpAxis() const { return _upAxis; }

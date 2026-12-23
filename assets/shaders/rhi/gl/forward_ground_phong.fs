@@ -1,6 +1,6 @@
 #version 410 core
 // Legacy checkerboard ground path retained as GroundPhong.
-layout(location = 0) out vec4 outColor;
+#import "forward_output.glsl"
 in vec3 Normal;
 in vec3 FragPos;
 in vec3 WorldPos;
@@ -76,5 +76,5 @@ void main() {
     vec4 color = vec4(base.rgb * lighting * ShadowCascadeTint(), base.a);
     if (groundFactors.x > 0.5)
         color = mix(color, gridColor * vColor, gridMask);
-    outColor = color;
+    writeForwardColor(color);
 }

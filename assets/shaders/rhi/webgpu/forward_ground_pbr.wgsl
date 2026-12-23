@@ -50,7 +50,7 @@ fn gridAA(uv: vec2f, lineWidth: f32) -> f32 {
         directLighting(input, n, albedo, clamp(ground.factors.y, 0.0, 1.0),
                        clamp(ground.factors.z, .04, 1.0), shadowValue);
     let emission = ground.grid.rgb * ground.gridFactors.y * mask;
-    return vec4f((lights.ambient.rgb * albedo + direct + emission) *
+    return forwardColor(vec4f((lights.ambient.rgb * albedo + direct + emission) *
                      shadowTint(input),
-                 base.a);
+                 base.a));
 }

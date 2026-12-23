@@ -17,6 +17,10 @@ from ..utils import (
 
 imgui = _ke.imgui
 
+# Offline support thresholds in meters and meters per second.
+_CONTACT_HEIGHT = 0.045
+_CONTACT_SPEED = 0.35
+
 
 def _vec3_to_list(value) -> list[float]:
     return [float(value.x), float(value.y), float(value.z)]
@@ -152,32 +156,42 @@ class ContactData:
         up_axis: int = 1,
         samples: Optional[MotionSampleData] = None,
     ) -> "ContactData":
-        samples = samples or MotionSampleData.from_motion(motion)
+        # Contact-only consumers need no per-frame matrix array.
+        mapper = samples.mapper if samples else JointMapper.from_motion(motion)
         indices = list(foot_indices or [])
         if foot_semantics is None and foot_names is None:
             foot_semantics = list(DEFAULT_CONTACT_SEMANTICS)
-        indices.extend(samples.semantic_indices(foot_semantics or []))
-        indices.extend(samples.joint_indices(foot_names or []))
+        indices.extend(mapper.find_many(foot_semantics or []))
+        indices.extend(mapper.find_names(foot_names or []))
 
         unique_indices = []
         for index in indices:
             index = int(index)
-            if 0 <= index < samples.positions.shape[1] and index not in unique_indices:
+            if 0 <= index < len(mapper.joint_names) and index not in unique_indices:
                 unique_indices.append(index)
 
-        names = [
-            samples.node_names[index]
-            if index < len(samples.node_names)
-            else f"joint_{index}"
-            for index in unique_indices
-        ]
+        if samples is None:
+            return cls._from_positions(
+                motion.global_positions(), motion.fps(), mapper.joint_names, unique_indices, up_axis
+            )
         return cls(
             samples.positions[:, unique_indices, :],
             samples.velocities[:, unique_indices, :],
             unique_indices,
-            names,
+            [mapper.joint_names[index] for index in unique_indices],
             up_axis,
         )
+
+    @classmethod
+    def _from_positions(cls, positions, fps, names, foot_ids, up_axis):
+        # Match SkeletonMotion's centered differences without a second full-skeleton FK pass.
+        points = np.ascontiguousarray(positions[:, foot_ids, :])
+        if len(points) > 1:
+            velocities = np.gradient(points, axis=0)
+            velocities *= fps
+        else:
+            velocities = np.zeros_like(points)
+        return cls(points, velocities, foot_ids, [names[i] for i in foot_ids], up_axis)
 
     def contacts(
         self,
@@ -248,6 +262,30 @@ class MotionCameraFollower:
         )
 
 
+class _PlaybackField:
+    """Keep the dataclass constructor and defaults while storing state on the timeline."""
+
+    def __init__(self, default, read, write):
+        self.default = default
+        self.read = read
+        self.write = write
+
+    def __set_name__(self, owner, name):
+        self.name = name
+
+    def __get__(self, player, owner=None):
+        return self.default if player is None else self.read(player._panel)
+
+    def __set__(self, player, value):
+        if "_panel" in vars(player):
+            self.write(player._panel, value)
+        else:
+            vars(player)[self.name] = value
+
+
+_Panel = _ke.MotionSequencerPanel
+
+
 @dataclass
 class MotionPlayer:
     """Track playback time and select frames from a sampled motion."""
@@ -255,10 +293,17 @@ class MotionPlayer:
     duration: float
     fps: float
     num_frames: int
-    time: float = 0.0
-    playing: bool = True
-    loop: bool = True
-    time_scale: float = 1.0
+    time: float = _PlaybackField(0.0, _Panel.current_time, _Panel.set_current_time)
+    playing: bool = _PlaybackField(True, _Panel.is_playing, _Panel.set_playing)
+    loop: bool = _PlaybackField(True, _Panel.loop, _Panel.set_loop)
+    time_scale: float = _PlaybackField(1.0, _Panel.time_scale, _Panel.set_time_scale)
+
+    def __post_init__(self):
+        self._panel = _Panel()
+        self._panel.set_motion("Motion", self.num_frames, self.fps)
+        # Interpret the initial time only after the caller's loop mode is set.
+        for name in ("loop", "playing", "time_scale", "time"):
+            setattr(self, name, vars(self).pop(name))
 
     @classmethod
     def from_motion(cls, motion, playing: bool = True) -> "MotionPlayer":
@@ -271,9 +316,7 @@ class MotionPlayer:
 
     @property
     def frame_index(self) -> int:
-        if self.num_frames <= 1:
-            return 0
-        return max(0, min(self.num_frames - 1, int(self.time * self.fps)))
+        return self._panel._source_frame(self.num_frames, self.fps)
 
     @property
     def playback_duration(self) -> float:
@@ -286,36 +329,16 @@ class MotionPlayer:
         return max(0.0, min(1.0, self.time / self.duration))
 
     def set_frame(self, frame: int) -> None:
-        frame = max(0, min(self.num_frames - 1, int(frame)))
-        self.time = frame / self.fps
+        self._panel._seek_source_frame(int(frame), self.num_frames, self.fps)
 
     def reset(self) -> None:
-        self.time = 0.0
+        self.set_frame(0)
 
-    def update(self, dt: float, *, loop_range: tuple[float, float] | None = None) -> bool:
+    def update(
+        self, dt: float, *, loop_range: tuple[float, float] | None = None
+    ) -> bool:
         """Advance playback; loop_range uses seconds with an exclusive end."""
-        if not self.playing:
-            return False
-        old_time = self.time
-        self.time += max(0.0, float(dt)) * self.time_scale
-        self._wrap_or_clamp(loop_range)
-        return abs(self.time - old_time) > 1e-9
-
-    def _wrap_or_clamp(self, loop_range: tuple[float, float] | None = None) -> None:
-        if self.loop and loop_range is not None:
-            start, end = loop_range
-            if self.time < start:
-                self.time = start
-            elif self.time >= end:
-                self.time = start + (self.time - end) % (end - start)
-            return
-        if self.playback_duration <= 1e-6:
-            self.time = 0.0
-            return
-        if self.loop:
-            self.time = self.time % self.playback_duration
-        else:
-            self.time = max(0.0, min(self.time, self.duration))
+        return self._panel._advance(dt, loop_range)
 
 
 class MotionEditor:
@@ -339,19 +362,14 @@ class MotionEditor:
         self.selected_track_idx = -1
         self.modules = []
         self._motion_samples: Optional[MotionSampleData] = None
-        self.panel = _ke.MotionSequencerPanel()
-        self.panel.set_motion(
-            self.motion_name,
-            self.player.num_frames,
-            self.player.fps,
-        )
+        self.panel = self.player._panel
+        self.panel._set_motion_name(motion_name)
 
     def set_playing(self, playing: bool):
-        self.player.playing = bool(playing)
-        self.panel.set_playing(self.player.playing)
+        self.panel.set_playing(playing)
 
     def update(self, dt: float) -> bool:
-        is_changed = self.player.update(dt, loop_range=self.panel._loop_range_seconds())
+        is_changed = self.player.update(dt)
         if is_changed:
             self.update_modules()
         return is_changed
@@ -402,98 +420,48 @@ class MotionEditor:
         return is_changed
 
     def render_panel_py(self, motion_name: Optional[str] = None) -> bool:
-        if motion_name is not None:
-            self.motion_name = str(motion_name)
-        is_changed = False
-        player = self.player
-        state = "running" if player.playing else "paused"
-        current_frame = player.frame_index
-
-        imgui.text(
-            f"Frame {current_frame + 1}/{player.num_frames}  {player.time:.3f}s / {player.duration:.3f}s  |  {state}"
+        """Draw the shared timeline and module controls in the current window."""
+        self.panel._set_view(
+            self.first_frame, self.is_expanded, self.selected_track_idx, self.fit_to_content
         )
-
-        if imgui.button("Pause" if player.playing else "Play"):
-            self.set_playing(not player.playing)
-        imgui.same_line()
-        if imgui.button("Reset"):
-            self.set_playing(False)
-            player.reset()
-            is_changed = True
-        imgui.same_line()
-        _, player.loop = imgui.checkbox("loop", player.loop)
-
-        _, player.time_scale = imgui.slider_float(
-            "playback speed",
-            player.time_scale,
-            0.0,
-            4.0,
-        )
-
+        changed, _, _ = self._render_timeline(embedded=True, motion_name=motion_name)
         (
-            seq_is_changed,
-            current_frame,
             self.first_frame,
             self.is_expanded,
             self.selected_track_idx,
-            self.legend_width,
-        ) = imgui.motion_sequencer_resizable(
-            self.panel_name,
-            current_frame,
-            0,
-            max(player.num_frames - 1, 0),
-            self.first_frame,
-            self.is_expanded,
-            self.selected_track_idx,
-            self.motion_name,
             self.fit_to_content,
-            self.legend_width,
-        )
-        if seq_is_changed:
-            self.set_playing(False)
-            player.set_frame(current_frame)
-            is_changed = True
+        ) = self.panel._view()
+        progress = self.player.normalized_time
+        imgui.progress_bar(progress, -1.0, 0.0, f"{progress * 100.0:.1f}%")
+        if self.render_modules_ui():
             self.update_modules()
-
-        imgui.progress_bar(
-            player.normalized_time,
-            -1.0,
-            0.0,
-            f"{player.normalized_time * 100.0:.1f}%",
-        )
-        module_changed = self.render_modules_ui()
-        if module_changed:
-            self.update_modules()
-        is_changed = module_changed or is_changed
-        return is_changed
+            return True
+        return changed
 
     def render_panel(self, motion_name: Optional[str] = None) -> bool:
+        changed, _, _ = self._render_timeline(embedded=False, motion_name=motion_name)
+        return changed
+
+    def _render_timeline(
+        self, *, embedded: bool, motion_name: Optional[str] = None
+    ) -> tuple[bool, str, bool]:
+        previous_time = self.panel.current_time()
         if motion_name is not None and self.motion_name != str(motion_name):
             self.motion_name = str(motion_name)
-            self.panel.set_motion(
-                self.motion_name,
-                self.player.num_frames,
-                self.player.fps,
-            )
+            self.panel._set_motion_name(self.motion_name)
 
-        player = self.player
-        previous_time = player.time
-        self.panel.set_playing(player.playing)
-        self.panel.set_loop(player.loop)
-        self.panel.set_current_time(player.time)
-        self.panel.set_time_scale(player.time_scale)
         self.panel.set_legend_width(self.legend_width)
-        self.panel.build_panel()
+        if embedded:
+            track, pressed = self.panel._build_timeline()
+        else:
+            self.panel.build_panel()
+            track, pressed = "", False
 
-        player.time = self.panel.current_time()
-        player.playing = self.panel.is_playing()
-        player.loop = self.panel.loop()
-        player.time_scale = self.panel.time_scale()
         self.legend_width = self.panel.legend_width()
-        is_changed = abs(player.time - previous_time) > 1e-9
+        is_changed = self.panel.current_time() != previous_time
         if is_changed:
             self.update_modules()
-        return is_changed
+        return is_changed, track, pressed
 
     def render(self) -> bool:
         return self.render_panel()

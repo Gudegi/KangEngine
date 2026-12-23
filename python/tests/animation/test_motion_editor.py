@@ -84,6 +84,37 @@ def test_root_lock_preserves_each_input_translation() -> None:
     np.testing.assert_allclose(errors, 0.1, atol=1e-6)
 
 
+def test_cubic_slopes_and_eased_rotations():
+    source = _arm_motion(11)
+    edits = Edits(keys=(
+        PoseKey(1, -1, (0, 0, 0), "cubic", out_slope=(1, None, None)),
+        PoseKey(5, -1, (4, 4, 0), "ease"),
+        PoseKey(9, -1, (8, 8, 0)),
+        PoseKey(1, 1, (1, 0, 0, 0), "ease"),
+        PoseKey(5, 1, (0, 0, 0, 1)),
+    ))
+    result = evaluate(source, edits).motion
+    roots = result.root_translations()
+    np.testing.assert_allclose(roots[3], [2.5, 2, 0])
+    np.testing.assert_allclose(roots[6], [4.625, 4.625, 0])
+    np.testing.assert_array_equal(roots[[0, 10]], np.zeros((2, 3)))
+    angle = np.pi * 0.15625
+    np.testing.assert_allclose(result.local_rotation(2, 1),
+                               [np.cos(angle / 2), 0, 0, np.sin(angle / 2)], atol=1e-6)
+
+
+def test_cubic_rotation_crosses_wrap_on_short_arc():
+    source = _arm_motion(9)
+    w, x = np.cos(np.deg2rad(89.5)), np.sin(np.deg2rad(89.5))
+    edits = Edits(keys=(
+        PoseKey(0, 1, (w, x, 0, 0), "cubic"),
+        PoseKey(8, 1, (w, -x, 0, 0)),
+    ))
+    rotations = evaluate(source, edits).motion.local_rotations_wxyz()[:, 1]
+    np.testing.assert_allclose(np.linalg.norm(rotations, axis=1), 1, atol=1e-6)
+    assert np.max(abs(rotations[:, 0])) < 0.01
+
+
 def test_interpolation_channels_and_edit_history() -> None:
     doc = MotionDocument(_arm_motion(5))
     doc.commit(
@@ -479,16 +510,26 @@ def test_trail_respects_existing_targets_and_rejects_conflicts() -> None:
     assert edits.targets == (key,)
 
 
-@pytest.mark.parametrize("version", [1, 2])
+def test_unrelated_npz_reports_a_project_error(tmp_path: Path) -> None:
+    path = tmp_path / "robot.npz"
+    np.savez(path, qpos=np.zeros(3))
+    with pytest.raises(ValueError, match="motion project"):
+        MotionDocument.load(path)
+
+
+@pytest.mark.parametrize("version", [1, 2, 3])
 def test_old_project_keeps_position_only_ik(tmp_path: Path, version: int) -> None:
     path = tmp_path / "old.npz"
     goal = Target(0, 2, (0.6, 1.1, 0.0), 0, 1)
-    MotionDocument(_arm_motion(), Edits(targets=(goal,))).save(path)
+    edits = Edits(keys=(PoseKey(0, -1, (0, 0, 0)),), targets=(goal,))
+    MotionDocument(_arm_motion(), edits).save(path)
     with np.load(path, allow_pickle=False) as data:
         arrays = dict(data)
 
     meta = json.loads(str(arrays["metadata"]))
     meta["version"] = version
+    for name in ("in_slope", "out_slope"):
+        del meta["edits"]["keys"][0][name]
     del meta["edits"]["targets"][0]["falloff_frames"]
     if version == 1:
         for key in ("smoothing", "hinges"):
@@ -498,7 +539,7 @@ def test_old_project_keeps_position_only_ik(tmp_path: Path, version: int) -> Non
 
     arrays["metadata"] = json.dumps(meta)
     np.savez(path, **arrays)
-    assert MotionDocument.load(path).edits == Edits(targets=(goal,))
+    assert MotionDocument.load(path).edits == edits
 
 
 def test_preview_reuses_only_the_unedited_cursor_sample() -> None:

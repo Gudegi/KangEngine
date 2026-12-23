@@ -61,6 +61,25 @@ for warning in result.diagnostics.warnings:
     print(warning)
 ```
 
+## Mirror a motion
+
+Use the motion's own axes. The default Y-up convention reflects X.
+For Z-up with X forward, pass
+`coordinates=ke.animation.CoordinateSystem.Z_UP_X_FORWARD` to reflect Y.
+
+```python
+pairs = ke.animation.mirror_joint_pairs(fbx_motion.skeleton_tree)
+mirrored: ke.animation.SkeletonMotion = ke.animation.mirror_motion(fbx_motion)
+ke.exports.save_motion_bvh(path="character_mirrored.bvh", motion=mirrored)
+```
+
+The mirror exchanges paired joints such as `LeftHand` and `RightHand`,
+`Hand.L` and `Hand.R`, or `L_hand` and `R_hand`. Center joints keep their
+names and their rotations are reflected. The source and its skeleton stay
+unchanged. Importing BVH into `SkeletonMotion` keeps only the root's animated
+translation. Other joints use their fixed offsets even if the file contains
+per-frame position channels. This applies to both original and mirrored output.
+
 ## Load motion while drawing
 
 Use `BVHLoader.load_motion_async()` or `FBXLoader.load_motion_async()` with

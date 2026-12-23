@@ -5,6 +5,7 @@ from typing import NamedTuple
 import numpy as np
 import torch
 
+from ..motion_library import _frame_position
 from .database import MotionMatchingDatabase
 
 
@@ -122,9 +123,8 @@ class MotionMatchingBatchSearch:
             continuation = None
             if current_motion_ids is not None and continuation_bias > 0:
                 ids = current_motion_ids[start:end]
-                frames = torch.floor(
-                    current_times[start:end] * self.fps[ids] + 0.5
-                ).long()
+                position = _frame_position(current_times[start:end], self.fps[ids])
+                frames = torch.floor(position + 0.5 + 1e-7).long()
                 continuation = torch.where(
                     (frames >= 0) & (frames < self._counts[ids]),
                     self._offsets[ids] + frames,

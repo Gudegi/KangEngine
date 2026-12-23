@@ -1,5 +1,6 @@
 #pragma once
 
+#include "frame_time.hpp"
 #include "skeleton_motion.hpp"
 #include "skeleton_pose_smoother.hpp"
 #include <optional>
@@ -51,13 +52,18 @@ class SkeletonMotionPlayer {
     }
 
   private:
-    double sampleSource(int motionIndex, double time);
-    void placeTarget(int motionIndex, double time,
+    struct SourceTime {
+        double seconds;
+        FrameInterval interval;
+    };
+    SourceTime sampleSource(int motionIndex, double time);
+    void placeTarget(int motionIndex, SourceTime source,
                      const Eigen::Quaternionf& rotation,
                      const Eigen::Vector3f& translation);
-    void updateTarget();
+    void updateTarget(FrameInterval interval);
     Eigen::Quaternionf projectHeading(const Eigen::Quaternionf& rotation) const;
-    Eigen::Quaternionf sourceHeading(int motionIndex, double time) const;
+    Eigen::Quaternionf sourceHeading(int motionIndex, FrameInterval interval) const;
+    Eigen::Quaternionf interpolatedHeading(int motionIndex, FrameInterval interval) const;
 
     std::vector<SkeletonMotion> _motions;
     std::vector<SkeletonState> _samples;

@@ -494,8 +494,9 @@ After `make pack_docs`, run `make validate_docs` to test the packaged site.
 | `core` | API, scene data, CPU animation, render contracts | No display required |
 | `render` | Native rendering, materials, debug geometry, visuals | OpenGL and a usable display/context; some cases also require PhysX |
 | `asset` | Asset loading, textures, rigid visuals | OpenGL; some cases also require USD or PhysX |
-| `physics` | CPU physics and simulation | PhysX |
-| `gpu` | CUDA physics and CUDA/OpenGL interop | CUDA-enabled build and supported NVIDIA GPU; visual cases also require OpenGL |
+| `physics` | CPU physics and simulation | PhysX. Scene runtime checks also use Newton, USD and OpenGL |
+| `gpu` | CUDA physics and CUDA/OpenGL interop | CUDA-enabled build and supported NVIDIA GPU. Visual checks use OpenGL, and the Newton scene runtime check uses USD and OpenGL |
+| `webgpu` | Desktop WebGPU rendering and editor controls | WebGPU build. Some cases need a native window or OpenGL. Physics UI checks use PhysX and Newton |
 | `app` | Frame execution | OpenGL |
 | `mcp` | Application automation | OpenGL and MCP dependencies |
 | `ovrtx` | Optional renderer adapter | ovrtx environment and supported GPU; some cases also require OpenGL or PhysX |
@@ -504,6 +505,7 @@ After `make pack_docs`, run `make validate_docs` to test the packaged site.
 | `web-site` | Playback and physics demos in the packaged guide | `build/docs/`, WebGPU Chrome and `remote-viewer` |
 | `web-load` | Ten-minute live scene load test | WebGPU Chrome, standard viewer and `remote-viewer` |
 
+For checks that use Newton, install the [Newton extra](../NEWTON.md).
 The `gpu` suite covers CUDA-specific checks. OpenGL rendering and ovrtx have
 their own suites even though they also use the GPU.
 

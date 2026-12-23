@@ -194,7 +194,7 @@ red X marks the rotation or translation axis, so it may differ from the body's X
 
 ## Render output inspection
 
-Open the eye icon's **Render Output** menu to choose RGB, Depth,
+Open the eye icon's **Viewport Channels** menu to choose RGB, Depth,
 Normals, or Object IDs. Unsupported modes are disabled.
 
 | Output | Meaning |

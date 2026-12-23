@@ -17,7 +17,10 @@
 #include "engine/scene/scene_backend.hpp"
 #include "engine/scene/debug_draw.hpp"
 #include "engine/core/ui/base_panel.hpp"
+#include "engine/core/ui/motion_sequencer_panel.hpp"
+#include "engine/core/ui/preferences.hpp"
 #include "engine/core/ui/renderer_widgets.hpp"
+#include "engine/core/ui/scene_widgets.hpp"
 #if defined(__APPLE__) && defined(KANGENGINE_USE_WEBGPU)
 #include "engine/core/window/mac_display_link.hpp"
 #endif
@@ -120,6 +123,12 @@ std::string defaultMotionScenePath(const std::string& path,
     if (name.empty())
         name = std::filesystem::path(path).stem().string();
     return "/" + Scene::PrimPath::safeToken(name, "motion");
+}
+
+bool widgetOwnsKeyboard() {
+    return ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() ||
+           ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId |
+                                       ImGuiPopupFlags_AnyPopupLevel);
 }
 
 bool isPickablePrim(const Scene::Prim* prim) {
@@ -250,7 +259,11 @@ struct App::IO {
     bool isHelpKeyPressed = false;       // Shift + /
     bool isScreenshotKeyPressed = false; // t
     bool isEscKeyPressed = false;
+    bool remoteWidgetActive = false;
     bool isPickMode = false; // Force-drag hover callbacks.
+    glm::vec2 hoverNDC{0.0f};
+    double nextHover = 0.0;
+    bool hoverRequested = false;
 };
 
 struct App::RenderVariable {
@@ -328,6 +341,7 @@ void App::close() {
     _sceneDocument.reset();
     _scene.reset();
     _interaction = InteractionController{};
+    _preferences.reset();
     _panelManager.shutdown();
     _uiReadback.reset();
     _uiOutputTarget.reset();
@@ -500,10 +514,8 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
     _measuredRenderFPS = 0.0f;
     if (_window.getGlfwWindow() || !hideUI) {
         _panelManager.init(this->getWindow(), _graphicsDevice.get());
-        _panelManager.loadFont(KE::getAssetPath("fonts/godoFont/GodoM.ttf"),
-                               true);
-        _panelManager.mergeIconFont(
-            KE::getAssetPath("fonts/IconFont/fa-solid-900.ttf"));
+        if (hideUI)
+            _panelManager.applyAppearance(0, 1.f, _panelManager.getFontSize());
         _panelManager.addPanel(std::make_unique<MenuBarPanel>(this));
         auto viewportPanel = std::make_unique<ViewportPanel>(this, &_camera);
         _editorViewportPanel = viewportPanel.get();
@@ -515,8 +527,8 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
         }
         _panelManager.addPanel(std::make_unique<ScenePanel>(this));
         _panelManager.addPanel(std::make_unique<PerformancePanel>(this));
-        _panelManager.addPanel(std::make_unique<RendererDebugPanel>(this));
         _panelManager.addPanel(std::make_unique<InspectorPanel>(this));
+        _panelManager.addPanel(std::make_unique<RendererDebugPanel>(this));
         if (!getWindow()) {
             _uiReadback = _graphicsDevice->createImageReadback();
             rebuildUIOutput();
@@ -552,7 +564,16 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
         lightPrim->setDirectionalLight(defaultLight);
     else
         getRenderer().setLight(defaultLight);
+    if (!hideUI)
+        _preferences = std::make_unique<Preferences>(*this);
     _initialized = true;
+}
+
+Preferences& App::preferences() {
+    requireOwnerThread();
+    if (!_preferences)
+        throw std::logic_error("Preferences require an initialized UI");
+    return *_preferences;
 }
 
 void App::registerBuiltinRenderResources() {
@@ -846,24 +867,24 @@ void App::renderSceneToFramebuffer(Camera& camera, Backend::Framebuffer* target,
 }
 
 Backend::Texture* App::renderActiveSceneCameraPreview(int width, int height,
-                                                      float aspectOverride) {
+                                                      float aspectOverride,
+                                                      RenderImage* capture) {
+    if (!syncActiveSceneCameraView())
+        return nullptr;
+    return renderCameraPreview(_sceneCamera, width, height, aspectOverride,
+                               true, false, capture);
+}
+
+Backend::Texture* App::renderCameraPreview(Camera camera, int width, int height,
+                                          float aspect, bool includeDebug,
+                                          bool transparent,
+                                          RenderImage* capture) {
     if (!_graphicsDevice || !getRasterizer() || width <= 1 || height <= 1)
         return nullptr;
-
-    Scene::Prim* prim = activeSceneCameraPrim();
-    if (!prim || !prim->hasCameraComponent())
-        return nullptr;
-    auto component = prim->getCameraComponent();
-    if (!component || !component->isAttached())
-        return nullptr;
-
-    const float aspect = aspectOverride > 0.0f ? aspectOverride
-                                               : static_cast<float>(width) /
-                                                     static_cast<float>(height);
-    const glm::mat4 view = component->viewMatrix();
-    const glm::mat4 proj = component->projectionMatrix(aspect);
-    getRenderer().syncSceneLights(getScene());
-    return _renderer.renderCameraPreview(view, proj, width, height);
+    camera.setAspectRatio(aspect > 0 ? aspect : float(width) / height);
+    _renderer.syncSceneLights(getScene());
+    return _renderer.renderCameraPreview(camera, _upAxis, width, height,
+                                         includeDebug, transparent, capture);
 }
 
 bool App::writeActiveSceneCameraPreviewPNG(int width, int height,
@@ -872,41 +893,39 @@ bool App::writeActiveSceneCameraPreviewPNG(int width, int height,
         renderActiveSceneCameraPreview(width, height, aspectOverride);
     if (!rendered || rendered->getWidth() <= 0 || rendered->getHeight() <= 0)
         return false;
+    const auto image = _renderer.readCameraPreview();
+    return writeScreenshotFrame(&image);
+}
 
+bool App::writeScreenshotFrame(const RenderImage* camera) {
     namespace fs = std::filesystem;
-    fs::path outDir = fs::path(".") / "tmp" / "camera_view";
+    fs::path directory = fs::path(".") / "tmp";
+    if (camera)
+        directory /= "camera_view";
+    const char* label = camera ? "camera screenshot" : "screenshot";
     std::error_code ec;
-    fs::create_directories(outDir, ec);
+    fs::create_directories(directory, ec);
     if (ec) {
-        fmt::print("Failed to create camera screenshot directory {}: {}\n",
-                   outDir.string(), ec.message());
+        fmt::print("Failed to create {} directory {}: {}\n", label,
+                   directory.string(), ec.message());
         return false;
     }
 
     const auto now = std::chrono::system_clock::now();
-    const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                           now.time_since_epoch()) %
-                       1000;
-    const std::time_t nowTime = std::chrono::system_clock::to_time_t(now);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        now.time_since_epoch()) % 1000;
+    const std::time_t time = std::chrono::system_clock::to_time_t(now);
     std::tm localTime{};
-    localtime_r(&nowTime, &localTime);
+    localtime_r(&time, &localTime);
 
     std::ostringstream name;
-    name << "camera_view_" << _frameIndex << "_"
-         << std::put_time(&localTime, "%Y%m%d_%H%M%S") << "_" << std::setw(3)
-         << std::setfill('0') << nowMs.count() << ".png";
-    const fs::path outPath = outDir / name.str();
-
-    auto image = _renderer.readCameraPreview(true);
-    if (image.pixels.empty())
-        return false;
-    const bool ok =
-        stbi_write_png(outPath.string().c_str(), image.width, image.height, 3,
-                       image.pixels.data(), image.width * 3) != 0;
-    if (ok)
-        fmt::print("Saved camera screenshot: {}\n", outPath.string());
-    else
-        fmt::print("Failed to save camera screenshot: {}\n", outPath.string());
+    if (camera)
+        name << "camera_view_";
+    name << _frameIndex << "_" << std::put_time(&localTime, "%Y%m%d_%H%M%S")
+         << "_" << std::setw(3) << std::setfill('0') << ms.count() << ".png";
+    const auto path = (directory / name.str()).string();
+    const bool ok = camera ? writeImagePNG(*camera, path) : writePixelsPNG(path, true);
+    fmt::print("{} {}: {}\n", ok ? "Saved" : "Failed to save", label, path);
     return ok;
 }
 
@@ -1103,22 +1122,19 @@ void App::executeFrame(bool update, bool displayPaced) {
     const bool useSceneCameraForMainView =
         (_hideUI || _panelManager.getLayoutMode() != UILayoutMode::Editor) &&
         syncActiveSceneCameraView();
-    if (useSceneCameraForMainView) {
-        if (auto* prim = activeSceneCameraPrim()) {
-            auto component = prim->getCameraComponent();
-            const float aspect = _height > 0 ? static_cast<float>(_width) /
-                                                   static_cast<float>(_height)
-                                             : 1.0f;
-            _viewMatrix = component->viewMatrix();
-            _projectionMatrix = component->projectionMatrix(aspect);
-        }
-    } else {
-        _viewMatrix = _camera.getViewMatrix();
-        _projectionMatrix = _camera.getProjMatrix();
-    }
+    Camera& frameCamera = useSceneCameraForMainView ? _sceneCamera : _camera;
+    _viewMatrix = frameCamera.getViewMatrix();
+    _projectionMatrix = frameCamera.getProjMatrix();
 
     // ImGui::NewFrame() must come before any ImGui widget calls
     if (!_hideUI || _showExitConfirmation || _uiReadback) {
+        if (!_hideUI && !_preferences)
+            _preferences = std::make_unique<Preferences>(*this);
+        if (_preferences)
+            _preferences->beforeFrame();
+        // Remote shortcuts run after widgets. Remember who owned the key before
+        // NewFrame can dismiss a popup or deactivate a text field.
+        _io->remoteWidgetActive = _uiReadback && !_hideUI && widgetOwnsKeyboard();
         _panelManager.preRender(_width, _height,
                                 static_cast<float>(frameDelta));
         frameGuard.uiFrame = true;
@@ -1153,7 +1169,6 @@ void App::executeFrame(bool update, bool displayPaced) {
             _interaction.select(current);
     }
     if (_mousePickRequested && _colliders.picking() && !_physicsInspectorPick &&
-        getUILayoutMode() == UILayoutMode::Editor &&
         _interaction.mode() == InteractionMode::Inspect) {
         auto* hit = _colliders.pickBody(*_scene->getRootPrim(),
                                        _projectionMatrix * _viewMatrix,
@@ -1174,14 +1189,30 @@ void App::executeFrame(bool update, bool displayPaced) {
         _mousePickRequested = false;
         _io->forcePickRequested = false;
     }
-    if (_renderer.capabilities().screenPicking &&
-        (_mousePickRequested ||
-         (_io->isPickMode && !_renderer.hasPendingPick()))) {
+    // Reuse the picking pass at tooltip cadence. Clicks always take priority.
+    auto* viewport = _editorViewportPanel;
+    const bool picking = _renderer.capabilities().screenPicking;
+    const bool hover = picking && viewport && viewport->describeHover &&
+                       !_mousePickRequested && !_io->isPickMode &&
+                       _io->pointer.action == InputController::Action::None &&
+                       isEditorViewportInputActive() && !viewport->viewGuizmoCapturesMouse() &&
+                       !_gizmo.isOver() && !_gizmo.isUsing();
+    const auto hoverNDC = hover ? getMouseNDC() : glm::vec2(0.f);
+    if (viewport && (!hover || hoverNDC != _io->hoverNDC)) {
+        viewport->hoverLabel.clear();
+        _io->hoverRequested = false;
+    }
+    const bool sample = hover && ImGui::GetTime() >= _io->nextHover;
+    if (picking && (_mousePickRequested ||
+                    ((_io->isPickMode || sample) && !_renderer.hasPendingPick()))) {
+        _io->hoverRequested = sample;
+        if (sample) {
+            _io->hoverNDC = hoverNDC;
+            _io->nextHover = ImGui::GetTime() + ImGui::GetStyle().HoverStationaryDelay;
+        }
         _pickIsClick = _mousePickRequested;
         _pickForceDrag = _io->forcePickRequested;
-        _pickLookDir = useSceneCameraForMainView
-                           ? _sceneCamera.getCameraLookDir()
-                           : _camera.getCameraLookDir();
+        _pickLookDir = frameCamera.getCameraLookDir();
         const auto ndc = _mousePickRequested ? _io->pickNDC : getMouseNDC();
         // A pick can return after the camera or pointer has moved.
         if (_pickForceDrag && _physicsPreview.active())
@@ -1190,7 +1221,7 @@ void App::executeFrame(bool update, bool displayPaced) {
         _mousePickRequested = false;
         _io->forcePickRequested = false;
     }
-    if (!_renderer.capabilities().screenPicking) {
+    if (!picking) {
         _mousePickRequested = false;
         _io->forcePickRequested = false;
     }
@@ -1224,7 +1255,16 @@ void App::executeFrame(bool update, bool displayPaced) {
                 }
                 onRayPicked(_interaction.lastPick());
             }
-            if (_io->isPickMode) {
+            if (_io->hoverRequested) {
+                // Retain only text across frames. Scene prims can disappear before the next pick.
+                viewport->hoverLabel.clear();
+                if (mousePick.hit) {
+                    viewport->hoverLabel = viewport->describeHover(mousePick);
+                    if (viewport->hoverLabel.empty() && mousePick.prim)
+                        viewport->hoverLabel = mousePick.prim->getName();
+                }
+            }
+            if (_io->isPickMode || _io->hoverRequested) {
                 _interaction.handleHoverPick(mousePick);
                 onRayPickHover(_interaction.lastPick());
             }
@@ -1242,7 +1282,6 @@ void App::executeFrame(bool update, bool displayPaced) {
             }
         }
     }
-    Camera& frameCamera = useSceneCameraForMainView ? _sceneCamera : _camera;
     _renderer.prepareFrame(frameCamera, _upAxis);
     const double renderStart = currentTimeSeconds();
 
@@ -1361,12 +1400,14 @@ void App::executeFrame(bool update, bool displayPaced) {
 }
 
 void App::setVSync(bool enabled) {
+    _vsyncSet = true;
     _vsync = _graphicsDevice ? _graphicsDevice->setVSync(enabled) : enabled;
 }
 
 bool App::getVSync() const { return _vsync; }
 
 void App::setRenderHz(float renderHz) {
+    _renderHzSet = true;
     _renderHz = (renderHz > 0.0f) ? renderHz : 0.0f;
 }
 
@@ -1411,23 +1452,27 @@ void App::setSimulationHotkeysEnabled(bool enabled) {
     _previewResetKeyWasDown = false;
 }
 
-bool App::physicsPreviewAvailable() {
-    return _physicsPreview.active() ||
-           (_sceneDocument && getUILayoutMode() == UILayoutMode::Editor &&
-            !_colliders.bodies(*_scene->getRootPrim()).empty());
+App::PlaybackMode App::playbackMode() {
+    // A running or paused preview keeps control until Stop, even with hidden UI.
+    if (_physicsPreview.active())
+        return PlaybackMode::Preview;
+    if (_playbackToggle)
+        return PlaybackMode::Motion;
+    if (_simulationHotkeysEnabled)
+        return PlaybackMode::Simulation;
+    if (!_hideUI && _sceneAuthoring && _sceneDocument && sceneColliders())
+        return PlaybackMode::Preview;
+    return PlaybackMode::Disabled;
 }
 
 void App::processPlaybackHotkeys() {
-    // Explicit application shortcuts own the keys until a preview starts.
-    const bool application = _simulationHotkeysEnabled || _playbackToggle;
-    const bool preview =
-        _physicsPreview.active() ||
-        (!application && !_hideUI && physicsPreviewAvailable());
-    if (!application && !preview)
-        return;
-
     if (!getWindow() && !_uiReadback)
         return;
+
+    const auto mode = playbackMode();
+    if (mode == PlaybackMode::Disabled)
+        return;
+    const bool preview = mode == PlaybackMode::Preview;
 
     const bool pauseKeyDown =
         isKeyPressed(GLFW_KEY_ENTER) || isKeyPressed(GLFW_KEY_KP_ENTER);
@@ -1454,17 +1499,25 @@ void App::processPlaybackHotkeys() {
     // Consume key edges even while editing, so held keys do not fire on focus
     // loss.
     if (!_hideUI && ImGui::GetCurrentContext()) {
-        if (isKeyboardInputCaptured() || ImGui::IsAnyItemActive() ||
-            ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId |
-                                            ImGuiPopupFlags_AnyPopupLevel))
+        // A comparison button keeps focus in the viewport, above the image.
+        const bool playbackFocus = mode == PlaybackMode::Motion &&
+            (MotionSequencerPanel::hasPlaybackFocus() ||
+             (spacePressed && _editorViewportPanel && _editorViewportPanel->isOpen() &&
+              _editorViewportPanel->isFocused()));
+        const bool captured = playbackFocus ? _io->remoteWidgetActive || widgetOwnsKeyboard()
+                                            : isKeyboardInputCaptured();
+        if (captured || _gizmo.isUsing() ||
+            (mode == PlaybackMode::Motion && _editorViewportPanel &&
+             _editorViewportPanel->toolOwnsInput &&
+             _editorViewportPanel->toolOwnsInput()))
             return;
     }
-    const auto handle = [this, preview](char key) {
+    const auto handle = [this, preview, mode](char key) {
         using Shortcut = InputController::Shortcut;
         const bool paused =
             preview ? !_physicsPreview.running() : isSimulationPaused();
         const auto action = _input->shortcut(
-            key, false, !preview && bool(_playbackToggle), paused);
+            key, false, mode == PlaybackMode::Motion, paused);
         if (preview) {
             if (auto command = _physicsPreview.actionForShortcut(action))
                 _physicsPreview.apply(*command, *_scene->getRootPrim(), _upAxis);
@@ -1476,7 +1529,7 @@ void App::processPlaybackHotkeys() {
                 _playbackToggle();
             break;
         case Shortcut::Pause:
-            setSimulationPaused(!isSimulationPaused());
+            setSimulationPaused(!paused);
             break;
         case Shortcut::Step:
             requestSimulationStep();
@@ -1645,6 +1698,7 @@ void App::resetRemoteInput() {
     io.ClearInputMouse();
     io.ClearInputKeys();
     _remoteKeys.clear();
+    _io->remoteWidgetActive = false;
     // Cancel the gesture without interpreting a disconnect as a click.
     _io->pointer.begin(InputController::Action::None);
     _mousePickRequested = false;
@@ -1675,60 +1729,84 @@ std::vector<uint8_t> App::readRgbPixelsResized(int width, int height,
     return _renderer.readImageResized(width, height, flipY).pixels;
 }
 
-bool App::writePixelsPNG(const std::string& path, bool flipY) {
-    auto image = readImage(flipY);
-    if (image.pixels.empty())
+bool App::writeImagePNG(const RenderImage& image, const std::string& path) {
+    if (!image.hasPackedPixels())
         return false;
-    return stbi_write_png(path.c_str(), image.width, image.height, 3,
-                          image.pixels.data(), image.width * 3) != 0;
+    return stbi_write_png(path.c_str(), image.width, image.height, image.channels,
+                          image.pixels.data(), image.width * image.channels) != 0;
 }
 
-bool App::writeScreenshotFrame() {
-    namespace fs = std::filesystem;
-    fs::path outDir = fs::path(".") / "tmp";
-    std::error_code ec;
-    fs::create_directories(outDir, ec);
-    if (ec) {
-        fmt::print("Failed to create screenshot directory {}: {}\n",
-                   outDir.string(), ec.message());
-        return false;
+bool App::writePixelsPNG(const std::string& path, bool flipY) {
+    return writeImagePNG(readImage(flipY), path);
+}
+
+void App::renderSceneColliders(ImVec2 origin, ImVec2 size, ImDrawList* drawList) {
+    if (auto* root = _scene->getRootPrim())
+        SceneWidgets::drawColliders(
+            _colliders, *root, getSelection().prim, _projectionMatrix * _viewMatrix,
+            origin, size, _physicsPreview.world(), drawList);
+}
+
+std::string App::motionPreviewRoot() {
+    if (!_sceneAuthoring || !_sceneDocument)
+        throw std::logic_error("Motion previews require an editable scene");
+    auto& root = _sceneDocument->editor.previewRoot;
+    if (root.empty())
+        root = Scene::PrimPath::nextAvailable(*_scene, "/MotionPreview");
+    return root;
+}
+
+bool App::isPreviewPrim(const Scene::Prim* prim) const {
+    return prim && _sceneDocument && _sceneDocument->editor.isPreview(prim->getPath());
+}
+
+Scene::Prim& App::editablePrim(const std::string& path) {
+    auto* prim = _scene ? _scene->getPrimAtPath(path) : nullptr;
+    if (!prim || path == "/" || SceneTree::isResource(path) ||
+        isPreviewPrim(prim) || physicsPreviewActive() ||
+        !prim->hasTransformComponent())
+        throw std::invalid_argument("Expected an editable scene prim");
+    for (auto* p = prim; p; p = p->getParent()) {
+        auto selection = p->getSelectionComponent();
+        auto render = p->getRenderComponent();
+        TransformSource source = TransformSource::SceneGraph;
+        if ((selection && selection->batchInstanceCount()) ||
+            (render && render->transformSource() == TransformSource::ExternalBuffer) ||
+            (getPrimTransformSource(p, source) && source == TransformSource::ExternalBuffer))
+            throw std::invalid_argument("Transform belongs to an external buffer");
     }
+    return *prim;
+}
 
-    const auto now = std::chrono::system_clock::now();
-    const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                           now.time_since_epoch()) %
-                       1000;
-    const std::time_t nowTime = std::chrono::system_clock::to_time_t(now);
-    std::tm localTime{};
-    localtime_r(&nowTime, &localTime);
+SceneColliders* App::sceneColliders() {
+    auto* root = _scene->getRootPrim();
+    return root && !_colliders.bodies(*root).empty() ? &_colliders : nullptr;
+}
 
-    std::ostringstream name;
-    name << _frameIndex << "_" << std::put_time(&localTime, "%Y%m%d_%H%M%S")
-         << "_" << std::setw(3) << std::setfill('0') << nowMs.count() << ".png";
-    const fs::path outPath = outDir / name.str();
-    const bool ok = writePixelsPNG(outPath.string(), true);
-    if (ok)
-        fmt::print("Saved screenshot: {}\n", outPath.string());
-    else
-        fmt::print("Failed to save screenshot: {}\n", outPath.string());
-    return ok;
+bool App::drawPhysicsInspector() {
+    auto* colliders = sceneColliders();
+    if (!colliders && !_physicsInspector)
+        return false;
+    RendererWidgets::physicsInspectorContents(colliders, _physicsInspector);
+    return true;
 }
 
 void App::renderViewMenu() {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImVec2 origin = viewport->WorkPos;
     ImVec2 size = viewport->WorkSize;
-    SceneColliders* colliders = nullptr;
     const bool editor = getUILayoutMode() == UILayoutMode::Editor;
     if (editor) {
         if (!_editorViewportPanel || !_editorViewportPanel->isOpen())
             return;
         origin = _editorViewportPanel->imageMin();
         size = _editorViewportPanel->imageSize();
-        if (auto* root = _scene->getRootPrim();
-            root && !_colliders.bodies(*root).empty())
-            colliders = &_colliders;
     }
+    auto* colliders = sceneColliders();
+    // The undocked scene fills the framebuffer behind floating panels.
+    if (colliders && !editor)
+        renderSceneColliders(viewport->Pos, viewport->Size,
+                             ImGui::GetBackgroundDrawList());
     const auto renderOutput = [this] {
         const auto settings = _renderer.viewSettings();
         constexpr const char* labels[] = {"RGB", "Depth", "Normals",
@@ -1780,11 +1858,14 @@ void App::renderRecordingIndicator() {
 }
 
 void App::renderShortcutHelp() {
-    RendererWidgets::shortcutHelp(_showShortcutHelp, getCameraKeyboardEnabled(),
-                                  _playbackToggle && !_physicsPreview.active(),
-                                  _simulationHotkeysEnabled ||
-                                      physicsPreviewAvailable(),
-                                  true, true);
+    if (!_showShortcutHelp)
+        return;
+    const auto mode = playbackMode();
+    RendererWidgets::shortcutHelp(
+        _showShortcutHelp, getCameraKeyboardEnabled(),
+        mode == PlaybackMode::Motion,
+        mode == PlaybackMode::Simulation || mode == PlaybackMode::Preview,
+        true, true);
 }
 
 float App::getDeltaTime() const { return _renderVariable->deltaTime; }
@@ -1819,12 +1900,14 @@ void App::updateExternalRenderSize() {
 }
 
 void App::setCameraMoveSpeed(float speed) {
+    _moveSpeedSet = true;
     _input->moveSpeed = std::max(0.0f, speed);
 }
 
 void App::setInputController(std::unique_ptr<InputController> input) {
     if (!input)
         throw std::invalid_argument("Expected an input controller");
+    _inputSet = true;
     _input = std::move(input);
 }
 
@@ -1867,14 +1950,8 @@ bool App::syncActiveSceneCameraView() {
         return false;
     }
 
-    const glm::vec3 position = component->position();
-    const glm::vec3 forward = component->forward();
-    _sceneCamera.setCameraPos(position);
-    _sceneCamera.setTargetPos(position + forward);
-    _sceneCamera.setFoV(component->verticalFovDegrees());
-    _sceneCamera.setNearPlane(component->nearPlane());
-    _sceneCamera.setFarPlane(component->farPlane());
-    _sceneCamera.updateProjMatrix(_width, _height);
+    _sceneCamera.setSceneView(prim->computeWorldMatrix(), component->projection(),
+                              _height > 0 ? float(_width) / _height : 1.0f);
     return true;
 }
 
@@ -1999,13 +2076,18 @@ bool App::removePrim(const std::string& path) {
                 editor.timeline->tracks.erase(name);
         }
     }
+    // The input path can refer to the prim's own storage.
+    const std::string removedPath = _editorAction && !isPreviewPrim(prim) ? path : "";
     const bool removed = _scene->removePrim(path);
-    if (removed && !imported.empty()) {
-        getRenderer().releaseUnusedSceneBatches();
-        _sceneResourceManager.discardImport(imported);
-    }
-    if (removed)
+    if (removed) {
+        if (!imported.empty()) {
+            getRenderer().releaseUnusedSceneBatches();
+            _sceneResourceManager.discardImport(imported);
+        }
         _sceneResourceManager.invalidateUsageCache();
+        if (!removedPath.empty())
+            _editorAction("removed", removedPath);
+    }
     return removed;
 }
 
@@ -2554,6 +2636,10 @@ void App::renderExitConfirmation() {
         const bool escape =
             !opening && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
         if (yes || enter || no || escape) {
+            // Remote input runs after the modal. Consume its cancel key before
+            // processInput() can treat it as a new exit request.
+            if (escape)
+                _io->isEscKeyPressed = true;
             ImGui::CloseCurrentPopup();
             _showExitConfirmation = false;
             if (yes || enter)
@@ -2612,18 +2698,20 @@ void App::processInput() {
         _io->isPickMode = false;
     }
 
-    const bool uiOwnsEscape =
-        !_hideUI &&
-        (ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() ||
-         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId |
-                                         ImGuiPopupFlags_AnyPopupLevel));
-    if (escape == Shortcut::Cancel && !uiOwnsEscape) {
+    const bool uiOwnsEscape = !_hideUI && (_io->remoteWidgetActive || widgetOwnsKeyboard());
+    const bool cancelEdit = escape == Shortcut::Cancel && !_hideUI && _editorAction &&
+                            !ImGui::GetIO().WantTextInput &&
+                            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
+                            _editorAction("cancel", "");
+    if (escape == Shortcut::Cancel && !uiOwnsEscape && !cancelEdit) {
         _renderer.cancelPick();
         _mousePickRequested = false;
         _io->pointer.begin(InputController::Action::None);
         _io->isPickMode = false;
         bool endedForceDrag = false;
-        if (_interaction.cancelActiveInteraction(endedForceDrag)) {
+        // A workspace selection is persistent, including a motion tool's handle.
+        if ((!_panelManager.hasWorkspace() || _interaction.isForceDragActive()) &&
+            _interaction.cancelActiveInteraction(endedForceDrag)) {
             if (endedForceDrag) {
                 if (_physicsPreview.active())
                     _physicsPreview.endDrag();
@@ -2689,7 +2777,7 @@ bool App::isKeyboardInputCaptured() const {
     if (_hideUI || !ImGui::GetCurrentContext())
         return false;
     const auto& io = ImGui::GetIO();
-    return io.WantTextInput ||
+    return _io->remoteWidgetActive || widgetOwnsKeyboard() ||
            (io.WantCaptureKeyboard && !isEditorViewportInputActive());
 }
 
@@ -2812,27 +2900,13 @@ Scene::Prim* App::manipulationTarget(const RayPickResult& result) const {
         !isManipulatablePrim(result.prim))
         return nullptr;
     auto* target = result.prim->resolveManipulationTarget();
+    // Only explicit control groups accept gizmo edits in a preview subtree.
+    if (isPreviewPrim(result.prim) &&
+        (!target || target->getManipulationPolicy() != Scene::ManipulationPolicy::Root))
+        return nullptr;
     return isManipulatablePrim(target) && target->isActiveInHierarchy()
                ? target
                : nullptr;
-}
-
-bool App::getPickTransform(const RayPickResult& result,
-                           glm::mat4& outTransform) const {
-    auto* target = manipulationTarget(result);
-    if (!target)
-        return false;
-    outTransform = target->computeModelMatrix();
-    return true;
-}
-
-bool App::setPickTransform(const RayPickResult& result,
-                           const glm::mat4& transform) {
-    auto* target = manipulationTarget(result);
-    if (!target)
-        return false;
-    target->setWorldMatrix(transform);
-    return true;
 }
 
 void App::renderSelectedLightOverlay() {
@@ -2990,13 +3064,16 @@ void App::renderSelectionGizmo(Camera& camera, const ImVec2& rectMin,
          _editorViewportPanel->viewGuizmoCapturesMouse()))
         return;
 
-    glm::mat4 transform(1.0f);
-    if (!getPickTransform(_interaction.selection(), transform))
+    auto* target = manipulationTarget(_interaction.selection());
+    if (!target)
         return;
+    glm::mat4 transform = target->computeModelMatrix();
 
     if (_gizmo.manipulateTransform(camera, transform, rectMin.x, rectMin.y,
                                    rectSize.x, rectSize.y, drawList)) {
-        setPickTransform(_interaction.selection(), transform);
+        if (!_editorAction || _editorAction(isPreviewPrim(target) ? "preview" : "transform",
+                                             target->getPath()))
+            target->setWorldMatrix(transform);
     }
     if (_gizmo.isUsing() &&
         _io->pointer.action != InputController::Action::None)

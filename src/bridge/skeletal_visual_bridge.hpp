@@ -53,11 +53,11 @@ class SkeletalVisualBridge {
     static SkeletalVisualBridge define(App* app, Material* material,
                                        const std::string& basePath,
                                        const Animation::SkeletonMotion& motion,
-                                       float time, bool loop = true,
+                                       double time, bool loop = true,
                                        const SkeletalVisualConfig& config = {});
 
     void applyState(const Animation::SkeletonState& state);
-    void applyMotion(const Animation::SkeletonMotion& motion, float time,
+    void applyMotion(const Animation::SkeletonMotion& motion, double time,
                      bool loop = true);
     void setVisible(bool visible);
     void setShowJoints(bool showJoints);

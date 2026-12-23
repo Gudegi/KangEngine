@@ -1,4 +1,13 @@
 diagnostic(off, derivative_uniformity);
+
+fn forwardColor(color: vec4f) -> vec4f {
+#ifdef KE_OPAQUE_COVERAGE
+    return vec4f(color.rgb, 1.0);
+#else
+    return color;
+#endif
+}
+
 struct Vertex {
     @builtin(position) position: vec4f,
     @location(0) normal: vec3f,

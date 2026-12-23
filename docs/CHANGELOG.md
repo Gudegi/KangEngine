@@ -1,6 +1,15 @@
 # Changelog
 
 <details open>
+<summary><strong>Unreleased</strong></summary>
+
+**Added**
+
+- Support rotational D6 joints and capsule colliders in USD articulations.
+
+</details>
+
+<details>
 <summary><strong>0.4.0</strong></summary>
 
 **WebGPU**

@@ -873,16 +873,21 @@ void readRigidBody(const Node& node, Prim& prim) {
     for (const auto& item : shapes) {
         checkMap(item, path,
                  {"type", "name", "position", "rotation", "halfExtents",
-                  "radius", "material"});
+                  "radius", "halfHeight", "material"});
         auto& shape = data.collisionGeoms.emplace_back();
         shape.name = item["name"].as<std::string>("");
         const auto type = item["type"].as<std::string>();
-        if (type == "Box" && !item["radius"]) {
+        if (type == "Box" && !item["radius"] && !item["halfHeight"]) {
             shape.type = Type::Box;
             const auto size = readVector<glm::vec3>(item["halfExtents"]);
             for (int i = 0; i < 3; ++i)
                 shape.size[i] = size[i];
-        } else if (type == "Sphere" && !item["halfExtents"]) {
+        } else if (type == "Capsule" && !item["halfExtents"]) {
+            shape.type = Type::Capsule;
+            shape.size[0] = number(item["radius"]);
+            shape.size[1] = number(item["halfHeight"]);
+        } else if (type == "Sphere" && !item["halfExtents"] &&
+                   !item["halfHeight"]) {
             shape.type = Type::Sphere;
             shape.size[0] = number(item["radius"]);
         } else {
@@ -948,7 +953,11 @@ Node writeRigidBody(const RigidBodyComponent& body) {
             item["halfExtents"] = writeVector(
                 glm::vec3(shape.size[0], shape.size[1], shape.size[2]));
         } else {
-            item["type"] = "Sphere";
+            const bool capsule =
+                shape.type == Asset::CollisionGeomDesc::Type::Capsule;
+            item["type"] = capsule ? "Capsule" : "Sphere";
+            if (capsule)
+                item["halfHeight"] = shape.size[1];
             item["radius"] = shape.size[0];
         }
         item["position"] = writeVector(Animation::toGlm(shape.pos));
@@ -1146,6 +1155,7 @@ struct Reader {
 
 struct Writer {
     const SceneResourceManager& resources;
+    const SceneEditorState& editor;
     bool zUpMeters;
     fs::path directory;
     Node meshes{YAML::NodeType::Map};
@@ -1222,7 +1232,7 @@ struct Writer {
     Node writeChildren(const Prim& parent) {
         Node children(YAML::NodeType::Map);
         for (const auto* prim : parent.getChildren()) {
-            if (prim->getPath() == "/.Resources")
+            if (prim->getPath() == "/.Resources" || editor.isPreview(prim->getPath()))
                 continue;
 
             const auto& name = prim->getName();
@@ -1534,7 +1544,7 @@ std::string write(const SceneResourceManager& resources, UpAxis upAxis,
         throw std::invalid_argument("Expected Y or Z upAxis");
     checkUnits(metersPerUnit);
 
-    Writer writer{resources, upAxis == UpAxis::Z && metersPerUnit == 1.,
+    Writer writer{resources, editor, upAxis == UpAxis::Z && metersPerUnit == 1.,
                   directory.empty()
                       ? fs::path{}
                       : fs::absolute(directory).lexically_normal()};

@@ -29,6 +29,8 @@ class InputController {
     float orbitSensitivity = glm::degrees(0.008f);
     float lookSensitivity = orbitSensitivity;
     float zoomFactor = 0.9f;
+    bool invertY = false;
+    bool invertScroll = false;
     bool selectionEnabled = true;
     bool keyboardEnabled = true;
     float moveSpeed = 15.f;
@@ -160,7 +162,7 @@ class InputController {
         const float maximum =
             std::max(camera.getFarPlane() * 0.95f, minimum + 0.01f);
         const float distance =
-            camera.getCamToLookDistance() * std::pow(zoomFactor, steps);
+            camera.getCamToLookDistance() * std::pow(zoomFactor, invertScroll ? -steps : steps);
         camera.setCameraPos(camera.getTargetPos() -
                             camera.getCameraLookDir() *
                                 std::clamp(distance, minimum, maximum));
@@ -200,8 +202,10 @@ class InputController {
         return callback(action, x, y);
     }
 
-    static glm::vec3 offset(Camera& camera, float dx, float dy,
-                            float sensitivity) {
+    glm::vec3 offset(Camera& camera, float dx, float dy,
+                     float sensitivity) const {
+        if (invertY)
+            dy = -dy;
         const bool zUp = camera.getUpAxis() == UpAxis::Z;
         const float phi =
             glm::radians(camera.azimuth + (zUp ? -dx : dx) * sensitivity);

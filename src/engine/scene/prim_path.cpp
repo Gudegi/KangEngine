@@ -1,4 +1,5 @@
 #include "prim_path.hpp"
+#include "scene_backend.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -32,6 +33,17 @@ std::string join(const std::string& parent, const std::string& child) {
     if (parent == "/")
         return "/" + child;
     return parent + "/" + child;
+}
+
+std::string nextAvailable(SceneBackend& scene, const std::string& base,
+                          std::size_t limit) {
+    std::string path = base;
+    for (std::size_t i = 1; scene.getPrimAtPath(path); ++i) {
+        if (i == limit)
+            return {};
+        path = base + "_" + std::to_string(i);
+    }
+    return path;
 }
 
 std::string makeUniqueChildName(

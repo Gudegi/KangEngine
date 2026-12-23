@@ -57,8 +57,7 @@ class MotionTrailApp(ke.App):
             motion=self.motion, motion_name=self.fbx_path.name,
         )
         self.editor.panel.set_overlay(False)
-        self.playback_controller.add_target(self.editor)
-        self.playback_controller.set_playing(False)
+        self.playback_controller.add_target(self.editor, initial_playing=False)
         self.editor.player.time = min(3.0, self.motion.duration())
         self.apply_trail()
 

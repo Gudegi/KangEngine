@@ -13,7 +13,8 @@ import torch
 from ..._core import _ke
 from ...utils.batched_rotations import quat_wxyz_slerp
 from ...utils.math import quat_wxyz_to_matrix_numpy
-from .motion_document import Edits, PoseKey, Target, pose_keys
+from .curves import ScalarCurve, pose_spline
+from .motion_document import AxisKey, Edits, PoseKey, Target, axis_curve, pose_keys
 
 if TYPE_CHECKING:
     from .. import SkeletonMotion, SkeletonState
@@ -38,6 +39,7 @@ class Evaluation:
     active: dict[int, _FrameGoals]
     edits: Edits
     angle_errors_deg: np.ndarray
+    axis_curves: dict[tuple[int, int], ScalarCurve] = field(default_factory=dict)
 
     _matrices: np.ndarray | None = field(default=None, init=False, repr=False)
     _preview_frame: int | None = field(default=None, init=False, repr=False)
@@ -105,17 +107,23 @@ class Evaluation:
 
 
 def _apply_keys(
-    keys: tuple[PoseKey, ...], roots: np.ndarray, rotations: np.ndarray
-) -> dict[int, set[int]]:
+    keys: tuple[PoseKey | AxisKey, ...], roots: np.ndarray, rotations: np.ndarray
+) -> tuple[dict[int, set[int]], dict[tuple[int, int], ScalarCurve]]:
     channels = defaultdict(list)
+    components = defaultdict(dict)
     locked = defaultdict(set)
     for key in keys:
-        channels[key.channel].append(key)
+        if key.axis is None:
+            channels[key.channel].append(key)
+        else:
+            components[key.channel].setdefault(key.axis, []).append(key)
 
     for channel, track in channels.items():
         values = roots if channel == -1 else rotations[:, channel]
+        track.sort(key=lambda item: item.frame)
+        spline = None
         previous = None
-        for key in sorted(track, key=lambda item: item.frame):
+        for idx, key in enumerate(track):
             values[key.frame] = key.value
             locked[key.frame].add(channel)
 
@@ -127,8 +135,15 @@ def _apply_keys(
 
                 if previous.interpolation == "step":
                     values[frames] = previous.value
+                elif previous.interpolation == "cubic" and len(frames):
+                    if spline is None:
+                        spline = pose_spline(track)
+                    xyz = spline.segment(idx - 1, frames)
+                    values[frames] = xyz if channel == -1 else _ke.animation._curve_wxyz(xyz)
                 elif len(frames):
                     blend = (frames - start) / (end - start)
+                    if previous.interpolation == "ease":
+                        blend = blend * blend * (3 - 2 * blend)
                     if channel == -1:
                         values[frames] = values[start] + blend[:, None] * (
                             values[end] - values[start]
@@ -140,7 +155,26 @@ def _apply_keys(
                             torch.from_numpy(blend),
                         ).numpy()
             previous = key
-    return locked
+
+    # Compose independent curves over the original or keyed pose. Convert only
+    # touched joints and leave quaternions outside the authored intervals intact.
+    curves = {}
+    for channel, axes in components.items():
+        xyz = roots if channel == -1 else _ke.animation._curve_degrees(rotations[:, channel])
+        covered = np.zeros(len(roots), dtype=bool)
+        for axis, track in axes.items():
+            curve = axis_curve(track, channel, axis)
+            curves[channel, axis] = curve
+            mask = curve.apply(xyz[:, axis])
+            if channel >= 0 and axis == 1 and np.any(np.abs(xyz[mask, axis]) > 90):
+                raise ValueError("Y rotation crosses 90 degrees. Reduce the tangent slope.")
+            covered |= mask
+        if channel >= 0:
+            rotations[covered, channel] = _ke.animation._curve_wxyz(xyz[covered])
+        # IK constraints currently lock whole joints, independently of key ownership.
+        for frame in np.flatnonzero(covered):
+            locked[int(frame)].add(channel)
+    return locked, curves
 
 
 def control_points(
@@ -224,11 +258,11 @@ def evaluate(
     source: SkeletonMotion, edits: Edits, *, source_matrices: np.ndarray | None = None
 ) -> Evaluation:
     """Rebuild from the original clip, keeping only explicit targets hard."""
-    seed, locked = source, {}
+    seed, locked, curves = source, {}, {}
     if edits.keys:
         roots = source.root_translations()
         rotations = source.local_rotations_wxyz()
-        locked = _apply_keys(edits.keys, roots, rotations)
+        locked, curves = _apply_keys(edits.keys, roots, rotations)
         seed = _ke.animation.SkeletonMotion.from_arrays(
             source.skeleton_tree, roots, rotations, source.fps(), source.motion_name()
         )
@@ -239,6 +273,7 @@ def evaluate(
         else {}
     )
     result = _solve(seed, active, locked, edits, edits.lock_root)
+    result.axis_curves = curves
     if result.motion is source and source_matrices is not None:
         result._matrices = source_matrices
     if edits.targets:

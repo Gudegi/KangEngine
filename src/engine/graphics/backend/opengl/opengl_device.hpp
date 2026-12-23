@@ -277,7 +277,8 @@ class OpenGLFramebuffer : public Framebuffer {
     void resolve() override;
     // Final blit: _fbo -> default framebuffer (screen)
     void blitToScreen(int scrWidth, int scrHeight) override;
-    std::vector<uint8_t> readColorPixels(bool flipY = true) override;
+    std::vector<uint8_t> readColorPixels(bool flipY = true,
+                                         bool withAlpha = false) override;
     std::vector<uint8_t> readColorPixelsResized(int width, int height,
                                                 bool flipY = true) override;
 };

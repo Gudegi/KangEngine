@@ -22,6 +22,20 @@ namespace {
 enum Modifiers { Ctrl = 1, Shift = 2, Alt = 4, Super = 8 };
 constexpr int commandModifiers = Ctrl | Alt | Super;
 
+struct TransformTrack final : UI::SequenceInterface {
+    int last;
+    const UI::KeyTrack& track;
+
+    TransformTrack(int end, const UI::KeyTrack& keys) : last(end), track(keys) {}
+
+    int GetFrameMin() const override { return 0; }
+    int GetFrameMax() const override { return last; }
+    int GetItemCount() const override { return 1; }
+    const char* GetItemLabel(int) const override { return track.label.c_str(); }
+    const UI::KeyTrack* GetKeyTrack(int) const override { return &track; }
+    void Get(int, int**, int**, int*, unsigned*) override {}
+};
+
 // Bit order matches panelState in scene_input.js.
 enum NodeFlag : unsigned {
     Visible = 1u << 0,
@@ -266,6 +280,7 @@ void ViewerPanels::command(const char* action, const std::string& path,
 void ViewerPanels::resetLocal() {
     cancelPointer();
     _previewPath.clear();
+    _trackPath.clear();
     selectPath("");
     _error.clear();
     _panelRevision = 0;
@@ -554,21 +569,28 @@ void ViewerPanels::buildTimeline(SceneEditor& editor) {
             editor.seek(frame);
             reloadInspector();
         };
-        if (ImGui::Button(editor.playing ? "Pause" : "Play"))
+        // Space is dispatched by the browser input adapter, including when
+        // a playback panel is collapsed. Only the timeline owns frame keys.
+        if (auto frame =
+                _frameShortcuts.read(editor.frame, editor.endFrame, true))
+            seek(*frame);
+        const auto action =
+            UI::playbackButtons(editor.playing, editor.loop, 0, true);
+        if (action == UI::PlaybackAction::Toggle)
             togglePlayback();
-        ImGui::SameLine();
-        if (ImGui::Button("Step"))
-            seek(std::min(editor.frame + 1, editor.endFrame));
-        ImGui::SameLine();
-        if (ImGui::Button("Reset"))
+        else if (action == UI::PlaybackAction::Step)
+            seek(editor.frame + 1);
+        else if (action == UI::PlaybackAction::Reset)
             seek(0);
-        ImGui::SameLine();
-        ImGui::Checkbox("Loop", &editor.loop);
+
         int index = editor.frame;
-        ImGui::SetNextItemWidth(295 * _scale);
-        if (ImGui::SliderInt("##time", &index, 0, editor.endFrame, "Frame %d",
-                             ImGuiSliderFlags_AlwaysClamp))
+        ImGui::SetNextItemWidth(70 * _scale);
+        if (ImGui::InputInt("Frame", &index, 0, 0,
+                            ImGuiInputTextFlags_EnterReturnsTrue))
             seek(index);
+        ImGui::SameLine();
+        ImGui::Text("/ %d    %.3f s at %d Hz", editor.endFrame,
+                    editor.frame / float(SceneEditor::fps), SceneEditor::fps);
         ImGui::SetNextItemWidth(120 * _scale);
         if (ImGui::DragInt("End", &editor.endFrame, 1, 1,
                            SceneEditor::lastFrame, "%d",
@@ -596,8 +618,38 @@ void ViewerPanels::buildTimeline(SceneEditor& editor) {
         ImGui::EndDisabled();
         ImGui::EndDisabled();
         ImGui::SameLine();
-        ImGui::Text("%zu keys", keys ? keys->size() : 0);
-        ImGui::Text("%.2f s at 60 Hz", editor.frame / float(SceneEditor::fps));
+        const size_t count = keys ? keys->size() : 0;
+        ImGui::Text("%zu keys", count);
+
+        // Key edits above insert, overwrite or erase one frame. Overwriting
+        // a pose leaves its marker unchanged. Scene replacement clears the path.
+        auto& intervals = _transformKeys.intervals;
+        if (_trackPath != _selected || intervals.size() != count) {
+            _trackPath = _selected;
+            intervals.clear();
+            if (keys) {
+                intervals.reserve(count);
+                for (const auto& key : *keys)
+                    intervals.push_back({key.first, key.first});
+            }
+        }
+        _transformKeys.color = ImGui::GetColorU32(ImGuiCol_CheckMark);
+        TransformTrack track(editor.endFrame, _transformKeys);
+        UI::SequencerConfig config;
+        config.fitToContent = true;
+        config.legendWidth = int(85 * _scale);
+        config.itemHeight = int(ImGui::GetFrameHeight());
+        config.minTickSpacing = 70 * _scale;
+        config.cursorWidth *= _scale;
+        int first = 0;
+        index = editor.frame;
+        if (ImGui::BeginChild("Ruler", {390 * _scale, 2.f * config.itemHeight +
+                                                          18 * _scale})) {
+            if (UI::sequencer(&track, &index, nullptr, nullptr, &first,
+                              UI::SequencerChangeFrame, config))
+                seek(index);
+        }
+        ImGui::EndChild();
         if (keys) {
             if (ImGui::BeginCombo("Keys", "Jump to frame")) {
                 for (const auto& [frame, pose] : *keys) {
@@ -626,20 +678,17 @@ void ViewerPanels::buildSimulation() {
         ImGui::CollapsingHeader(_playback.isFbx() ? "FBX animation"
                                                   : "Recorded motion",
                                 ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::Button(_playback.playing ? "Pause" : "Play"))
+        const auto action =
+            UI::playbackButtons(_playback.playing, _playback.loop, 0, true);
+        if (action == UI::PlaybackAction::Toggle) {
             togglePlayback();
-        ImGui::SameLine();
-        if (ImGui::Button("Step")) {
+        } else if (action != UI::PlaybackAction::None) {
             _playback.playing = false;
             _playback.seek(
-                std::min(_playback.frame() + 1, _playback.count() - 1));
+                action == UI::PlaybackAction::Step
+                    ? std::min(_playback.frame() + 1, _playback.count() - 1)
+                    : 0);
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Reset")) {
-            _playback.playing = false;
-            _playback.seek(0);
-        }
-        ImGui::Checkbox("Loop", &_playback.loop);
         int frame = int(_playback.frame());
         ImGui::SetNextItemWidth(-1);
         if (ImGui::SliderInt("##frame", &frame, 0, int(_playback.count() - 1),
@@ -748,7 +797,8 @@ void ViewerPanels::buildCameraView() {
     prim = editor->find(_previewPath);
     if (!prim || !prim->hasCameraComponent())
         return;
-    if (std::abs(glm::determinant(prim->computeWorldMatrix())) < 1e-8f) {
+    const auto world = prim->computeWorldMatrix();
+    if (std::abs(glm::determinant(world)) < 1e-8f) {
         ImGui::TextDisabled("Camera transform is singular");
         return;
     }
@@ -756,12 +806,13 @@ void ViewerPanels::buildCameraView() {
     _cameraControls.fit(origin, size);
     if (size.x < 2 || size.y < 2)
         return;
-    auto camera = prim->getCameraComponent();
-    const auto view = camera->viewMatrix();
+    Camera camera;
+    const auto lens = prim->getCameraComponent()->projection();
     auto render = [&](ImVec2 extent) {
         const float aspect = _cameraControls.aspect();
-        const auto projection =
-            camera->projectionMatrix(aspect > 0 ? aspect : extent.x / extent.y);
+        camera.setSceneView(world, lens, aspect > 0 ? aspect : extent.x / extent.y);
+        const auto view = camera.getViewMatrix();
+        const auto projection = camera.getProjMatrix();
         const int width = int(extent.x), height = int(extent.y);
         if (_previewTexture && _previewRevision == _scene.revision() &&
             _previewTexture->getWidth() == width &&
@@ -769,18 +820,8 @@ void ViewerPanels::buildCameraView() {
             projection == _previewProjection)
             return _previewTexture;
 
-        // Shadow cascades depend on the camera. Refit them after the main view
-        // has finished so orbiting cannot change the captured image.
-        Camera shadows(camera->position(),
-                       camera->position() + camera->forward(),
-                       _camera.getUpAxis());
-        shadows.setFoV(camera->verticalFovDegrees());
-        shadows.setNearPlane(camera->nearPlane());
-        shadows.setFarPlane(camera->farPlane());
-        shadows.updateProjMatrix(width, height);
-        _renderer.prepareFrame(shadows, _camera.getUpAxis());
-        _previewTexture =
-            _renderer.renderCameraPreview(view, projection, width, height);
+        _previewTexture = _renderer.renderCameraPreview(
+            camera, _camera.getUpAxis(), width, height, true);
         _previewView = view;
         _previewProjection = projection;
         _previewRevision = _scene.revision();
@@ -839,8 +880,7 @@ void ViewerPanels::buildRendererDebug() {
                                            : InteractionMode::Inspect;
                 ImGui::EndDisabled();
             }
-            ImGui::DragFloat("Camera Move Speed", &_input.moveSpeed, 0.2f, 0.f,
-                             500.f, "%.2f");
+            RendererWidgets::cameraMoveSpeed(_input.moveSpeed);
         },
         [this] {
             if (_local)

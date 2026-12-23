@@ -414,6 +414,9 @@ if(IS_PYTHON_LIB)
     Python_add_library(${PYTHON_MODULE_NAME} MODULE
         ${PYBIND_SOURCE_FILES}
     )
+    target_include_directories(${PYTHON_MODULE_NAME} SYSTEM PRIVATE
+        ${THIRDPARTY_DIR}/IconFontCppHeaders
+    )
     # Define asset path macro for python lib
     target_compile_definitions(${PYTHON_MODULE_NAME} PRIVATE
         KANGENGINE_ASSETS_ROOT="${PYTHON_DL_DIR}/assets"

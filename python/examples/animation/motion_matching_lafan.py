@@ -64,22 +64,6 @@ def _load_range(
     return tree, positions, rotations
 
 
-def _mirror_order(tree: animation.SkeletonTree) -> np.ndarray:
-    names = list(tree.node_names())
-    return np.array(
-        [
-            names.index(
-                name.replace("Left", "Right")
-                if "Left" in name
-                else name.replace("Right", "Left")
-                if "Right" in name
-                else name
-            )
-            for name in names
-        ]
-    )
-
-
 def _build_motions(args: argparse.Namespace) -> list[animation.SkeletonMotion]:
     motions = []
     canonical = None
@@ -118,20 +102,14 @@ def _build_motions(args: argparse.Namespace) -> list[animation.SkeletonMotion]:
             f"{name}: frames [{start}:{stop}], {stop - start} frames, 60 FPS; "
             f"fixed-offset approximation <= {deviation * 1000:.2f}mm"
         )
-        order = _mirror_order(canonical)
-        for mirrored in (True, False):
-            roots = positions[:, 0] * (-1, 1, 1) if mirrored else positions[:, 0]
-            # Mirror across X and swap left/right joints.
-            local = rotations[:, order] * (1, 1, -1, -1) if mirrored else rotations
-            motions.append(
-                animation.SkeletonMotion.from_arrays(
-                    skeleton_tree=canonical,
-                    root_translations=roots,
-                    local_rotations_wxyz=local,
-                    fps=60,
-                    motion_name=name + ("_mirrored" if mirrored else ""),
-                )
-            )
+        motion = animation.SkeletonMotion.from_arrays(
+            skeleton_tree=canonical,
+            root_translations=positions[:, 0],
+            local_rotations_wxyz=rotations,
+            fps=60,
+            motion_name=name,
+        )
+        motions.extend((animation.mirror_motion(motion), motion))
     return motions
 
 

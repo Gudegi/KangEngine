@@ -209,6 +209,8 @@ class Rasterizer : public RenderPipeline {
     // =====================================================================
     Geometry::Frustum _viewFrustum;
     bool _frustumCullingEnabled = true;
+    bool _debugOverlayEnabled = true;
+    bool _transparentBackground = false;
     bool _wireframeEnabled = false;
     bool _debugRenderAABB = false;
     int _cullingTotalBatches = 0;
@@ -338,6 +340,32 @@ class Rasterizer : public RenderPipeline {
     void setFrustumCullingEnabled(bool enabled) {
         _frustumCullingEnabled = enabled;
     }
+    bool transparentBackground() const { return _transparentBackground; }
+
+    // Camera-only options must be restored even if drawing fails.
+    class CameraPass {
+      public:
+        CameraPass(Rasterizer& renderer, bool includeDebug, bool transparent)
+            : _renderer(renderer), _overlay(renderer._debugOverlayEnabled),
+              _wireframe(renderer._wireframeEnabled), _tint(renderer._debugCsmCascadeTint),
+              _transparent(renderer._transparentBackground) {
+            renderer._transparentBackground = transparent;
+            if (!includeDebug) {
+                renderer._debugOverlayEnabled = false;
+                renderer._wireframeEnabled = false;
+                renderer._debugCsmCascadeTint = false;
+            }
+        }
+        ~CameraPass() {
+            _renderer._debugOverlayEnabled = _overlay;
+            _renderer._wireframeEnabled = _wireframe;
+            _renderer._debugCsmCascadeTint = _tint;
+            _renderer._transparentBackground = _transparent;
+        }
+      private:
+        Rasterizer& _renderer;
+        bool _overlay, _wireframe, _tint, _transparent;
+    };
     void setWireframeEnabled(bool enabled) { _wireframeEnabled = enabled; }
     bool isFrustumCullingEnabled() const { return _frustumCullingEnabled; }
     void setBackgroundSettings(const BackgroundSettings& settings);

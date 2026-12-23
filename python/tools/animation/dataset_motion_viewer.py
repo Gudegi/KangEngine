@@ -76,7 +76,6 @@ class DatasetMotionViewer(ke.App):
         self.sequencer.set_overlay(True)
         self.sequencer.set_overlay_width_ratio(1.0)
         self.sequencer.set_loop(True)
-        self.sequencer.set_playing(False)
         self._reset_sequencer()
 
     def _dataset_root(self, child: str) -> str:
@@ -138,6 +137,7 @@ class DatasetMotionViewer(ke.App):
         )
         self.loaded.append(LoadedMotion(dataset, source_path, motion, visual, offset))
         self._update_sequencer()
+        self.playback_controller.add_target(self.sequencer)
         self.sequencer.set_playing(True)
         self.status = (
             f"Loaded {source_path.name}: {motion.num_frames()} frames, "
@@ -153,8 +153,9 @@ class DatasetMotionViewer(ke.App):
         return state
 
     def _reset_sequencer(self) -> None:
+        self.sequencer.set_playing(False)
+        self.playback_controller.remove_target(self.sequencer)
         self.sequencer.set_motion("No motions", 1, 30.0)
-        self.sequencer.set_current_time(0.0)
 
     def _update_sequencer(self) -> None:
         self.sequencer.set_motions(
@@ -169,7 +170,6 @@ class DatasetMotionViewer(ke.App):
         count = len(self.loaded)
         self.loaded.clear()
         if hasattr(self, "sequencer"):
-            self.sequencer.set_playing(False)
             self._reset_sequencer()
         self.status = f"Removed {count} motion(s)."
 
@@ -188,17 +188,8 @@ class DatasetMotionViewer(ke.App):
     def pre_render(self) -> None:
         if not self.loaded:
             return
-        current_time = float(self.sequencer.current_time())
-        if self.sequencer.is_playing():
-            current_time += self.get_delta_time() * self.sequencer.time_scale()
-            duration = float(self.sequencer.duration())
-            if duration > 0.0:
-                if self.sequencer.loop():
-                    current_time %= duration
-                elif current_time >= duration:
-                    current_time = duration
-                    self.sequencer.set_playing(False)
-            self.sequencer.set_current_time(current_time)
+        self.sequencer._advance(self.get_delta_time())
+        current_time = self.sequencer.current_time()
         for item in self.loaded:
             item.visual.apply_state(
                 self._sample_with_offset(item.motion, current_time, item.offset)

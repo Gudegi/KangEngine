@@ -66,6 +66,7 @@ struct SkeletalVisualConfig;
 }
 
 class ViewportPanel;
+class Preferences;
 namespace Scene {
 struct SceneDocument;
 }
@@ -78,6 +79,8 @@ class App {
     friend class ScenePanel;
     friend class MenuBarPanel;
     friend class ViewportPanel;
+    friend class CameraViewPanel;
+    friend class Preferences;
 
   private:
     class GLFWCallbackWrapper { // https://stackoverflow.com/a/41089765
@@ -124,6 +127,12 @@ class App {
     Camera _sceneCamera; // active CameraComponent mirror for
                          // viewer/overlay/hidden UI paths
     PanelManager _panelManager;
+    std::unique_ptr<Preferences> _preferences;
+    // Explicit application settings take precedence over saved user defaults.
+    bool _vsyncSet = false;
+    bool _renderHzSet = false;
+    bool _moveSpeedSet = false;
+    bool _inputSet = false;
     UIScale _uiScale;
 
   private:
@@ -194,18 +203,26 @@ class App {
     virtual bool isTextureBorrowed(const Backend::Texture*) const {
         return false;
     }
+    virtual std::string sceneOpenWarning() const { return {}; }
     virtual void onSceneReplaced(const std::shared_ptr<Scene::SceneBackend>&,
                                  const Scene::SceneDocument*) {}
 
     Scene::Prim* defaultDirectionalLightPrim();
+    Backend::Texture* renderCameraPreview(Camera camera, int width, int height,
+                                          float aspect, bool includeDebug,
+                                          bool transparent = false,
+                                          RenderImage* capture = nullptr);
     Scene::Prim* activeSceneCameraPrim() const;
     bool syncActiveSceneCameraView();
     void updateExternalRenderSize();
     void registerCallbacks();
-    bool writeScreenshotFrame();
+    bool writeScreenshotFrame(const RenderImage* camera = nullptr);
     void renderRecordingIndicator();
     void renderViewMenu();
-    bool physicsPreviewAvailable();
+    SceneColliders* sceneColliders();
+    void renderSceneColliders(ImVec2 origin, ImVec2 size, ImDrawList* drawList);
+    enum class PlaybackMode { Disabled, Motion, Simulation, Preview };
+    PlaybackMode playbackMode();
     void renderShortcutHelp();
     void renderExitConfirmation();
     Scene::Prim* manipulationTarget(const RayPickResult& result) const;
@@ -217,10 +234,6 @@ class App {
     bool isEditorViewportInputActive() const;
     bool shouldBlockMouseInput() const;
     glm::vec2 getMouseNDC() const;
-    bool getPickTransform(const RayPickResult& result,
-                          glm::mat4& outTransform) const;
-    bool setPickTransform(const RayPickResult& result,
-                          const glm::mat4& transform);
     void processPlaybackHotkeys();
     void registerBuiltinRenderResources();
 
@@ -375,7 +388,8 @@ class App {
                                   int width, int height, bool clear = true);
     Backend::Texture*
     renderActiveSceneCameraPreview(int width, int height,
-                                   float aspectOverride = 0.0f);
+                                   float aspectOverride = 0.0f,
+                                   RenderImage* capture = nullptr);
     bool writeActiveSceneCameraPreviewPNG(int width, int height,
                                           float aspectOverride = 0.0f);
 
@@ -441,6 +455,17 @@ class App {
     int getMaxCatchUpSteps() const;
     void setMaxFrameDelta(double seconds);
     double getMaxFrameDelta() const;
+    // Scene tools opt in independently of the viewport layout.
+    using EditorAction = std::function<bool(const std::string&, const std::string&)>;
+    void setEditorAction(EditorAction callback) { _editorAction = std::move(callback); }
+    void enableSceneAuthoring() { _sceneAuthoring = true; }
+    PanelLayout& panelLayout() { return _panelManager; }
+    Preferences& preferences();
+    bool physicsPreviewActive() const { return _physicsPreview.active(); }
+    std::string motionPreviewRoot();
+    bool isPreviewPrim(const Scene::Prim* prim) const;
+    Scene::Prim& editablePrim(const std::string& path);
+    bool drawPhysicsInspector();
     void setPhysicsPreviewFactory(Scene::ScenePhysicsPreview::Factory factory) {
         requireOwnerThread();
         _physicsPreview.setFactory(std::move(factory));
@@ -487,6 +512,8 @@ class App {
     float _eventDeltaTime = 0.0f;
     float _renderHz = 0.0f;
     FixedStepClock _fixedStepClock;
+    bool _sceneAuthoring = false;
+    EditorAction _editorAction;
     bool _simulationHotkeysEnabled = false;
     std::function<void()> _playbackToggle;
     bool _simulationPauseKeyWasDown = false;
@@ -692,6 +719,7 @@ class App {
     std::vector<uint8_t> readRgbPixels(bool flipY = true);
     std::vector<uint8_t> readRgbPixelsResized(int width, int height,
                                               bool flipY = true);
+    static bool writeImagePNG(const RenderImage& image, const std::string& path);
     bool writePixelsPNG(const std::string& path, bool flipY = true);
 };
 

@@ -25,6 +25,7 @@ class RenderComponent : public ComponentBase {
 
     std::optional<glm::vec4> displayColor() const;
     void setDisplayColor(glm::vec4 color);
+    void clearDisplayColor();
 
     bool isDoubleSided() const;
     void setDoubleSided(bool doubleSided);

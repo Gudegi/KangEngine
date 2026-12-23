@@ -84,6 +84,7 @@ def get_api_docs(*, symbol):
     parts = symbol.split(".")
     if parts[0] not in {
         "App",
+        "animation",
         "app",
         "geometry",
         "material",
@@ -94,11 +95,12 @@ def get_api_docs(*, symbol):
     }:
         raise AutomationError(
             "UNSUPPORTED",
-            "Choose App, app, geometry, material, render, scene, visual or asset",
+            "Choose App, animation, app, geometry, material, render, scene, visual or asset",
         )
-    value = kangengine
+    # Resolve the allowlisted lazy package export before inspecting members.
+    value = getattr(kangengine, parts[0])
     try:
-        for part in parts:
+        for part in parts[1:]:
             value = inspect.getattr_static(value, part)
     except AttributeError:
         raise AutomationError("NOT_FOUND", "Public symbol does not exist") from None

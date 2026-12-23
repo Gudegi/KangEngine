@@ -15,6 +15,7 @@ from ...utils.math import (
     quat_wxyz_rotate_numpy,
     quat_wxyz_to_rotation_vector_numpy,
 )
+from ._arrays import _interpolate, _interpolate_rotation
 from .database import MotionMatch, MotionMatchingDatabase
 
 
@@ -125,7 +126,7 @@ class MotionMatchingController:
             return
         # Validate before user code and pass independent pose snapshots.
         clip = self.database._clip(motion_index)
-        self.database._frame_at_time(clip, time)
+        frame = self.database._frame_at_time(clip, time)
         if self._root_placement is not None:
             motion = self.database.motions[motion_index]
             source = motion.frame(0)
@@ -135,8 +136,8 @@ class MotionMatchingController:
             )
         else:
             # Align the reference track while preserving source Hips residual motion.
-            source_rotation = self.database.reference_quat_wxyz(motion_index, time)
-            source_position = self.database.reference_position(motion_index, time)
+            source_rotation = _interpolate_rotation(clip.headings, frame)
+            source_position = _interpolate(clip.reference_positions, frame)
             destination_rotation = (
                 (1, 0, 0, 0) if reset else self.reference_rotation_wxyz
             )
@@ -252,10 +253,10 @@ class MotionMatchingController:
 
     def _reference_velocity(self, *, angular: bool) -> np.ndarray:
         clip = self.database._clip(self.motion_index)
-        frame = self.time * clip.fps
+        frame = self.database._frame_at_time(clip, self.time)
         if frame >= len(clip.roots) - 1:
             return np.zeros(3)
-        before = int(np.floor(frame))
+        before = int(frame)
         if angular:
             delta = quat_wxyz_multiply_numpy(
                 clip.headings[before + 1], clip.headings[before] * (1, -1, -1, -1)

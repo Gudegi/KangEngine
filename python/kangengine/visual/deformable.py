@@ -554,7 +554,9 @@ class SkinnedSurface:
             raise ValueError("alpha must be between 0 and 1")
         for part in self._parts:
             color = part.view.get_base_color()
-            part.view.set_base_color((color.x, color.y, color.z, alpha))
+            # Imported PBR materials may have no per-instance color multiplier.
+            rgb = (1.0, 1.0, 1.0) if color is None else (color.x, color.y, color.z)
+            part.view.set_base_color((*rgb, alpha))
             mode = (
                 _ke.AlphaMode.BLEND
                 if alpha < 1.0
@@ -566,19 +568,21 @@ class SkinnedSurface:
 
     def apply_state(self, state: SkeletonState) -> SkinnedSurface:
         """Apply a SkeletonState to the skinned vertices."""
-        self._require_alive()
         if not hasattr(state, "compute_global_matrices"):
             raise TypeError("state must be a SkeletonState")
-        if state.num_joints() != self.skeleton_tree.num_joints():
-            raise ValueError("state skeleton does not match the skinned surface")
-        globals_ = state.compute_global_matrices()
+        return self.apply_global_matrices(state.compute_global_matrices())
+
+    def apply_global_matrices(self, matrices: npt.ArrayLike) -> SkinnedSurface:
+        """Apply (J, 4, 4) skeleton globals in surface space before inverse binds."""
+        if len(matrices) != self.skeleton_tree.num_joints():
+            raise ValueError("Skeleton joint count does not match the skinned surface")
         for part in self._parts:
-            matrices = _ke.animation.compute_skinning_matrices(
+            skinning = _ke.animation.compute_skinning_matrices(
                 part.asset.bone_node_indices,
                 part.asset.inverse_bind_matrices,
-                globals_,
+                matrices,
             )
-            part.view.update_skinning(matrices)
+            part.view.update_skinning(skinning)
         return self
 
     def apply_pose(

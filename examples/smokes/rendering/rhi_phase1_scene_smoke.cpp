@@ -39,6 +39,16 @@ RenderDocApi100Prefix* injectedRenderDocApi() {
 
 class Phase1SceneSmoke final : public App {
   public:
+    ~Phase1SceneSmoke() override {
+        // Release GL objects with a live context, then detach batches while
+        // their non-owning material pointers still refer to live members.
+        renderHookPipeline.reset();
+        renderHookVertexBuffer.reset();
+        rgba8PreviewFramebuffer.reset();
+        previewFramebuffer.reset();
+        close();
+    }
+
     void setup() override {
         getCamera().setCameraPos({0.0f, 3.0f, 8.0f});
         getCamera().setTargetPos({0.0f, 0.5f, 0.0f});
@@ -477,11 +487,13 @@ class Phase1SceneSmoke final : public App {
 } // namespace
 
 int main() {
-    Phase1SceneSmoke app;
-    app.initialize(320, 180, true, UpAxis::Y, Backend::BackendType::OpenGL,
-                   Scene::BackendType::Native, true);
-    app.start();
-    require(app.completed, "phase 1 scene smoke did not finish");
+    {
+        Phase1SceneSmoke app;
+        app.initialize(320, 180, true, UpAxis::Y, Backend::BackendType::OpenGL,
+                       Scene::BackendType::Native, true);
+        app.start(false);
+        require(app.completed, "phase 1 scene smoke did not finish");
+    }
     std::cout << "PASS: production Phase 1 scene renders Phong/PBR, alpha, "
                  "skinning, shadow, selection, debug/text, external instances, "
                  "repeated resize, and clean shutdown"

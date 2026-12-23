@@ -1,6 +1,9 @@
 // Exchange the editable prim hierarchy and viewport with a USD stage.
 #ifdef KANGENGINE_USE_USD
 #include "usd_scene_data.hpp"
+#include "asset/usd_loader.hpp"
+#include "animation/skeleton_math.hpp"
+#include "engine/scene/component/articulation_component.hpp"
 
 #include "engine/scene/io/scene_validation.hpp"
 #include "engine/scene/native/xform_token.hpp"
@@ -16,6 +19,8 @@
 #include <pxr/usd/usdPhysics/collisionAPI.h>
 #include <pxr/usd/usdPhysics/articulationRootAPI.h>
 #include <pxr/usd/usdPhysics/joint.h>
+#include <pxr/usd/usdPhysics/rigidBodyAPI.h>
+#include <pxr/usd/usdGeom/xformCache.h>
 #include <pxr/usd/usdShade/material.h>
 #include <pxr/usd/usdShade/shader.h>
 #include <algorithm>
@@ -414,7 +419,7 @@ void Exporter::writeChildren(const Prim& parent, const UsdPrim& target) {
     if (parent.getType() == PrimType::Mesh && parent.getRigidBody())
         names.insert("Visual");
     for (const auto* child : parent.getChildren()) {
-        if (child->getPath() == "/.Resources")
+        if (child->getPath() == "/.Resources" || editor.isPreview(child->getPath()))
             continue;
         const auto& name = child->getName();
         SceneValidation::checkName(parent, name);
@@ -477,6 +482,65 @@ void Exporter::writeChildren(const Prim& parent, const UsdPrim& target) {
     }
 }
 
+// Standalone robot exports can place the articulation API on the base link,
+// with joints and instanceable geometry in separate subtrees.
+static bool readRobotAsset(const UsdStageRefPtr& stage, SceneDocument& doc) {
+    const auto robot = stage->GetDefaultPrim();
+    if (!robot || !robot.IsA<UsdGeomXform>() ||
+        !robot.GetParent().IsPseudoRoot())
+        return false;
+    for (const auto& sibling : stage->GetPseudoRoot().GetChildren())
+        if (sibling != robot &&
+            sibling.GetTypeName() != TfToken("PhysicsScene"))
+            return false;
+    // Keep general scenes on the normal hierarchy-preserving path.
+    for (const auto& child : robot.GetChildren()) {
+        if (child.HasAPI<UsdPhysicsRigidBodyAPI>() ||
+            child.IsA<UsdPhysicsJoint>())
+            continue;
+        if (child.GetChildrenNames().empty())
+            return false;
+        for (const auto& item : child.GetChildren())
+            if (!item.IsA<UsdPhysicsJoint>())
+                return false;
+    }
+    for (const auto& base : robot.GetChildren()) {
+        if (!base.HasAPI<UsdPhysicsArticulationRootAPI>() ||
+            !base.HasAPI<UsdPhysicsRigidBodyAPI>())
+            continue;
+        const auto result = Asset::USDLoader::parseArticulation(
+            stage->GetRootLayer()->GetRealPath(), robot.GetPath().GetString());
+        const auto& data = result.articulation;
+        if (data.skeletonTree->nodeName(0) != base.GetName().GetString())
+            reject(base, "articulation root must be the free base");
+        auto* root = doc.scene.getRootPrim()->addChild(
+            robot.GetName().GetString(), PrimType::Xform);
+        root->setLocalMatrix(
+            matrix(UsdGeomXformCache().GetLocalToWorldTransform(base)));
+        ArticulationComponent::create(*root, data);
+        int idx = 0;
+        for (const auto& visual : data.visualGeoms) {
+            auto* body = root->getChild(visual.bodyName);
+            const auto name = "Visual_" + std::to_string(idx++);
+            auto* child = body->addChild(name, PrimType::Mesh);
+            auto mesh = std::make_shared<MeshData>(*visual.meshData);
+            const auto handle = doc.resources.registerMesh(name, mesh);
+            child->setMeshData(mesh);
+            child->getMeshComponent()->setResourceHandle(handle);
+            child->setLocalMatrix(
+                Animation::transformToMat4(visual.quat, visual.pos));
+            auto material = visual.material ? visual.material->clone()
+                                            : std::make_unique<PBRMaterial>();
+            doc.resources.registerMaterial(name, material.get());
+            child->setMaterial(material.get());
+            doc.materials.push_back(std::move(material));
+            child->addRenderComponent();
+        }
+        return true;
+    }
+    return false;
+}
+
 std::unique_ptr<SceneDocument> read(const fs::path& file) {
     TfErrorMark mark;
     const auto stage = UsdStage::Open(file.string());
@@ -508,7 +572,7 @@ std::unique_ptr<SceneDocument> read(const fs::path& file) {
         readState(world, root, doc->editor, world.GetAuthoredAttributes());
         readViewport(world, *doc);
         reader.readChildren(world, root);
-    } else {
+    } else if (!readRobotAsset(stage, *doc)) {
         reader.readChildren(stage->GetPseudoRoot(), root);
     }
     reader.resolveSkeletons();

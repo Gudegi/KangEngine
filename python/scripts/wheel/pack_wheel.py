@@ -75,6 +75,11 @@ def stage_project(
     if not readme.exists():
         readme = source.parent / "README.md"
     shutil.copy2(readme, destination / "README.md")
+    editor = Path("tools/kangengine_editor")
+    shutil.copytree(
+        source / editor, destination / editor,
+        ignore=shutil.ignore_patterns("addons", ".*", "__pycache__", "*.pyc"),
+    )
 
     shutil.copytree(
         source / "kangengine",

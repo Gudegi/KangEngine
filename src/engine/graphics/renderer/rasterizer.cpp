@@ -920,10 +920,12 @@ void Rasterizer::render(const glm::mat4& view, const glm::mat4& proj,
     rebuildShadowSamplingBindings(shadowTexture);
     renderOpaquePass(shadowTexture, sceneDrawTarget);
     recordRenderHooks(RenderHookPhase::AfterOpaque, sceneDrawTarget);
-    renderSkyboxPass(view, proj, sceneDrawTarget);
+    if (!_transparentBackground)
+        renderSkyboxPass(view, proj, sceneDrawTarget);
     renderTransparentPass(shadowTexture, sceneDrawTarget);
     recordRenderHooks(RenderHookPhase::AfterTransparent, sceneDrawTarget);
-    renderDebugOverlayPass(sceneDrawTarget);
+    if (_debugOverlayEnabled)
+        renderDebugOverlayPass(sceneDrawTarget);
 }
 
 RenderHookHandle Rasterizer::addRenderHook(RenderHookPhase phase,
@@ -1018,7 +1020,8 @@ void Rasterizer::renderOpaquePass(Backend::Texture* shadowTexture,
 
     const bool nativeWireframe = _graphicsDevice->supportsWireframe();
     auto prepared = _forwardPass.prepare(drawables, false,
-                                         _wireframeEnabled && !nativeWireframe);
+                                         _wireframeEnabled && !nativeWireframe,
+                                         _transparentBackground);
 
     auto encoder = _graphicsDevice->createCommandEncoder();
     auto pass = encoder->beginRenderPass(
@@ -1077,7 +1080,8 @@ void Rasterizer::renderTransparentPass(Backend::Texture* shadowTexture,
 
     const bool nativeWireframe = _graphicsDevice->supportsWireframe();
     auto prepared = _forwardPass.prepare(drawables, true,
-                                         _wireframeEnabled && !nativeWireframe);
+                                         _wireframeEnabled && !nativeWireframe,
+                                         _transparentBackground);
 
     auto encoder = _graphicsDevice->createCommandEncoder();
     auto pass = encoder->beginRenderPass(

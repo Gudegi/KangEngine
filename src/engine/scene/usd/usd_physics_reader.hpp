@@ -7,8 +7,9 @@
 
 namespace KE::Scene::USDReader {
 
-ArticulationJoint readJoint(const pxr::UsdPrim& prim);
-Asset::CollisionGeomDesc readCollider(const pxr::UsdPrim& prim, bool onBody);
+ArticulationJoint readJoint(const pxr::UsdPrim& prim, int rotationAxis = -1);
+Asset::CollisionGeomDesc readCollider(const pxr::UsdPrim& prim, bool onBody,
+                                      const pxr::UsdPrim& owner = {});
 
 } // namespace KE::Scene::USDReader
 #endif

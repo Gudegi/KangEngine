@@ -1,6 +1,6 @@
 // references : https://github.com/orangeduck/GenoViewPython/blob/main/resources/basic.fs
 #version 410 core
-layout(location = 0) out vec4 outColor;
+#import "forward_output.glsl"
 in vec3 Normal;
 in vec3 FragPos;
 in vec3 WorldPos;
@@ -85,5 +85,5 @@ void main() {
     float debugShadow = shadow * 0.6;
     vec3 lit = ambient.rgb * albedo +
                (1.0 - debugShadow) * (diffuse + specular);
-    outColor = vec4(lit * ShadowCascadeTint(), vColor.a);
+    writeForwardColor(vec4(lit * ShadowCascadeTint(), vColor.a));
 }

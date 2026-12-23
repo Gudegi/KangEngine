@@ -2974,29 +2974,27 @@ void OpenGLFramebuffer::blitToScreen(int scrWidth, int scrHeight) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
-std::vector<uint8_t> OpenGLFramebuffer::readColorPixels(bool flipY) {
-    std::vector<uint8_t> pixels(static_cast<std::size_t>(_desc.width) *
-                                static_cast<std::size_t>(_desc.height) * 3);
-    if (_desc.depthOnly || _desc.width <= 0 || _desc.height <= 0)
+std::vector<uint8_t> OpenGLFramebuffer::readColorPixels(bool flipY, bool withAlpha) {
+    if (_desc.width <= 0 || _desc.height <= 0)
+        return {};
+    const size_t stride = size_t(_desc.width) * colorChannels(withAlpha);
+    std::vector<uint8_t> pixels(stride * _desc.height);
+    if (_desc.depthOnly)
         return pixels;
-
-    std::vector<uint8_t> raw(pixels.size());
     glBindFramebuffer(GL_READ_FRAMEBUFFER, _fbo);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    // TODO: more efficient color formats control for all system.
-    glReadPixels(0, 0, _desc.width, _desc.height, GL_RGB, GL_UNSIGNED_BYTE,
-                 raw.data());
-    // restore GL state
+    glReadPixels(0, 0, _desc.width, _desc.height, withAlpha ? GL_RGBA : GL_RGB,
+                 GL_UNSIGNED_BYTE, pixels.data());
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
 
-    for (int y = 0; y < _desc.height; ++y) {
-        const int srcY = flipY ? (_desc.height - 1 - y) : y;
-        const auto src = static_cast<std::size_t>(srcY) * _desc.width * 3;
-        const auto dst = static_cast<std::size_t>(y) * _desc.width * 3;
-        std::copy(raw.begin() + src, raw.begin() + src + _desc.width * 3,
-                  pixels.begin() + dst);
+    if (flipY) {
+        for (int y = 0; y < _desc.height / 2; ++y) {
+            auto row = pixels.begin() + y * stride;
+            std::swap_ranges(row, row + stride,
+                             pixels.begin() + (_desc.height - y - 1) * stride);
+        }
     }
     return pixels;
 }

@@ -1,72 +1,77 @@
 #include "motion_sequencer_panel.hpp"
 #include "panel_layout.hpp"
-#include "engine/graphics/material/colors.hpp"
+#include "animation/frame_time.hpp"
+#include "editor_widgets.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
 namespace KE {
 
+using Animation::playbackTime;
+using Animation::snapFrame;
+
+static const ImGuiID playbackFocus = ImHashStr("##motionPlaybackFocus");
+
+bool MotionSequencerPanel::hasPlaybackFocus() {
+    const auto* window = GImGui->NavWindow;
+    return window && window->StateStorage.GetInt(playbackFocus, -1) == ImGui::GetFrameCount();
+}
+
 class MotionSequencerPanel::MotionSequence : public UI::SequenceInterface {
   public:
-    MotionSequence(int frameMax, const std::vector<std::string>& labels,
-                   const std::vector<int>& ends, int currentFrame, bool loop)
-        : _frameMax(frameMax), _labels(labels), _ends(ends),
-          _starts(labels.size(), 0), _currentFrame(currentFrame), _loop(loop) {}
+    explicit MotionSequence(MotionSequencerPanel& panel) : _panel(panel) {}
 
     int GetFrameMin() const override { return 0; }
-    int GetFrameMax() const override { return _frameMax; }
+    int GetFrameMax() const override { return _panel._numFrames - 1; }
     int GetItemCount() const override {
-        return static_cast<int>(_labels.size());
+        return static_cast<int>(_panel._keyTracks.empty()
+                                    ? _panel._tracks.size()
+                                    : _panel._keyTracks.size());
+    }
+    const UI::KeyTrack* GetKeyTrack(int index) const override {
+        return _panel._keyTracks.empty() ? nullptr : &_panel._keyTracks.at(index);
     }
     const char* GetItemLabel(int index) const override {
-        return _labels.at(static_cast<size_t>(index)).c_str();
+        if (const auto* track = GetKeyTrack(index))
+            return track->label.c_str();
+        return _panel._tracks.at(index).name.c_str();
     }
     int GetItemCurrentFrame(int index) const override {
-        if (_labels.size() <= 1)
+        if (_panel._tracks.size() <= 1)
             return -1;
-        const int end = _ends.at(static_cast<size_t>(index));
-        const int playbackFrames = end + 1;
-        if (_loop && playbackFrames > 0)
-            return _currentFrame % playbackFrames;
-        return std::min(_currentFrame, end);
+        // Loop in seconds before projecting onto the timeline grid. Rounding
+        // the period to whole display frames would accumulate drift each lap.
+        const auto& track = _panel._tracks.at(index);
+        return static_cast<int>(Animation::playbackFrame(
+            _panel._time, _panel._fps, track.end + 1, _panel._loop,
+            std::pair{0.0, track.period}));
     }
     const char* GetCollapseFmt() const override { return "%d Frames"; }
 
     void Get(int index, int** start, int** end, int* type,
              unsigned int* color) override {
         const size_t item = static_cast<size_t>(index);
+        auto& track = _panel._tracks.at(item);
         if (start)
-            *start = &_starts.at(item);
+            *start = &track.start;
         if (end)
-            *end = &_ends.at(item);
+            *end = &track.end;
         if (type)
             *type = 0;
-        if (color) {
-            constexpr ColorType colors[] = {
-                ColorType::PASTEL_SKY,    ColorType::PASTEL_GREEN,
-                ColorType::PASTEL_CORAL,  ColorType::PASTEL_PURPLE,
-                ColorType::PASTEL_YELLOW,
-            };
-            const Color& pg = ColorLibrary::get(
-                colors[item % (sizeof(colors) / sizeof(colors[0]))]);
-            *color =
-                ImGui::ColorConvertFloat4ToU32(ImVec4(pg.r, pg.g, pg.b, pg.a));
-        }
+        if (color)
+            *color = editorTheme().trackColor(item);
     }
 
   private:
-    int _frameMax = 0;
-    const std::vector<std::string>& _labels;
-    std::vector<int> _ends;
-    std::vector<int> _starts;
-    int _currentFrame = 0;
-    bool _loop = true;
+    MotionSequencerPanel& _panel;
 };
 
 MotionSequencerPanel::MotionSequencerPanel() : Panel("Motion Sequencer") {}
@@ -74,60 +79,103 @@ MotionSequencerPanel::MotionSequencerPanel() : Panel("Motion Sequencer") {}
 MotionSequencerPanel::~MotionSequencerPanel() {}
 
 void MotionSequencerPanel::setMotion(std::string motionName, int numFrames,
-                                     float fps) {
+                                     double fps) {
     setMotions({std::move(motionName)}, {numFrames}, {fps});
 }
 
 void MotionSequencerPanel::setMotions(std::vector<std::string> motionNames,
                                       std::vector<int> numFrames,
-                                      std::vector<float> fps) {
+                                      std::vector<double> fps) {
     if (motionNames.empty() || motionNames.size() != numFrames.size() ||
         motionNames.size() != fps.size())
         throw std::invalid_argument(
             "setMotions requires equally sized, non-empty track arrays");
 
-    _fps = 1e-6f;
-    for (float rate : fps)
-        _fps = std::max(_fps, rate);
-    _trackNames = std::move(motionNames);
-    _trackEndFrames.clear();
-    _trackEndFrames.reserve(numFrames.size());
-    _numFrames = 1;
+    const double grid = std::max(1e-6, *std::max_element(fps.begin(), fps.end()));
+    std::vector<MotionTrack> tracks;
+    tracks.reserve(numFrames.size());
+    int length = 1;
     for (size_t i = 0; i < numFrames.size(); ++i) {
         const int frames = std::max(1, numFrames[i]);
-        const float rate = std::max(1e-6f, fps[i]);
-        const int end = std::max(
-            0, static_cast<int>(
-                   std::ceil(static_cast<float>(frames) * _fps / rate)) -
-                   1);
-        _trackEndFrames.push_back(end);
-        _numFrames = std::max(_numFrames, end + 1);
+        const double rate = std::max(1e-6, fps[i]);
+        const double span = snapFrame(frames * (grid / rate));
+        if (!std::isfinite(span) || span > std::numeric_limits<int>::max())
+            throw std::invalid_argument("Motion exceeds the timeline frame limit");
+        const int samples = static_cast<int>(std::ceil(span));
+        tracks.push_back({std::move(motionNames[i]), 0, samples - 1, frames / rate});
+        length = std::max(length, samples);
     }
-    _motionName = _trackNames.size() == 1
-                      ? _trackNames.front()
-                      : std::to_string(_trackNames.size()) + " motions";
-    _time = 0.0f;
+
+    static std::atomic<uint64_t> nextMotionId{1};
+    _motionId = nextMotionId.fetch_add(1, std::memory_order_relaxed);
+    _tracks = std::move(tracks);
+    _contacts.clear();
+    setKeyTracks({});
+    _editRange.reset();
+    _requestedFocus.reset();
+    _numFrames = length;
+    _fps = grid;
+    _visibleFrames = 0;
+    _time = 0.0;
     _firstFrame = 0;
     _selectedTrack = -1;
     clearLoopRange();
+}
+
+void MotionSequencerPanel::setMotionName(std::string name) {
+    if (_tracks.size() == 1)
+        _tracks.front().name = std::move(name);
 }
 
 void MotionSequencerPanel::clearMotions() {
     setPlaying(false);
-    _motionName = "Motion";
-    _trackNames.clear();
-    _trackEndFrames.clear();
+    _motionId = 0;
+    _tracks.clear();
+    _contacts.clear();
+    setKeyTracks({});
+    _editRange.reset();
+    _requestedFocus.reset();
     _numFrames = 1;
-    _fps = 30.0f;
-    _time = 0.0f;
+    _fps = 30.0;
+    _time = 0.0;
     _firstFrame = 0;
     _selectedTrack = -1;
     clearLoopRange();
 }
 
-void MotionSequencerPanel::setCurrentTime(float time) {
-    _time = std::max(0.0f, time);
-    wrapOrClampTime();
+int MotionSequencerPanel::frameAtTime(double time, double fps, int count, bool loop) {
+    if (count < 1 || !std::isfinite(fps) || fps <= 0 || !std::isfinite(time))
+        throw std::invalid_argument("Expected finite time and a positive frame count and FPS");
+    return static_cast<int>(Animation::playbackFrame(time, fps, count, loop));
+}
+
+void MotionSequencerPanel::setCurrentTime(double time) {
+    _time = playbackTime(time, _fps, _numFrames, _loop,
+                         _playing ? loopRangeTimes() : std::nullopt);
+}
+
+bool MotionSequencerPanel::advance(
+    double dt, std::optional<std::pair<double, double>> bounds) {
+    if (!_playing)
+        return false;
+    const double previous = _time;
+    _time = playbackTime(_time + std::max(0.0, dt) * _timeScale, _fps,
+                         _numFrames, _loop, bounds ? bounds : loopRangeTimes());
+    if (!_loop && _time >= duration())
+        setPlaying(false);
+    return _time != previous;
+}
+
+int MotionSequencerPanel::sourceFrame(int count, double fps) const {
+    return count == _numFrames && fps == _fps
+               ? currentFrame()
+               : frameAtTime(_time, fps, count, _loop);
+}
+
+void MotionSequencerPanel::seekSourceFrame(int frame, int count, double fps) {
+    if (count < 1 || !std::isfinite(fps) || fps <= 0.0)
+        throw std::invalid_argument("Expected a positive frame count and FPS");
+    _time = std::clamp(frame, 0, count - 1) / fps;
 }
 
 void MotionSequencerPanel::setPlaying(bool playing) {
@@ -139,7 +187,9 @@ void MotionSequencerPanel::setPlaying(bool playing) {
 
 void MotionSequencerPanel::setCurrentFrame(int frame) {
     setPlaying(false);
-    setFrame(frame);
+    seekSourceFrame(frame, _numFrames, _fps);
+    if (_onFrameChanged)
+        _onFrameChanged(currentFrame());
 }
 
 void MotionSequencerPanel::setTimeScale(float timeScale) {
@@ -165,6 +215,125 @@ void MotionSequencerPanel::setOverlayWidthRatio(float ratio) {
     _overlayWidthRatio = std::clamp(ratio, 0.1f, 1.0f);
 }
 
+void MotionSequencerPanel::setView(int firstFrame, bool expanded,
+                                    int selectedTrack, bool fitToContent) {
+    _firstFrame = std::clamp(firstFrame, 0, _numFrames - 1);
+    _expanded = expanded;
+    _selectedTrack = selectedTrack;
+    _fitToContent = fitToContent;
+}
+
+void UI::TimelineCurve::fit(int first, int last) {
+    const auto limits = [first, last](const CurveSeries& line) {
+        const auto [lo, hi] = std::minmax_element(line.samples.begin() + first, line.samples.begin() + last + 1);
+        return std::make_pair(*lo, *hi);
+    };
+    const auto scale = [](CurveSeries& line, float lo, float hi) {
+        const float center = (lo + hi) * 0.5f;
+        const float radius = std::max(line.minSpan, hi - lo) * 0.6f;
+        line.low = center - radius;
+        line.high = center + radius;
+    };
+    auto [lo, hi] = limits(*this);
+    for (auto& line : overlays) {
+        const auto [bottom, top] = limits(line);
+        // Keep a reference on the active scale so absolute offsets stay visible.
+        if (independent(line)) {
+            scale(line, bottom, top);
+        } else {
+            lo = std::min(lo, bottom);
+            hi = std::max(hi, top);
+        }
+    }
+    scale(*this, lo, hi);
+}
+
+void MotionSequencerPanel::fitVisibleValues(UI::TimelineCurve& curve) const {
+    if (_fitToContent || _visibleFrames <= 0) {
+        curve.fit(0, _numFrames - 1);
+        return;
+    }
+    const int first = std::clamp(_firstFrame, 0, _numFrames - 1);
+    const int count = static_cast<int>(std::min(std::ceil(double(_visibleFrames)), double(_numFrames - first)));
+    curve.fit(first, first + count - 1);
+}
+
+static void checkSamples(const std::vector<float>& samples, int frames) {
+    if (samples.size() != size_t(frames) ||
+        !std::all_of(samples.begin(), samples.end(), [](float v) { return std::isfinite(v); }))
+        throw std::invalid_argument("Expected one finite curve sample per frame");
+}
+
+void MotionSequencerPanel::setCurve(UI::TimelineCurve curve, CurveBounds bounds) {
+    const auto check = [this](const UI::CurveSeries& line) {
+        checkSamples(line.samples, _numFrames);
+        if (line.axis < -1 || line.axis > 2 || !std::isfinite(line.minSpan) || line.minSpan <= 0)
+            throw std::invalid_argument("Expected axis -1..2 and a positive curve span");
+    };
+    if (_keyTracks.size() != 1 && _keyTracks.size() != 1 + curve.overlays.size())
+        throw std::invalid_argument("Curve tracks must match the active curve and its overlays");
+    check(curve);
+    if (!curve.tangents.empty() && curve.tangents.size() != _keyTracks.front().intervals.size())
+        throw std::invalid_argument("Expected one tangent pair per marker");
+    for (const auto& pair : curve.tangents)
+        for (const auto slope : pair)
+            if (slope && !std::isfinite(*slope))
+                throw std::invalid_argument("Expected finite tangent slopes");
+    for (size_t i = 0; i < _keyTracks.size(); ++i) {
+        const auto& track = _keyTracks[i];
+        if (i && (track.label != curve.overlays[i - 1].label ||
+                  (curve.overlays[i - 1].reference && !track.intervals.empty())))
+            throw std::invalid_argument("Invalid editable curve overlay");
+        int previous = -1;
+        for (const auto& key : track.intervals) {
+            if (key[0] != key[1] || key[0] <= previous || key[0] >= _numFrames)
+                throw std::invalid_argument("Curve markers must be increasing single frames inside the clip");
+            previous = key[0];
+        }
+    }
+    for (const auto& line : curve.overlays) {
+        check(line);
+        for (int frame : line.markers)
+            if (frame < 0 || frame >= _numFrames)
+                throw std::invalid_argument("Overlay marker outside the clip");
+    }
+    fitVisibleValues(curve);
+    if (bounds) {
+        if (!std::isfinite(bounds->first) || !std::isfinite(bounds->second) ||
+            bounds->first >= bounds->second)
+            throw std::invalid_argument("Expected increasing finite curve bounds");
+        std::tie(curve.low, curve.high) = *bounds;
+    }
+    _curve = std::move(curve);
+}
+
+void MotionSequencerPanel::setCurvePreview(std::vector<float> samples, int overlay) {
+    if (!_curve)
+        throw std::invalid_argument("No active curve");
+    checkSamples(samples, _numFrames);
+    auto& line = overlay < 0 ? static_cast<UI::CurveSeries&>(*_curve) : _curve->overlays.at(overlay);
+    line.preview = std::move(samples);
+}
+
+void MotionSequencerPanel::setKeySelection(const std::vector<std::pair<int, int>>& keys) {
+    _selection.reset();
+    for (auto& track : _keyTracks)
+        track.selected.clear();
+    for (auto [row, index] : keys) {
+        auto& track = _keyTracks.at(row);
+        if (track.selected.empty())
+            track.selected.resize(track.intervals.size());
+        track.selected.at(index) = true;
+        const auto [start, end] = track.intervals[index];
+        if (!_selection)
+            _selection.emplace(start, end);
+        else {
+            _selection->first = std::min(_selection->first, start);
+            _selection->second = std::max(_selection->second, end);
+        }
+    }
+}
+
 void MotionSequencerPanel::setLegendWidth(float width) {
     _legendWidth = std::clamp(width, 96.0f, 420.0f);
 }
@@ -185,66 +354,41 @@ void MotionSequencerPanel::handlePlaybackShortcuts() {
 
 void MotionSequencerPanel::processPlaybackShortcuts(bool accelerate,
                                                    bool togglePlayback) {
-    if (!GImGui || !GImGui->WithinFrameScope)
+    if (!GImGui || !GImGui->WithinFrameScope || (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled))
         return;
     const int frame = ImGui::GetFrameCount();
     if (frame == _lastPlaybackShortcutFrame)
         return;
     _lastPlaybackShortcutFrame = frame;
-    const ImGuiIO& io = ImGui::GetIO();
-    if (_trackNames.empty() || io.WantTextInput || ImGui::IsAnyItemActive() ||
-        io.KeyCtrl || io.KeyAlt || io.KeySuper ||
-        ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
-        _leftArrowHoldTime = _rightArrowHoldTime = 0.0f;
+    if (_tracks.empty()) {
+        _shortcuts = {};
         return;
     }
-    if (togglePlayback && ImGui::IsKeyPressed(ImGuiKey_Space, false))
+    bool toggle = false;
+    auto seek = _shortcuts.read(currentFrame(), _numFrames - 1, accelerate,
+                                togglePlayback ? &toggle : nullptr);
+    if (toggle)
         setPlaying(!isPlaying());
-    if (ImGui::IsKeyPressed(ImGuiKey_Home, false))
-        setCurrentFrame(0);
-    else if (ImGui::IsKeyPressed(ImGuiKey_End, false))
-        setCurrentFrame(_numFrames - 1);
-    else
-        handleFrameShortcuts(accelerate);
+    if (seek)
+        setCurrentFrame(*seek);
 }
 
-void MotionSequencerPanel::handleFrameShortcuts(bool accelerate) {
-    const ImGuiIO& io = ImGui::GetIO();
-    _leftArrowHoldTime = ImGui::IsKeyDown(ImGuiKey_LeftArrow)
-                             ? _leftArrowHoldTime + io.DeltaTime
-                             : 0.0f;
-    _rightArrowHoldTime = ImGui::IsKeyDown(ImGuiKey_RightArrow)
-                              ? _rightArrowHoldTime + io.DeltaTime
-                              : 0.0f;
+float MotionSequencerPanel::logicalPx(float value) const {
+    return _uiScale.logicalPx(value) * panelScale();
+}
 
-    const int leftStep = accelerate && _leftArrowHoldTime >= 5.0f ? 30 : 1;
-    const int rightStep = accelerate && _rightArrowHoldTime >= 5.0f ? 30 : 1;
-    const int leftPresses = ImGui::GetKeyPressedAmount(
-        ImGuiKey_LeftArrow, io.KeyRepeatDelay, io.KeyRepeatRate);
-    const int rightPresses = ImGui::GetKeyPressedAmount(
-        ImGuiKey_RightArrow, io.KeyRepeatDelay, io.KeyRepeatRate);
-    const int stepOffset = rightPresses * rightStep - leftPresses * leftStep;
-    if (stepOffset == 0)
-        return;
-    setCurrentFrame(currentFrame() + stepOffset);
+float MotionSequencerPanel::trackHeight() const {
+    return std::ceil(std::max(logicalPx(20.0f),
+                              ImGui::GetTextLineHeight() + logicalPx(8.0f)));
 }
 
 void MotionSequencerPanel::buildPanel() {
+    const float rowHeight = trackHeight();
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    _uiScale.update(static_cast<int>(viewport->WorkSize.x * viewport->DpiScale),
-                    static_cast<int>(viewport->WorkSize.y * viewport->DpiScale),
-                    static_cast<int>(viewport->WorkSize.x),
-                    static_cast<int>(viewport->WorkSize.y), viewport->DpiScale);
-    const auto logicalPx = [this](float value) {
-        return _uiScale.logicalPx(value);
-    };
-    const ImGuiStyle& style = ImGui::GetStyle();
     const float panelPaddingY = logicalPx(10.0f);
     const float itemSpacingY = logicalPx(6.0f);
-    const float rowHeight = static_cast<float>(std::ceil(std::max(
-        logicalPx(20.0f), ImGui::GetTextLineHeight() + logicalPx(8.0f))));
     const float sequencerMinHeight =
-        rowHeight * (static_cast<float>(_trackNames.size()) + 1.0f) +
+        rowHeight * (static_cast<float>(_tracks.size()) + 1.0f) +
         logicalPx(8.0f);
     const float expandedMinHeight = panelPaddingY * 2.0f +
                                     ImGui::GetFrameHeight() * 3.0f +
@@ -312,37 +456,60 @@ void MotionSequencerPanel::buildPanel() {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
                         ImVec2(logicalPx(8.0f), itemSpacingY));
     ImGui::Begin(name().c_str(), nullptr, windowFlags);
-    // Preserve built-in arrow acceleration and leave Space to the application.
+    drawTimeline(rowHeight);
+    ImGui::End();
+    ImGui::PopStyleVar(4);
+}
+
+std::pair<std::string, bool> MotionSequencerPanel::buildTimeline() {
+    if (!GImGui || !GImGui->WithinFrameScope)
+        return {};
+    ImGui::PushID(this);
+    auto result = drawTimeline(trackHeight());
+    ImGui::PopID();
+    return result;
+}
+
+void MotionSequencerPanel::frameRange(int first, int last) {
+    if (first < 0 || last < first || last >= _numFrames)
+        throw std::invalid_argument("Focus range outside the timeline");
+    _requestedFocus = std::make_pair(first, last);
+}
+
+std::pair<std::string, bool> MotionSequencerPanel::drawTimeline(float rowHeight) {
+    _contactRow = -1;
+    _keyInput = {};
+    const ImGuiStyle& style = ImGui::GetStyle();
+    // App owns Space, including when a timeline child has keyboard focus.
+    if (_playbackManaged && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) &&
+        !(GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled))
+        GImGui->NavWindow->StateStorage.SetInt(playbackFocus, ImGui::GetFrameCount());
     processPlaybackShortcuts(true, false);
 
-    const float d = duration();
-    const float playbackD = playbackDuration();
-    const float playbackTime = _loop && playbackD > 1e-6f
-                                   ? std::fmod(_time, playbackD)
-                                   : std::clamp(_time, 0.0f, d);
-    const float displayTime = std::min(playbackTime, d);
-    const auto buttonWidth = [&style](const char* label) {
-        return ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.0f;
-    };
+    const double d = duration();
+    const double displayTime = std::min(_time, d);
+    using EditorWidgets::buttonWidth;
+    using EditorWidgets::checkboxWidth;
+    using EditorWidgets::sameLineIfFits;
+    using EditorWidgets::toolbarDivider;
     const auto buttonMinWidth = [&](const char* label, float minWidth) {
         return std::max(logicalPx(minWidth), buttonWidth(label));
     };
-    const auto checkboxWidth = [&style](const char* label) {
-        return ImGui::GetFrameHeight() + style.ItemInnerSpacing.x +
-               ImGui::CalcTextSize(label).x;
-    };
     const char* foldLabel = _folded ? "Show" : "Hide";
-    if (ImGui::Button(foldLabel,
-                      ImVec2(buttonMinWidth(foldLabel, 52.0f), 0.0f)))
+    if (EditorWidgets::button(foldLabel, "quiet", buttonMinWidth(foldLabel, 52.0f)))
         _folded = !_folded;
-    ImGui::SameLine();
-    ImGui::Text("%d HZ", static_cast<int>(_fps));
-    ImGui::SameLine();
+    ImGui::SetItemTooltip("Show or hide timeline tracks and playback controls");
+    toolbarDivider();
     const float frameInputWidth = ImGui::CalcTextSize("000000").x +
                                   style.FramePadding.x * 2.0f;
-    const float statusWidth = ImGui::CalcTextSize("Frame").x + frameInputWidth +
-        ImGui::CalcTextSize("/000000  0000.000s / 0000.000s").x +
-        style.ItemSpacing.x * 2.0f;
+    const float frameWidth = ImGui::CalcTextSize("Frame").x + style.ItemSpacing.x + frameInputWidth;
+    sameLineIfFits(frameWidth);
+    // Reserve enough digits for the end of the clip so Play stays put while scrubbing.
+    const int lastFrame = std::max(_numFrames - 1, 0);
+    char time[96];
+    std::snprintf(time, sizeof(time), "/ %d    %.3f / %.3f s    %.5g fps", lastFrame, d, d, _fps);
+    const float statusWidth = frameWidth + style.ItemSpacing.x +
+        std::max(ImGui::CalcTextSize(time).x, ImGui::CalcTextSize("/ 000    00.000 / 00.000 s    00 fps").x);
     const float statusStartX = ImGui::GetCursorPosX();
     const float playButtonWidth =
         std::max(buttonMinWidth("Play", 58.0f), buttonMinWidth("Pause", 58.0f));
@@ -350,92 +517,182 @@ void MotionSequencerPanel::buildPanel() {
         std::max(logicalPx(75.0f), ImGui::CalcTextSize("4.00").x +
                                        ImGui::GetFrameHeight() +
                                        style.FramePadding.x * 4.0f);
-    constexpr int inlineControlCount = 8;
-    const float inlineControlsWidth =
-        playButtonWidth + buttonWidth("Reset") + checkboxWidth("Loop") +
-        checkboxWidth("fit whole motion") + buttonWidth("0.3") +
-        buttonWidth("0.5") + buttonWidth("1.0") + speedSliderWidth +
-        style.ItemInnerSpacing.x + ImGui::CalcTextSize("Speed").x +
-        style.ItemSpacing.x * static_cast<float>(inlineControlCount - 1);
-    const bool inlineControls =
-        ImGui::GetContentRegionAvail().x >=
-        statusWidth + style.ItemSpacing.x + inlineControlsWidth;
+    // Reserve the right edge for framing. Starting a loop must not move the selection buttons.
+    const float gap = style.ItemSpacing.x;
+    float groupWidth = checkboxWidth("Fit clip");
+    if (_editRange)
+        groupWidth += gap + buttonWidth("Frame Range");
+    if (_curve)
+        groupWidth += gap + buttonWidth("Fit Values");
+    if (!_keyTracks.empty())
+        groupWidth += 2 * gap + buttonWidth("Frame Selected") + buttonWidth("Play Selected");
+    const float transportWidth = playButtonWidth + buttonWidth("Reset") + checkboxWidth("Loop") + 2 * gap;
+    const float speedWidth = speedSliderWidth + style.ItemInnerSpacing.x + ImGui::CalcTextSize("Speed").x;
+    const float rangeWidth = buttonWidth("Range") + (_keyTracks.empty() ? 0.f : gap + buttonWidth("Full Clip"));
+    // A toolbar divider occupies one spacing unit with one gap on each side.
+    const float divider = 3 * gap;
+    const float available = ImGui::GetContentRegionAvail().x;
+    const float fixed = transportWidth + 2 * divider + rangeWidth + gap + groupWidth;
+    const bool compact = available < statusWidth + gap + fixed + speedWidth + gap + buttonWidth("Presets");
+    const float readout = compact ? frameWidth + gap + ImGui::CalcTextSize("/ 000000").x : statusWidth;
+    const bool inlineControls = available >= readout + gap + transportWidth;
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Frame");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(frameInputWidth);
     int inputFrame = currentFrame();
-    ImGui::BeginDisabled(_trackNames.empty());
+    ImGui::BeginDisabled(_tracks.empty());
     if (ImGui::InputInt("##current_frame", &inputFrame, 0, 0,
                         ImGuiInputTextFlags_EnterReturnsTrue))
         setCurrentFrame(inputFrame);
     ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::Text("/%d  %.3fs / %.3fs", std::max(_numFrames - 1, 0), displayTime, d);
+    if (compact && !_folded)
+        std::snprintf(time, sizeof(time), "/ %d", lastFrame);
+    else
+        std::snprintf(time, sizeof(time), "/ %d    %.3f / %.3f s    %.5g fps", lastFrame, displayTime, d, _fps);
+    sameLineIfFits(ImGui::CalcTextSize(time).x);
+    ImGui::TextDisabled("%s", time);
+    ImGui::SetItemTooltip("%.3f s / %.3f s    %.5g fps", displayTime, d, _fps);
 
-    if (_folded) {
-        ImGui::End();
-        ImGui::PopStyleVar(4);
-        return;
-    }
+    if (_folded)
+        return {};
 
-    if (inlineControls) {
-        ImGui::SameLine();
-        ImGui::SetCursorPosX(statusStartX + statusWidth + style.ItemSpacing.x);
-    }
-    if (ImGui::Button(_playing ? "Pause" : "Play",
-                      ImVec2(playButtonWidth, 0.0f)))
+    if (inlineControls)
+        ImGui::SameLine(statusStartX + readout + gap);
+    const auto action = UI::playbackButtons(_playing, _loop, playButtonWidth, false);
+    if (action == UI::PlaybackAction::Toggle)
         setPlaying(!_playing);
-    ImGui::SameLine();
-    if (ImGui::Button("Reset"))
+    else if (action == UI::PlaybackAction::Reset)
         setCurrentFrame(0);
-    ImGui::SameLine();
-    ImGui::Checkbox("Loop", &_loop);
-    ImGui::SameLine();
-    const bool fitToContentChanged =
-        ImGui::Checkbox("fit whole motion", &_fitToContent);
-    ImGui::SameLine();
-    if (ImGui::Button("0.3"))
-        _timeScale = 0.3f;
-    ImGui::SameLine();
-    if (ImGui::Button("0.5"))
-        _timeScale = 0.5f;
-    ImGui::SameLine();
-    if (ImGui::Button("1.0"))
-        _timeScale = 1.0f;
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(speedSliderWidth);
-    ImGui::SliderFloat("Speed", &_timeScale, 0.0f, 4.0f);
-
-    ImGui::BeginDisabled(!_loop || _trackNames.empty());
-    bool useRange = _loopRange.has_value();
-    if (ImGui::Checkbox("Loop range", &useRange)) {
-        if (useRange)
-            setLoopRange(0, _numFrames - 1);
-        else
-            clearLoopRange();
+    toolbarDivider();
+    const auto speedSlider = [&] {
+        ImGui::SetNextItemWidth(speedSliderWidth);
+        ImGui::SliderFloat("Speed", &_timeScale, 0.0f, 4.0f, "%.2fx");
+    };
+    char speed[32];
+    std::snprintf(speed, sizeof(speed), "%.2fx###speed", _timeScale);
+    if (!compact) {
+        sameLineIfFits(speedWidth);
+        speedSlider();
     }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!useRange);
-    auto [startFrame, endFrame] =
-        _loopRange.value_or(std::make_pair(0, _numFrames - 1));
-    ImGui::SetNextItemWidth(frameInputWidth);
-    if (ImGui::InputInt("Start", &startFrame, 0, 0,
-                        ImGuiInputTextFlags_EnterReturnsTrue))
-        setLoopRange(std::clamp(startFrame, 0, endFrame), endFrame);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(frameInputWidth);
-    if (ImGui::InputInt("End", &endFrame, 0, 0,
-                        ImGuiInputTextFlags_EnterReturnsTrue))
-        setLoopRange(_loopRange->first,
-                     std::clamp(endFrame, _loopRange->first, _numFrames - 1));
+    const char* presets = compact ? speed : "Presets";
+    sameLineIfFits(buttonWidth(presets));
+    if (ImGui::Button(presets))
+        ImGui::OpenPopup("Playback speed");
+    ImGui::SetItemTooltip("Playback speed and presets");
+    if (ImGui::BeginPopup("Playback speed")) {
+        if (compact)
+            speedSlider();
+        for (float rate : {0.3f, 0.5f, 1.0f, 1.5f, 2.0f}) {
+            char label[16];
+            std::snprintf(label, sizeof(label), "%gx", rate);
+            if (ImGui::Selectable(label, _timeScale == rate))
+                _timeScale = rate;
+        }
+        ImGui::EndPopup();
+    }
+
+    toolbarDivider();
+    sameLineIfFits(buttonWidth("Range"));
+    ImGui::BeginDisabled(!_loop || _tracks.empty());
+    if (EditorWidgets::button("Range", _loopRange ? "selected" : "neutral", 0,
+                              "Playback range (Shift+drag the ruler)"))
+        ImGui::OpenPopup("Playback range");
+    if (ImGui::BeginPopup("Playback range")) {
+        bool useRange = _loopRange.has_value();
+        if (ImGui::Checkbox("Loop range", &useRange)) {
+            if (useRange)
+                setLoopRange(0, _numFrames - 1);
+            else
+                clearLoopRange();
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!useRange);
+        auto [startFrame, endFrame] =
+            _loopRange.value_or(std::make_pair(0, _numFrames - 1));
+        ImGui::SetNextItemWidth(frameInputWidth);
+        if (ImGui::InputInt("Start", &startFrame, 0, 0,
+                            ImGuiInputTextFlags_EnterReturnsTrue))
+            setLoopRange(std::clamp(startFrame, 0, endFrame), endFrame);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(frameInputWidth);
+        if (ImGui::InputInt("End", &endFrame, 0, 0,
+                            ImGuiInputTextFlags_EnterReturnsTrue))
+            setLoopRange(_loopRange->first,
+                         std::clamp(endFrame, _loopRange->first, _numFrames - 1));
+        ImGui::EndDisabled();
+        ImGui::EndPopup();
+    }
     ImGui::EndDisabled();
-    ImGui::EndDisabled();
+
+    if (!_keyTracks.empty() && _loopRange) {
+        sameLineIfFits(buttonWidth("Full Clip"));
+        if (EditorWidgets::button("Full Clip", "quiet"))
+            clearLoopRange();
+        ImGui::SetItemTooltip("Clear the playback range without changing the edit range");
+    }
 
     int frame = currentFrame();
-    MotionSequence sequence(std::max(_numFrames - 1, 0), _trackNames,
-                            _trackEndFrames, frame, _loop);
+    MotionSequence sequence(*this);
     UI::SequencerConfig config;
+    EditorWidgets::alignEnd(groupWidth);
+    if (_editRange) {
+        if (EditorWidgets::button("Frame Range", "quiet"))
+            _requestedFocus = _editRange;
+        ImGui::SetItemTooltip("Zoom to the edit range without changing playback");
+        sameLineIfFits(checkboxWidth("Fit clip"));
+    }
+    const bool fitToContentChanged = ImGui::Checkbox("Fit clip", &_fitToContent);
+    ImGui::SetItemTooltip("Fit all frames. Use the wheel to zoom around the pointer.");
+    if (_curve) {
+        sameLineIfFits(buttonWidth("Fit Values"));
+        if (EditorWidgets::button("Fit Values", "quiet") || (fitToContentChanged && _fitToContent))
+            fitVisibleValues(*_curve);
+        ImGui::SetItemTooltip("Fit the vertical range to the visible frames");
+    }
+    if (!_keyTracks.empty()) {
+        sameLineIfFits(buttonWidth("Frame Selected"));
+        ImGui::BeginDisabled(!_selection);
+        if (EditorWidgets::button("Frame Selected", "quiet"))
+            _requestedFocus = _selection;
+        ImGui::SetItemTooltip("Zoom to the selected keys");
+        sameLineIfFits(buttonWidth("Play Selected"));
+        if (ImGui::Button("Play Selected")) {
+            auto [first, last] = *_selection;
+            // A single pose needs some lead-in and follow-through to judge timing.
+            if (first == last) {
+                constexpr double contextSeconds = 0.25;
+                const int padding = int(std::clamp(std::round(_fps * contextSeconds), 1.0, double(_numFrames)));
+                first -= std::min(first, padding);
+                last += std::min(_numFrames - 1 - last, padding);
+            }
+            setLoopRange(first, last);
+            setLoop(true);
+            setCurrentFrame(first);
+            setPlaying(true);
+        }
+        ImGui::SetItemTooltip("Loop the selected keys or play around a single key");
+        ImGui::EndDisabled();
+    }
+    if (_requestedFocus) {
+        config.frameSelection = _requestedFocus;
+        _fitToContent = false;
+        if (_curve)
+            _curve->fit(_requestedFocus->first, _requestedFocus->second);
+        _requestedFocus.reset();
+    }
+    if (!_dragStatus.empty())
+        config.dragStatus = _dragStatus.c_str();
+    config.fitToggle = &_fitToContent;
+    config.visibleFrames = &_visibleFrames;
+    config.editRange = _editRange;
+    config.contacts = &_contacts;
+    if (_loop)
+        config.loopRange = _loopRange;
+    config.keyDelta = _keyDelta;
+    config.curve = _curve ? &*_curve : nullptr;
+    config.valueDelta = _valueDelta;
+    config.conflict = _keyConflict;
     config.fitToContent = _fitToContent;
     config.requestFitToContent = fitToContentChanged && _fitToContent;
     config.requestRestoreView = fitToContentChanged && !_fitToContent;
@@ -446,10 +703,10 @@ void MotionSequencerPanel::buildPanel() {
     config.legendWidthValue = &legendWidth;
     config.minLegendWidth = logicalPx(96.0f);
     float motionNameLegendWidth = 0.0f;
-    for (const std::string& name : _trackNames) {
+    for (int i = 0; i < sequence.GetItemCount(); ++i) {
         motionNameLegendWidth =
             std::max(motionNameLegendWidth,
-                     ImGui::CalcTextSize(name.c_str()).x + logicalPx(24.0f));
+                     ImGui::CalcTextSize(sequence.GetItemLabel(i)).x + logicalPx(24.0f));
     }
     config.maxLegendWidth = std::max(logicalPx(420.0f), motionNameLegendWidth);
     config.legendResizeHandleWidth = logicalPx(10.0f);
@@ -461,12 +718,16 @@ void MotionSequencerPanel::buildPanel() {
     config.minHandleWidth = logicalPx(config.minHandleWidth);
     config.minScrollBarWidth = logicalPx(config.minScrollBarWidth);
     config.rectRounding = logicalPx(config.rectRounding);
-    if (config.requestFitToContent)
-        _firstFrame = 0;
     const bool changed =
         UI::sequencer(&sequence, &frame, &_expanded, &_selectedTrack,
                       &_firstFrame, UI::SequencerChangeFrame, config);
-    _legendWidth = legendWidth / std::max(_uiScale.value(), 1e-6f);
+    _legendWidth = legendWidth / logicalPx(1.0f);
+    if (sequence.requestedFocus)
+        frameRange(sequence.requestedFocus->first, sequence.requestedFocus->second);
+    if (sequence.requestedLoop) {
+        _loop = true;
+        setLoopRange(sequence.requestedLoop->first, sequence.requestedLoop->second);
+    }
     if (changed)
         setCurrentFrame(frame);
 
@@ -476,65 +737,19 @@ void MotionSequencerPanel::buildPanel() {
         std::snprintf(overlay, sizeof(overlay), "%.1f%%", progress * 100.0f);
         ImGui::ProgressBar(progress, ImVec2(-1.0f, 0.0f), overlay);
     }
-    ImGui::End();
-    ImGui::PopStyleVar(4);
+    _keyInput = std::move(sequence.keyInput);
+    _contactRow = sequence.contactRow;
+    if (sequence.activeKeyTrack < 0)
+        return {};
+    return {sequence.GetItemLabel(sequence.activeKeyTrack), sequence.keyTrackPressed};
 }
 
-float MotionSequencerPanel::duration() const {
-    if (_numFrames <= 1)
-        return 0.0f;
-    return static_cast<float>(_numFrames - 1) / _fps;
-}
-
-float MotionSequencerPanel::playbackDuration() const {
-    if (_numFrames <= 0)
-        return 0.0f;
-    return static_cast<float>(_numFrames) / _fps;
+double MotionSequencerPanel::duration() const {
+    return Animation::lastSampleTime(_numFrames, _fps);
 }
 
 int MotionSequencerPanel::currentFrame() const {
-    if (_numFrames <= 1)
-        return 0;
-    const float d = duration();
-    const float playbackD = playbackDuration();
-    const float t = _loop && playbackD > 1e-6f ? std::fmod(_time, playbackD)
-                                               : std::clamp(_time, 0.0f, d);
-    float framePosition = t * _fps;
-    const float nearestFrame = std::round(framePosition);
-    if (std::abs(framePosition - nearestFrame) < 1e-4f)
-        framePosition = nearestFrame;
-    return std::clamp(static_cast<int>(std::floor(framePosition)), 0,
-                      _numFrames - 1);
-}
-
-void MotionSequencerPanel::wrapOrClampTime() {
-    if (_playing && _loop && _loopRange) {
-        const auto [start, end] = *loopRangeTimes();
-        // Compare boundaries in the same precision as the stored time.
-        if (_time < static_cast<float>(start))
-            _time = static_cast<float>(start);
-        else if (_time >= static_cast<float>(end))
-            _time = static_cast<float>(
-                start + std::fmod(_time - static_cast<float>(end), end - start));
-        return;
-    }
-    const float d = duration();
-    const float playbackD = playbackDuration();
-    if (playbackD <= 1e-6f) {
-        _time = 0.0f;
-        return;
-    }
-    if (_loop)
-        _time = std::fmod(_time, playbackD);
-    else
-        _time = std::clamp(_time, 0.0f, d);
-}
-
-void MotionSequencerPanel::setFrame(int frame) {
-    frame = std::clamp(frame, 0, _numFrames - 1);
-    _time = static_cast<float>(frame) / _fps;
-    if (_onFrameChanged)
-        _onFrameChanged(frame);
+    return frameAtTime(_time, _fps, _numFrames, false);
 }
 
 void MotionSequencerPanel::emitPlayingChanged() {

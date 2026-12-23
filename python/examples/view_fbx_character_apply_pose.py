@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 import numpy as np
@@ -64,8 +63,6 @@ class FbxCharacterApplyPoseViewer(ke.App):
         self.interpolate = interpolate
 
     def setup(self):
-        self.time = 0.0
-        self.playing = True
         self.show_mesh = True
         self.show_skeleton = True
         self.line_view = None
@@ -101,6 +98,8 @@ class FbxCharacterApplyPoseViewer(ke.App):
             )
 
         self.motion = self.character.motion()
+        self.editor = ke.motion_module.MotionEditor(self.motion)
+        self.playback_controller.add_target(self.editor)
         self.parents = self.motion.parent_indices()
         self.names = self.motion.node_names()
         self.root_translations, self.local_rotations_wxyz = (
@@ -129,35 +128,14 @@ class FbxCharacterApplyPoseViewer(ke.App):
             roots[frame] = self._motion_root_translation(frame)
         return roots, rotations.copy()
 
-    def _looped_frame_float(self, time: float) -> float:
-        frames = self.motion.num_frames()
-        fps = max(float(self.motion.fps()), 1e-6)
-        if frames <= 1:
-            return 0.0
+    def _apply_pose(self):
+        player = self.editor.player
+        i0 = player.frame_index
+        if not self.interpolate or i0 == self.motion.num_frames() - 1:
+            return self._apply_pose_frame(i0)
 
-        playback_duration = frames / fps
-        wrapped = math.fmod(time, playback_duration)
-        if wrapped < 0.0:
-            wrapped += playback_duration
-        return wrapped * fps
-
-    def _sample_pose_nearest(self, time: float) -> tuple[np.ndarray, np.ndarray]:
-        frame = min(
-            self.motion.num_frames() - 1,
-            max(0, int(self._looped_frame_float(time))),
-        )
-        return self.root_translations[frame], self.local_rotations_wxyz[frame]
-
-    def _sample_pose_interpolated(self, time: float) -> tuple[np.ndarray, np.ndarray]:
-        frames = self.motion.num_frames()
-        if frames <= 1:
-            return self.root_translations[0], self.local_rotations_wxyz[0]
-
-        frame_float = self._looped_frame_float(time)
-        i0 = min(frames - 1, max(0, int(math.floor(frame_float))))
-        i1 = min(frames - 1, i0 + 1)
-        alpha = 0.0 if i0 == i1 else frame_float - float(i0)
-
+        i1 = i0 + 1
+        alpha = max(0.0, player.time * player.fps - i0)
         root = (
             self.root_translations[i0] * (1.0 - alpha)
             + self.root_translations[i1] * alpha
@@ -167,15 +145,6 @@ class FbxCharacterApplyPoseViewer(ke.App):
             self.local_rotations_wxyz[i1],
             alpha,
         )
-        return root, rotations
-
-    def _sample_pose(self, time: float) -> tuple[np.ndarray, np.ndarray]:
-        if self.interpolate:
-            return self._sample_pose_interpolated(time)
-        return self._sample_pose_nearest(time)
-
-    def _apply_pose_at_time(self, time: float):
-        root, rotations = self._sample_pose(time)
         return self.character.apply_pose(root, rotations)
 
     def _apply_pose_frame(self, frame: int):
@@ -275,17 +244,16 @@ class FbxCharacterApplyPoseViewer(ke.App):
         if self.was_key_pressed(keys.L):
             self.show_skeleton = not self.show_skeleton
             changed = True
-        if self.was_key_pressed(keys.SPACE):
-            self.playing = not self.playing
         if self.was_key_pressed(keys.I):
             self.interpolate = not self.interpolate
         if changed:
             self._apply_visibility()
 
-        if self.playing:
-            self.time += self.get_delta_time()
-            self._apply_pose_at_time(self.time)
-            self._update_skeleton_lines(self.motion.sample(self.time, loop=True))
+        if self.editor.update(self.get_delta_time()):
+            self._apply_pose()
+            self._update_skeleton_lines(
+                self.motion.sample(self.editor.player.time, loop=True)
+            )
         self.check_error()
 
     def render(self):
@@ -294,8 +262,8 @@ class FbxCharacterApplyPoseViewer(ke.App):
         imgui.text(
             f"Meshes: {self.character.num_meshes()}  Joints: {self.motion.num_joints()}"
         )
-        state = "running" if self.playing else "paused"
-        imgui.text(f"Time: {self.time:.3f}s  |  {state}")
+        state = "running" if self.playback_controller.playing else "paused"
+        imgui.text(f"Time: {self.editor.player.time:.3f}s  |  {state}")
         sampling = "interpolated" if self.interpolate else "nearest"
         imgui.text(f"Pose sampling: {sampling}")
         imgui.text("Space: pause/resume    I: interpolation    M: mesh    L: skeleton")
@@ -311,7 +279,7 @@ class FbxCharacterApplyPoseViewer(ke.App):
         if mesh_changed or skeleton_changed:
             self._apply_visibility()
         if interpolate_changed:
-            self._apply_pose_at_time(self.time)
+            self._apply_pose()
         imgui.end()
 
     def post_render(self):

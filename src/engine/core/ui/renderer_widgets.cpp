@@ -6,6 +6,7 @@
 #include <array>
 #define IMVIEWGUIZMO_IMPLEMENTATION
 #include "ImViewGuizmo.h"
+#include "editor_widgets.hpp"
 #include <cfloat>
 #include "camera_view_controls.hpp"
 #include "imgui_rhi_renderer.hpp"
@@ -15,6 +16,8 @@
 #include "engine/graphics/renderer/rasterizer.hpp"
 #include "engine/graphics/renderer/selection_outline_processor.hpp"
 #include <algorithm>
+#include <cmath>
+#include <imgui_internal.h>
 #include <map>
 
 namespace KE {
@@ -60,7 +63,7 @@ Scene::Prim* SceneColliders::pickBody(Scene::Prim& root,
 }
 
 bool CameraViewControls::draw(bool pending) {
-    const float scale = ImGui::GetFontSize() / 14.0f;
+    const float scale = panelScale();
     const auto next = [scale](float width) {
         if (ImGui::GetItemRectMax().x + width * scale <
             ImGui::GetWindowPos().x + ImGui::GetWindowWidth())
@@ -117,12 +120,14 @@ ImVec2 CameraViewControls::captureSize(ImVec2 panelSize) const {
     return sizes[_capturePreset];
 }
 
-void CameraViewControls::fit(ImVec2& imageMin, ImVec2& imageSize) const {
+void CameraViewControls::fit(ImVec2& imageMin, ImVec2& imageSize,
+                             float aspectOverride) const {
     const ImVec2 contentMin = ImGui::GetCursorScreenPos();
     const ImVec2 contentSize = ImGui::GetContentRegionAvail();
     imageMin = contentMin;
     imageSize = contentSize;
-    const float aspectOverride = aspect();
+    if (aspectOverride <= 0)
+        aspectOverride = aspect();
     if (aspectOverride > 0.0f && contentSize.x > 1.0f && contentSize.y > 1.0f) {
         const float availableAspect = contentSize.x / contentSize.y;
         if (availableAspect > aspectOverride) {
@@ -178,30 +183,16 @@ bool viewGizmo(Camera& camera, ImVec2 imageMin, ImVec2 imageSize, float scale) {
                                   imageMin.y + guizmoExtent + guizmoMargin);
 
         const UpAxis upAxis = camera.getUpAxis();
-        if (upAxis == UpAxis::Z) {
-            // Gizmo X/Y/Z correspond to scene Y/Z/X after the cyclic
-            // conversion above. Remap labels and conventional axis colors
-            // so the widget still describes scene-space axes.
-            guizmoStyle.axisLabels[0] = "Y";
-            guizmoStyle.axisLabels[1] = "-Y";
-            guizmoStyle.axisLabels[2] = "Z";
-            guizmoStyle.axisLabels[3] = "-Z";
-            guizmoStyle.axisLabels[4] = "X";
-            guizmoStyle.axisLabels[5] = "-X";
-            guizmoStyle.axisColors[0] = IM_COL32(140, 206, 40, 255);
-            guizmoStyle.axisColors[1] = IM_COL32(49, 155, 249, 255);
-            guizmoStyle.axisColors[2] = IM_COL32(233, 62, 85, 255);
-        } else {
-            guizmoStyle.axisLabels[0] = "X";
-            guizmoStyle.axisLabels[1] = "-X";
-            guizmoStyle.axisLabels[2] = "Y";
-            guizmoStyle.axisLabels[3] = "-Y";
-            guizmoStyle.axisLabels[4] = "Z";
-            guizmoStyle.axisLabels[5] = "-Z";
-            guizmoStyle.axisColors[0] = IM_COL32(233, 62, 85, 255);
-            guizmoStyle.axisColors[1] = IM_COL32(140, 206, 40, 255);
-            guizmoStyle.axisColors[2] = IM_COL32(49, 155, 249, 255);
+        // The conversion to gizmo space maps Z-up scene axes to Y/Z/X.
+        const auto& theme = editorTheme();
+        for (int i = 0; i < 3; ++i) {
+            const int axis = upAxis == UpAxis::Z ? (i + 1) % 3 : i;
+            guizmoStyle.axisLabels[2 * i] = EditorTheme::axisLabels[2 * axis];
+            guizmoStyle.axisLabels[2 * i + 1] = EditorTheme::axisLabels[2 * axis + 1];
+            guizmoStyle.axisColors[i] = ImGui::GetColorU32(theme.axes[axis]);
         }
+        guizmoStyle.labelColor = ImGui::GetColorU32(theme.onColor);
+        guizmoStyle.highlightColor = ImGui::GetColorU32(theme.warning);
         glm::vec3 cameraPosition =
             toViewGuizmoSpace(camera.getCameraPos(), upAxis);
         const glm::vec3 pivot =
@@ -320,11 +311,35 @@ void physicsInspector(PhysicsDisplayOptions& o) {
         ImGui::TextDisabled("Inspect mode: pick collision surfaces.");
 }
 
+void physicsInspectorContents(SceneColliders* colliders,
+                              const std::function<void()>& inspector) {
+    if (!colliders && !inspector)
+        ImGui::TextDisabled("No physics inspection source connected");
+    if (colliders) {
+        ImGui::PushID("SceneColliders");
+        if (inspector)
+            ImGui::SeparatorText("Scene");
+        physicsInspector(*colliders);
+        if (!colliders->contacts) {
+            colliders->contactDisplay.reset();
+            colliders->contactCount = colliders->sleepingCount = 0;
+        }
+        ImGui::PopID();
+    }
+    if (inspector) {
+        if (colliders)
+            ImGui::SeparatorText("Runtime");
+        inspector();
+    }
+}
+
 void viewMenu(ImVec2 origin, ImVec2 size, bool editor,
               SceneColliders* colliders, const std::function<void()>& inspector,
               const std::function<void()>& renderOutput) {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float margin = style.ItemSpacing.x;
+    if (ImGui::GetTopMostPopupModal())
+        return;
     const float buttonSize = ImGui::GetFrameHeight();
     const ImVec2 padding = style.FramePadding;
     float offsetY = 0.0f;
@@ -347,34 +362,22 @@ void viewMenu(ImVec2 origin, ImVec2 size, bool editor,
     const bool visible = ImGui::Begin("##ViewportViewMenu", nullptr, flags);
     ImGui::PopStyleVar();
     if (visible) {
-        if (ImGui::Button(ICON_FA_EYE "##View", ImVec2(buttonSize, buttonSize)))
+        const float viewWidth = ImGui::CalcTextSize(ICON_FA_EYE "  View").x + 2 * padding.x;
+        const bool labeled = editor && size.x >= 8 * viewWidth;
+        if (ImGui::Button(labeled ? ICON_FA_EYE "  View" : ICON_FA_EYE "##View",
+                          {labeled ? viewWidth : buttonSize, buttonSize}))
             ImGui::OpenPopup("ViewOptions");
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
             ImGui::SetTooltip("View");
         if (ImGui::BeginPopup("ViewOptions")) {
             if (ImGui::BeginMenu("Physics Inspector", colliders || inspector)) {
-                if (colliders) {
-                    ImGui::PushID("SceneColliders");
-                    if (inspector)
-                        ImGui::SeparatorText("Scene");
-                    physicsInspector(*colliders);
-                    if (!colliders->contacts) {
-                        colliders->contactDisplay.reset();
-                        colliders->contactCount = colliders->sleepingCount = 0;
-                    }
-                    ImGui::PopID();
-                }
-                if (inspector) {
-                    if (colliders)
-                        ImGui::SeparatorText("Runtime");
-                    inspector();
-                }
+                physicsInspectorContents(colliders, inspector);
                 ImGui::EndMenu();
             }
             if (!colliders && !inspector &&
                 ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("No physics inspection source connected");
-            if (renderOutput && ImGui::BeginMenu("Render Output")) {
+            if (renderOutput && ImGui::BeginMenu("Viewport Channels")) {
                 renderOutput();
                 ImGui::EndMenu();
             }
@@ -637,70 +640,84 @@ void performance(Renderer& renderer, int& statistic, int& window,
     }
 }
 
-void debug(Renderer& renderer, bool topDown, bool* wireframe,
-           const std::function<void()>& interaction,
-           const std::function<void()>& lighting) {
-    constexpr ImGuiTreeNodeFlags defaultOpen = ImGuiTreeNodeFlags_DefaultOpen;
+bool cameraMoveSpeed(float& speed, const char* label) {
+    return ImGui::DragFloat(label ? label : "Camera Move Speed", &speed, .2f,
+                            0.f, maxMoveSpeed, label ? "%.2f units/s" : "%.2f",
+                            label ? ImGuiSliderFlags_AlwaysClamp : 0);
+}
+
+void selectionOutline(SelectionOutlineConfig& config,
+                      const char* (*label)(const char*)) {
+    ImGui::Checkbox(label ? label("##Enabled") : "Selection Outline",
+                    &config.enabled);
+    ImGui::ColorEdit4(label ? label("##Color") : "Selection Outline Color",
+                      &config.color.x);
+    ImGui::SliderFloat(label ? label("##Radius") : "Selection Outline Radius",
+                       &config.radius, minOutlineRadius, maxOutlineRadius, "%.1f px",
+                       ImGuiSliderFlags_AlwaysClamp);
+}
+
+namespace {
+void pushRenderWidth() {
     constexpr float minControlRatio = 0.48f;
     constexpr float labelWidthEm = 10.5f;
-    RendererSettings& rendererSettings = renderer.settings();
     const float available = ImGui::GetContentRegionAvail().x;
     ImGui::PushItemWidth(
         std::max(available * minControlRatio,
                  available - ImGui::GetFontSize() * labelWidthEm));
-    Rasterizer* rasterizer = renderer.rasterizer();
-    if (ImGui::CollapsingHeader("Controls", defaultOpen)) {
-        if (wireframe && renderer.capabilities().wireframe)
-            ImGui::Checkbox("Wireframe", wireframe);
-        ImGui::SeparatorText("Background");
-        auto background = rendererSettings.background;
-        const ImGuiColorEditFlags colorFlags =
-            rasterizer ? ImGuiColorEditFlags_None : ImGuiColorEditFlags_NoAlpha;
-        bool groundChanged = ImGui::Checkbox("Show Grid", &background.showGrid);
-        groundChanged |= ImGui::ColorEdit4("Grid Color",
-                                           &background.gridColor.x, colorFlags);
-        if (ImGui::ColorEdit4("Background Color", &background.backgroundColor.x,
-                              colorFlags))
-            renderer.setBackgroundColor(background.backgroundColor);
-        groundChanged |= ImGui::ColorEdit4(
-            "Checker A", &background.checkerColor1.x, colorFlags);
-        groundChanged |= ImGui::ColorEdit4(
-            "Checker B", &background.checkerColor2.x, colorFlags);
-        if (rasterizer) {
-            const char* groundShadingLabels[] = {"Phong", "PBR"};
-            int groundShading = static_cast<int>(background.groundShadingModel);
-            if (ImGui::Combo("Ground Shading", &groundShading,
-                             groundShadingLabels, 2)) {
-                background.groundShadingModel =
-                    static_cast<GroundShadingModel>(groundShading);
-                groundChanged = true;
-            }
+}
+
+void backgroundControls(Renderer& renderer) {
+    auto* rasterizer = renderer.rasterizer();
+    auto background = renderer.settings().background;
+    const ImGuiColorEditFlags colorFlags =
+        rasterizer ? ImGuiColorEditFlags_None : ImGuiColorEditFlags_NoAlpha;
+    bool groundChanged = ImGui::Checkbox("Show Grid", &background.showGrid);
+    groundChanged |= ImGui::ColorEdit4("Grid Color",
+                                       &background.gridColor.x, colorFlags);
+    if (ImGui::ColorEdit4("Background Color", &background.backgroundColor.x,
+                          colorFlags))
+        renderer.setBackgroundColor(background.backgroundColor);
+    groundChanged |= ImGui::ColorEdit4(
+        "Checker A", &background.checkerColor1.x, colorFlags);
+    groundChanged |= ImGui::ColorEdit4(
+        "Checker B", &background.checkerColor2.x, colorFlags);
+    if (rasterizer) {
+        const char* groundShadingLabels[] = {"Phong", "PBR"};
+        int groundShading = static_cast<int>(background.groundShadingModel);
+        if (ImGui::Combo("Ground Shading", &groundShading,
+                         groundShadingLabels, 2)) {
+            background.groundShadingModel =
+                static_cast<GroundShadingModel>(groundShading);
+            groundChanged = true;
         }
-        groundChanged |= ImGui::SliderFloat(
-            "Ground Metallic", &background.groundMetallic, 0.0f, 1.0f);
-        groundChanged |= ImGui::SliderFloat(
-            "Ground Roughness", &background.groundRoughness, 0.04f, 1.0f);
-        groundChanged |= ImGui::DragFloat("Grid Scale", &background.gridScale,
-                                          0.05f, 0.05f, 20.0f);
-        groundChanged |=
-            ImGui::DragFloat("Grid Line Width", &background.gridLineWidth,
-                             0.001f, 0.001f, 0.49f);
-        if (rasterizer)
-            groundChanged |= ImGui::SliderFloat(
-                "Grid Emission", &background.gridEmission, 0.0f, 2.0f);
-        if (groundChanged)
-            renderer.setGroundStyle(background);
-
-        interaction();
     }
+    groundChanged |= ImGui::SliderFloat(
+        "Ground Metallic", &background.groundMetallic, 0.0f, 1.0f);
+    groundChanged |= ImGui::SliderFloat(
+        "Ground Roughness", &background.groundRoughness, 0.04f, 1.0f);
+    groundChanged |= ImGui::DragFloat("Grid Scale", &background.gridScale,
+                                      0.05f, 0.05f, 20.0f);
+    groundChanged |=
+        ImGui::DragFloat("Grid Line Width", &background.gridLineWidth,
+                         0.001f, 0.001f, 0.49f);
+    if (rasterizer)
+        groundChanged |= ImGui::SliderFloat(
+            "Grid Emission", &background.gridEmission, 0.0f, 2.0f);
+    if (groundChanged)
+        renderer.setGroundStyle(background);
+}
 
+void exposureControls(Renderer& renderer) {
+    constexpr ImGuiTreeNodeFlags defaultOpen = ImGuiTreeNodeFlags_DefaultOpen;
+    auto& rendererSettings = renderer.settings();
     if (ImGui::CollapsingHeader("Exposure", defaultOpen)) {
         float exposure = rendererSettings.exposure;
         if (ImGui::SliderFloat("Linear Exposure", &exposure, 0.0f, 5.0f))
             renderer.setExposure(exposure);
     }
 
-    if (rasterizer && ImGui::CollapsingHeader("Post Processing", defaultOpen)) {
+    if (renderer.rasterizer() && ImGui::CollapsingHeader("Post Processing", defaultOpen)) {
         ImGui::SliderFloat("Gamma Correction", &rendererSettings.gamma, 0.f,
                            5.f);
         const char* toneMapLabels[] = {"None", "Reinhard Simple", "Exponential",
@@ -726,25 +743,15 @@ void debug(Renderer& renderer, bool topDown, bool* wireframe,
                              &rendererSettings.bloom.downsample, 1, 8);
         }
     }
+}
 
-    if (renderer.capabilities().selectionOutline &&
-        ImGui::CollapsingHeader("Selection")) {
-        if (SelectionOutlineProcessor* outline = renderer.selectionOutline()) {
-            SelectionOutlineConfig& config = outline->config();
-            ImGui::Checkbox("Selection Outline", &config.enabled);
-            float outlineColor[4] = {config.color.r, config.color.g,
-                                     config.color.b, config.color.a};
-            if (ImGui::ColorEdit4("Selection Outline Color", outlineColor)) {
-                config.color = glm::vec4(outlineColor[0], outlineColor[1],
-                                         outlineColor[2], outlineColor[3]);
-            }
-            ImGui::SliderFloat("Selection Outline Radius", &config.radius, 1.0f,
-                               8.0f, "%.1f px");
-        }
-    }
+void cascadeTint(Rasterizer& rasterizer) {
+    bool tint = rasterizer.getDebugCsmCascadeTint();
+    if (ImGui::Checkbox("Debug CSM Cascade Tint", &tint))
+        rasterizer.setDebugCsmCascadeTint(tint);
+}
 
-    lighting();
-
+void shadowControls(Rasterizer* rasterizer, bool diagnostics) {
     if (rasterizer && ImGui::CollapsingHeader("Shadows")) {
         float distance = rasterizer->getShadowDistance();
         if (ImGui::SliderFloat("Shadow Distance", &distance, 0.0f, 300.0f)) {
@@ -775,18 +782,93 @@ void debug(Renderer& renderer, bool topDown, bool* wireframe,
             if (ImGui::Checkbox("Tight Shadow Fit", &useTightShadowFit)) {
                 rasterizer->setUseTightShadowFit(useTightShadowFit);
             }
-            bool debugCascadeTint = rasterizer->getDebugCsmCascadeTint();
-            if (ImGui::Checkbox("Debug CSM Cascade Tint", &debugCascadeTint)) {
-                rasterizer->setDebugCsmCascadeTint(debugCascadeTint);
-            }
+            if (diagnostics)
+                cascadeTint(*rasterizer);
         }
     }
+}
 
+void qualityPreset(Rasterizer& rasterizer, BloomConfig& bloom) {
+    struct Preset {
+        const char* name;
+        int samples, iterations, downsample;
+    };
+    constexpr Preset presets[] = {
+        {"Preview", 2, 2, 4}, {"Balanced", 8, 4, 2}, {"High", 16, 6, 1}};
+    const auto matches = [&](const Preset& preset) {
+        return rasterizer.getShadowPcfSamples() == preset.samples &&
+               bloom.iterations == preset.iterations &&
+               bloom.downsample == preset.downsample;
+    };
+    const char* current = "Custom";
+    for (const auto& preset : presets)
+        if (matches(preset))
+            current = preset.name;
+    if (ImGui::BeginCombo("Quality", current)) {
+        for (const auto& preset : presets) {
+            if (ImGui::Selectable(preset.name, matches(preset))) {
+                rasterizer.setShadowPcfSamples(preset.samples);
+                bloom.iterations = preset.iterations;
+                bloom.downsample = preset.downsample;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("Adjust shadow filtering and bloom sampling.");
+}
+} // namespace
+
+void renderSettings(Renderer& renderer) {
+    pushRenderWidth();
+    auto* rasterizer = renderer.rasterizer();
+    if (rasterizer)
+        qualityPreset(*rasterizer, renderer.settings().bloom);
+    else {
+        ImGui::BeginDisabled();
+        ImGui::TextWrapped("Quality, post processing and shadows require the native renderer.");
+        ImGui::EndDisabled();
+    }
+    exposureControls(renderer);
+    shadowControls(rasterizer, false);
+    if (ImGui::CollapsingHeader("Background and grid"))
+        backgroundControls(renderer);
+    ImGui::PopItemWidth();
+}
+
+void debug(Renderer& renderer, bool topDown, bool* wireframe,
+           const std::function<void()>& interaction,
+           const std::function<void()>& lighting, bool separateSettings) {
+    constexpr ImGuiTreeNodeFlags defaultOpen = ImGuiTreeNodeFlags_DefaultOpen;
+    pushRenderWidth();
+    Rasterizer* rasterizer = renderer.rasterizer();
+    if (ImGui::CollapsingHeader("Controls", defaultOpen)) {
+        if (wireframe && renderer.capabilities().wireframe)
+            ImGui::Checkbox("Wireframe", wireframe);
+        if (!separateSettings) {
+            ImGui::SeparatorText("Background");
+            backgroundControls(renderer);
+        }
+        interaction();
+    }
+    if (!separateSettings)
+        exposureControls(renderer);
+    if (renderer.capabilities().selectionOutline &&
+        ImGui::CollapsingHeader("Selection")) {
+        if (auto* outline = renderer.selectionOutline())
+            selectionOutline(outline->config());
+    }
+
+    lighting();
+
+    if (!separateSettings)
+        shadowControls(rasterizer, true);
     ImGui::PopItemWidth();
     if (!rasterizer)
         return;
 
     if (ImGui::CollapsingHeader("Diagnostics")) {
+        if (separateSettings && rasterizer->getUseCsm())
+            cascadeTint(*rasterizer);
         bool frustumCulling = rasterizer->isFrustumCullingEnabled();
         if (ImGui::Checkbox("Frustum Culling", &frustumCulling)) {
             rasterizer->setFrustumCullingEnabled(frustumCulling);
@@ -847,6 +929,123 @@ void debug(Renderer& renderer, bool topDown, bool* wireframe,
     }
 }
 
+bool openFolder(const char* folderUri) {
+    auto open = ImGui::GetPlatformIO().Platform_OpenInShellFn;
+    return open && open(GImGui, folderUri);
+}
+
+bool RenderResultView::select(bool hasPrevious) {
+    if (!GImGui || !GImGui->WithinFrameScope)
+        return false;
+    const bool before = _previous;
+    if (ImGui::RadioButton("A Latest", !_previous))
+        _previous = false;
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!hasPrevious);
+    if (ImGui::RadioButton("B Previous", _previous))
+        _previous = true;
+    ImGui::EndDisabled();
+    if (!hasPrevious)
+        ImGui::SetItemTooltip("Render the same frame again to compare.");
+    if (before != _previous)
+        _status = nullptr;
+    return _previous;
+}
+
+void RenderResultView::draw(Backend::Texture* texture, std::string path,
+                            const char* folderUri, int frame, bool hasAlpha) {
+    if (!GImGui || !GImGui->WithinFrameScope)
+        return;
+    if (texture) {
+        const int width = texture->getWidth(), height = texture->getHeight();
+        if (frame >= 0)
+            ImGui::TextDisabled("%d x %d    Frame %d", width, height, frame);
+        else
+            ImGui::TextDisabled("%d x %d    Still", width, height);
+    }
+    ImGui::SetNextItemWidth(-1.f);
+    ImGui::InputText("##ResultPath", path.data(), path.size() + 1,
+                     ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_AutoSelectAll);
+    ImGui::SetItemTooltip("%s", path.c_str());
+    if (ImGui::Button("Copy Path")) {
+        ImGui::SetClipboardText(path.c_str());
+        _status = "Copied";
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Open Folder")) {
+        _status = openFolder(folderUri) ? nullptr : "Cannot open folder";
+    }
+    if (_status) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", _status);
+    }
+    if (!texture)
+        return;
+
+    ImGui::Separator();
+    if (ImGui::Button("Fit")) {
+        _zoom = 1.f;
+        _pan = {};
+    }
+    ImGui::SameLine();
+    float steps = ImGui::Button(" - ") ? -1.f : 0.f;
+    ImGui::SameLine();
+    if (ImGui::Button(" + "))
+        steps = 1.f;
+    ImGui::SameLine();
+    ImGui::TextDisabled("%.0f%% of fit", _zoom * 100.f);
+
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const ImVec2 area = ImGui::GetContentRegionAvail();
+    if (area.x <= 1.f || area.y <= 1.f)
+        return;
+    ImVec2 start, size;
+    CameraViewControls{}.fit(start, size, float(texture->getWidth()) / texture->getHeight());
+    ImGui::InvisibleButton("##ResultImage", area);
+    ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+    const auto& io = ImGui::GetIO();
+    const ImVec2 center(start.x + size.x / 2, start.y + size.y / 2);
+    ImVec2 anchor, drag;
+    if (ImGui::IsItemHovered() && io.MouseWheel != 0.f) {
+        steps = io.MouseWheel;
+        anchor = {io.MousePos.x - center.x, io.MousePos.y - center.y};
+    }
+    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+        drag = io.MouseDelta;
+
+    const float before = _zoom;
+    if (steps != 0.f)
+        _zoom = std::clamp(_zoom * std::pow(1.25f, steps), 0.25f, 32.f);
+    // Clamp only the visible offset when the other image has less room to pan.
+    auto offset = [&](float& pan, float fit, float extent, float pivot, float delta) {
+        auto limit = [&](float value, float zoom) {
+            const float bound = std::max(0.f, 0.5f * (1.f - extent / (fit * zoom)));
+            return std::clamp(value, -bound, bound);
+        };
+        float visible = limit(pan, before);
+        if (before != _zoom || delta != 0.f) {
+            // Hold the pixel under the pointer fixed while zooming.
+            const float shift = pivot * (1.f / _zoom - 1.f / before) + delta / _zoom;
+            visible = limit(visible + shift / fit, _zoom);
+            pan = visible;
+        }
+        return visible * fit * _zoom;
+    };
+    const float x = center.x + offset(_pan.x, size.x, area.x, anchor.x, drag.x);
+    const float y = center.y + offset(_pan.y, size.y, area.y, anchor.y, drag.y);
+    const ImVec2 half(size.x * _zoom / 2, size.y * _zoom / 2);
+    const ImVec2 min(x - half.x, y - half.y);
+    const ImVec2 max(x + half.x, y + half.y);
+    const ImVec2 end(origin.x + area.x, origin.y + area.y);
+    auto* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(origin, end, true);
+    if (hasAlpha)
+        ImGui::RenderColorRectWithAlphaCheckerboard(
+            draw, ImMax(min, origin), ImMin(max, end), 0, ImGui::GetFontSize() * 0.65f, {});
+    draw->AddImage(ImGuiRhiRenderer::current().textureId(texture), min, max);
+    draw->PopClipRect();
+}
+
 void viewport(Backend::Texture* texture, bool topDown, ImVec2& contentMin,
               ImVec2& contentSize, ImVec2& imageMin, ImVec2& imageSize) {
     contentMin = ImGui::GetCursorScreenPos();
@@ -865,17 +1064,7 @@ void viewport(Backend::Texture* texture, bool topDown, ImVec2& contentMin,
         contentSize.x > 1.0f && contentSize.y > 1.0f) {
         const float textureAspect = static_cast<float>(texture->getWidth()) /
                                     static_cast<float>(texture->getHeight());
-        const float panelAspect = contentSize.x / contentSize.y;
-        if (panelAspect > textureAspect) {
-            imageSize.y = contentSize.y;
-            imageSize.x = imageSize.y * textureAspect;
-            imageMin.x += (contentSize.x - imageSize.x) * 0.5f;
-        } else {
-            imageSize.x = contentSize.x;
-            imageSize.y = imageSize.x / textureAspect;
-            imageMin.y += (contentSize.y - imageSize.y) * 0.5f;
-        }
-
+        CameraViewControls{}.fit(imageMin, imageSize, textureAspect);
         ImGui::SetCursorScreenPos(imageMin);
         ImGui::Image(ImGuiRhiRenderer::current().textureId(texture), imageSize,
                      topDown ? ImVec2(0, 0) : ImVec2(0, 1),
@@ -891,13 +1080,14 @@ void viewport(Backend::Texture* texture, bool topDown, ImVec2& contentMin,
 namespace {
 
 bool toolButton(const char* label, const char* tooltip, float side, bool active,
-                bool enabled = true) {
+                bool enabled = true, float width = 0) {
     ImGui::BeginDisabled(!enabled);
-    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(
-                                               active ? ImGuiCol_HeaderHovered
-                                                      : ImGuiCol_ChildBg));
-    const bool clicked = ImGui::Button(label, ImVec2(side, side));
+    ImGui::PushStyleColor(ImGuiCol_Button, active ? EditorWidgets::selectionFill()
+                                                 : ImGui::GetStyleColorVec4(ImGuiCol_ChildBg));
+    const bool clicked = ImGui::Button(label, ImVec2(std::max(width, side), side));
     ImGui::PopStyleColor();
+    if (active)
+        EditorWidgets::markSelected();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
         ImGui::SetTooltip("%s", tooltip);
     ImGui::EndDisabled();
@@ -905,15 +1095,16 @@ bool toolButton(const char* label, const char* tooltip, float side, bool active,
 }
 
 void interactionButtons(InteractionMode& mode, GizmoController& gizmo,
-                        float side, bool inspect, bool edit) {
-    if (toolButton(ICON_FA_ARROW_POINTER "##InspectMode", "Inspect", side,
-                   mode == InteractionMode::Inspect, inspect))
+                        float side, bool inspect, bool edit, float width = 0) {
+    if (toolButton(width ? ICON_FA_ARROW_POINTER "  Inspect" : ICON_FA_ARROW_POINTER "##InspectMode",
+                   "Inspect", side,
+                   mode == InteractionMode::Inspect, inspect, width))
         mode = InteractionMode::Inspect;
-    if (toolButton(ICON_FA_UP_DOWN_LEFT_RIGHT "##EditMode",
+    if (toolButton(width ? ICON_FA_UP_DOWN_LEFT_RIGHT "  Edit" : ICON_FA_UP_DOWN_LEFT_RIGHT "##EditMode",
                    "Edit Transform (Move and Rotate)", side,
                    mode == InteractionMode::Edit &&
                        gizmo.operation() != GizmoOperation::Scale,
-                   edit)) {
+                   edit, width)) {
         mode = InteractionMode::Edit;
         gizmo.setOperation(GizmoOperation::TranslateRotate);
     }
@@ -956,7 +1147,11 @@ InteractionMode viewportToolbox(ImVec2 origin, ImVec2 size,
     const ImGuiStyle& style = ImGui::GetStyle();
     const float margin = style.ItemSpacing.x;
     const float side = ImGui::GetFrameHeight() + style.FramePadding.x * 2.0f;
-    const ImVec2 toolboxSize(side + style.WindowPadding.x * 2.0f,
+    const float labelWidth = ImGui::CalcTextSize(ICON_FA_ARROW_POINTER "  Inspect").x +
+                             2 * style.FramePadding.x;
+    // Keep the central manipulation area clear in split views.
+    const float width = size.x >= 8 * labelWidth ? labelWidth : 0;
+    const ImVec2 toolboxSize(std::max(width, side) + style.WindowPadding.x * 2.0f,
                              side * 3 + style.ItemSpacing.y * 2 +
                                  style.WindowPadding.y * 2);
     if (toolboxSize.x + margin * 2 > size.x ||
@@ -971,9 +1166,10 @@ InteractionMode viewportToolbox(ImVec2 origin, ImVec2 size,
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
     if (ImGui::BeginChild("ViewportToolbox", toolboxSize,
                           ImGuiChildFlags_Borders, flags)) {
-        interactionButtons(mode, gizmo, side, enabled.inspect, enabled.edit);
-        if (toolButton(ICON_FA_HAND_FIST "##ForceMode", "Apply Force", side,
-                       mode == InteractionMode::Force, enabled.force))
+        interactionButtons(mode, gizmo, side, enabled.inspect, enabled.edit, width);
+        if (toolButton(width ? ICON_FA_HAND_FIST "  Force" : ICON_FA_HAND_FIST "##ForceMode",
+                       "Apply Force", side,
+                       mode == InteractionMode::Force, enabled.force, width))
             mode = InteractionMode::Force;
     }
     ImGui::EndChild();
@@ -992,10 +1188,17 @@ InteractionMode viewportToolbox(ImVec2 origin, ImVec2 size,
         ImGui::EndChild();
     }
     ImGui::PopStyleColor();
-    if (cameraLabel && labelX + ImGui::CalcTextSize(cameraLabel).x + margin <=
-                           origin.x + size.x) {
-        ImGui::SetCursorScreenPos(ImVec2(labelX, pos.y + style.FramePadding.y));
-        ImGui::TextDisabled("%s", cameraLabel);
+    if (cameraLabel && *cameraLabel) {
+        const ImVec2 text = ImGui::CalcTextSize(cameraLabel);
+        const ImVec2 pad = style.FramePadding;
+        const float right = labelX + text.x + 2 * pad.x;
+        if (right + margin <= origin.x + size.x) {
+            auto* draw = ImGui::GetWindowDrawList();
+            draw->AddRectFilled({labelX, pos.y}, {right, pos.y + ImGui::GetFrameHeight()},
+                                ImGui::GetColorU32(ImGuiCol_WindowBg), style.FrameRounding);
+            draw->AddText({labelX + pad.x, pos.y + pad.y},
+                          ImGui::GetColorU32(ImGuiCol_Text), cameraLabel);
+        }
     }
     return mode;
 }

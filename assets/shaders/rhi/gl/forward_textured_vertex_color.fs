@@ -2,7 +2,7 @@
 // TexturedVertexColorMaterial path.
 // This shader combines the base-color texture with per-instance vColor and
 // optional normal mapping.
-layout(location = 0) out vec4 outColor;
+#import "forward_output.glsl"
 in vec3 Normal;
 in vec3 FragPos;
 in vec3 WorldPos;
@@ -70,5 +70,5 @@ void main() {
     float shadow = ShadowCalculation();
     vec3 lit = ambient.rgb * texColor.rgb +
                (1.0 - shadow) * (diffuse + spec * lightColor.rgb);
-    outColor = vec4(lit * ShadowCascadeTint(), texColor.a);
+    writeForwardColor(vec4(lit * ShadowCascadeTint(), texColor.a));
 }

@@ -84,6 +84,13 @@ def test_tools_and_image_use_official_sdk(server, mode):
                 tools = {tool.name: tool for tool in listing.tools}
                 assert set(tools) == {
                     "engine_status",
+                    "editor_documents",
+                    "editor_commands",
+                    "editor_execute",
+                    "editor_history",
+                    "editor_changes",
+                    "editor_inspect",
+                    "editor_job",
                     "scene_inspect",
                     "viewport_capture",
                     "renderer_profile",
@@ -191,6 +198,14 @@ def test_tools_and_image_use_official_sdk(server, mode):
                         }
                     )
 
+                request = dict(
+                    app_session_id="test-app", document_id="motion-1", request_id="move-1",
+                    expected_revision=2, command="history.undo", args={},
+                )
+                edit = await client.call_tool("editor_execute", request)
+                assert not edit.is_error and automation.calls[-1][1] == {"request": request}
+                assert not tools["editor_execute"].annotations.read_only_hint
+                assert tools["editor_changes"].annotations.read_only_hint
                 api = await client.call_tool(
                     "get_api_docs", {"symbol": "App.initialize"}
                 )

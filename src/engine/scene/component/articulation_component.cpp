@@ -64,6 +64,7 @@ struct Link {
     const Prim* prim;
     const ArticulationJoint* edge;
     int parent;
+    int axes = 0;
 };
 
 std::vector<Link>
@@ -80,7 +81,11 @@ resolveLinkTree(const Prim& root,
     std::unordered_map<std::string, std::vector<const ArticulationJoint*>>
         children;
     std::unordered_set<std::string> inbound, names;
-    for (const auto& edge : joints) {
+    // A spherical joint stores three adjacent scalar coordinates sharing
+    // one pair of anchors. Only the first coordinate creates a tree edge.
+    std::unordered_map<const ArticulationJoint*, int> axes;
+    for (size_t i = 0; i < joints.size(); ++i) {
+        const auto& edge = joints[i];
         const auto& joint = edge.joint;
         if (joint.name.empty() || !names.insert(joint.name).second ||
             !inbound.insert(edge.child).second || !root.getChild(edge.parent) ||
@@ -89,6 +94,30 @@ resolveLinkTree(const Prim& root,
                 path + ": duplicate or missing joint endpoint for " +
                 joint.name);
         children[edge.parent].push_back(&edge);
+        int count = 1;
+        while (i + count < joints.size() &&
+               joints[i + count].child == edge.child)
+            ++count;
+        if (count != 1) {
+            if (count != 3)
+                throw std::invalid_argument(path +
+                                            ": expected three rotation axes");
+            for (int k = 0; k < count; ++k) {
+                const auto& part = joints[i + k];
+                if (part.parent != edge.parent || part.axis != k ||
+                    part.joint.type != JointType::Revolute ||
+                    !part.pos0.isApprox(edge.pos0) ||
+                    !part.pos1.isApprox(edge.pos1) ||
+                    !part.rot0.isApprox(edge.rot0) ||
+                    !part.rot1.isApprox(edge.rot1) ||
+                    (k && (part.joint.name.empty() ||
+                           !names.insert(part.joint.name).second)))
+                    throw std::invalid_argument(
+                        path + ": invalid spherical joint " + edge.child);
+            }
+        }
+        axes[&edge] = count;
+        i += count - 1;
     }
 
     const auto component = root.getArticulationComponent();
@@ -138,9 +167,10 @@ resolveLinkTree(const Prim& root,
         if (next == children.end())
             continue;
         for (auto it = next->second.rbegin(); it != next->second.rend(); ++it)
-            pending.push_back({root.getChild((*it)->child), *it, idx});
+            pending.push_back(
+                {root.getChild((*it)->child), *it, idx, axes.at(*it)});
     }
-    if (links.size() != joints.size() + 1)
+    if (links.size() != inbound.size() + 1)
         throw std::invalid_argument(path + ": disconnected joints or cycle");
     return links;
 }
@@ -161,13 +191,14 @@ void ArticulationComponent::setJointTree(
     std::vector<ArticulationJoint> ordered;
     ordered.reserve(joints.size());
     for (const auto& link : links)
-        if (link.edge)
-            ordered.push_back(std::move(joints[link.edge - joints.data()]));
+        for (int k = 0; k < link.axes; ++k)
+            ordered.push_back(std::move(joints[link.edge - joints.data() + k]));
     if (!component)
         component = root.addArticulationComponent();
     else if (!component->hasJointTree())
         throw std::invalid_argument(root.getPath() +
                                     ": existing articulation visual metadata");
+    component->_bodyCount = static_cast<int>(links.size());
     component->_joints = std::move(ordered);
     component->markChanged();
 }
@@ -314,7 +345,7 @@ ArticulationComponent::buildArticulationDesc(bool validateInitialPose) const {
     const auto links = resolveLinkTree(*owner(), _joints);
     if (validateInitialPose)
         linksAtRest(*owner(), _joints);
-    for (const auto& [link, edge, parent] : links) {
+    for (const auto& [link, edge, parent, axes] : links) {
         const auto* body = link->getRigidBody();
         const int idx = static_cast<int>(bodies.size());
         bodies.push_back(link->getName());
@@ -324,9 +355,10 @@ ArticulationComponent::buildArticulationDesc(bool validateInitialPose) const {
         rotations.push_back(edge ? edge->relativeRotation()
                                  : Eigen::Quaternionf::Identity());
         const bool movable = edge && edge->joint.type != JointType::Fixed;
-        counts.push_back(movable ? 1 : 0);
+        counts.push_back(movable ? axes : 0);
         if (movable)
-            result.joints[idx].push_back(edge->childJoint());
+            for (int k = 0; k < axes; ++k)
+                result.joints[idx].push_back(edge[k].childJoint());
         result.inertials[idx] = *body->inertial;
         result.collisionGeoms[idx] = body->collisionGeoms;
     }
@@ -387,18 +419,43 @@ void ArticulationComponent::create(Prim& root,
                     edge.joint.name = name + "_fixed";
                 } else {
                     const auto& joint = it->second.front();
-                    if (it->second.size() != 1 || !(joint.axis.norm() > 0) ||
-                        !joint.axis.allFinite())
-                        throw std::invalid_argument(
-                            root.getPath() + ": expected one joint axis for " +
-                            name);
-                    edge.joint = joint;
-                    edge.pos1 = joint.jointOffset;
-                    edge.rot1 = Eigen::Quaternionf::FromTwoVectors(
-                        Eigen::Vector3f::UnitX(), joint.axis);
+                    if (it->second.size() == 3) {
+                        Eigen::Matrix3f basis;
+                        for (int k = 0; k < 3; ++k) {
+                            const auto& part = it->second[k];
+                            if (!part.jointOffset.isApprox(joint.jointOffset))
+                                throw std::invalid_argument(
+                                    name + ": distinct joint anchors");
+                            basis.col(k) = part.axis;
+                        }
+                        if (!basis.isUnitary(1e-5f) || basis.determinant() < 0)
+                            throw std::invalid_argument(
+                                name + ": expected right-handed rotation axes");
+                        edge.joint = joint;
+                        edge.pos1 = joint.jointOffset;
+                        edge.rot1 = Eigen::Quaternionf(basis);
+                    } else {
+                        if (it->second.size() != 1 ||
+                            !(joint.axis.norm() > 0) || !joint.axis.allFinite())
+                            throw std::invalid_argument(
+                                root.getPath() +
+                                ": expected one joint axis for " + name);
+                        edge.joint = joint;
+                        edge.pos1 = joint.jointOffset;
+                        edge.rot1 = Eigen::Quaternionf::FromTwoVectors(
+                            Eigen::Vector3f::UnitX(), joint.axis);
+                    }
                 }
                 edge.rot0 = rot * edge.rot1;
                 edge.pos0 = pos + rot * edge.pos1;
+                if (it != data.joints.end() && it->second.size() == 3) {
+                    auto part = edge;
+                    for (int k = 1; k < 3; ++k) {
+                        part.axis = k;
+                        part.joint = it->second[k];
+                        joints.push_back(part);
+                    }
+                }
             }
             auto* prim = root.addChild(name, PrimType::Xform);
             ++created;

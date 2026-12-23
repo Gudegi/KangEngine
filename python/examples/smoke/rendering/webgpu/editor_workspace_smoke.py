@@ -1,0 +1,1357 @@
+"""Exercise workspace layouts and motion tools with windowless ImGui input."""
+
+from dataclasses import replace
+from pathlib import Path
+import sys
+import time
+from unittest.mock import patch
+
+import kangengine as ke
+from kangengine.animation._editing.sample_motion import walking_clip
+from kangengine.app.mcp.control import camera_get
+from kangengine.exports import save_motion_bvh
+import numpy as np
+from preferences_smoke import preferences
+from remote_ui_smoke import (
+    capture, click, click_button, isolated_preferences, pointer, preferences_path, press, widget_position,
+)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from kangengine_editor import ui
+from kangengine_editor.editor import Editor, parse_args
+from kangengine_editor.workspaces import registry
+from simulation.scene_editor_ball_drop import BallDrop
+from view_fbx_character import default_fbx_file
+
+
+def switch(app, name):
+    click(app, 40 if name == "Layout" else 120, 32)
+    for _ in range(3):
+        app.update_and_draw()
+    assert app._panel_layout.workspace == name
+
+
+def tool_row(app, name):
+    # At the 14 px smoke preset the View menu uses 18 px rows after the built-ins.
+    panels = [panel for panel in app.registry.panels if panel != "Add-ons"]
+    row = len(panels) if name == "Reset Dock Layout" else panels.index(name)
+    return 169 + row * 18
+
+
+def open_from_view(app, name, menu_y):
+    click(app, 205, 10)
+    click(app, 235, menu_y)
+    assert app._panel_layout.is_panel_open(name)
+
+
+def drag(app, x, y, dx, dy):
+    pointer(app, x, y, 0)
+    pointer(app, x, y, 1)
+    pointer(app, x + dx // 2, y + dy // 2, 1)
+    pointer(app, x + dx, y + dy, 1)
+    pointer(app, x + dx, y + dy, 0)
+
+
+def open_and_move(app, name, menu_y):
+    open_from_view(app, name, menu_y)
+    # Move the floating panel by its title bar. Its close button moves with it.
+    drag(app, 170, 70, 100, 80)
+
+
+def check_motion_tools(app, motion):
+    controller = app.playback_controller
+    viewer = app.sequencer
+    viewer.set_playing(False)
+    viewer.set_current_time(35.75 / viewer._frame_spec()[1])
+    assert viewer.current_frame() == 35
+    app._panel_layout.set_panel_open("Timeline", False)
+    viewer_camera = camera_get(app)
+    click_button(app, "Edit Motion", colored=True)
+    edit = app.tools["Edit"]
+    assert app.active == "Edit" and edit.frame == 35
+    assert not app._scene_open_warning()
+    edit.command_doc.ui("motion.set_solver", lock_root=False)
+    assert app._scene_open_warning()
+    assert app._panel_layout.is_panel_open("Timeline")
+    assert edit.source.num_frames() == 90
+    np.testing.assert_allclose(
+        edit.source.global_positions()[0, 1], [0, 1, 0], atol=1e-6
+    )
+    edit._seek(20)
+    edit_camera = camera_get(app)
+    click_button(app, "Back to Viewer", colored=True)
+    assert app.active == "Viewer" and viewer.current_frame() == 35
+    assert camera_get(app) == viewer_camera
+    assert app._scene_open_warning()
+    assert controller.get_targets() == [viewer]
+    app._panel_layout.set_panel_open("Timeline", False)
+    click_button(app, "Resume Editing", colored=True)
+    assert app._panel_layout.is_panel_open("Timeline")
+    assert app.active == "Edit" and app.tools["Edit"] is edit and edit.frame == 20
+    assert camera_get(app) == edit_camera
+    click_button(app, "Close Project...")
+    assert app._confirm_close and app.active == "Edit"
+    click_button(app, "Cancel")
+    assert not app._confirm_close and app.tools["Edit"] is edit
+    click_button(app, "Close Project...")
+    click_button(app, "Discard", colored=True)
+    assert app.active == "Viewer" and "Edit" not in app.tools
+    assert not app._scene_open_warning()
+    # The last sample belongs to the clip until the entire interval has elapsed.
+    viewer.set_current_time(89.75 / viewer._frame_spec()[1])
+    click_button(app, "Edit Motion", colored=True)
+    edit = app.tools["Edit"]
+    assert edit.frame == 89 and edit.range_start <= 89 <= edit.range_end
+    click_button(app, "Add target", colored=True)
+    assert edit.edits.target(89, edit.joint_idx) is not None, edit.status
+    app.close_motion()
+    edit = app.open_motion()
+    for _ in range(3):
+        app.update_and_draw()
+    app._panel_layout.set_panel_open("Timeline", False)
+    click(app, 350, 550)  # Focus the viewport below the interaction tools.
+    local = np.asarray(edit.handle.get_local_translation())
+    edit.handle.set_local_translation(ke.Vec3(*(local + [0.02, 0, 0])))
+    app.update_and_draw()
+    assert edit.pending is not None
+    with patch.object(Editor, "keyboard_input_captured", True):
+        press(app, ke.keys.ENTER)
+        press(app, ke.keys.BACKSPACE)
+        assert edit.pending is not None and not edit.edits.targets
+    press(app, ke.keys.BACKSPACE)
+    assert edit.pending is None and not edit.edits.targets
+    edit.handle.set_local_translation(ke.Vec3(*(local + [0.02, 0, 0])))
+    app.update_and_draw()
+    assert edit.pending is not None
+    press(app, ke.keys.ENTER)
+    assert edit.pending is None and edit.edits.targets
+    saved = edit.edits
+
+    app._panel_layout.select_workspace("Retarget")
+    app.update_and_draw()
+    assert controller.get_targets() == [edit.timeline]
+    angle = app.open_retarget("Angle", source_path=motion, target_path=motion)
+    angle._auto_map_names()
+    angle._compute_retarget(5)
+    assert angle.showing_result, angle.status
+    source = angle.retarget_source_motion
+    expected = ke.animation.AngleRetargeter(
+        source.skeleton_tree, angle.target_edit.tree, angle.config
+    ).retarget_motion(source)
+    np.testing.assert_allclose(
+        angle.result_motion.global_matrices(), expected.global_matrices()
+    )
+    ik = app.open_retarget("IK", source_path=motion)
+    app.update_and_draw()
+    assert controller.get_targets() == [ik.sequencer], ik.status
+    app.activate("Angle")
+    assert controller.get_targets() == [angle.sequencer] and angle.showing_result
+    app.activate("Edit")
+    assert controller.get_targets() == [edit.timeline] and edit.edits == saved
+    app.activate("Viewer")
+    assert controller.get_targets() == [viewer] and not viewer.is_playing()
+    app._panel_layout.select_workspace("Animation")
+
+
+def check_retarget(app, directory):
+    def choose(key, path):
+        def selection(dialog):
+            return dialog == key, str(path) if dialog == key else ""
+
+        with patch.object(ke.imgui, "display_file_dialog", selection):
+            app.update_and_draw()
+        assert not app.registry.panel_errors
+
+    motion = save_motion_bvh(directory / "Walk.bvh", walking_clip())
+    pair = directory / "walk_angle_retarget.json"
+    result = directory / "result.bvh"
+    for _ in range(3):
+        app.update_and_draw()
+    click_button(app, "Angle##method", colored=True)
+    angle = app.tools["Angle"]
+    choose("angle_source_motion", motion)
+    choose("target_skeleton", motion)
+    assert angle.config is not None, angle.status
+    click_button(app, "Auto-map matching names", colored=True)
+    assert len(angle.config.joint_map) == angle.source_edit.tree.num_joints()
+    doc = angle.editing.doc
+    assert doc.history.dirty
+    with patch.object(angle.source_edit, "set_local_rotations") as update:
+        doc.ui("history.undo")
+        update.assert_not_called()
+    assert not angle.config.joint_map and not doc.history.dirty
+    doc.ui("history.redo")
+    assert len(angle.config.joint_map) == angle.source_edit.tree.num_joints()
+    # Equal rigs should line up in both depth and height, regardless of bind origin.
+    def positions(rig):
+        return np.asarray([np.asarray(j.get_world_translation()) for j in rig.joint_prims])
+
+    left, right = positions(angle.source_edit), positions(angle.target_edit)
+    np.testing.assert_allclose(left[:, 1:], right[:, 1:], atol=1e-5)
+    assert left[:, 2].min() > 0
+    angle.browser.table.query = "leftshoulder"
+    rows = {}
+    draw_row = ui.mapping_row
+
+    def record(row, *args, **kwargs):
+        rows[row] = ke.imgui.cursor_screen_pos()
+        return draw_row(row, *args, **kwargs)
+
+    with patch.object(ui, "mapping_row", record):
+        app.update_and_draw()
+    assert list(rows) == ["3"], rows
+    x, y = rows["3"]
+    click(app, x + 12, y + 8)
+    assert angle.selected_source_joint == angle.selected_target_joint == 3
+    angle.browser.table.query = ""
+    with patch.object(angle, "_calibration", wraps=angle._calibration) as snapshot:
+        click_button(app, "Overlay##compare", colored=True)
+        snapshot.assert_not_called()
+    np.testing.assert_allclose(positions(angle.source_edit), positions(angle.target_edit), atol=1e-5)
+    click_button(app, "Side by side##compare", colored=True)
+    np.testing.assert_allclose(positions(angle.target_edit), right, atol=1e-5)
+    choose("save_retarget_config", pair)
+    assert pair.is_file(), angle.status
+    assert not doc.history.dirty
+    angle._rotate_target_facing_y(90)
+    angle.editing.sync()
+    facing = angle._working_config()
+    rotation = doc.history.state.facing
+    doc.ui("retarget.angle.set_scale", side="target", scale=1.5)
+    doc.ui("history.undo")
+    assert angle._working_config() == facing
+    doc.ui("history.undo")
+    assert not doc.history.dirty and not angle.has_unsaved_edits()
+    receipt = app.execute(doc.id, "retarget.angle.set_calibration", {"facing": rotation})
+    assert receipt["status"] == "applied" and angle._working_config() == facing
+    angle.editing.sync()
+    doc.ui("history.undo")
+    assert not doc.history.dirty and not angle.has_unsaved_edits()
+    click_button(app, "Preview full motion", colored=True)
+    click_button(app, "Overlay##compare", colored=True)
+    np.testing.assert_allclose(angle.source_preview.points(), angle.target_preview.points(), atol=1e-5)
+    click_button(app, "Side by side##compare", colored=True)
+    choose("save_retarget_motion", result)
+    saved = ke.asset.BVHLoader.load_motion(bvh_path=str(result), scale=1.0)
+    assert saved.num_frames() == angle.source_motion.num_frames()
+
+    # Failed replacements leave the previous preview usable.
+    preview = angle.result_motion
+    choose("angle_source_motion", directory / "missing.bvh")
+    assert angle.result_motion is preview and angle.showing_result
+    choose("retarget_config", directory / "missing_angle_retarget.json")
+    assert angle.result_motion is preview and angle.showing_result
+
+    # A new clip retains the mapping, but requires a fresh result.
+    replacement = save_motion_bvh(directory / "Other.bvh", walking_clip())
+    choose("angle_source_motion", replacement)
+    assert angle.source_edit.asset_path == replacement, angle.status
+    assert angle.config.joint_map and angle.result_motion is None
+    click_button(app, "Preview full motion", colored=True)
+    click_button(app, "Mapping", colored=True)
+    angle._select_source(0)
+    click_button(app, "Unmap", colored=True)
+    assert angle.result_motion is None and not app.playback_controller.has_targets
+    stale = directory / "stale.bvh"
+    angle.motion_path_text = str(stale)
+    angle._save_motion()
+    assert not stale.exists()
+
+    angle._clear_all()
+    choose("retarget_config", pair)
+    assert angle.config.joint_map and not angle.has_unsaved_edits(), angle.status
+    angle._compute_retarget(5)
+    assert angle.result_motion.num_frames() == 5
+    with patch.object(ke.animation, "AngleRetargeter", side_effect=ValueError("bad pose")):
+        angle._compute_retarget(None)
+    assert angle.result_motion is None and "bad pose" in angle.status
+    assert angle.config.joint_map and not app.playback_controller.has_targets
+    angle._compute_retarget(5)
+    assert angle.result_motion is not None
+    angle.target_edit.multiply_root_scale(2)
+    angle.motion_path_text = str(stale)
+    angle._save_motion()
+    assert not stale.exists() and angle.result_motion is None
+
+    click_button(app, "Robot IK##method", colored=True)
+    choose("ik_source_motion", motion)
+    assert app.tools["IK"].source_path == motion
+    click_button(app, "Angle##method", colored=True)
+    assert angle.config.joint_map and not app.registry.panel_errors
+
+
+def check_retarget_y_up(app):
+    angle = app.tools["Angle"]
+    for _ in range(3):
+        app.update_and_draw()
+    assert app.up_axis == ke.UpAxis.Y
+    for rig in (angle.source_edit, angle.target_edit):
+        points = [joint.get_world_translation() for joint in rig.joint_prims]
+        assert abs(points[0].z) < 1e-5
+        assert 0 < min(p.y for p in points) < 0.03
+    assert not angle.has_unsaved_edits()
+
+
+def check_welcome(app):
+    app._welcome = app.args.welcome
+    for _ in range(4):
+        app.update_and_draw()
+    press(app, ke.keys.ESCAPE)
+    assert not app._welcome
+    # The menu owns its dismissal key. A click in the viewport must regain focus.
+    click(app, 18, 10)
+    press(app, ke.keys.ESCAPE)
+    # In the empty editor Escape still opens the exit prompt and cancels it.
+    click(app, 400, 400)
+    assert not app.keyboard_input_captured
+    press(app, ke.keys.ESCAPE)
+    assert app.keyboard_input_captured
+    press(app, ke.keys.ESCAPE)
+    click(app, 400, 400)
+    assert not app.keyboard_input_captured
+    app._welcome = True
+    for _ in range(4):
+        app.update_and_draw()
+    click(app, 580, 380)  # Edit a Walk at 1000 x 850
+    for _ in range(4):
+        app.update_and_draw()
+    assert not app._welcome and app.active == "Edit"
+    assert app.get_selection().prim == app.tools["Edit"].handle.prim
+    assert app._panel_layout.workspace == "Animation"
+    for name in ("Scene", "Performance", "Inspector", "Renderer Debug"):
+        assert app._panel_layout.is_panel_open(name)
+    switch(app, "Layout")
+    assert not app._panel_layout.is_panel_open("Timeline")
+
+
+def check_studio(app):
+    for _ in range(3):
+        app.update_and_draw()
+    assert app.up_axis == ke.UpAxis.Y and app._panel_layout.workspace == "Animation"
+    stage = f"{app._motion_preview_root()}/Studio"
+    for name in ("Floor", "Fill", "Rim"):
+        assert app.scene.get_prim_at_path(f"{stage}/{name}") is not None
+    assert app.sequencer is not None
+
+
+def check_scene_gestures(app):
+    group = app.scene.define_prim("/Group", ke.scene.PrimType.XFORM)
+    group.set_local_translation(ke.Vec3(1, 0, 0))
+    path = "/Group/Ball"
+    mesh = app.scene.add_mesh(
+        path, ke.geometry.create_sphere_data(0.2, 12, 8), app.create_standard_materials().common
+    )
+    mesh.prim.set_local_translation(ke.Vec3(-1, 0, 1))
+    app.set_camera_view(position=[0, -4, 1.8], target=[0, 0, 1])
+    app.select_prim(mesh.prim)
+    app.set_interaction_mode(ke.InteractionMode.EDIT)
+    app.set_gizmo_operation(ke.GizmoOperation.TRANSLATE)
+    for _ in range(8):
+        app.update_and_draw()
+
+    doc = app.scene_edits.doc
+    original = app._editor_prim(path)
+    # Native controls in the fixed FHD Layout preset, in screen pixels.
+    gizmo_x = (785, 575)
+    inspector_position_x = (1530, 616)
+    drag_pixels = 32
+    for x, y in (gizmo_x, inspector_position_x):
+        drag(app, x, y, drag_pixels, 0)
+        assert len(doc.history.past) == 1
+        assert mesh.prim.get_local_translation().x < 0 < mesh.prim.get_world_translation().x
+        doc.ui("history.undo")
+        assert app._editor_prim(path) == original and not doc.history.dirty
+        app.update_and_draw()
+
+    arrow_x, arrow_y = gizmo_x
+    pointer(app, arrow_x, arrow_y, 0)
+    pointer(app, arrow_x, arrow_y, 1)
+    pointer(app, arrow_x + drag_pixels, arrow_y, 1)
+    assert doc.preview
+    press(app, ke.keys.ESCAPE)
+    pointer(app, arrow_x + drag_pixels, arrow_y, 0)
+    assert not doc.preview and app._editor_prim(path) == original and doc.history.future
+
+    external = app.scene.define_prim("/External", ke.scene.PrimType.XFORM)
+    external.add_render_component().transform_source = ke.render.TransformSource.EXTERNAL_BUFFER
+    assert not app._editor_action("transform", "/External")
+    moved = app.execute(doc.id, "scene.set_local_transform", {
+        "path": "/External", "translation": [1, 2, 3],
+    })
+    assert moved["code"] == "UNSUPPORTED" and not doc.preview and doc.history.future
+
+
+def check_scene_commands(app, directory):
+    parent = app.scene.define_prim("/Group", ke.scene.PrimType.XFORM)
+    path = "/Group/Object"
+    child = app.scene.define_prim(path, ke.scene.PrimType.XFORM)
+    parent.set_local_translation(ke.Vec3(5, 0, 2))
+    child.set_local_translation(ke.Vec3(1, 0, 0))
+    child.set_local_scale(ke.Vec3(2, 1, 1))
+    doc = app.scene_edits.doc
+    original = app._editor_prim(path)
+    for x in (7, 8, 9):
+        assert app._editor_action("transform", path)
+        matrix = np.asarray(child.compute_world_matrix()).copy()
+        matrix[0, 3] = x
+        child.set_world_matrix(matrix.T.copy())
+    assert app.execute(doc.id, "history.undo")["code"] == "BUSY"
+    app.scene_edits.finish()
+    assert doc.history.revision == 1 and child.get_local_translation().x == 4
+    doc.ui("history.undo")
+    assert app._editor_prim(path) == original and not doc.history.dirty
+    assert app._editor_action("transform", path)
+    child.set_local_translation(ke.Vec3(12, 1, 3))
+    assert app._editor_action("cancel", "")
+    app.scene_edits.finish()
+    assert app._editor_prim(path) == original and doc.history.future
+    doc.ui("history.redo")
+    doc.ui("scene.set_local_transform", path=path, translation=[2, 0, 0])
+    assert child.get_world_translation().x == 7
+    doc.ui("scene.set_state", path=path, active=False)
+    assert child.is_visible() and not child.is_active()
+    doc.ui("history.undo")
+    assert child.is_active() and child.is_visible()
+    saved = directory / "local.kscene"
+    app.save_scene(saved)
+    assert not doc.history.dirty
+    doc.ui("history.undo")
+    assert doc.history.dirty
+    app.load_scene(saved)
+    assert app.execute(doc.id, "history.undo")["code"] == "STALE_DOCUMENT"
+    assert not app.scene_edits.doc.history.past
+
+    # The legacy automation API cannot bypass the editor's revision contract.
+    denied = app.automation.submit("scene_set_visibility", path=path, visible=False)
+    app.update_and_draw()
+    assert denied.exception(timeout=1).code == "UNSUPPORTED"
+
+    # A deleted subtree cannot block Undo or redirect it to a replacement at the same path.
+    doc = app.scene_edits.doc
+    other = app.scene.define_prim("/Other", ke.scene.PrimType.XFORM)
+    doc.ui("history.batch", commands=[
+        dict(command="scene.set_state", args=dict(path=p, visible=False)) for p in (path, "/Other")
+    ])
+    doc.ui("scene.set_state", path=path, active=False)
+    app.remove_prim("/Group")
+    replacement = app.scene.define_prim(path, ke.scene.PrimType.XFORM)
+    replacement.set_visible(False)
+    assert len(doc.history.past) == 1
+    doc.ui("history.undo")
+    assert other.is_visible() and not replacement.is_visible() and doc.history.dirty
+    doc.ui("history.redo")
+    assert not other.is_visible()
+    doc.ui("scene.set_state", path=path, visible=True)
+    doc.ui("history.undo")
+    assert not replacement.is_visible()
+
+
+def check_workspaces(app, directory):
+    layout = app._panel_layout
+    BallDrop.create_scene(app)
+    ball = app.scene.get_prim_at_path("/Ball")
+    ball.set_local_translation(ke.Vec3(0.4, 0, 3))
+    camera = camera_get(app)
+    for _ in range(5):
+        app.update_and_draw()
+    assert layout.workspace == "Layout" and app.sequencer is None
+    open_and_move(app, "Timeline", 187)
+    switch(app, "Animation")
+    assert layout.is_panel_open("Timeline") and layout.is_panel_open("Motion Tools")
+    assert camera_get(app) == camera and app.get_selection().prim == ball
+    assert ball.get_world_translation().z == 3
+    open_and_move(app, "Physics Inspector", 205)
+    switch(app, "Layout")
+    assert not layout.is_panel_open("Physics Inspector")
+    click(app, 628, 150)
+    assert not layout.is_panel_open("Timeline")
+    switch(app, "Animation")
+    assert layout.is_panel_open("Timeline")
+    click(app, 628, 150)
+    assert not layout.is_panel_open("Physics Inspector")
+
+    # Claim the preferred preview name before loading the first clip.
+    app.scene.define_prim("/MotionPreview", ke.scene.PrimType.XFORM)
+    app.scene.define_prim("/MotionPreview_1", ke.scene.PrimType.XFORM)
+    motion = directory / "test.bvh"
+    motion.write_text(
+        "HIERARCHY\nROOT Hips\n{\n OFFSET 0 0 0\n"
+        " CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation\n"
+        " JOINT Chest\n {\n  OFFSET 0 1 0\n  CHANNELS 3 Zrotation Xrotation Yrotation\n"
+        "  End Site\n  {\n   OFFSET 0 1 0\n  }\n }\n}\n"
+        "MOTION\nFrames: 90\nFrame Time: 0.0333333333\n" + "0 0 0 0 0 0 0 0 0\n" * 90
+    )
+    def choose(key):
+        return (True, str(motion)) if key == "view_motion" else (False, None)
+
+    with patch.object(ke.imgui, "display_file_dialog", side_effect=choose):
+        app.update_and_draw()
+    assert app.active == "Viewer" and "Edit" not in app.commands.documents
+    assert app.playback_controller.has_targets, app.status
+    panel = app.sequencer
+    panel.set_loop_range(10, 70)
+    panel.set_current_frame(35)
+    camera = camera_get(app)
+    switch(app, "Layout")
+    assert camera_get(app) == camera and app.get_selection().prim == ball
+    assert app.timeline_frame() == panel.current_frame() == 35 and not panel.is_playing()
+    click(app, 350, 550)  # Give the viewport keyboard focus.
+    press(app, ke.keys.SPACE)
+    assert panel.is_playing()
+    switch(app, "Animation")
+    assert panel.is_playing() and tuple(panel.loop_range()) == (10, 70)
+    assert app.playback_controller.get_targets() == [panel]
+    assert not app._physics_preview_active
+
+    # The skeletal visual already removes its own subtree.
+    preview = app._motion_preview_root()
+    assert preview == "/MotionPreview_2"
+    subjects = app.scene.get_prim_at_path(f"{preview}/Subjects")
+    with patch.object(app.scene, "remove_prim", wraps=app.scene.remove_prim) as remove:
+        app._remove("skeletal")
+        remove.assert_not_called()
+    assert not subjects.get_children()
+
+    # Also cover a real skinned surface when the external sample is installed.
+    if default_fbx_file().is_file():
+        app.skeletal_path = str(default_fbx_file())
+        app._replace("skeletal")
+        clip = app.clips["skeletal"]
+        pos = clip.parent.get_world_translation()
+        np.testing.assert_allclose([pos.x, pos.y, pos.z], clip.translation)
+        app._remove("skeletal")
+        assert not subjects.get_children()
+    app.skeletal_path = str(motion)
+    app._replace("skeletal")
+    check_motion_tools(app, motion)
+    with patch.object(app, "_draw_motion_tools", side_effect=ValueError("Clip error")):
+        app.update_and_draw()
+    with patch.object(ke.imgui, "text_wrapped", wraps=ke.imgui.text_wrapped) as message:
+        app.update_and_draw()
+        message.assert_any_call("Clip error")
+        layout.select_workspace("Retarget")
+        message.reset_mock()
+        app.update_and_draw()
+        assert all(call.args != ("Clip error",) for call in message.call_args_list)
+    layout.select_workspace("Animation")
+    app.update_and_draw()
+    path = directory / "edited.kscene"
+    app.save_scene(path)
+    app.load_scene(path)
+    assert app.scene.get_prim_at_path("/MotionPreview") is not None
+    assert app.scene.get_prim_at_path("/MotionPreview_1") is not None
+    assert app.scene.get_prim_at_path(preview) is None
+    assert not app.playback_controller.has_targets
+    assert app.sequencer is None and not app.clips and not app.tools
+    ball = app.scene.get_prim_at_path("/Ball")
+    assert ball.get_world_translation().z == 3
+    click(app, 485, 10)  # Step, then cross workspaces before Stop.
+    switch(app, "Layout")
+    assert app.timeline_frame() is None
+    assert app._physics_preview_active and ball.get_world_translation().z < 3
+    click(app, 541, 10)
+    assert not app._physics_preview_active and ball.get_world_translation().z == 3
+
+    # Replacing a source must leave exactly one live preview and timeline.
+    layout.select_workspace("Retarget")
+    ik = app.open_retarget("IK", source_path=motion)
+    first = ik.source_visual.path
+    ik._multiply_source_scale(2)
+    ik._load_source_motion(motion)
+    app.update_and_draw()
+    assert app.scene.get_prim_at_path(first) is None
+    assert app.scene.get_prim_at_path(ik.source_visual.path) is not None
+    assert app.playback_controller.get_targets() == [ik.sequencer]
+    ik._clear_all()
+    assert not app.playback_controller.has_targets
+
+    angle = app.open_retarget("Angle", source_path=motion, target_path=motion)
+    assert angle.config is not None, angle.status
+    angle.source_translation_unit_scale = 0.01
+    angle.config_path_text = str(directory / "test_angle_retarget.json")
+    angle._export_config()
+    app.update_and_draw()
+    assert not app._scene_open_warning(), angle.status
+    angle.target_edit.multiply_root_scale(2)
+    app.activate("Viewer")
+    assert "Angle" in app._scene_open_warning()
+
+
+def toggle_addon(app, name):
+    x, y = widget_position(app, f"Enable on next start##{name}", "checkbox")
+    click(app, x + 8, y + 7)
+
+
+def open_addons(app):
+    for _ in range(3):
+        app.update_and_draw()
+    click(app, 147, 10)  # Settings
+    click(app, 172, 51)  # Add-ons
+    assert app._panel_layout.is_panel_open("Add-ons")
+
+
+def check_enable(app, directory):
+    # Layout kept this panel open when we registered the folder, even though
+    # the intervening session used only the new add-on's workspace.
+    for _ in range(3):
+        app.update_and_draw()
+    assert app._panel_layout.is_panel_open("Add-ons")
+    assert not app._editor_addons
+
+    # Block the temporary file, then retry without restarting.
+    blocker = preferences_path(directory).with_suffix(".yaml.tmp")
+    blocker.mkdir(parents=True)
+    toggle_addon(app, "training")
+    assert app.registry.save_error and not app._editor_addons
+    blocker.rmdir()
+    toggle_addon(app, "training")
+    assert not app.registry.save_error and app._editor_addons == ["training"]
+    assert not app._panel_layout.has_panel("Training Monitor")
+
+
+def check_folder(app, root):
+    open_addons(app)
+    with patch.object(Path, "home", return_value=root):
+        click_button(app, "Add Folder", colored=True)
+    assert app.registry.picking_folder
+    click(app, 226, 602)  # Confirm the current folder in the directory dialog.
+    assert app._editor_addon_folders == [str(root)] and not app._editor_addons
+    toggle_addon(app, root.name)
+    assert app._editor_addons and "Local" not in app.registry.workspaces
+
+
+def check_unregister(app, root):
+    open_addons(app)
+    assert app._panel_layout.workspace == "Local"
+    click_button(app, f"Remove##{root}")
+    assert not app._editor_addon_folders and not app._editor_addons
+    assert app._panel_layout.workspace == "Local" and (root / "addon.py").is_file()
+
+
+def check_tool_failures(app):
+    background = app.open_tool("Background")
+    foreground = app.open_tool("Foreground")
+    displayed = []
+    doc = foreground.bind_commands(0, install=displayed.append)
+    assert app._focused_document() is doc
+    request = dict(
+        app_session_id=app.automation.app_session_id, document_id=doc.id, request_id="score",
+        expected_revision=0, command="training.set_score", args={"value": 5},
+    )
+    pending = app.automation.submit("editor_execute", request=request)
+    app.update_and_draw()
+    assert pending.result(timeout=1)["status"] == "applied"
+    assert doc.history.dirty and doc.history.past[-1].origin == "mcp"
+    app._editor_action("undo", "")
+    assert displayed == [5, 0] and not foreground.has_unsaved_edits()
+    foreground.sequencer.set_motion("Preview", 10, 30)
+    with (
+        patch.object(foreground, "draw_viewport_header", side_effect=lambda: ui.steps(("Open", "Save"), 1)) as header,
+        patch.object(foreground, "draw_viewport_overlay", side_effect=lambda: ui.viewport_pair(app, "A", "B")) as overlay,
+        patch.object(background, "draw_viewport_header") as hidden,
+    ):
+        app.update_and_draw()
+        header.assert_called_once()
+        overlay.assert_called_once()
+        hidden.assert_not_called()
+        assert not foreground._callback_error
+    with patch.object(foreground, "owns_input", return_value=True):
+        press(app, ke.keys.SPACE)
+        assert not app.playback_controller.playing
+    with patch.object(background, "poll", side_effect=ValueError("job failed")) as poll:
+        with patch.object(foreground, "pre_render") as render:
+            app.update_and_draw()
+            app.update_and_draw()
+            poll.assert_called_once()
+            assert render.call_count == 2 and app.active == "Foreground"
+            assert "Background" not in app._scene_open_warning()
+
+    click_button(app, "Retry Background")
+    with patch.object(background, "poll") as poll:
+        app.update_and_draw()
+        poll.assert_called_once()
+    assert app.tools["Background"] is background
+
+    app.playback_controller.set_playing(True)
+    with patch.object(foreground, "pre_render", side_effect=SystemExit("render failed")):
+        app.update_and_draw()
+        assert not app.playback_controller.playing
+    with patch.object(foreground, "has_unsaved_edits", side_effect=RuntimeError("dirty check failed")):
+        assert "Foreground" in app._scene_open_warning()
+    assert app.open_tool("Background") is background
+    assert app.playback_controller.get_targets() == [background.sequencer]
+
+
+def check_addon(app, directory, events):
+    app.events = events
+    layout = app._panel_layout
+    edit = app.tools["Edit"]
+    edit._seek(17)
+    edit.timeline.panel.set_loop_range(10, 70)
+    for _ in range(3):
+        app.update_and_draw()
+    assert layout.workspace == "Training" and app.monitor_frame == 17
+    assert layout.has_panel("Camera View") and not layout.is_panel_open("Camera View")
+    assert not layout.has_panel("Partial")
+    assert "zbad" in app.registry.errors
+    calls = app.monitor_calls
+    for name in ("Layout", "Animation", "Retarget", "Simulation", "Rendering", "Training"):
+        layout.select_workspace(name)
+        app.update_and_draw()
+        assert layout.workspace == name
+        assert layout.is_panel_open("Training Monitor") == (name == "Training")
+        if name != "Training":
+            assert app.monitor_calls == calls
+        assert app.playback_controller.get_targets() == [edit.timeline]
+        assert app.timeline_frame() == 17 and tuple(edit.timeline.panel.loop_range()) == (10, 70)
+    assert app.active == "Edit" and app.tools["Edit"] is edit
+    assert app.monitor_calls == calls + 1
+
+    # Cross the inclusive loop boundary with exactly one playback tick per draw.
+    panel = edit.timeline.panel
+    panel.set_loop(True)
+    edit._seek(69)
+    app.playback_controller.set_playing(True)
+    with patch.object(app, "get_delta_time", return_value=1 / edit.source.fps()):
+        for name, frame in (("Animation", 70), ("Training", 10), ("Layout", 11)):
+            layout.select_workspace(name)
+            app.update_and_draw()
+            assert layout.workspace == name and app.playback_controller.playing
+            assert app.timeline_frame() == edit.frame == frame
+            assert tuple(panel.loop_range()) == (10, 70)
+            if name == "Training":
+                assert app.monitor_frame == frame
+
+    edit._seek(17)
+    open_from_view(app, "Training Monitor", tool_row(app, "Training Monitor"))
+    assert layout.workspace == "Layout" and not app.playback_controller.playing
+    assert app.monitor_frame == app.timeline_frame() == 17
+    assert app.playback_controller.get_targets() == [edit.timeline]
+    layout.set_panel_open("Training Monitor", False)
+    layout.select_workspace("Training")
+    app.update_and_draw()
+
+    calls = app.monitor_calls
+    layout.set_panel_open("Failure", True)
+    for _ in range(3):
+        app.update_and_draw()
+    assert app.fail_calls == 1 and app.registry.panel_errors == {"Failure": "draw failed"}
+    assert app.monitor_calls > calls
+    click_button(app, "Retry")
+    assert app.fail_calls == 2
+    layout.set_panel_open("Failure", False)
+    layout.set_panel_open("Add-ons", True)
+    app.update_and_draw()
+    app.start_video_recording(directory / "toggle.mp4")
+    toggle_addon(app, "training")
+    assert app.is_video_recording()
+    app.stop_video_recording()
+    assert not app._editor_addons and layout.workspace == "Training"
+    assert app.tools["Edit"] is edit and app.monitor_frame == 17
+    assert app.playback_controller.get_targets() == [edit.timeline] and not events
+
+    check_tool_failures(app)
+    with patch.object(app.tools["Background"], "close", side_effect=RuntimeError("close failed")):
+        with patch.object(app.tools["Foreground"], "close") as close:
+            app.load_scene(directory / "edited.kscene")
+            close.assert_called_once()
+    assert events == ["scene"] and not app.registry.panel_errors
+    assert app.scene.get_prim_at_path("/MotionPreview") is not None
+    assert app.get_selection().prim is None and not app.tools
+    assert not app.playback_controller.has_targets
+    layout.set_panel_open("Timeline", False)
+    layout.select_workspace("Layout")
+    layout.set_panel_open("Training Monitor", True)
+    app.update_and_draw()
+
+
+def check_reenabled(app):
+    app.events = []
+    layout = app._panel_layout
+    app.update_and_draw()
+    assert layout.workspace == "Training" and not layout.is_panel_open("Timeline")
+    switch(app, "Layout")
+    assert layout.is_panel_open("Training Monitor")
+
+
+def check_theme(app, directory):
+    # Render the same controls through the built-in and external panel paths.
+    bounds = {}
+    colors = {}
+    tones = ("neutral", "primary", "selected", "success", "warning", "danger")
+    joints = ui.SearchPicker(["Pelvis", "RightHand"])
+
+    def draw(name):
+        x, y = ke.imgui.cursor_screen_pos()
+        width, _ = ke.imgui.content_region_avail()
+        ui.heading("Tools")
+        ui.section("Actions")
+        for index, tone in enumerate(tones):
+            if index:
+                ui.same_line_if_fits(tone)
+            ui.button(tone, tone)
+        ui.choice("mode", ("Local", "World"), "Local", caption="Mode")
+        ui.actions("Reset", "Apply", primary="Apply")
+        row = ui.ButtonRow(("Path", "Motion"))
+        row.toggle("Path", True)
+        row.toggle("Motion", False)
+        ui.vector3("Translation", [0, 1, 2])
+        ui.rotation("Local rotation (degrees)", ke.Quat(1, 0, 0, 0))
+        ui.property_row("Frame", "24")
+        ui.hint("Preview")
+        ui.toggle("Enabled", True, action="Options")
+        bounds[name] = (int(x), int(y), int(width), int(ke.imgui.cursor_screen_pos()[1]))
+        colors[name] = tuple(float(v) for v in np.asarray(ui.color("primary")))
+
+    app.draw_example = draw
+    panels = app.registry.panels
+    panels["Motion Tools"] = replace(panels["Motion Tools"], draw=lambda app: draw("builtin"))
+
+    def draw_side(name):
+        ui.summary("Walk", "Frame 24", badge="Preview", tone="warning")
+        joints.draw("Search joints", 1)
+        ui.status("Mapped", "success")
+        ui.progress(0.75)
+        ui.mapping_row("link", "A", "B", selected=True)
+        colors[name] = tuple(float(v) for v in np.asarray(ui.color("primary")))
+
+    app.draw_side = draw_side
+
+    def compare():
+        pixels = capture(app)
+
+        def region(name):
+            x, y, width, end = bounds[name]
+            return pixels[y:end, x:x + width]
+
+        assert colors["builtin"] == colors["addon"] == colors["top"] == colors["bottom"]
+        np.testing.assert_allclose(region("builtin"), region("addon"), atol=1)
+        return region("addon")
+
+    for _ in range(4):
+        app.update_and_draw()
+    original = compare()
+    presets = {colors["addon"]}
+    for index in (1, 2, 0):
+        preferences(app)
+        click(app, 694, 331)  # Theme
+        click(app, 610, 358 + 23 * index)
+        assert f"theme: {index}" in preferences_path(directory).read_text()
+        assert colors["builtin"] == colors["addon"]
+        presets.add(colors["addon"])
+        click(app, 766, 620)  # Close
+        current = compare()
+        assert np.array_equal(current, original) == (index == 0)
+    assert len(presets) == 3
+
+
+def check_overflow(app):
+    layout = app._panel_layout
+    assert not layout.has_panel("Training Monitor") and not app._editor_addons
+    for _ in range(3):
+        app.update_and_draw()
+    click(app, 615, 32)  # More
+    click(app, 510, 141)
+    assert layout.workspace == "Experiment workspace 5"
+    switch(app, "Layout")
+
+
+def check_motion_viewer(app, directory):
+    for _ in range(4):
+        app.update_and_draw()
+    click_button(app, "Preview walk", colored=True)
+    assert app.active == "Viewer" and "Edit" not in app.tools
+    clip = app.clips["skeletal"]
+    assert clip.motion.motion_name() == "Walk"
+    app.sequencer.set_current_frame(20)
+    app.update_and_draw()
+    assert app.preview_frame(clip.visual) == 20
+    with patch.object(app.dialogs, "choose", return_value="missing.bvh"):
+        app.update_and_draw()
+    assert app.clips["skeletal"] is clip and app.status_tone == "danger"
+    click_button(app, "Edit Motion", colored=True)
+    edit = app.tools["Edit"]
+    assert edit.frame == 20
+
+    # The picker owns Enter while filtering, without starting playback or editing.
+    draw = ui.SearchPicker.draw
+    positions = []
+
+    def locate(picker, label, selected):
+        positions.append(ke.imgui.cursor_screen_pos())
+        return draw(picker, label, selected)
+
+    with patch.object(ui.SearchPicker, "draw", locate):
+        app.update_and_draw()
+    x, y = positions[0]
+    click(app, x + 10, y + 8)
+    app.update_and_draw()
+    app.send_text_input(text="lEfThAnD")
+    app.update_and_draw()
+    press(app, ke.keys.ENTER)
+    assert edit.names[edit.joint_idx] == "LeftHand"
+    assert not edit.has_unsaved_edits() and not app.playback_controller.playing
+    click_button(app, "Root##mode", colored=True)
+    assert edit.joint_idx == 0
+    click_button(app, "IK##mode", colored=True)
+    assert edit.names[edit.joint_idx] == "LeftHand"
+    edit._seek(edit.last_frame)
+    app.update_and_draw()
+    click_button(app, "Include frame", colored=True)
+    assert edit.range_end == edit.last_frame and not edit.has_unsaved_edits()
+
+    # Apply one pose, move its key and undo just the move before reopening.
+    edit._seek(20)
+    app.update_and_draw()
+    local = np.asarray(edit.handle.get_local_translation())
+    edit.handle.set_local_translation(ke.Vec3(*(local + [0.03, 0, 0])))
+    app.update_and_draw()
+    assert edit.pending is not None
+    click_button(app, "Apply", colored=True)
+    pose = edit.result.matrices[20].copy()
+    assert edit.has_unsaved_edits() and edit.edits.target(20, edit.joint_idx)
+    edit.command_doc.ui(
+        "motion.move_keys", keys=[dict(kind="target", frame=20, joint=edit.joint_idx)], delta_frames=2
+    )
+    assert edit.edits.target(22, edit.joint_idx)
+    click_button(app, "Undo", colored=True)
+    project = directory / "walk.npz"
+    with patch.object(ke.imgui, "open_save_dialog"), patch.object(
+        ke.imgui, "display_file_dialog",
+        side_effect=lambda key: (True, str(project)) if key == "npz" else (False, None),
+    ):
+        click_button(app, "Save project", colored=True)
+    assert project.is_file() and not edit.has_unsaved_edits()
+    click_button(app, "Close Project...")
+    assert app.active == "Viewer"
+
+    for path, active in ((save_motion_bvh(directory / "walk.bvh", walking_clip()), "Viewer"),
+                         (project, "Edit")):
+        app._opening_motion = "Viewer"
+        with patch.object(ke.imgui, "display_file_dialog",
+                          side_effect=lambda key: (True, str(path)) if key == "motion" else (False, None)):
+            app.update_and_draw()
+        assert app.active == active
+        if active == "Viewer":
+            assert app.clips["skeletal"].source == path and "Edit" not in app.tools
+    reopened = app.tools["Edit"]
+    assert reopened.project_path == project and reopened.edits == edit.edits
+    np.testing.assert_allclose(reopened.result.matrices[20], pose, atol=1e-5)
+
+
+def check_skinned_motion(app, directory):
+    clip = app.clips["skeletal"]
+    app.sequencer.set_current_frame(24)
+    for _ in range(4):
+        app.update_and_draw()
+    assert clip.display == "Mesh" and clip.overlay is None
+
+    # Toggle the preview root in the default FHD Scene panel without authoring a scene edit.
+    root = app.scene.get_prim_at_path(app._motion_preview_root())
+    history = app.scene_edits.doc.history
+    revision = history.revision
+    for visible in (False, True):
+        click(app, 1556, 190)
+        assert root.is_visible() == visible and root.is_active()
+        assert history.revision == revision and not history.dirty
+
+    # A mode switch must not shift neighboring segments or hide the contacts toggle.
+    def display_row():
+        return np.array([widget_position(app, f"{label}##display", "_editor_button")
+                         for label in ("Mesh", "Skeleton", "Both")])
+
+    segments = display_row()
+    np.testing.assert_array_equal(segments[:, 1], segments[0, 1])
+    steps = np.diff(segments[:, 0])
+    assert steps[0] > 0 and abs(steps[0] - steps[1]) <= 1
+    x, y = widget_position(app, "Foot contacts", "checkbox")
+    assert y > segments[0, 1]
+    click(app, x + 7, y + 7)
+    assert app.contacts.enabled
+    np.testing.assert_array_equal(display_row(), segments)
+    contacts = app.contacts.mask.copy()
+    click_button(app, "Mirrored##mirror", colored=True)
+    np.testing.assert_array_equal(app.contacts.mask, contacts[:, [1, 0, 3, 2]])
+    with patch.object(ke.imgui, "_contact_points", wraps=ke.imgui._contact_points) as overlay:
+        app.update_and_draw()
+        probes = app.contacts.data.foot_indices
+        points = clip.points(clip.displayed.frame(24))[probes] + clip.translation
+        np.testing.assert_allclose(overlay.call_args.args[1], points, atol=1e-5)
+    assert app.sequencer.current_frame() == 24 and clip.displayed is not clip.motion
+    assert app.active == "Viewer" and not app._scene_open_warning()
+    click_button(app, "Both##display", colored=True)
+    assert clip.overlay is not None and clip.display == "Both"
+    click_button(app, "Original##mirror", colored=True)
+    assert clip.displayed is clip.motion and app.sequencer.current_frame() == 24
+    doc = app.commands.documents["Viewer"]
+    path = directory / "capoeira_mirrored.bvh"
+    doc.ui("motion.export_mirrored", filename=str(path))
+    mirrored = ke.asset.BVHLoader.load_motion(bvh_path=str(path), scale=1, has_armature_joint=False)
+    original = clip.motion.global_positions()
+    names = clip.motion.node_names()
+    order = [names.index(name.replace("Left", "@").replace("Right", "Left").replace("@", "Right"))
+             for name in names]
+    exported = mirrored.node_names()
+    ids = [exported.index(name.replace(":", "_")) for name in names]
+    np.testing.assert_allclose(
+        mirrored.global_positions()[:, ids], original[:, order] * (-1, 1, 1), atol=5e-5
+    )
+    click_button(app, "Edit Motion", colored=True)
+    edit = app.tools["Edit"]
+    assert edit.frame == 24 and edit.display == "Both"
+    assert edit.contacts.enabled
+    foot = edit.names.index("mixamorig:RightFoot")
+    edit.select_contact(foot)
+    app.update_and_draw()
+    toggle = widget_position(app, "Pin contact", "_editor_button")
+    save = widget_position(app, "Save project", "_editor_button")
+    # At FHD the default timeline gets a third of the screen, with IK actions above the footer.
+    assert timeline_rect(app)[3] >= 1080 / 3
+    _, target_y = widget_position(app, "Add target", "_editor_button")
+    _, footer_y = widget_position(app, "Close Project...")
+    assert target_y + (save[1] - footer_y) <= footer_y
+    click_button(app, "Pin contact", colored=True)
+    pin, = edit.edits.targets
+    assert pin.pinned and pin.joint == foot and pin.start <= edit.frame < pin.end
+    assert widget_position(app, "Unpin contact", "_editor_button") == toggle
+    assert widget_position(app, "Save project", "_editor_button") == save
+    click_button(app, "Frame contact", colored=True)
+    assert not edit.timeline.panel._view()[3] and edit.frame == 24
+    assert not edit.timeline.panel.is_playing()
+    edit.result.check_export()
+    click_button(app, "Unpin contact", colored=True)
+    assert not edit.edits.targets
+    click_button(app, "Undo", colored=True)
+    assert edit.edits.targets == (pin,)
+    click_button(app, "Undo", colored=True)
+    assert not edit.edits.targets and not edit.has_unsaved_edits()
+    edit.command_doc.ui("motion.set_contacts", enabled=False)
+    assert edit.surface.assets[0] is clip.visual.assets[0]
+    joints = app.scene.get_prim_at_path(f"{edit.stage.path}/Actor/joints")
+    click_button(app, "Skeleton##display", colored=True)
+    assert joints.is_visible() and not any(v.component.visible for v in edit.surface.views)
+    click_button(app, "Mesh##display", colored=True)
+    assert not joints.is_visible() and all(v.component.visible for v in edit.surface.views)
+    assert not edit.has_unsaved_edits()
+
+    # Verify that the drag deforms the mesh before committing the key.
+    frame, hand = edit.frame, edit.names.index("mixamorig:RightHand")
+    edit._select_joint(hand, "IK")
+    app.update_and_draw()
+    before = edit.result.matrices[frame].copy()
+    goal = before[hand, :3, 3] * 0.95 + before[0, :3, 3] * 0.05
+    with patch.object(edit.surface, "apply_global_matrices",
+                      wraps=edit.surface.apply_global_matrices) as apply:
+        edit.handle.set_local_translation(ke.Vec3(*goal))
+        app.update_and_draw()
+        assert edit.pending is not None
+        np.testing.assert_allclose(apply.call_args.args[0][hand, :3, 3], goal, atol=1e-3)
+        click_button(app, "Both##display", colored=True)
+        assert edit.pending is not None and joints.is_visible()
+        click_button(app, "Apply", colored=True)
+        app.update_and_draw()
+        pose = edit.result.matrices[frame].copy()
+        np.testing.assert_allclose(apply.call_args.args[0], pose, atol=1e-5)
+        click_button(app, "Undo", colored=True)
+        app.update_and_draw()
+        np.testing.assert_allclose(apply.call_args.args[0], before, atol=1e-5)
+        click_button(app, "Redo", colored=True)
+        app.update_and_draw()
+        np.testing.assert_allclose(apply.call_args.args[0], pose, atol=1e-5)
+
+        # The comparison must swap the skinned pose at the same time without editing.
+        revision = edit.document.history.revision
+        click_button(app, "A Original##review", colored=True)
+        app.update_and_draw()
+        assert edit.frame == frame and not edit.handle.component.visible
+        np.testing.assert_allclose(apply.call_args.args[0], before, atol=1e-5)
+        click_button(app, "Overlay##review", colored=True)
+        app.update_and_draw()
+        np.testing.assert_allclose(apply.call_args.args[0], pose, atol=1e-5)
+        for option in ("Ghosts", "Trajectory"):
+            x, y = widget_position(app, option, "checkbox")
+            click(app, x + 5, y + 5)
+        with patch.object(ke.imgui, "_motion_trace", wraps=ke.imgui._motion_trace) as draw:
+            app.update_and_draw()
+            original, past, future, path = draw.call_args_list
+            np.testing.assert_allclose(original.args[1], edit.stage.points(before[:, :3, 3]))
+            for trace, offset in ((past, -edit.review.spacing), (future, edit.review.spacing)):
+                expected = edit.result.matrices[frame + offset, :, :3, 3]
+                np.testing.assert_allclose(trace.args[1], edit.stage.points(expected))
+            np.testing.assert_allclose(path.args[1][path.args[2]], edit.stage.points(goal), atol=1e-3)
+
+        press(app, ke.keys.SPACE)
+        assert app.playback_controller.playing and not edit.handle.component.visible
+        with patch.object(ke.imgui, "_motion_trace", wraps=ke.imgui._motion_trace) as draw:
+            app.update_and_draw()
+            draw.assert_not_called()
+            x, y = widget_position(app, "Clean playback", "checkbox")
+            click(app, x + 5, y + 5)
+            app.update_and_draw()
+            assert draw.called and app.playback_controller.playing
+        click_button(app, "B Edited##review", colored=True)
+        press(app, ke.keys.SPACE)
+        assert not app.playback_controller.playing and edit.handle.component.visible
+        assert edit.document.history.revision == revision and edit.pending is None
+
+    project = directory / "character.npz"
+    edit.document.save(project)
+    app.close_motion()
+    assert app.sequencer.current_frame() == frame and clip.display == "Both"
+    app._remove("skeletal")
+    reopened = app.open_motion(project)
+    assert reopened.surface is not None and reopened.edits == edit.edits
+    np.testing.assert_allclose(reopened.result.matrices[frame], pose, atol=1e-5)
+    app.close_motion()
+    direct = app.open_motion(clip.source, still_frames=32)
+    assert direct.surface is not None and direct.last_frame == 31
+
+
+def check_joint_rotation(app):
+    edit = app.tools["Edit"]
+    edit._seek(20)
+    for _ in range(4):
+        app.update_and_draw()
+    # Hover the head while the right hand owns the Inspector and gizmo.
+    with patch.object(edit, "hover_label", wraps=edit.hover_label) as describe:
+        pointer(app, 1016, 201, 0)
+        deadline = time.monotonic() + 2
+        while not describe.called and time.monotonic() < deadline:
+            app.update_and_draw()
+        assert describe.called
+        assert edit.names[describe.call_args.args[0].instance_index] == "Head"
+        assert edit.names[edit.joint_idx] == "RightHand"
+        assert app.get_selection().prim == edit.handle.prim
+
+    press(app, ke.keys.ESCAPE)
+    assert app.keyboard_input_captured and app.get_selection().prim == edit.handle.prim
+    press(app, ke.keys.ESCAPE)
+    click_button(app, "FK##mode", colored=True)
+    joint = edit.joint_idx
+    parent = edit.parents[joint]
+    assert edit.mode == "FK" and parent >= 0
+
+    def inspector_rotation():
+        with patch.object(ui, "rotation", wraps=ui.rotation) as draw:
+            app.update_and_draw()
+        values = {call.args[0]: call.args[1] for call in draw.call_args_list}
+        return np.asarray(values["Local rotation (degrees)"])
+
+    # Rotate 90 degrees around parent-local Z using a world-aligned handle.
+    original = inspector_rotation()
+    matrix = edit.result.matrices[edit.frame, joint].copy()
+    matrix[:3, :3] = edit.result.matrices[edit.frame, parent, :3, :3] @ [
+        [0, -1, 0], [1, 0, 0], [0, 0, 1]
+    ]
+    expected = np.array([1, 0, 0, 1]) / np.sqrt(2)
+    for action in ("Cancel", "Apply"):
+        edit.handle.set_local_matrix(matrix.T.copy())
+        app.update_and_draw()
+        assert edit.pending is not None
+        np.testing.assert_allclose(abs(inspector_rotation() @ expected), 1, atol=1e-6)
+        if action == "Cancel":
+            before = edit.edits
+            press(app, ke.keys.SPACE)
+            assert not app.playback_controller.playing
+            click(app, 1610, 88)  # Scene path filter at FHD
+            app.send_text_input(text="abc")
+            app.update_and_draw()
+            assert app.keyboard_input_captured
+            for key in (ke.keys.SPACE, ke.keys.BACKSPACE, ke.keys.ENTER):
+                press(app, key)
+                assert edit.pending is not None and edit.edits is before
+        else:
+            with patch.object(edit, "_commit", side_effect=ValueError("invalid pose")):
+                click_button(app, action, colored=True)
+            assert edit.pending is not None and "Apply failed" in edit.status
+        click_button(app, action, colored=True)
+        assert edit.pending is None
+        if action == "Cancel":
+            assert edit.edits is before and "canceled" in edit.status
+        saved = original if action == "Cancel" else expected
+        np.testing.assert_allclose(abs(inspector_rotation() @ saved), 1, atol=1e-6)
+
+
+def run_session(args, check, *params, width=1000, height=850):
+    app = Editor(parse_args(args))
+    try:
+        app.initialize(
+            width=width,
+            height=height,
+            up_axis=ke.UpAxis.Y if app.args.y_up else ke.UpAxis.Z,
+            headless=True,
+            graphics_backend_type=ke.render.BackendType.WEBGPU,
+        )
+        app.setup()
+        check(app, *params)
+    finally:
+        app.close()
+
+
+def timeline_rect(app):
+    rects = []
+
+    def measure():
+        rects.append((*ke.imgui.cursor_screen_pos(), *ke.imgui.content_region_avail()))
+
+    with patch.object(app, "_draw_timeline", measure):
+        for _ in range(3):
+            app.update_and_draw()
+    return rects[-1]
+
+
+def customize_layout(app, rects):
+    for _ in range(3):
+        app.update_and_draw()
+    open_and_move(app, "Timeline", 187)
+    before = timeline_rect(app)
+    drag(app, 638, 439, 62, 51)
+    app._panel_layout.set_panel_open("Inspector", False)
+    rects["Layout"] = timeline_rect(app)
+    assert rects["Layout"][2] > before[2]
+    switch(app, "Animation")
+    before = timeline_rect(app)
+    # Resize both splits, including a sidebar narrower than the default minimum.
+    drag(app, 460, 569, 0, -50)
+    drag(app, 719, 200, 60, 0)
+    rects["Animation"] = timeline_rect(app)
+    assert rects["Animation"][2] > before[2]
+    assert rects["Animation"][3] > before[3]
+    layout = app._panel_layout
+    layout.set_panel_open("Camera View", True)
+    for _ in range(3):
+        app.update_and_draw()
+    assert layout.is_panel_open("Camera View")
+    layout.set_panel_open("Camera View", False)
+    assert timeline_rect(app) == rects["Animation"]
+    for mode in (ke.UILayoutMode.VIEWER, ke.UILayoutMode.OVERLAY, ke.UILayoutMode.EDITOR):
+        app.set_ui_layout_mode(mode)
+        for _ in range(3):
+            app.update_and_draw()
+        assert app.get_ui_layout_mode() == mode
+    assert timeline_rect(app) == rects["Animation"]
+
+
+def check_layout_restore(app, rects, reset):
+    layout = app._panel_layout
+    if reset:
+        assert timeline_rect(app) == rects["Layout"]
+        assert not layout.is_panel_open("Inspector")
+        click(app, 205, 10)
+        click(app, 240, tool_row(app, "Reset Dock Layout"))
+    for _ in range(3):
+        app.update_and_draw()
+    assert not layout.is_panel_open("Timeline") and layout.is_panel_open("Inspector")
+    switch(app, "Animation")
+    assert timeline_rect(app) == rects["Animation"]
+
+
+def main():
+    if default_fbx_file().is_file():
+        with isolated_preferences() as directory:
+            run_session(["--motion", str(default_fbx_file())], check_skinned_motion,
+                        directory, width=1920, height=1080)
+
+    with isolated_preferences() as directory:
+        run_session(["--workspace", "Animation"], check_motion_viewer, directory, width=1920, height=1080)
+
+    with isolated_preferences():
+        run_session(["--workspace", "Layout"], check_scene_gestures, width=1920, height=1080)
+
+    with isolated_preferences() as directory:
+        run_session(["--workspace", "Layout"], check_scene_commands, directory, width=1920, height=1080)
+
+    with isolated_preferences():
+        run_session(["--edit"], check_joint_rotation, width=1920, height=1080)
+
+    with isolated_preferences(font_size=14) as directory, patch.object(registry, "ADDON_DIR", directory):
+        (directory / "example.py").write_text(
+            'def register(editor):\n'
+            '    editor.register_panel("Example", lambda app: app.draw_example("addon"))\n'
+            '    editor.register_panel("Top", lambda app: app.draw_side("top"))\n'
+            '    editor.register_panel("Bottom", lambda app: app.draw_side("bottom"))\n'
+            '    editor.register_workspace("Pair", left=("Motion Tools",), preview=("Example",),\n'
+            '                              right=("Top",), inspector=("Bottom",))\n'
+        )
+        run_session(["--workspace", "Pair", "--enable-addon", "example"], check_theme, directory)
+
+    with isolated_preferences() as directory, patch.object(registry, "entry_points", return_value=[]):
+        run_session(["--workspace", "Retarget"], check_retarget, directory, width=1920, height=1080)
+        clip = str(directory / "Walk.bvh")
+        run_session(["--retarget", "angle", "--motion", clip, "--model", clip],
+                    check_retarget_y_up, width=1920, height=1080)
+
+    with isolated_preferences(font_size=14) as directory, patch.object(registry, "entry_points", return_value=[]):
+        rects = {}
+        start = ["--workspace", "Layout"]
+        run_session(start, customize_layout, rects)
+        assert preferences_path(directory).with_name("layout.ini").is_file()
+        run_session(start, check_layout_restore, rects, True)
+        run_session(start, check_layout_restore, rects, False)
+
+    with isolated_preferences(font_size=14) as directory, patch.object(registry, "ADDON_DIR", directory):
+        run_session([], check_welcome)
+        run_session(["--studio"], check_studio)
+        run_session([], check_workspaces, directory)
+        root = directory / "local_demo"
+        root.mkdir()
+        (root / "addon.py").write_text('def register(editor): editor.register_workspace("Local")\n')
+        run_session(["--workspace", "Layout"], check_folder, root)
+        run_session(["--workspace", "Local"], check_unregister, root)
+        imported = directory / "training.loaded"
+        (directory / "training.py").write_text(
+            'from pathlib import Path\n'
+            'from kangengine_editor import EditorTool\n'
+            'Path(__file__).with_suffix(".loaded").touch()\n'
+            'def draw(app):\n'
+            '    app.monitor_frame = app.timeline_frame()\n'
+            '    app.monitor_calls = getattr(app, "monitor_calls", 0) + 1\n'
+            'def fail(app):\n'
+            '    from kangengine_editor import ui\n'
+            '    ui.heading("Failure")\n'
+            '    ui.button("Stop", "danger")\n'
+            '    app.fail_calls = getattr(app, "fail_calls", 0) + 1\n'
+            '    raise ValueError("draw failed")\n'
+            'def on_scene_replaced(app):\n'
+            '    app.events.append("scene")\n'
+            'def on_close(app):\n'
+            '    app.events.append("close")\n'
+            'def register(editor):\n'
+            '    editor.register_tool("Background", EditorTool)\n'
+            '    editor.register_tool("Foreground", EditorTool)\n'
+            '    editor.register_command("Foreground", "training.set_score", lambda state, value: value,\n'
+            '                            label="Set score", schema={"value": "int"}, remote=True)\n'
+            '    editor.register_panel("Training Monitor", draw)\n'
+            '    editor.register_panel("Failure", fail)\n'
+            '    editor.register_workspace("Training", left=("Training Monitor",), bottom="Timeline")\n'
+        )
+        run_session([], check_enable, directory)
+        assert not imported.exists()
+        (directory / "zbad.py").write_text(
+            'def register(editor):\n'
+            '    editor.register_panel("Partial", print)\n'
+            '    editor.register_panel("Camera View", print)\n'
+        )
+        events = []
+        run_session(
+            ["--edit", str(directory / "test.bvh"), "--workspace", "Training",
+             "--enable-addon", "zbad"],
+            check_addon, directory, events,
+        )
+        assert events == ["scene", "close"]
+        assert imported.exists()
+        imported.unlink()
+        (directory / "tabs.py").write_text(
+            'def register(editor):\n'
+            '    for i in range(6):\n'
+            '        editor.register_workspace(f"Experiment workspace {i}")\n'
+        )
+        run_session(["--enable-addon", "tabs"], check_overflow, width=640)
+        assert not imported.exists()
+        run_session(["--enable-addon", "training", "--workspace", "Training"], check_reenabled)
+    print("PASS: shared editor workspaces, add-ons, motion playback and physics restore")
+
+
+if __name__ == "__main__":
+    main()

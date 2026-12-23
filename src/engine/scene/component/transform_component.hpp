@@ -19,6 +19,11 @@ namespace Scene {
 // Local changes also mark descendant world matrices for recalculation.
 class TransformComponent : public ComponentBase {
   public:
+    using LocalOps = std::unordered_map<Token, AttributeValue, Token::Hash>;
+    const LocalOps& localOps() const { return _xformAttributes; }
+    void restoreLocalOps(LocalOps ops);
+    static void setMatrixOp(LocalOps& ops, const glm::mat4& matrix);
+
     void setLocalTranslation(glm::vec3 translation);
     void setLocalScale(glm::vec3 scale);
     void setLocalRotation(glm::quat rotation);
@@ -61,7 +66,7 @@ class TransformComponent : public ComponentBase {
         return std::get<T>(_xformAttributes.at(name));
     }
 
-    std::unordered_map<Token, AttributeValue, Token::Hash> _xformAttributes;
+    LocalOps _xformAttributes;
     bool _suppressLocalDirtyVersion = false;
     bool _localDirty = true;
     bool _worldDirty = true;

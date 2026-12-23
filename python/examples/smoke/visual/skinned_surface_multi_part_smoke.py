@@ -30,7 +30,7 @@ class _Prim:
         self.color = color if isinstance(color, ke.Vec4) else ke.Vec4(*color)
 
     def get_display_color_alpha(self):
-        return self.color or ke.Vec4(1.0, 1.0, 1.0, 1.0)
+        return self.color
 
 
 class _View:
@@ -206,6 +206,10 @@ def main():
     assert len(app.pbr_materials) == 1
     assert imported_surface.views[0].material is imported_surface.views[1].material
     assert imported_surface.views[0].material.base_color_texture is app.textures[0]
+    imported_surface.set_alpha(0.25)
+    for view in imported_surface.views:
+        np.testing.assert_allclose(np.asarray(view.get_base_color()), [1, 1, 1, 0.25])
+    imported_surface.set_alpha(1.0)
     assert all(
         view.alpha_mode == (ke.render.AlphaMode.MASK, 0.5)
         for view in imported_surface.views
@@ -249,6 +253,11 @@ def main():
         body.skeleton_tree, rotations, root
     )
     surface.apply_state(state)
+    matrices = state.compute_global_matrices()
+    matrices[0, 0, 3] += 0.5
+    surface.apply_global_matrices(matrices)
+    for view in surface.views:
+        np.testing.assert_allclose(view.matrices[0], matrices[0])
     surface.apply_pose(root_translation=root, local_rotations_wxyz=rotations)
     assert all(view.matrices.shape == (1, 4, 4) for view in surface.views)
 

@@ -100,6 +100,7 @@ class FbxCharacterBridgeViewer(ke.App):
         self.editor = ke.motion_module.MotionEditor(
             self.motion, Path(self.fbx_file).name
         )
+        self.playback_controller.add_target(self.editor)
         self.camera_follower = ke.motion_module.MotionCameraFollower(
             self.motion,
             samples=self.editor.motion_samples(),
@@ -243,8 +244,6 @@ class FbxCharacterBridgeViewer(ke.App):
             changed = True
         if self.was_key_pressed(keys.H):
             pass
-        if self.was_key_pressed(keys.SPACE):
-            self.editor.player.playing = not self.editor.player.playing
         if changed:
             self._apply_visibility()
         if self.editor.update(self.get_delta_time()):

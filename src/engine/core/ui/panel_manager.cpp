@@ -1,6 +1,9 @@
 #include "panel_manager.hpp"
 #include "imgui_rhi_renderer.hpp"
 #include "imgui_theme.hpp"
+#include "preferences.hpp"
+#include "utils/asset_path.hpp"
+#include <imgui_internal.h>
 #include <ImGuizmo.h>
 #include <GLFW/glfw3.h>
 #include <iostream>
@@ -13,15 +16,16 @@ PanelManager::PanelManager() : _fontSize(panelFontSize) {}
 PanelManager::~PanelManager() { shutdown(); }
 
 void PanelManager::shutdown() {
-    _panels.clear();
-    if (!_initialized)
-        return;
-    _renderer.reset();
-    if (ImGui::GetIO().BackendPlatformUserData)
-        ImGui_ImplGlfw_Shutdown();
-    ImPlot::DestroyContext();
-    ImGui::DestroyContext();
-    _initialized = false;
+    if (_initialized) {
+        _renderer.reset();
+        if (ImGui::GetIO().BackendPlatformUserData)
+            ImGui_ImplGlfw_Shutdown();
+        ImPlot::DestroyContext();
+        // ImGui writes the last frame's settings while destroying the context.
+        ImGui::DestroyContext();
+        _initialized = false;
+    }
+    clearPanels();
 }
 
 void PanelManager::init(GLFWwindow* window, Backend::GraphicsDevice* device) {
@@ -29,14 +33,14 @@ void PanelManager::init(GLFWwindow* window, Backend::GraphicsDevice* device) {
     ImGui::CreateContext();
     ImPlot::CreateContext();
     _initialized = true;
+    _workspaceIni = Preferences::settingsPath("layout.ini").u8string();
     ImGuiIO& io = ImGui::GetIO();
-    (void)io;
+    io.UserData = &_theme;
     io.ConfigFlags |=
         ImGuiConfigFlags_NavEnableKeyboard; // Enable Keyboard Controls
     // io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;      // Enable
     // Gamepad Controls
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-    applyDraculaTheme(ImGui::GetStyle());
 
     if (!device)
         throw std::invalid_argument("PanelManager requires a graphics device");
@@ -67,12 +71,41 @@ void PanelManager::scaleDPI(GLFWwindow* window) {
     if (width > 0 && pixels > 0)
         _fontDensity = float(pixels) / width;
 #elif defined(__linux__)
-    const float dpiScale = getDPIScale(window);
-    ImGuiIO& io = ImGui::GetIO();
-    ImGuiStyle& style = ImGui::GetStyle();
-    style.ScaleAllSizes(dpiScale);
-    io.FontGlobalScale = dpiScale;
+    _dpiScale = getDPIScale(window);
 #endif
+}
+
+void PanelManager::applyAppearance(int theme, float scale, float fontSize) {
+    if (theme < 0 || theme >= IM_ARRAYSIZE(editorThemes))
+        throw std::out_of_range("Unknown editor theme");
+    _theme = editorThemes[theme];
+
+    // Rebuild from unscaled metrics so repeated changes do not compound.
+    auto& style = ImGui::GetStyle();
+    style = ImGuiStyle();
+    applyDraculaTheme(style);
+    if (_theme.baseColors)
+        _theme.baseColors(&style);
+    if (hasWorkspace())
+        applyWorkspaceStyle(style);
+
+    auto& gizmo = ImGuizmo::GetStyle();
+    for (int i = 0; i < 3; ++i) {
+        gizmo.Colors[ImGuizmo::DIRECTION_X + i] = _theme.axes[i];
+        auto& plane = gizmo.Colors[ImGuizmo::PLANE_X + i];
+        const float alpha = plane.w;
+        plane = _theme.axes[i];
+        plane.w = alpha;
+    }
+
+    auto& io = ImGui::GetIO();
+    io.FontGlobalScale = _dpiScale * scale;
+    style.ScaleAllSizes(io.FontGlobalScale * (fontSize / panelFontSize));
+    if (_fontSize != fontSize || io.Fonts->Fonts.empty()) {
+        _fontSize = fontSize;
+        loadFont(getAssetPath("fonts/godoFont/GodoM.ttf"), true);
+        mergeIconFont(getAssetPath("fonts/IconFont/fa-solid-900.ttf"));
+    }
 }
 
 bool PanelManager::loadFont(const std::string& fontPath, bool loadKorean) {
@@ -124,10 +157,19 @@ void PanelManager::preRender(int width, int height, float deltaTime) {
     ImGui::NewFrame();
     ImGuizmo::BeginFrame();
 
-    beginDockSpace(ImGui::GetIO().FontGlobalScale);
+    beginDockSpace(panelScale());
 }
 
 void PanelManager::postRender(Backend::RenderTarget* target) {
+    // All panels share this context. Keep drag previews even with hints off.
+    if (!showTooltips) {
+        auto& context = *ImGui::GetCurrentContext();
+        if (!context.DragDropActive) {
+            for (auto* window : context.Windows)
+                if (window->Flags & ImGuiWindowFlags_Tooltip)
+                    window->Hidden = true;
+        }
+    }
     ImGui::Render();
     _renderer->render(ImGui::GetDrawData(), target);
 }

@@ -239,6 +239,8 @@ with recorder:
 
 Pass an FFmpeg encoder name as `codec` to `VideoRecorder` (default: `libx264`).
 Available encoders depend on the FFmpeg binary used by `imageio-ffmpeg`.
+For MP4, the optional `quality` argument sets the imageio encoding quality
+from 0 to 10. Leave it unset to use the encoder default.
 `VideoRecorder` passes input dimensions to the encoder unchanged; the App's
 resolution cap and even-dimension adjustment do not apply. Use even widths and
 heights with the default codec; odd dimensions may cause an encoding error.

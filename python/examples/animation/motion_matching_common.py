@@ -167,7 +167,9 @@ def control_ui(app, *, autoplay=True):
     )
     if changed and app.manual_goals:
         app.autoplay = False
-    _, app.paused = imgui.checkbox("Paused", app.paused)
+    changed, paused = imgui.checkbox("Paused", not app.playback_controller.playing)
+    if changed:
+        app.playback_controller.set_playing(not paused)
     _, app.face_movement = imgui.checkbox(
         "Face movement (off: strafe/backwards)", app.face_movement
     )
@@ -225,6 +227,7 @@ class MotionMatchingViewer(ke.App):
         contact_offsets: np.ndarray | None = None,
     ):
         super().__init__()
+        self.playback_controller.enable_hotkeys()
         self.database = database
         self.controller: animation.MotionMatchingController = (
             animation.MotionMatchingController(
@@ -236,7 +239,6 @@ class MotionMatchingViewer(ke.App):
         self.speed = 0.0
         self.trajectory_half_life = trajectory_half_life
         self.heading_degrees = 0.0
-        self.paused = False
         self.show_trajectory = True
         self.show_look = True
         self.show_keyboard = True
@@ -318,11 +320,8 @@ class MotionMatchingViewer(ke.App):
         self.update_camera()
 
     def update_input(self):
-        if not self.keyboard_input_captured:
-            if self.input.keyboard.pressed(keys.SPACE):
-                self.paused = not self.paused
-            if self.input.keyboard.pressed(keys.R):
-                self.reset()
+        if not self.keyboard_input_captured and self.input.keyboard.pressed(keys.R):
+            self.reset()
         if self.autoplay and self._demo_input is not None:
             self.velocity, angle, self.input_label = self._demo_input(
                 self.controller.elapsed_time
@@ -357,7 +356,7 @@ class MotionMatchingViewer(ke.App):
     def pre_render(self):
         self.update_input()
         angle = math.radians(self.heading_degrees)
-        if not self.paused:
+        if self.playback_controller.playing:
             if self.contact_module.positions is None:
                 self.contact_module.reset(state=self.apply_pose())
             dt = min(self.get_delta_time(), 0.1)

@@ -1,5 +1,5 @@
 #version 410 core
-layout(location = 0) out vec4 outColor;
+#import "forward_output.glsl"
 in vec3 Normal;
 in vec3 FragPos;
 in vec3 WorldPos;
@@ -47,5 +47,5 @@ void main() {
     float shadow = ShadowCalculation();
     vec3 lit = ambient.rgb * vColor.rgb +
                (1.0 - shadow) * (diffuse + spec * lightColor.rgb);
-    outColor = vec4(lit * ShadowCascadeTint(), vColor.a);
+    writeForwardColor(vec4(lit * ShadowCascadeTint(), vColor.a));
 }

@@ -1,7 +1,7 @@
 #version 410 core
 // Standard ground forward path. BackgroundSettings owns both the checker/grid
 // appearance and the PBR surface factors exposed by the Background panel.
-layout(location = 0) out vec4 outColor;
+#import "forward_output.glsl"
 in vec3 Normal;
 in vec3 FragPos;
 in vec3 WorldPos;
@@ -151,6 +151,6 @@ void main() {
     }
     direct += evaluateRectLights(N, V, FragPos, albedo, metallic, roughness);
     vec3 gridEmission = gridColor.rgb * gridFactors.y * gridMask;
-    outColor = vec4((ambient.rgb * albedo + direct + gridEmission) *
-                    ShadowCascadeTint(), base.a);
+    writeForwardColor(vec4((ambient.rgb * albedo + direct + gridEmission) *
+                    ShadowCascadeTint(), base.a));
 }

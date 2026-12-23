@@ -9,6 +9,10 @@
 #include "scene_tree.hpp"
 #include "camera_view_controls.hpp"
 #include "engine/core/diagnostics/resource_monitor.hpp"
+#include "engine/scene/types/camera.hpp"
+#include <functional>
+#include <memory>
+#include <optional>
 #include <string>
 #include <map>
 
@@ -16,6 +20,10 @@ namespace KE {
 
 class App;
 class Camera;
+struct RenderImage;
+struct RayPickResult;
+namespace Backend { class Texture; }
+namespace Scene { class Prim; }
 
 class PerformancePanel : public Panel {
   private:
@@ -40,6 +48,7 @@ class PerformancePanel : public Panel {
   public:
     PerformancePanel(App* app = nullptr);
     ~PerformancePanel();
+    void buildProfiler();
     virtual void buildPanel();
 };
 
@@ -59,6 +68,7 @@ class InspectorPanel : public Panel {
 
   public:
     explicit InspectorPanel(App* app);
+    std::function<bool(Scene::Prim*)> drawPreviewInspector;
     ~InspectorPanel();
     virtual void buildPanel();
 };
@@ -66,11 +76,17 @@ class InspectorPanel : public Panel {
 class MenuBarPanel : public Panel {
   private:
     App* _app;
+    std::unique_ptr<Backend::Texture> _logo;
+    std::vector<std::string> _recentFiles;
     std::string _sceneDialog;
+    std::string _sceneToOpen;
+    void openSceneDialog();
     void saveSceneFile(const std::string& path);
 
   public:
     MenuBarPanel(App* app);
+    std::function<void()> drawFileTools;
+    std::pair<std::string, std::string> welcome();
     static std::string addScenePrim(App& app, const std::string& kind);
     ~MenuBarPanel();
     virtual void buildPanel();
@@ -90,6 +106,10 @@ class ViewportPanel : public Panel {
     bool _viewGuizmoCapturesMouse = false;
 
   public:
+    std::function<std::string(const RayPickResult&)> describeHover;
+    std::function<bool()> toolOwnsInput;
+    std::function<void()> drawHeader, drawOverlay;
+    std::string hoverLabel;
     explicit ViewportPanel(App* app, Camera* camera,
                            std::string name = PanelLayout::PANEL_VIEWPORT,
                            std::string cameraLabel = "Main Camera");
@@ -115,12 +135,27 @@ class CameraViewPanel : public Panel {
     ImVec2 _imageMin = {0.0f, 0.0f};
     ImVec2 _imageSize = {0.0f, 0.0f};
     CameraViewControls _controls;
+    // An output size is configured only by the desktop authoring workspace.
+    int _outputWidth = 0, _outputHeight = 0;
+    bool _includeDebug = false, _thirds = false, _matchOutput = true;
+    struct LockedView {
+        Camera camera;
+        std::string path;
+    };
+    std::optional<LockedView> _locked;
+    const Camera& currentView() const;
+    Backend::Texture* renderPreview(int width, int height, float aspect,
+                                    bool transparent = false, RenderImage* capture = nullptr);
+    void drawFraming(Scene::Prim*& activeCamera);
     std::string _lastSaveStatus;
 
   public:
     explicit CameraViewPanel(App* app,
                              std::string name = PanelLayout::PANEL_CAMERA_VIEW);
     ~CameraViewPanel();
+    void configureOutput(int width, int height, bool includeDebug);
+    void unlock() { _locked.reset(); }
+    RenderImage captureOutput(bool transparent);
     virtual void buildPanel();
 };
 

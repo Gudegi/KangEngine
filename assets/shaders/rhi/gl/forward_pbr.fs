@@ -2,7 +2,7 @@
 // PBRMaterial forward path.
 // Material factors/textures provide shared appearance, while vColor is the
 // per-instance multiplier so color overrides do not break instancing.
-layout(location = 0) out vec4 outColor;
+#import "forward_output.glsl"
 in vec3 Normal;
 in vec3 FragPos;
 in vec3 WorldPos;
@@ -179,6 +179,6 @@ void main() {
             attenuation(len, spotPositionRange[i].w), albedo, metallic, roughness);
     }
     direct += evaluateRectLights(N, V, FragPos, albedo, metallic, roughness);
-    outColor = vec4((ambient.rgb * albedo * ao + direct + emissive) *
-                    ShadowCascadeTint(), base.a);
+    writeForwardColor(vec4((ambient.rgb * albedo * ao + direct + emissive) *
+                    ShadowCascadeTint(), base.a));
 }

@@ -16,6 +16,7 @@ bool GizmoController::manipulateTransform(Camera& camera, glm::mat4& transform,
                                           float height,
                                           ImDrawList* drawList) const {
     ImGuizmo::SetOrthographic(false);
+    ImGuizmo::SetGizmoSizeClipSpace(0.1f * scale);
     if (drawList)
         ImGuizmo::SetDrawlist(drawList);
     ImGuizmo::SetRect(x, y, width, height);

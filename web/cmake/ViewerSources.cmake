@@ -44,6 +44,7 @@ set(VIEWER_SOURCES
     "${imgui_SOURCE_DIR}/imgui_widgets.cpp"
     "${SRC_DIR}/engine/core/ui/imgui_rhi_renderer.cpp"
     "${SRC_DIR}/engine/core/ui/panel_layout.cpp"
+    "${SRC_DIR}/engine/core/ui/sequencer_widget.cpp"
     "${SRC_DIR}/engine/core/ui/renderer_widgets.cpp"
 
     # Geometry processing and graphics backends

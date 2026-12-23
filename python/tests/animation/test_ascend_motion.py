@@ -54,6 +54,7 @@ class AscendMotionTest(unittest.TestCase):
             path = Path(directory) / "ascend.npy"
             np.save(path, {"second_person": person}, allow_pickle=True)
             config = datasets.AscendConfig(skeleton=_tree())
+            np.testing.assert_array_equal(config.load_person(path)["opt_pose"], poses)
             native = datasets.load_motion(
                 path,
                 dataset=datasets.DatasetType.ASCEND,

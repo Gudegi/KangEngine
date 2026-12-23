@@ -2,7 +2,7 @@
 // PhongMaterial path.
 // Material parameters provide the shared default surface color, while vColor
 // is the per-instance multiplier so color overrides do not break instancing.
-layout(location = 0) out vec4 outColor;
+#import "forward_output.glsl"
 in vec3 Normal;
 in vec3 FragPos;
 in vec3 WorldPos;
@@ -87,5 +87,5 @@ void main() {
                (1.0 - shadow) *
                    (diff * lightColor.rgb * baseDiffuse +
                     spec * lightColor.rgb * baseSpecular);
-    outColor = vec4(lit * ShadowCascadeTint(), alpha);
+    writeForwardColor(vec4(lit * ShadowCascadeTint(), alpha));
 }

@@ -79,7 +79,7 @@ in the [Scene Editor](../tools/SCENE_EDITOR.md).
 
 ```bash
 python python/examples/sim_world_minimal.py --export-usd build/sim_world_minimal.usda
-python python/tools/scene/scene_editor.py build/sim_world_minimal.usda
+python python/tools/kangengine_editor build/sim_world_minimal.usda
 ```
 
 The file stores the initial physics scene without animation. Press **Enter**

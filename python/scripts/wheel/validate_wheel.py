@@ -16,6 +16,14 @@ import zipfile
 from wheel_licenses import inspect_license_bundle
 
 
+EDITOR_FILES = {"kangengine_editor/py.typed", "kangengine_editor/__init__.pyi"} | {
+    f"kangengine_editor/{name}.py" for name in (
+        "__init__", "__main__", "editor", "tool", "workspaces/registry",
+        "animation/motion_editor", "animation/angle_retarget_editor",
+        "animation/ik_retarget_editor", "scene/scene_editor", "rendering/render_output",
+    )
+}
+
 STALE_MODULES = {
     "kangengine/app.py",
     "kangengine/motion_editor.py",
@@ -70,12 +78,18 @@ def inspect_wheel(
                     "CUDA runtime must come from the NVIDIA dependency"
                 )
         for name in (
+            *EDITOR_FILES,
             "kangengine/_kangengine.so",
             "kangengine/assets/branding/favicon-512.png",
             "kangengine/assets/branding/KangEngine.desktop",
         ):
             if name not in names:
                 raise AssertionError(f"wheel does not contain {name}")
+        for name in names:
+            if name.startswith(("kangengine_editor/addons/", "tools/")) or (
+                name.startswith("kangengine_editor/") and not name.endswith(("/", ".py", ".pyi", "py.typed"))
+            ):
+                raise AssertionError(f"Unexpected editor content: {name}")
         bundled_usd = any(
             name.startswith("kangengine/_native/lib/libusd_") for name in names
         )
@@ -194,6 +208,7 @@ def main() -> None:
         python_executable, environment = create_validation_environment(
             args.uv, python_executable, temp / "venv", wheel, runtime_wheel,
         )
+        run(python_executable, "-I", "-m", "kangengine_editor", "--help", cwd=temp, env=environment)
         if args.expect_usd:
             run(
                 python_executable,

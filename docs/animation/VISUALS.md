@@ -80,6 +80,11 @@ state: ke.animation.SkeletonState = result.motion.sample(time=time)
 surface.apply_state(state=state)
 ```
 
+If you already have global joint transforms, call
+`surface.apply_global_matrices(matrices)` to reuse them. Pass one frame of
+shape `(J, 4, 4)` in the surface's local space, in skeleton joint order.
+The surface applies each mesh's bone mapping and inverse bind matrices.
+
 `SkinVisual` is a higher-level integrated FBX bridge. It is not an internal
 part of `SkinnedSurface`, and neither type requires the other.
 

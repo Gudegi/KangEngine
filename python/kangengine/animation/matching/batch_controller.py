@@ -14,7 +14,9 @@ from ...utils.batched_rotations import (
     quat_wxyz_slerp,
     quat_wxyz_to_rotation_vector,
 )
-from ..motion_library import BackendSample, BodyMotionState, MotionLibrary
+from ..motion_library import (
+    BackendSample, BodyMotionState, MotionLibrary, _clock_dtype, _frame_position,
+)
 from .batch_search import MotionMatchBatch, MotionMatchingBatchSearch
 
 
@@ -84,6 +86,8 @@ class MotionMatchingBatchController(Generic[BackendSample]):
         self._up_vector[self._up] = 1
         self.motion_ids = torch.zeros(num_envs, dtype=torch.long, device=search.device)
         self.times = root_pos.new_zeros(num_envs)
+        # Preserve the public pose dtype and carry discarded time between steps.
+        self._time_residual = torch.zeros_like(self.times, dtype=_clock_dtype(search.device))
         self._ages = torch.zeros_like(self.times)
         self.held = torch.zeros(num_envs, dtype=torch.bool, device=search.device)
         self._hold_enabled = False
@@ -134,6 +138,16 @@ class MotionMatchingBatchController(Generic[BackendSample]):
         """Boolean [N] mask; select a new match before advancing past clip ends."""
         return self.times >= self._motion_lib.durations[self.motion_ids]
 
+    def _set_clock(self, env_ids, motion_ids, times, changed=None):
+        self.motion_ids[env_ids] = motion_ids
+        self.times[env_ids] = times
+        stored = self.times[env_ids]
+        fps = self._motion_lib.fps[self.motion_ids[env_ids]]
+        residual = _frame_position(stored, fps) / fps - stored
+        if changed is not None:
+            residual = torch.where(changed, residual, self._time_residual[env_ids])
+        self._time_residual[env_ids] = residual
+
     @torch.no_grad()
     def reset(
         self,
@@ -153,8 +167,7 @@ class MotionMatchingBatchController(Generic[BackendSample]):
         Supply tensors on the library device.
         """
         env_ids = slice(None) if env_ids is None else env_ids
-        self.motion_ids[env_ids] = motion_ids
-        self.times[env_ids] = times
+        self._set_clock(env_ids, motion_ids, times)
         if self._reference_frames is not None:
             source_pos, source_quat, _, _ = self._sample_reference(
                 self.motion_ids[env_ids], self.times[env_ids]
@@ -275,6 +288,12 @@ class MotionMatchingBatchController(Generic[BackendSample]):
             root_quat_wxyz=root_quat_wxyz,
         )
 
+    @staticmethod
+    def _project_time(times, residual, dt, end):
+        # Apply discarded clock precision before rounding once to the pose dtype.
+        delta = residual + dt
+        return torch.minimum(times + delta, end).to(times.dtype), delta
+
     @torch.no_grad()
     def advance(self, dt: float) -> None:
         """Advance all environments by nonnegative seconds; clamp at clip ends.
@@ -283,16 +302,17 @@ class MotionMatchingBatchController(Generic[BackendSample]):
         """
         if not math.isfinite(dt) or dt < 0:
             raise ValueError("dt must be finite and nonnegative")
-        delta = (~self.held) * dt if self._hold_enabled else dt
-        next_time = torch.minimum(
-            self.times + delta, self._motion_lib.durations[self.motion_ids]
-        )
-        self.times.copy_(
-            torch.where(self.held, self.times, next_time)
-            if self._hold_enabled
-            else next_time
-        )
-        self._ages += delta
+        if dt == 0:
+            return
+        end = self._motion_lib.durations[self.motion_ids]
+        next_time, delta = self._project_time(self.times, self._time_residual, dt, end)
+        residual = torch.where(next_time < end, delta - (next_time - self.times), 0)
+        if self._hold_enabled:
+            next_time = torch.where(self.held, self.times, next_time)
+            residual = torch.where(self.held, self._time_residual, residual)
+        self._time_residual.copy_(residual)
+        self.times.copy_(next_time)
+        self._ages += (~self.held) * dt if self._hold_enabled else dt
 
     @torch.no_grad()
     def sample_robot_state(
@@ -372,7 +392,10 @@ class MotionMatchingBatchController(Generic[BackendSample]):
                 if self._hold_enabled
                 else future_offsets
             )
-            times = times[:, None] + offsets
+            times, _ = self._project_time(
+                times[:, None], self._time_residual[env_ids, None], offsets,
+                self._motion_lib.durations[ids],
+            )
             age = age[:, None] + offsets
             rotation, translation = rotation[:, None], translation[:, None]
         state, bodies = self._motion_lib.sample_robot_state(ids, times, loop=False)
@@ -467,8 +490,7 @@ class MotionMatchingBatchController(Generic[BackendSample]):
         self._translation[env_ids] = torch.where(
             changed[:, None], translation, self._translation[env_ids]
         )
-        self.motion_ids[env_ids] = motion_ids
-        self.times[env_ids] = times
+        self._set_clock(env_ids, motion_ids, times, changed)
         self._ages[env_ids] = torch.where(changed, 0.0, self._ages[env_ids])
         self.held[env_ids] = self.held[env_ids] & ~changed
         if self._half_life == 0:

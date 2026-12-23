@@ -10,29 +10,8 @@ namespace KE {
 NativeRenderExtension::NativeRenderExtension(Backend::GraphicsDevice& device,
                                              Rasterizer& rasterizer,
                                              const RendererSettings& settings)
-    : _device(&device), _rasterizer(&rasterizer), _settings(settings) {}
-
-NativeRenderExtension::~NativeRenderExtension() {
-    _offscreenCopyBindGroup.reset();
-    _offscreenCopyPipeline.reset();
-    _offscreenCopySampler.reset();
-    _offscreenCopyPipelineLayout.reset();
-    for (auto& layout : _offscreenCopyGroupLayouts)
-        layout.reset();
-    _offscreenOutputTarget.reset();
-    _offscreenOutputView.reset();
-    _offscreenResolveTarget.reset();
-    _offscreenDrawTarget.reset();
-    _offscreenClearTarget.reset();
-    _offscreenDepthStencilView.reset();
-    _offscreenResolveColorView.reset();
-    _offscreenMsaaColorView.reset();
-    _offscreenMsaaDepthStencil.reset();
-    _offscreenIntermediateColor.reset();
-    _offscreenMsaaColor.reset();
-    _sceneHookFramePipelineLayout.reset();
-    _sceneHookDefaultPipelineLayout.reset();
-}
+    : _device(&device), _rasterizer(&rasterizer), _settings(settings),
+      _offscreen(device) {}
 
 void NativeRenderExtension::setViewportSize(int width, int height) {
     _viewportWidth = width;
@@ -131,28 +110,28 @@ NativeRenderExtension::createSceneHookPipeline(
     return _device->createGraphicsPipeline(pipelineDesc);
 }
 
-void NativeRenderExtension::ensureOffscreenSceneTarget(
-    Backend::Framebuffer* target, int width, int height) {
+void OffscreenTarget::ensureSceneTarget(Backend::Framebuffer* target, int width,
+                                        int height) {
     Backend::Texture* resolvedColor =
         target ? target->getColorTexture() : nullptr;
     if (!resolvedColor)
         throw std::runtime_error("offscreen scene target has no color texture");
-    if (_offscreenDrawTarget && _offscreenFramebuffer == target &&
-        _offscreenResolvedColor == resolvedColor && _offscreenWidth == width &&
-        _offscreenHeight == height)
+    if (_drawTarget && _resolvedColorId == resolvedColor->resourceId() &&
+        _width == width && _height == height)
         return;
 
-    _offscreenResolveTarget.reset();
-    _offscreenDrawTarget.reset();
-    _offscreenDepthStencilView.reset();
-    _offscreenResolveColorView.reset();
-    _offscreenMsaaColorView.reset();
-    _offscreenMsaaDepthStencil.reset();
-    _offscreenMsaaColor.reset();
-    _offscreenIntermediateColor.reset();
-    _offscreenOutputTarget.reset();
-    _offscreenOutputView.reset();
-    _offscreenCopyBindGroup.reset();
+    _copyBindGroup.reset();
+    _outputTarget.reset();
+    _outputView.reset();
+    _clearTarget.reset();
+    _resolveTarget.reset();
+    _drawTarget.reset();
+    _depthStencilView.reset();
+    _resolveColorView.reset();
+    _msaaColorView.reset();
+    _msaaDepthStencil.reset();
+    _msaaColor.reset();
+    _intermediateColor.reset();
 
     Backend::TextureResourceDesc colorDesc;
     colorDesc.extent = {static_cast<uint32_t>(width),
@@ -161,7 +140,7 @@ void NativeRenderExtension::ensureOffscreenSceneTarget(
     colorDesc.usage = Backend::TextureUsage::RenderAttachment;
     colorDesc.sampleCount = 4;
     colorDesc.label = "offscreen_scene_msaa_color";
-    _offscreenMsaaColor = _device->createTexture(colorDesc);
+    _msaaColor = _device->createTexture(colorDesc);
 
     Backend::Texture* resolveColor = resolvedColor;
     if (resolvedColor->getFormat() != Backend::TextureFormat::RGBA16Float) {
@@ -170,8 +149,8 @@ void NativeRenderExtension::ensureOffscreenSceneTarget(
         intermediateDesc.usage = Backend::TextureUsage::RenderAttachment |
                                  Backend::TextureUsage::TextureBinding;
         intermediateDesc.label = "offscreen_scene_intermediate_color";
-        _offscreenIntermediateColor = _device->createTexture(intermediateDesc);
-        resolveColor = _offscreenIntermediateColor.get();
+        _intermediateColor = _device->createTexture(intermediateDesc);
+        resolveColor = _intermediateColor.get();
     }
 
     Backend::TextureResourceDesc depthDesc;
@@ -180,58 +159,52 @@ void NativeRenderExtension::ensureOffscreenSceneTarget(
     depthDesc.usage = Backend::TextureUsage::RenderAttachment;
     depthDesc.sampleCount = 4;
     depthDesc.label = "offscreen_scene_msaa_depth_stencil";
-    _offscreenMsaaDepthStencil = _device->createTexture(depthDesc);
+    _msaaDepthStencil = _device->createTexture(depthDesc);
 
     Backend::TextureViewDesc viewDesc;
     viewDesc.format = Backend::TextureFormat::RGBA16Float;
     viewDesc.label = "offscreen_scene_msaa_color_view";
-    _offscreenMsaaColorView =
-        _device->createTextureView(_offscreenMsaaColor.get(), viewDesc);
+    _msaaColorView = _device->createTextureView(_msaaColor.get(), viewDesc);
     viewDesc.label = "offscreen_scene_resolve_color_view";
-    _offscreenResolveColorView =
-        _device->createTextureView(resolveColor, viewDesc);
+    _resolveColorView = _device->createTextureView(resolveColor, viewDesc);
     viewDesc.format = Backend::TextureFormat::Depth24Stencil8;
     viewDesc.aspect = Backend::TextureAspect::All;
     viewDesc.label = "offscreen_scene_depth_stencil_view";
-    _offscreenDepthStencilView =
-        _device->createTextureView(_offscreenMsaaDepthStencil.get(), viewDesc);
+    _depthStencilView =
+        _device->createTextureView(_msaaDepthStencil.get(), viewDesc);
 
     Backend::RenderPassDesc passDesc;
     passDesc.label = "offscreen_scene_resolve_pass";
-    passDesc.colorAttachments = {{_offscreenMsaaColorView.get(),
-                                  _offscreenResolveColorView.get(),
+    passDesc.colorAttachments = {{_msaaColorView.get(),
+                                  _resolveColorView.get(),
                                   Backend::LoadOp::Load,
                                   Backend::StoreOp::Store,
                                   {}}};
     passDesc.depthStencilAttachment =
-        Backend::DepthStencilAttachmentDesc{_offscreenDepthStencilView.get(),
+        Backend::DepthStencilAttachmentDesc{_depthStencilView.get(),
                                             Backend::LoadOp::Load,
                                             Backend::StoreOp::Store,
                                             1.0f,
                                             Backend::LoadOp::Load,
                                             Backend::StoreOp::Store,
                                             0};
-    _offscreenResolveTarget = _device->createRenderTarget(passDesc);
+    _resolveTarget = _device->createRenderTarget(passDesc);
     passDesc.label = "offscreen_scene_draw_pass";
     passDesc.colorAttachments[0].resolveTarget = nullptr;
-    _offscreenDrawTarget = _device->createRenderTarget(passDesc);
-    _offscreenClearTarget.reset();
+    _drawTarget = _device->createRenderTarget(passDesc);
 
-    if (_offscreenIntermediateColor)
-        ensureOffscreenFormatConversion(resolvedColor);
+    if (_intermediateColor)
+        ensureFormatConversion(resolvedColor);
 
-    _offscreenFramebuffer = target;
-    _offscreenResolvedColor = resolvedColor;
-    _offscreenWidth = width;
-    _offscreenHeight = height;
+    _resolvedColorId = resolvedColor->resourceId();
+    _width = width;
+    _height = height;
 }
 
-void NativeRenderExtension::ensureOffscreenClearTarget(
-    const glm::vec4& clearColor) {
-    if (_offscreenClearTarget) {
-        const auto& current = _offscreenClearTarget->getDesc()
-                                  .colorAttachments.front()
-                                  .clearValue;
+void OffscreenTarget::ensureClearTarget(const glm::vec4& clearColor) {
+    if (_clearTarget) {
+        const auto& current =
+            _clearTarget->getDesc().colorAttachments.front().clearValue;
         if (current.r == clearColor.r && current.g == clearColor.g &&
             current.b == clearColor.b && current.a == clearColor.a)
             return;
@@ -240,24 +213,23 @@ void NativeRenderExtension::ensureOffscreenClearTarget(
     Backend::RenderPassDesc passDesc;
     passDesc.label = "offscreen_scene_clear_pass";
     passDesc.colorAttachments = {
-        {_offscreenMsaaColorView.get(),
+        {_msaaColorView.get(),
          nullptr,
          Backend::LoadOp::Clear,
          Backend::StoreOp::Store,
          {clearColor.r, clearColor.g, clearColor.b, clearColor.a}}};
     passDesc.depthStencilAttachment =
-        Backend::DepthStencilAttachmentDesc{_offscreenDepthStencilView.get(),
+        Backend::DepthStencilAttachmentDesc{_depthStencilView.get(),
                                             Backend::LoadOp::Clear,
                                             Backend::StoreOp::Store,
                                             1.0f,
                                             Backend::LoadOp::Clear,
                                             Backend::StoreOp::Store,
                                             0};
-    _offscreenClearTarget = _device->createRenderTarget(passDesc);
+    _clearTarget = _device->createRenderTarget(passDesc);
 }
 
-void NativeRenderExtension::ensureOffscreenFormatConversion(
-    Backend::Texture* targetColor) {
+void OffscreenTarget::ensureFormatConversion(Backend::Texture* targetColor) {
     const Backend::TextureFormat outputFormat = targetColor->getFormat();
     if (outputFormat != Backend::TextureFormat::RGBA8Unorm &&
         outputFormat != Backend::TextureFormat::RGBA8UnormSrgb) {
@@ -265,12 +237,11 @@ void NativeRenderExtension::ensureOffscreenFormatConversion(
             "unsupported RHI offscreen output color format");
     }
 
-    if (!_offscreenCopyPipelineLayout) {
+    if (!_copyPipelineLayout) {
         for (size_t i = 0; i < 3; ++i) {
             Backend::BindGroupLayoutDesc emptyDesc;
             emptyDesc.label = "offscreen_copy_empty_group_" + std::to_string(i);
-            _offscreenCopyGroupLayouts[i] =
-                _device->createBindGroupLayout(emptyDesc);
+            _copyGroupLayouts[i] = _device->createBindGroupLayout(emptyDesc);
         }
         Backend::BindGroupLayoutDesc copyLayoutDesc;
         copyLayoutDesc.label = "offscreen_copy_group_layout";
@@ -281,15 +252,13 @@ void NativeRenderExtension::ensureOffscreenFormatConversion(
             {1, Backend::BindingType::Sampler,
              Backend::ShaderStageVisibility::Fragment},
         };
-        _offscreenCopyGroupLayouts[3] =
-            _device->createBindGroupLayout(copyLayoutDesc);
+        _copyGroupLayouts[3] = _device->createBindGroupLayout(copyLayoutDesc);
 
         Backend::PipelineLayoutDesc layoutDesc;
         layoutDesc.label = "offscreen_copy_pipeline_layout";
-        for (const auto& layout : _offscreenCopyGroupLayouts)
+        for (const auto& layout : _copyGroupLayouts)
             layoutDesc.bindGroupLayouts.push_back(layout.get());
-        _offscreenCopyPipelineLayout =
-            _device->createPipelineLayout(layoutDesc);
+        _copyPipelineLayout = _device->createPipelineLayout(layoutDesc);
 
         Backend::SamplerDesc samplerDesc;
         samplerDesc.wrapU = Backend::TextureWrap::ClampToEdge;
@@ -297,10 +266,10 @@ void NativeRenderExtension::ensureOffscreenFormatConversion(
         samplerDesc.minFilter = Backend::TextureFilter::Linear;
         samplerDesc.magFilter = Backend::TextureFilter::Linear;
         samplerDesc.label = "offscreen_copy_sampler";
-        _offscreenCopySampler = _device->createSampler(samplerDesc);
+        _copySampler = _device->createSampler(samplerDesc);
     }
 
-    if (!_offscreenCopyPipeline || _offscreenOutputFormat != outputFormat) {
+    if (!_copyPipeline || _outputFormat != outputFormat) {
         Backend::GraphicsPipelineDesc pipelineDesc;
         pipelineDesc.label = "offscreen_copy_pipeline";
         pipelineDesc.shader = _shaders.loadGraphics(
@@ -310,46 +279,43 @@ void NativeRenderExtension::ensureOffscreenFormatConversion(
             KE::getAssetPath("shaders/rhi/webgpu/offscreen_copy.wgsl"));
         pipelineDesc.primitive.cullMode = Backend::CullMode::None;
         pipelineDesc.colorTargets = {{outputFormat}};
-        pipelineDesc.pipelineLayout = _offscreenCopyPipelineLayout.get();
-        _offscreenCopyPipeline = _device->createGraphicsPipeline(pipelineDesc);
-        _offscreenOutputFormat = outputFormat;
+        pipelineDesc.pipelineLayout = _copyPipelineLayout.get();
+        _copyPipeline = _device->createGraphicsPipeline(pipelineDesc);
+        _outputFormat = outputFormat;
     }
 
     Backend::TextureViewDesc outputViewDesc;
     outputViewDesc.format = outputFormat;
     outputViewDesc.label = "offscreen_copy_output_view";
-    _offscreenOutputView =
-        _device->createTextureView(targetColor, outputViewDesc);
+    _outputView = _device->createTextureView(targetColor, outputViewDesc);
     Backend::RenderPassDesc outputPassDesc;
     outputPassDesc.label = "offscreen_copy_pass";
-    outputPassDesc.colorAttachments = {{_offscreenOutputView.get(),
+    outputPassDesc.colorAttachments = {{_outputView.get(),
                                         nullptr,
                                         Backend::LoadOp::Clear,
                                         Backend::StoreOp::Store,
                                         {0.0f, 0.0f, 0.0f, 1.0f}}};
-    _offscreenOutputTarget = _device->createRenderTarget(outputPassDesc);
+    _outputTarget = _device->createRenderTarget(outputPassDesc);
 
     Backend::BindGroupDesc bindDesc;
-    bindDesc.layout = _offscreenCopyGroupLayouts[3].get();
+    bindDesc.layout = _copyGroupLayouts[3].get();
     bindDesc.label = "offscreen_copy_bind_group";
     bindDesc.entries = {
-        {0, nullptr, 0, 0, _offscreenResolveColorView.get(), nullptr},
-        {1, nullptr, 0, 0, nullptr, _offscreenCopySampler.get()},
+        {0, nullptr, 0, 0, _resolveColorView.get(), nullptr},
+        {1, nullptr, 0, 0, nullptr, _copySampler.get()},
     };
-    _offscreenCopyBindGroup = _device->createBindGroup(bindDesc);
+    _copyBindGroup = _device->createBindGroup(bindDesc);
 }
 
-void NativeRenderExtension::recordOffscreenFormatConversion(int width,
-                                                            int height) {
-    if (!_offscreenIntermediateColor)
+void OffscreenTarget::recordFormatConversion(int width, int height) {
+    if (!_intermediateColor)
         return;
     auto encoder = _device->createCommandEncoder();
     auto pass = encoder->beginRenderPass(
-        _offscreenOutputTarget.get(),
-        _device->profilePass("render/offscreen/convert"));
-    FullscreenPass::record(
-        *pass, _offscreenCopyPipeline.get(), static_cast<uint32_t>(width),
-        static_cast<uint32_t>(height), _offscreenCopyBindGroup.get());
+        _outputTarget.get(), _device->profilePass("render/offscreen/convert"));
+    FullscreenPass::record(*pass, _copyPipeline.get(),
+                           static_cast<uint32_t>(width),
+                           static_cast<uint32_t>(height), _copyBindGroup.get());
     pass->end();
     auto commands = encoder->finish();
     _device->submit(*commands);
@@ -357,34 +323,49 @@ void NativeRenderExtension::recordOffscreenFormatConversion(int width,
 
 void NativeRenderExtension::renderSceneToFramebuffer(
     const glm::mat4& view, const glm::mat4& proj, Backend::Framebuffer* target,
-    int width, int height, bool clear) {
+    int width, int height, bool clear, OffscreenTarget* resources) {
     if (!_rasterizer || !_device || !target || width <= 0 || height <= 0)
         return;
 
+    struct RestoreViewport {
+        Rasterizer& rasterizer;
+        int width, height;
+        ~RestoreViewport() { rasterizer.setViewportSize(width, height); }
+    } restore{*_rasterizer, _viewportWidth, _viewportHeight};
     _rasterizer->setViewportSize(width, height);
-    ensureOffscreenSceneTarget(target, width, height);
-    if (clear) {
-        ensureOffscreenClearTarget(_settings.background.backgroundColor);
+    const auto color = _rasterizer->transparentBackground()
+                           ? glm::vec4(0.f)
+                           : _settings.background.backgroundColor;
+    auto& output = resources ? *resources : _offscreen;
+    output.render(*_rasterizer, view, proj, target, width, height,
+                  clear ? &color : nullptr);
+}
+
+void OffscreenTarget::render(Rasterizer& rasterizer, const glm::mat4& view,
+                             const glm::mat4& proj,
+                             Backend::Framebuffer* target, int width,
+                             int height, const glm::vec4* clearColor) {
+    ensureSceneTarget(target, width, height);
+    if (clearColor) {
+        ensureClearTarget(*clearColor);
         auto encoder = _device->createCommandEncoder();
         auto pass = encoder->beginRenderPass(
-            _offscreenClearTarget.get(),
-            _device->profilePass("render/offscreen/clear"));
+            _clearTarget.get(), _device->profilePass("render/offscreen/clear"));
         pass->end();
         auto commands = encoder->finish();
         _device->submit(*commands);
     }
-    _rasterizer->render(view, proj, _offscreenDrawTarget.get());
+    rasterizer.render(view, proj, _drawTarget.get());
     {
         auto encoder = _device->createCommandEncoder();
         auto pass = encoder->beginRenderPass(
-            _offscreenResolveTarget.get(),
+            _resolveTarget.get(),
             _device->profilePass("render/offscreen/resolve"));
         pass->end();
         auto commands = encoder->finish();
         _device->submit(*commands);
     }
-    recordOffscreenFormatConversion(width, height);
-    _rasterizer->setViewportSize(_viewportWidth, _viewportHeight);
+    recordFormatConversion(width, height);
 }
 
 } // namespace KE

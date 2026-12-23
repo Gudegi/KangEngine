@@ -21,8 +21,8 @@
     let n = normalAt(input, front,
                      textureSample(tex2, materialSampler, input.uv).xyz,
                      params.x > .5);
-    return vec4f(colorLight(n, input.viewPosition, color.rgb,
+    return forwardColor(vec4f(colorLight(n, input.viewPosition, color.rgb,
                             shadowAmount(input, front)) *
                      shadowTint(input),
-                 color.a);
+                 color.a));
 }

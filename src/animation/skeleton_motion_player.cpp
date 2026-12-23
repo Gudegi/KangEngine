@@ -67,10 +67,6 @@ void validateSameSkeleton(const SkeletonTree& tree,
     }
 }
 
-double clipDuration(const SkeletonMotion& motion) {
-    return static_cast<double>(motion.numFrames() - 1) / motion.fps();
-}
-
 } // namespace
 
 SkeletonMotionPlayer::SkeletonMotionPlayer(std::vector<SkeletonMotion> motions,
@@ -119,23 +115,23 @@ SkeletonMotionPlayer::SkeletonMotionPlayer(std::vector<SkeletonMotion> motions,
 }
 
 double SkeletonMotionPlayer::duration() const {
-    return clipDuration(_motions[static_cast<size_t>(_motionIndex)]);
+    const auto& motion = _motions[static_cast<size_t>(_motionIndex)];
+    return lastSampleTime(motion.numFrames(), motion.fps());
 }
 
-double SkeletonMotionPlayer::sampleSource(int motionIndex, double time) {
+SkeletonMotionPlayer::SourceTime
+SkeletonMotionPlayer::sampleSource(int motionIndex, double time) {
     if (motionIndex < 0 || static_cast<size_t>(motionIndex) >= _motions.size())
         throw std::out_of_range(
             "SkeletonMotionPlayer motion index out of range");
     const SkeletonMotion& motion = _motions[static_cast<size_t>(motionIndex)];
-    // Accept float-rounded duration(), then clamp to the exact endpoint.
-    const double acceptedEnd =
-        std::max(clipDuration(motion), static_cast<double>(motion.duration()));
-    if (!std::isfinite(time) || time < 0.0 || time > acceptedEnd)
-        throw std::invalid_argument("SkeletonMotionPlayer clip time must be "
-                                    "finite and within its duration");
-    time = std::min(time, clipDuration(motion));
-    motion.sampleInto(time, _samples[static_cast<size_t>(motionIndex)], false);
-    return time;
+    time = checkedClipTime(time, motion.fps(), motion.numFrames());
+    auto& sample = _samples[static_cast<size_t>(motionIndex)];
+    const auto interval = motion.sampleIntervalInto(time, sample, false);
+    // Continue from the recovered sample time after a float-rounded seek.
+    if (interval.alpha == 0.0f)
+        time = interval.first / double(motion.fps());
+    return {time, interval};
 }
 
 Eigen::Quaternionf
@@ -153,27 +149,24 @@ SkeletonMotionPlayer::projectHeading(const Eigen::Quaternionf& rotation) const {
     return Eigen::Quaternionf(Eigen::AngleAxisf(angle, up));
 }
 
-Eigen::Quaternionf SkeletonMotionPlayer::sourceHeading(int motionIndex,
-                                                       double time) const {
+Eigen::Quaternionf SkeletonMotionPlayer::interpolatedHeading(
+    int motionIndex, FrameInterval interval) const {
     const auto& motion = _motions[static_cast<size_t>(motionIndex)];
-    const double frameFloat = time * motion.fps();
-    const int frame = std::clamp(static_cast<int>(std::floor(frameFloat)), 0,
-                                 motion.numFrames() - 1);
-    const float alpha = static_cast<float>(frameFloat - frame);
-    if (alpha == 0.0f || frame == motion.numFrames() - 1)
-        return projectHeading(motion.localRotation(frame, 0));
-    // Interpolate before projection to preserve heading for tilted roots.
-    const Eigen::Quaternionf before = motion.localRotation(frame, 0);
-    const Eigen::Quaternionf after =
-        alignQuaternion(before, motion.localRotation(frame + 1, 0));
-    const Eigen::Quaternionf rotation = before.slerp(alpha, after).normalized();
+    const auto [first, second, alpha] = interval;
+    const auto before = projectHeading(motion.localRotation(first, 0));
+    if (alpha == 0.0f)
+        return before;
+    return before.slerp(alpha, projectHeading(motion.localRotation(second, 0))).normalized();
+}
+
+Eigen::Quaternionf SkeletonMotionPlayer::sourceHeading(
+    int motionIndex, FrameInterval interval) const {
+    // Project the sampled root so tilted roots retain their interpolated heading.
+    const auto& rotation = _samples[static_cast<size_t>(motionIndex)].rotation(0);
     Eigen::Vector3f direction = rotation * Eigen::Vector3f::Unit(_forwardAxis);
     direction[_upAxis] = 0.0f;
-    if (direction.squaredNorm() < 1e-12f) {
-        return projectHeading(motion.localRotation(frame, 0))
-            .slerp(alpha, projectHeading(motion.localRotation(frame + 1, 0)))
-            .normalized();
-    }
+    if (direction.squaredNorm() < 1e-12f)
+        return interpolatedHeading(motionIndex, interval);
     return projectHeading(rotation);
 }
 
@@ -189,25 +182,18 @@ Eigen::Quaternionf SkeletonMotionPlayer::headingRotation() const {
             "the full root rotation");
     // Fall back to aligned source heading while smoothing makes it undefined.
     const auto& motion = _motions[static_cast<size_t>(_motionIndex)];
-    const double frameFloat = _time * motion.fps();
-    const int before = std::clamp(static_cast<int>(std::floor(frameFloat)), 0,
-                                  motion.numFrames() - 1);
-    const int after = std::min(before + 1, motion.numFrames() - 1);
-    const float alpha = static_cast<float>(frameFloat - before);
-    return (_alignmentRotation *
-            projectHeading(motion.localRotation(before, 0)).slerp(
-                alpha, projectHeading(motion.localRotation(after, 0))))
-        .normalized();
+    const auto interval = frameInterval(_time, motion.fps(), motion.numFrames());
+    return (_alignmentRotation * interpolatedHeading(_motionIndex, interval)).normalized();
 }
 
 void SkeletonMotionPlayer::reset(int motionIndex, double time) {
-    time = sampleSource(motionIndex, time);
+    const auto source = sampleSource(motionIndex, time);
     const auto& sample = _samples[static_cast<size_t>(motionIndex)];
     const Eigen::Quaternionf alignment =
-        sourceHeading(motionIndex, time).conjugate();
+        sourceHeading(motionIndex, source.interval).conjugate();
     Eigen::Vector3f translation = -(alignment * sample.rootTranslation());
     translation[_upAxis] = 0.0f;
-    placeTarget(motionIndex, time, alignment, translation);
+    placeTarget(motionIndex, source, alignment, translation);
     _smoother->reset(_target);
     _walkingAlignment = true;
 }
@@ -215,22 +201,22 @@ void SkeletonMotionPlayer::reset(int motionIndex, double time) {
 void SkeletonMotionPlayer::resetPlaced(int motionIndex, double time,
                                        const Eigen::Quaternionf& rotation,
                                        const Eigen::Vector3f& translation) {
-    time = sampleSource(motionIndex, time);
-    placeTarget(motionIndex, time, rotation, translation);
+    const auto source = sampleSource(motionIndex, time);
+    placeTarget(motionIndex, source, rotation, translation);
     _smoother->reset(_target);
     _walkingAlignment = false;
 }
 
 void SkeletonMotionPlayer::transition(int motionIndex, double time) {
-    time = sampleSource(motionIndex, time);
+    const auto source = sampleSource(motionIndex, time);
     const auto& sample = _samples[static_cast<size_t>(motionIndex)];
     const Eigen::Quaternionf alignment =
-        (headingRotation() * sourceHeading(motionIndex, time).conjugate())
+        (headingRotation() * sourceHeading(motionIndex, source.interval).conjugate())
             .normalized();
     Eigen::Vector3f translation =
         state().rootTranslation() - alignment * sample.rootTranslation();
     translation[_upAxis] = 0.0f;
-    placeTarget(motionIndex, time, alignment, translation);
+    placeTarget(motionIndex, source, alignment, translation);
     _smoother->transition(_target);
     _walkingAlignment = true;
 }
@@ -238,14 +224,14 @@ void SkeletonMotionPlayer::transition(int motionIndex, double time) {
 void SkeletonMotionPlayer::transitionPlaced(
     int motionIndex, double time, const Eigen::Quaternionf& rotation,
     const Eigen::Vector3f& translation) {
-    time = sampleSource(motionIndex, time);
-    placeTarget(motionIndex, time, rotation, translation);
+    const auto source = sampleSource(motionIndex, time);
+    placeTarget(motionIndex, source, rotation, translation);
     _smoother->transition(_target);
     _walkingAlignment = false;
 }
 
 void SkeletonMotionPlayer::placeTarget(
-    int motionIndex, double time, const Eigen::Quaternionf& rotation,
+    int motionIndex, SourceTime source, const Eigen::Quaternionf& rotation,
     const Eigen::Vector3f& translation) {
     validateUnitQuaternion(rotation);
     if (!translation.allFinite())
@@ -253,11 +239,11 @@ void SkeletonMotionPlayer::placeTarget(
     _alignmentRotation = rotation.normalized();
     _alignmentTranslation = translation;
     _motionIndex = motionIndex;
-    _time = time;
-    updateTarget();
+    _time = source.seconds;
+    updateTarget(source.interval);
 }
 
-void SkeletonMotionPlayer::updateTarget() {
+void SkeletonMotionPlayer::updateTarget(FrameInterval interval) {
     const size_t index = static_cast<size_t>(_motionIndex);
     const SkeletonMotion& motion = _motions[index];
     const SkeletonState& sample = _samples[index];
@@ -270,17 +256,15 @@ void SkeletonMotionPlayer::updateTarget() {
                 ? (_alignmentRotation * sample.rotation(joint)).normalized()
                 : sample.rotation(joint));
     }
-    if (_time >= duration() || motion.numFrames() == 1) {
+    if (interval.first == interval.second) {
         _target.rootLinearVelocity.setZero();
         for (auto& velocity : _target.localAngularVelocities)
             velocity.setZero();
         return;
     }
     // Right derivative of interpolation; source frame velocity jumps remain.
-    const int before =
-        std::clamp(static_cast<int>(std::floor(_time * motion.fps())), 0,
-                   motion.numFrames() - 2);
-    const int after = before + 1;
+    const int before = interval.first;
+    const int after = interval.second;
     _target.rootLinearVelocity =
         _alignmentRotation *
         ((motion.rootTranslation(after) - motion.rootTranslation(before)) *
@@ -306,10 +290,9 @@ void SkeletonMotionPlayer::advance(double dt) {
             "SkeletonMotionPlayer dt must be finite and nonnegative");
     if (dt == 0.0)
         return;
-    _time += std::min(dt, duration() - _time);
-    const size_t index = static_cast<size_t>(_motionIndex);
-    _motions[index].sampleInto(_time, _samples[index], false);
-    updateTarget();
+    const auto source = sampleSource(_motionIndex, std::min(_time + dt, duration()));
+    _time = source.seconds;
+    updateTarget(source.interval);
     _smoother->advance(_target, dt);
 }
 

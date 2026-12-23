@@ -21,7 +21,8 @@ Default groups are `scene,camera,capture,recording,profile,docs`: **24 tools
 including `engine_status`**. Without guide files, `search_docs` and `get_doc` are
 omitted at startup, leaving **22 tools**; `get_api_docs` remains available.
 The optional `scenario` group adds five tools and requires registered MCP targets
-for playback. See the **Group** column below for membership.
+for playback. The optional `editor` group adds seven tools for the integrated
+editor. See the **Group** column below for membership.
 
 ```bash
 KANGENGINE_MCP_TOOLS=scene,camera,capture python -m kangengine.adapters.mcp serve
@@ -86,6 +87,13 @@ Exposure follows the {ref}`configuration <mcp-configuration>`.
 | Tool | Group | Inputs | Result |
 | --- | --- | --- | --- |
 | `engine_status` | Always available | None | Session, readiness, backends, coordinates, capabilities and limits. Refreshed at a frame boundary once ready. |
+| `editor_documents` | `editor` | None | Open documents with their IDs, revisions and save status. |
+| `editor_commands` | `editor` | `document_id` | Allowed commands and arguments. |
+| `editor_inspect` | `editor` | `document_id`, `offset=0`, `limit=50` | Committed motion, retarget or edited scene values. |
+| `editor_execute` | `editor` | `app_session_id`, `document_id`, `expected_revision`, `request_id`, `command`, `args` | Apply an edit, a single-document `history.batch` of commands, Undo, Redo or start a solve. |
+| `editor_history` | `editor` | `document_id`, `offset=0`, `limit=50` | Reversible entries nearest the current state first. |
+| `editor_changes` | `editor` | `after=0`, `limit=50` | Session events. Pass the returned cursor as `after`. Refresh state on a gap. |
+| `editor_job` | `editor` | `job_id` | Status of a Robot IK solve. A stale result is discarded. |
 | `scene_inspect` | `scene` | `path="/"`, `max_depth=3`, `max_prims=200` | Copied hierarchy, transforms, active/visible state and resource IDs. |
 | `scene_create_primitive` | `scene` | `path`, `shape`, optional `translation`, `rotation_wxyz`, `scale`, `color` | Create a box, sphere or plane with a registered mesh and material. |
 | `scene_set_transform` | `scene` | `path`, at least one of `translation`, `rotation_wxyz`, `scale` | Edit a static leaf's local transform; omitted/null fields stay unchanged. |
@@ -150,10 +158,10 @@ within the same `app_session_id`, and share the profiler's `frame_index` numberi
 | `app_session_id` | All non-documentation tools | Identifies the App automation session, not the HTTP connection. |
 | `frame_id` | `viewport_capture`, `scenario_capture`; nested in completed scenario job `capture` metadata | The rendered frame used for the PNG. Retained scenario captures keep their original ID. |
 | `observed_before_frame_id` | `scene_inspect`, `renderer_profile` | Observation was taken before this frame's updates/render. It does not identify every frame in a profile history result. |
-| `processed_before_frame_id` | Scene tools except `scene_inspect`; all camera and recording tools; `profile_start/status/result/cancel`; `scenario_targets/start/status/cancel` | Command was processed before this frame's updates/render. For job queries this is the query boundary, not the job's measured/captured frame. |
+| `processed_before_frame_id` | Editor tools, scene tools except `scene_inspect`; all camera and recording tools; `profile_start/status/result/cancel`; `scenario_targets/start/status/cancel` | Command was processed before this frame's updates/render. For job queries this is the query boundary, not the job's measured/captured frame. |
 | `last_frame_id` | `engine_status` | Last completed frame at the status observation; `null` before the first frame. |
-| `job_id` | `profile_start/status/result/cancel`, `scenario_start/status/cancel` | Opaque handle scoped to that job type and App session; invalid after eviction or App restart. |
-| `truncated` | `scene_inspect`, `resource_inspect`, `search_docs`, `get_doc`, `get_api_docs` | Content was omitted due to the query or output bound. Narrow the query or use the tool's paging controls where available. |
+| `job_id` | `editor_execute` for a solve, `editor_job`, `profile_start/status/result/cancel`, `scenario_start/status/cancel` | Opaque handle scoped to that job type and App session; invalid after eviction or App restart. |
+| `truncated` | `editor_execute`, `editor_changes`, `scene_inspect`, `resource_inspect`, `search_docs`, `get_doc`, `get_api_docs` | Content was omitted due to the query or output bound. Narrow the query or use the tool's paging controls where available. |
 | `next_offset` | `profile_result` | Pass as the next `offset`; `null` when no more retained job frames remain. |
 
 ## Ordering edits and captures
@@ -195,7 +203,9 @@ frames to measure; `max_frames` limits how many a query returns.
 | Operation | Limit |
 | --- | --- |
 | Outstanding requests / processing | 16 / 4 per frame |
-| Request deadline | 10 seconds including queue time; not the whole profile/scenario job |
+| Request deadline | 10 seconds including queue time. Long solves, profiles and scenarios return a job ID. |
+| Editor requests | IDs of 1..128 characters. The session retains 256 request receipts and 256 solve statuses. |
+| Editor events | Last 512 events with up to 32 changes per edit. Use `editor_inspect` for truncated details. |
 | HTTP request / tool JSON response | 64 KiB / 1 MiB |
 | Capture | 16,777,216 pixels; PNG at most 8 MiB; at most 2 encoding jobs |
 | PNG output | New `.png` within the service's capture directory (default `tmp/captures`); existing files are rejected |
@@ -216,6 +226,12 @@ frames to measure; `max_frames` limits how many a query returns.
 Execution errors return `is_error=true` and
 `{"error": {"code": "...", "message": "..."}}`.
 Protocol/schema errors remain SDK errors. Read `message` for the specific cause.
+
+For `editor_execute`, also check the command receipt. A rejected or failed edit
+returns `status`, `code` and `reason` without advancing the revision. On
+`STALE_DOCUMENT` or `REVISION_CONFLICT`, refresh the document list and inspect
+the new state. On `EVALUATION_FAILED`, correct the edit before trying again.
+Use a new request ID when changing any input.
 
 | Code / symptom | What to do |
 | --- | --- |

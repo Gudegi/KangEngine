@@ -1,8 +1,11 @@
 #include "panel_layout.hpp"
+#include "editor_widgets.hpp"
 #include <IconsFontAwesome7.h>
 #include <imgui_internal.h>
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
+#include <stdexcept>
 
 namespace KE {
 
@@ -10,32 +13,323 @@ namespace {
 constexpr float MinSidebarWidth = 280.0f;
 constexpr float MaxSidebarWidth = 480.0f;
 constexpr float MaxSidebarRatio = 0.5f;
+constexpr float ToolSidebarRatio = 0.20f;
 constexpr float InspectorHeightRatio = 0.58f;
 constexpr float CameraViewHeightRatio = 0.32f;
+constexpr float TimelineHeightRatio = 0.27f;
+constexpr float MaxTimelineHeightRatio = 0.40f;
+constexpr float BottomPanelHeightEm = 20.0f;
+constexpr float TimelineHeightEm = 25.0f;
+constexpr float ToolAreaHeightEm = 41.0f;
+
+bool isViewportPanel(const Panel& panel) {
+    return panel.name() == PanelLayout::PANEL_VIEWPORT ||
+           panel.name() == PanelLayout::PANEL_CAMERA_VIEW;
+}
+
+class ToolPanel final : public Panel {
+  public:
+    ToolPanel(std::string name, std::function<void()> draw)
+        : Panel(std::move(name)), _draw(std::move(draw)) {
+        setOpen(false);
+    }
+
+    void buildPanel() override {
+        ImGui::SetNextWindowSize({480, 300}, ImGuiCond_FirstUseEver);
+        // Returning to a workspace must not select the last submitted tool tab.
+        const bool visible = ImGui::Begin(windowName(), openPtr(),
+                                          ImGuiWindowFlags_HorizontalScrollbar |
+                                          ImGuiWindowFlags_NoFocusOnAppearing);
+        struct WindowGuard {
+            ~WindowGuard() { ImGui::End(); }
+        } window;
+        if (visible)
+            _draw();
+    }
+
+  private:
+    std::function<void()> _draw;
+};
 } // namespace
 
+std::string PanelLayout::Workspace::windowScope() const {
+    // Retain the original editor IDs in existing layout.ini files.
+    if (mode == UILayoutMode::Editor)
+        return name;
+    return name + (mode == UILayoutMode::Viewer ? "##Viewer" : "##Overlay");
+}
+
+bool PanelLayout::Workspace::isOpen(const std::string& panel) const {
+    auto it = visibility.find(panel);
+    return it != visibility.end() ? it->second : defaults.count(panel) != 0;
+}
+
+void PanelLayout::Workspace::setOpen(const std::string& panel, bool open) {
+    if (isOpen(panel) == open)
+        return;
+    if (open == (defaults.count(panel) != 0))
+        visibility.erase(panel);
+    else
+        visibility[panel] = open;
+    ImGui::MarkIniSettingsDirty();
+}
+
 void PanelLayout::addPanel(std::unique_ptr<Panel> panel) {
+    if (panel->isOpen())
+        for (auto* tab : _tabs)
+            tab->defaults.insert(panel->name());
+    if (_active >= 0) {
+        panel->setWorkspace(current().windowScope());
+        panel->setOpen(current().isOpen(panel->name()));
+    }
     _panels.push_back(std::move(panel));
 }
 
-void PanelLayout::setLayoutMode(UILayoutMode mode) {
-    if (_layoutMode == mode)
+void PanelLayout::clearPanels() {
+    _tools.clear();
+    _panels.clear();
+    _tabs.clear();
+    _settings.clear();
+    _standalone = {};
+    _active = _requested = -1;
+    _applyPending = false;
+}
+
+void PanelLayout::addToolPanel(std::string name, std::function<void()> draw) {
+    auto panel = std::make_unique<ToolPanel>(std::move(name), std::move(draw));
+    _tools.push_back(panel.get());
+    addPanel(std::move(panel));
+}
+
+void PanelLayout::addWorkspace(std::string name, std::vector<std::string> left,
+                               std::string bottom, std::vector<std::string> preview,
+                               const std::vector<std::string>& hidden,
+                               std::vector<std::string> right, std::vector<std::string> inspector) {
+    auto& workspace = _settings[name];
+    workspace.name = std::move(name);
+    workspace.bottom = std::move(bottom);
+    workspace.left = std::move(left);
+    workspace.preview = std::move(preview);
+    workspace.right = std::move(right);
+    workspace.inspector = std::move(inspector);
+    workspace.mode = UILayoutMode::Editor;
+    for (const auto& panel : _panels)
+        if (panel->isOpen())
+            workspace.defaults.insert(panel->name());
+
+    const auto setDefault = [&](const std::string& id, bool open) {
+        if (!findPanel(id.c_str()))
+            throw std::invalid_argument("Unknown workspace panel: " + id);
+        if (open)
+            workspace.defaults.insert(id);
+        else
+            workspace.defaults.erase(id);
+    };
+    for (const auto& id : hidden)
+        setDefault(id, false);
+    for (auto* tabs : {&workspace.left, &workspace.preview, &workspace.right, &workspace.inspector})
+        for (const auto& id : *tabs)
+            setDefault(id, true);
+    if (!workspace.bottom.empty())
+        setDefault(workspace.bottom, true);
+    _tabs.push_back(&workspace);
+}
+
+void PanelLayout::loadWorkspaceSettings() {
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    if (_workspaceIni.empty())
         return;
-    _layoutMode = mode;
-    setPanelOpen(PANEL_VIEWPORT, _layoutMode == UILayoutMode::Editor);
-    setPanelOpen(PANEL_CAMERA_VIEW, false);
-    _layoutInitialized = false;
-}
-
-Panel* PanelLayout::findPanel(const char* name) {
-    for (auto& panel : _panels) {
-        if (panel->name() == name)
-            return panel.get();
+    std::error_code error;
+    std::filesystem::create_directories(std::filesystem::u8path(_workspaceIni).parent_path(), error);
+    if (error) {
+        std::fprintf(stderr, "Cannot create workspace settings directory: %s\n", error.message().c_str());
+        return;
     }
-    return nullptr;
+    // ImGui already persists geometry, tab order and dock trees. Store only
+    // the editor state needed to reuse them, keyed by workspace and panel name.
+    ImGuiSettingsHandler handler;
+    handler.TypeName = "Workspace";
+    handler.TypeHash = ImHashStr(handler.TypeName);
+    handler.UserData = this;
+    handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* h, const char* name) -> void* {
+        auto& settings = static_cast<PanelLayout*>(h->UserData)->_settings;
+        return &settings[name];
+    };
+    handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
+        auto& workspace = *static_cast<Workspace*>(entry);
+        int mode, open, offset = 0;
+        float ratio;
+        ImGuiID sidebar;
+        const bool selected = std::sscanf(line, "Layout=%d,%X,%f", &mode, &sidebar, &ratio) == 3;
+        if (selected || std::sscanf(line, "Dock=%d,%X,%f", &mode, &sidebar, &ratio) == 3) {
+            if (mode < 0 || mode > int(UILayoutMode::Overlay) || !(ratio > 0 && ratio < 1))
+                return;
+            if (selected)
+                workspace.mode = static_cast<UILayoutMode>(mode);
+            workspace.docks[mode] = {0, sidebar, ratio, true};
+        } else if (std::sscanf(line, "Panel=%d,%n", &open, &offset) == 1 && offset) {
+            // A temporarily disabled add-on may also own a panel in a built-in tab.
+            workspace.visibility[line + offset] = open != 0;
+        }
+    };
+    handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBuffer* out) {
+        const auto& settings = static_cast<PanelLayout*>(h->UserData)->_settings;
+        for (const auto& [name, workspace] : settings) {
+            if (!workspace.docks[int(workspace.mode)].initialized)
+                continue;
+            out->appendf("[Workspace][%s]\n", name.c_str());
+            for (int i = 0; i < int(workspace.docks.size()); ++i) {
+                const auto& dock = workspace.docks[i];
+                if (dock.initialized)
+                    out->appendf("%s=%d,%08X,%.9g\n", i == int(workspace.mode) ? "Layout" : "Dock",
+                                 i, dock.sidebar, dock.ratio);
+            }
+            for (const auto& [panel, open] : workspace.visibility)
+                out->appendf("Panel=%d,%s\n", int(open), panel.c_str());
+            out->append("\n");
+        }
+    };
+    ImGui::AddSettingsHandler(&handler);
+    io.IniFilename = _workspaceIni.c_str();
+    ImGui::LoadIniSettingsFromDisk(io.IniFilename);
 }
 
-const Panel* PanelLayout::findPanel(const char* name) const {
+void PanelLayout::selectWorkspace(const std::string& name) {
+    for (size_t i = 0; i < _tabs.size(); ++i) {
+        if (_tabs[i]->name == name) {
+            // Restore after all panels register, before a tool explicitly opens
+            // a panel during startup (e.g. the motion editor's timeline).
+            if (!hasWorkspace())
+                loadWorkspaceSettings();
+            _requested = static_cast<int>(i);
+            return;
+        }
+    }
+    throw std::invalid_argument("Unknown workspace: " + name);
+}
+
+std::string PanelLayout::workspace() const {
+    return current().name;
+}
+
+void PanelLayout::applyWorkspace() {
+    _active = _requested;
+    _applyPending = false;
+    auto& workspace = current();
+    const auto scope = workspace.windowScope();
+    auto& dock = workspace.dock();
+    if (!dock.id)
+        dock.id = ImGui::GetID(scope.c_str());
+    const auto* node = dock.initialized ? ImGui::DockBuilderGetNode(dock.id) : nullptr;
+    dock.initialized = node != nullptr;
+    // Leave three fifths for the viewport when both sides hold tools.
+    // A camera preview needs the wider split. Never resize a restored layout here.
+    if (!node && workspace.mode == UILayoutMode::Editor &&
+        !workspace.left.empty() && workspace.preview.empty())
+        dock.ratio = ToolSidebarRatio;
+    // Only a viewport resize should clamp a manually adjusted sidebar.
+    _lastWidth = node ? node->Size.x : 0;
+    for (auto& panel : _panels) {
+        panel->setWorkspace(scope);
+        panel->setOpen(workspace.isOpen(panel->name()));
+    }
+
+    // Attach newly introduced tabs to the user's existing dock, leaving saved
+    // placements (including floating panels) untouched.
+    if (dock.initialized && workspace.mode == UILayoutMode::Editor) {
+        const auto attach = [&](const auto& tabs, const char* anchor) {
+            auto* host = findPanel(anchor);
+            if (!host || tabs.empty())
+                return;
+            const auto* saved = ImGui::FindWindowSettingsByID(ImHashStr(host->windowName()));
+            if (!saved || !saved->DockId)
+                return;
+            const auto id = saved->DockId;
+            for (const auto& tab : tabs) {
+                const auto* window = findPanel(tab.c_str())->windowName();
+                const auto windowId = ImHashStr(window);
+                if (!ImGui::FindWindowSettingsByID(windowId)) {
+                    ImGui::DockBuilderDockWindow(window, id);
+                    if (&tab == &tabs.front() && isPanelOpen(tab.c_str()))
+                        if (auto* node = ImGui::DockBuilderGetNode(id))
+                            node->SelectedTabId = ImHashStr("#TAB", 0, windowId);
+                }
+            }
+        };
+        attach(workspace.right, PANEL_SCENE);
+        attach(workspace.inspector, PANEL_INSPECTOR);
+    }
+}
+
+void PanelLayout::workspaceBar() {
+    if (_active < 0)
+        return;
+    const float height = ImGui::GetFrameHeightWithSpacing();
+    const auto& style = ImGui::GetStyle();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                        {style.WindowPadding.x, style.ItemSpacing.y * 0.5f});
+    if (ImGui::BeginViewportSideBar("##Workspaces", ImGui::GetMainViewport(),
+                                    ImGuiDir_Up, height, ImGuiWindowFlags_NoDecoration |
+                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove)) {
+        for (int i = 0; i < static_cast<int>(_tabs.size()); ++i) {
+            if (i)
+                ImGui::SameLine();
+            const auto& label = _tabs[i]->name;
+            const float width = ImGui::CalcTextSize(label.c_str()).x + 3 * style.ItemSpacing.x;
+            const float more = i + 1 < static_cast<int>(_tabs.size())
+                                   ? ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x
+                                   : 0.f;
+            if (width + more > ImGui::GetContentRegionAvail().x) {
+                const char* preview = _active >= i ? _tabs[_active]->name.c_str() : "More";
+                ImGui::SetNextItemWidth(-1);
+                if (ImGui::BeginCombo("##MoreWorkspaces", preview)) {
+                    for (int j = i; j < static_cast<int>(_tabs.size()); ++j) {
+                        if (ImGui::Selectable(_tabs[j]->name.c_str(), j == _active))
+                            _requested = j;
+                        if (j == _active)
+                            ImGui::SetItemDefaultFocus();
+                    }
+                    ImGui::EndCombo();
+                }
+                break;
+            }
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(
+                i == _active ? ImGuiCol_TabSelected : ImGuiCol_WindowBg));
+            ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[
+                i == _active ? ImGuiCol_Text : ImGuiCol_TextDisabled]);
+            if (ImGui::Button(label.c_str(), {width, 0}))
+                _requested = i;
+            ImGui::PopStyleColor(2);
+            if (i == _active) {
+                const auto end = ImGui::GetItemRectMax();
+                ImGui::GetWindowDrawList()->AddRectFilled(
+                    {ImGui::GetItemRectMin().x, end.y - .15f * ImGui::GetFontSize()},
+                    end, ImGui::GetColorU32(ImGuiCol_CheckMark));
+            }
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
+
+void PanelLayout::setLayoutMode(UILayoutMode mode) {
+    auto& workspace = current();
+    if (workspace.mode == mode)
+        return;
+    workspace.mode = mode;
+    if (_active >= 0) {
+        // Use the mode's own dock tree at the next frame boundary.
+        _applyPending = true;
+        ImGui::MarkIniSettingsDirty();
+    } else {
+        setPanelOpen(PANEL_VIEWPORT, mode == UILayoutMode::Editor);
+        setPanelOpen(PANEL_CAMERA_VIEW, false);
+        workspace.dock().initialized = false;
+    }
+}
+
+Panel* PanelLayout::findPanel(const char* name) const {
     for (const auto& panel : _panels) {
         if (panel->name() == name)
             return panel.get();
@@ -45,25 +339,36 @@ const Panel* PanelLayout::findPanel(const char* name) const {
 
 bool PanelLayout::isPanelOpen(const char* name) const {
     const Panel* panel = findPanel(name);
-    return panel ? panel->isOpen() : false;
+    return panel && panel->isOpen() && (_active < 0 || canShow(*panel));
 }
 
 void PanelLayout::setPanelOpen(const char* name, bool open) {
-    if (Panel* panel = findPanel(name)) {
-        const bool changed = panel->isOpen() != open;
-        panel->setOpen(open);
-        if (changed && _layoutMode == UILayoutMode::Editor &&
-            (panel->name() == PANEL_CAMERA_VIEW ||
-             panel->name() == PANEL_VIEWPORT)) {
-            _layoutInitialized = false;
-        }
+    auto* panel = findPanel(name);
+    if (!panel)
+        return;
+    // A tool can request a workspace and open its timeline in the same frame.
+    const bool pending = _requested != _active && !isViewportPanel(*panel);
+    if (_active >= 0 || pending) {
+        auto& workspace = pending ? *_tabs[_requested] : current();
+        workspace.setOpen(panel->name(), open);
+        if (pending)
+            return;
+    } else if (panel->isOpen() != open && getLayoutMode() == UILayoutMode::Editor &&
+               isViewportPanel(*panel)) {
+        current().dock().initialized = false;
     }
+    panel->setOpen(open);
 }
 
 void PanelLayout::resetLayout() {
-    // Only an explicit reset discards the user's preferred split.
-    _sidebarRatio = DefaultSidebarRatio;
-    _layoutInitialized = false;
+    auto& workspace = current();
+    workspace.docks = {};
+    if (_active >= 0) {
+        workspace.visibility.clear();
+        workspace.mode = UILayoutMode::Editor;
+        _applyPending = true;
+        ImGui::MarkIniSettingsDirty();
+    }
 }
 
 void PanelLayout::beginDockSpace(float scale) {
@@ -76,15 +381,25 @@ void PanelLayout::beginDockSpace(float scale) {
     if (width <= 0.0f)
         return;
 
-    _dockSpaceId = ImGui::GetID("MainDockSpace");
+    if (_requested != _active || _applyPending) {
+        applyWorkspace();
+        _lastScale = scale;
+    }
+    auto& dock = current().dock();
+    if (_active < 0)
+        dock.id = ImGui::GetID("MainDockSpace");
+    for (const auto* tab : _tabs)
+        for (const auto& other : tab->docks)
+            if (other.id && other.id != dock.id)
+                ImGui::DockSpace(other.id, {}, ImGuiDockNodeFlags_KeepAliveOnly);
     const bool resized = width != _lastWidth || scale != _lastScale;
-    const bool trackDrag = _layoutInitialized && !resized && io.MouseDown[0];
+    const bool trackDrag = dock.initialized && !resized && io.MouseDown[0];
 
     // Leave custom arrangements alone if the original right split moved.
-    const auto sidebar = [this]() -> ImGuiDockNode* {
-        auto* node = ImGui::DockBuilderGetNode(_sidebarId);
+    const auto sidebar = [&dock]() -> ImGuiDockNode* {
+        auto* node = ImGui::DockBuilderGetNode(dock.sidebar);
         auto* parent = node ? node->ParentNode : nullptr;
-        if (!parent || parent->ID != _dockSpaceId ||
+        if (!parent || parent->ID != dock.id ||
             parent->SplitAxis != ImGuiAxis_X || parent->ChildNodes[1] != node)
             return nullptr;
         return node;
@@ -93,17 +408,20 @@ void PanelLayout::beginDockSpace(float scale) {
     // ImGui keeps the non-central dock fixed in pixels. Adjust its reference
     // before layout, preserving the preferred ratio through width clamps.
     float sidebarWidth = 0.0f;
-    if (!_layoutInitialized || resized) {
-        sidebarWidth =
-            std::min(width * MaxSidebarRatio,
-                     std::clamp(width * _sidebarRatio, MinSidebarWidth * scale,
-                                MaxSidebarWidth * scale));
+    if (!dock.initialized || resized) {
+        // With tools on both sides, scaling the minimum must leave room
+        // for the viewport. Preserve a wider split chosen by the user.
+        const bool twoSides = getLayoutMode() == UILayoutMode::Editor && !current().left.empty();
+        const float minimum = twoSides ? std::min(width / 3, MinSidebarWidth * scale)
+                                       : MinSidebarWidth * scale;
+        sidebarWidth = std::min(width * MaxSidebarRatio,
+                                std::clamp(width * dock.ratio, minimum, MaxSidebarWidth * scale));
         _lastWidth = width;
         _lastScale = scale;
     }
 
     float previousWidth = 0.0f;
-    if (_sidebarId && _layoutInitialized && (resized || trackDrag)) {
+    if (dock.sidebar && dock.initialized && (resized || trackDrag)) {
         if (auto* right = sidebar()) {
             previousWidth = right->SizeRef.x;
             if (resized)
@@ -111,64 +429,149 @@ void PanelLayout::beginDockSpace(float scale) {
         }
     }
 
-    ImGui::DockSpaceOverViewport(_dockSpaceId, viewport,
+    ImGui::DockSpaceOverViewport(dock.id, viewport,
                                  ImGuiDockNodeFlags_PassthruCentralNode);
-    if (!_layoutInitialized) {
+    if (!dock.initialized) {
         initLayout(viewport->Size, sidebarWidth);
-        _layoutInitialized = true;
+        dock.initialized = true;
+        ImGui::MarkIniSettingsDirty();
     } else if (trackDrag && previousWidth > 0.0f) {
         if (auto* right = sidebar(); right && right->SizeRef.x != previousWidth)
-            _sidebarRatio = right->SizeRef.x / width;
+            dock.ratio = right->SizeRef.x / width;
     }
 }
 
 void PanelLayout::initLayout(ImVec2 viewportSize, float sidebarWidth) {
-    _sidebarId = 0;
-    ImGui::DockBuilderRemoveNode(_dockSpaceId);
-    ImGui::DockBuilderAddNode(_dockSpaceId, ImGuiDockNodeFlags_DockSpace);
-    ImGui::DockBuilderSetNodeSize(_dockSpaceId, viewportSize);
+    auto& dock = current().dock();
+    dock.sidebar = 0;
+    ImGui::DockBuilderRemoveNode(dock.id);
+    if (_active >= 0) {
+        // Floating windows are outside the dock tree removed above.
+        for (const auto& panel : _panels)
+            ImGui::ClearWindowSettings(panel->windowName());
+    }
+    ImGui::DockBuilderAddNode(dock.id, ImGuiDockNodeFlags_DockSpace);
+    ImGui::DockBuilderSetNodeSize(dock.id, viewportSize);
 
-    if (_layoutMode == UILayoutMode::Overlay) {
-        ImGui::DockBuilderFinish(_dockSpaceId);
+    if (getLayoutMode() == UILayoutMode::Overlay) {
+        ImGui::DockBuilderFinish(dock.id);
         return;
     }
 
-    ImGuiID mainDock = _dockSpaceId;
-    _sidebarId = ImGui::DockBuilderSplitNode(mainDock, ImGuiDir_Right,
+    ImGuiID mainDock = dock.id;
+    dock.sidebar = ImGui::DockBuilderSplitNode(mainDock, ImGuiDir_Right,
                                              sidebarWidth / viewportSize.x,
                                              nullptr, &mainDock);
-    ImGuiID sceneDock = 0;
-    const ImGuiID inspectorDock = ImGui::DockBuilderSplitNode(
-        _sidebarId, ImGuiDir_Down, InspectorHeightRatio, nullptr, &sceneDock);
-    ImGui::DockBuilderDockWindow(PANEL_SCENE, sceneDock);
-    ImGui::DockBuilderDockWindow(PANEL_PERFORMANCE, sceneDock);
-    ImGui::DockBuilderDockWindow(PANEL_RENDERER_DEBUG, inspectorDock);
-    ImGui::DockBuilderDockWindow(PANEL_INSPECTOR, inspectorDock);
-
-    if (_layoutMode == UILayoutMode::Editor) {
-        if (isPanelOpen(PANEL_CAMERA_VIEW)) {
-            const ImGuiID cameraDock = ImGui::DockBuilderSplitNode(
-                mainDock, ImGuiDir_Down, CameraViewHeightRatio, nullptr,
-                &mainDock);
-            ImGui::DockBuilderDockWindow(PANEL_CAMERA_VIEW, cameraDock);
+    const auto place = [this](const char* name, ImGuiID node, bool select = false,
+                              bool beforeBuiltins = false) {
+        if (!*name)
+            return;
+        const auto* panel = findPanel(name);
+        const char* window = panel ? panel->windowName() : name;
+        ImGui::DockBuilderDockWindow(window, node);
+        if (select) {
+            // Built-in panels are submitted first. Keep the primary tool ahead
+            // of those tabs on a fresh layout without sorting restored docks.
+            const auto id = ImHashStr(window);
+            if (beforeBuiltins) {
+                if (auto* live = ImGui::FindWindowByID(id))
+                    live->DockOrder = 0;
+                else if (auto* saved = ImGui::FindWindowSettingsByID(id))
+                    saved->DockOrder = 0;
+            }
+            ImGui::DockBuilderGetNode(node)->SelectedTabId = ImHashStr("#TAB", 0, id);
         }
-        ImGui::DockBuilderDockWindow(PANEL_VIEWPORT, mainDock);
+    };
+    // Keep the scene hierarchy and selection properties in the same right column.
+    const bool editor = getLayoutMode() == UILayoutMode::Editor;
+    const Workspace* workspace = editor && _active >= 0 ? &current() : nullptr;
+    const auto dockTabs = [&](const auto& tabs, ImGuiID node, bool beforeBuiltins = false) {
+        bool selected = false;
+        for (const auto& tab : tabs) {
+            const bool active = !selected && isPanelOpen(tab.c_str());
+            place(tab.c_str(), node, active, beforeBuiltins);
+            selected |= active;
+        }
+        return selected;
+    };
+    ImGuiID sceneDock;
+    const float lower = workspace && !workspace->right.empty()
+        ? 1.f - InspectorHeightRatio : InspectorHeightRatio;
+    const auto inspectorDock = ImGui::DockBuilderSplitNode(
+        dock.sidebar, ImGuiDir_Down, lower, nullptr, &sceneDock);
+    const bool hasRight = workspace && dockTabs(workspace->right, sceneDock, true);
+    const bool hasInspector = workspace && dockTabs(workspace->inspector, inspectorDock, true);
+    place(PANEL_SCENE, sceneDock, workspace && !hasRight);
+    place(PANEL_PERFORMANCE, sceneDock);
+    place(PANEL_INSPECTOR, inspectorDock, workspace && !hasInspector);
+    place(PANEL_RENDERER_DEBUG, inspectorDock);
+
+    if (editor) {
+        const bool cameraSidebar = workspace && !workspace->preview.empty();
+        // Motion timelines span the tools and viewport. The camera column
+        // needs its full height, so its timeline only spans the viewport.
+        const auto timeline = [&]() {
+            // Leave room for contacts and the curve without crowding the tool column.
+            const float em = ImGui::GetFontSize();
+            const float height = workspace->bottom == "Timeline"
+                ? std::clamp(viewportSize.y - ToolAreaHeightEm * em,
+                             BottomPanelHeightEm * em, TimelineHeightEm * em)
+                : BottomPanelHeightEm * em;
+            const float ratio = cameraSidebar ? TimelineHeightRatio :
+                std::clamp(height / viewportSize.y, TimelineHeightRatio, MaxTimelineHeightRatio);
+            const auto bottom = ImGui::DockBuilderSplitNode(
+                mainDock, ImGuiDir_Down, ratio, nullptr, &mainDock);
+            place(workspace->bottom.c_str(), bottom);
+        };
+        const bool hasTimeline = workspace && !workspace->bottom.empty();
+        if (hasTimeline && !cameraSidebar)
+            timeline();
+        if (workspace && !workspace->left.empty()) {
+            const float ratio = sidebarWidth / (viewportSize.x - sidebarWidth);
+            auto left = ImGui::DockBuilderSplitNode(
+                mainDock, ImGuiDir_Left, std::min(0.40f, ratio), nullptr, &mainDock);
+            if (std::any_of(workspace->preview.begin(), workspace->preview.end(),
+                            [&](const auto& tab) { return isPanelOpen(tab.c_str()); })) {
+                const auto preview = ImGui::DockBuilderSplitNode(
+                    left, ImGuiDir_Down, 0.55f, nullptr, &left);
+                dockTabs(workspace->preview, preview);
+            }
+            dockTabs(workspace->left, left);
+        }
+        if (hasTimeline && cameraSidebar)
+            timeline();
+        // Reserve a collapsible camera split only inside the remaining viewport.
+        // Splitting earlier would shrink the timeline even with the camera closed.
+        if (!cameraSidebar && (workspace ? findPanel(PANEL_CAMERA_VIEW) != nullptr
+                                        : isPanelOpen(PANEL_CAMERA_VIEW))) {
+            const auto camera = ImGui::DockBuilderSplitNode(
+                mainDock, ImGuiDir_Down, CameraViewHeightRatio, nullptr, &mainDock);
+            place(PANEL_CAMERA_VIEW, camera);
+        }
+        place(PANEL_VIEWPORT, mainDock);
     }
-    ImGui::DockBuilderFinish(_dockSpaceId);
+    ImGui::DockBuilderFinish(dock.id);
+}
+
+bool PanelLayout::canShow(const Panel& panel) const {
+    return getLayoutMode() == UILayoutMode::Editor || !isViewportPanel(panel);
 }
 
 void PanelLayout::render() {
-    for (auto& panel : _panels) {
-        if (!panel->isOpen())
-            continue;
-        if (panel->name() == PANEL_VIEWPORT &&
-            _layoutMode != UILayoutMode::Editor)
-            continue;
-        if (panel->name() == PANEL_CAMERA_VIEW &&
-            _layoutMode != UILayoutMode::Editor)
-            continue;
-        panel->buildPanel();
+    for (const auto& panel : _panels) {
+        if (panel->isOpen() && canShow(*panel)) {
+            panel->buildPanel();
+            // A panel's close button bypasses setPanelOpen().
+            if (!panel->isOpen() && _active >= 0)
+                current().setOpen(panel->name(), false);
+        }
     }
+}
+
+void PanelLayout::panelMenuItem(const Panel& panel) {
+    const char* name = panel.name().c_str();
+    if (canShow(panel) && ImGui::MenuItem(name, nullptr, panel.isOpen()))
+        setPanelOpen(name, !panel.isOpen());
 }
 
 void PanelLayout::viewMenu() {
@@ -176,13 +579,13 @@ void PanelLayout::viewMenu() {
         return;
     if (ImGui::BeginMenu("Layout Mode")) {
         if (ImGui::MenuItem("Viewer", nullptr,
-                            _layoutMode == UILayoutMode::Viewer))
+                            getLayoutMode() == UILayoutMode::Viewer))
             setLayoutMode(UILayoutMode::Viewer);
         if (ImGui::MenuItem("Editor", nullptr,
-                            _layoutMode == UILayoutMode::Editor))
+                            getLayoutMode() == UILayoutMode::Editor))
             setLayoutMode(UILayoutMode::Editor);
         if (ImGui::MenuItem("Overlay", nullptr,
-                            _layoutMode == UILayoutMode::Overlay))
+                            getLayoutMode() == UILayoutMode::Overlay))
             setLayoutMode(UILayoutMode::Overlay);
         ImGui::EndMenu();
     }
@@ -190,13 +593,14 @@ void PanelLayout::viewMenu() {
     for (const char* name :
          {PANEL_VIEWPORT, PANEL_CAMERA_VIEW, PANEL_SCENE, PANEL_RENDERER_DEBUG,
           PANEL_PERFORMANCE, PANEL_INSPECTOR}) {
-        if ((name == PANEL_VIEWPORT || name == PANEL_CAMERA_VIEW) &&
-            _layoutMode != UILayoutMode::Editor)
-            continue;
-        if (const Panel* panel = findPanel(name)) {
-            if (ImGui::MenuItem(name, nullptr, panel->isOpen()))
-                setPanelOpen(name, !panel->isOpen());
-        }
+        if (const Panel* panel = findPanel(name))
+            panelMenuItem(*panel);
+    }
+    if (!_tools.empty()) {
+        ImGui::Separator();
+        for (const auto* tool : _tools)
+            if (tool->name() != PANEL_ADDONS)
+                panelMenuItem(*tool);
     }
     ImGui::Separator();
     if (ImGui::MenuItem("Reset Dock Layout"))
@@ -204,31 +608,47 @@ void PanelLayout::viewMenu() {
     ImGui::EndMenu();
 }
 
+static float menuButtonWidth(const char* label) {
+    return std::max(ImGui::GetFrameHeight(), ImGui::CalcTextSize(label, nullptr, true).x +
+                                                2 * ImGui::GetStyle().FramePadding.x);
+}
+
 bool PanelLayout::menuBarButton(const char* icon, const char* tooltip,
                                 bool selected) {
     const auto color = selected ? ImGuiCol_HeaderHovered : ImGuiCol_MenuBarBg;
     ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(color));
-    const bool pressed = ImGui::Button(icon, {ImGui::GetFrameHeight(), 0.0f});
+    const bool pressed = ImGui::Button(icon, {menuButtonWidth(icon), 0.0f});
     ImGui::PopStyleColor();
+    if (selected)
+        EditorWidgets::markSelected();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
         ImGui::SetTooltip("%s", tooltip);
     return pressed;
 }
 
-void PanelLayout::layoutButtons(const std::function<void(float)>& center) {
+void PanelLayout::layoutButtons(const std::function<void(float)>& center,
+                                bool showFPS) {
     char fpsText[32];
     std::snprintf(fpsText, sizeof(fpsText), "FPS: %d",
                   int(ImGui::GetIO().Framerate));
     const ImGuiStyle& style = ImGui::GetStyle();
-    const float textWidth = ImGui::CalcTextSize(fpsText).x;
+    const float textWidth = showFPS ? ImGui::CalcTextSize(fpsText).x : 0.0f;
     const float rightPadding = style.FramePadding.x;
-    const float buttonWidth = ImGui::GetFrameHeight();
     const float buttonSpacing = style.ItemSpacing.x;
     const float fpsSpacing = style.ItemSpacing.x * 2.0f;
-    const float controlsWidth =
-        buttonWidth * 3.0f + buttonSpacing * 2.0f + fpsSpacing + textWidth;
-    const float cursorX =
-        ImGui::GetWindowWidth() - controlsWidth - rightPadding;
+    constexpr auto viewer = ICON_FA_EYE "  Viewer";
+    constexpr auto editor = ICON_FA_PEN_TO_SQUARE "  Editor";
+    constexpr auto overlay = ICON_FA_LAYER_GROUP "  Overlay";
+    const float fullWidth = menuButtonWidth(viewer) + menuButtonWidth(editor) +
+                            menuButtonWidth(overlay);
+    // Leave the middle of the menu bar available for transport controls.
+    const bool labeled = _active >= 0 && ImGui::GetWindowWidth() >= 5 * fullWidth;
+    const float buttons = (labeled ? fullWidth : 3 * ImGui::GetFrameHeight()) +
+                          buttonSpacing * 2;
+    float cursorX = ImGui::GetWindowWidth() - buttons - rightPadding;
+    showFPS = showFPS && cursorX - fpsSpacing - textWidth >= ImGui::GetCursorPosX();
+    if (showFPS)
+        cursorX -= fpsSpacing + textWidth;
 
     // ImGui clips the top border of the main menu but includes the bottom one.
     auto* draw = ImGui::GetWindowDrawList();
@@ -248,18 +668,20 @@ void PanelLayout::layoutButtons(const std::function<void(float)>& center) {
                 setLayoutMode(mode);
         };
 
-        layoutButton(ICON_FA_EYE "##ViewerLayout", "Viewer Mode",
+        layoutButton(labeled ? viewer : ICON_FA_EYE "##ViewerLayout", "Viewer Mode",
                      UILayoutMode::Viewer);
         ImGui::SameLine(0.0f, buttonSpacing);
-        layoutButton(ICON_FA_PEN_TO_SQUARE "##EditorLayout", "Editor Mode",
+        layoutButton(labeled ? editor : ICON_FA_PEN_TO_SQUARE "##EditorLayout", "Editor Mode",
                      UILayoutMode::Editor);
         ImGui::SameLine(0.0f, buttonSpacing);
-        layoutButton(ICON_FA_LAYER_GROUP "##OverlayLayout", "Overlay Mode",
+        layoutButton(labeled ? overlay : ICON_FA_LAYER_GROUP "##OverlayLayout", "Overlay Mode",
                      UILayoutMode::Overlay);
-        ImGui::SameLine(0.0f, fpsSpacing);
+        if (showFPS)
+            ImGui::SameLine(0.0f, fpsSpacing);
     }
     draw->PopClipRect();
-    ImGui::TextDisabled("%s", fpsText);
+    if (showFPS)
+        ImGui::TextDisabled("%s", fpsText);
     ImGui::Spacing();
 }
 

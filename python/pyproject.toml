@@ -56,10 +56,12 @@ include-package-data = true
 kangengine-physx-gpu = { path = "physx_gpu_runtime", editable = true }
 
 [tool.setuptools.packages.find]
-where = ["."]
-include = ["kangengine*"]
+where = [".", "tools"]
+include = ["kangengine", "kangengine.*", "kangengine_editor", "kangengine_editor.*"]
+exclude = ["kangengine_editor.addons", "kangengine_editor.addons.*"]
 
 [tool.setuptools.package-data]
+kangengine_editor = ["*.pyi", "py.typed"]
 kangengine = [
     "_kangengine.so",
     "_build_config.json",

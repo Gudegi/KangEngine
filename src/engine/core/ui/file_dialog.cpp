@@ -1,6 +1,8 @@
 #include "engine/core/ui/file_dialog.hpp"
 
 #include <ImGuiFileDialog.h>
+#include <algorithm>
+#include <filesystem>
 
 namespace KE {
 namespace {
@@ -61,14 +63,26 @@ void FileDialogService::openDirectory(const std::string& key,
 FileDialogResult FileDialogService::display(const std::string& key) {
     FileDialogResult result;
     auto* dialog = ImGuiFileDialog::Instance();
+    // Several panels poll different keys. Only size the dialog being drawn.
+    if (!dialog->IsOpened(key))
+        return result;
+    const auto available = ImGui::GetMainViewport()->WorkSize;
+    const float font = ImGui::GetFontSize();
+    ImGui::SetNextWindowSize({std::min(42 * font, available.x * 0.9f),
+                              std::min(28 * font, available.y * 0.9f)},
+                             ImGuiCond_Appearing);
     if (!dialog->Display(key))
         return result;
 
     result.finished = true;
     if (dialog->IsOk()) {
-        result.path = _directoryKeys.count(key) != 0
-                          ? dialog->GetCurrentPath()
-                          : dialog->GetFilePathName();
+        if (_directoryKeys.count(key)) {
+            result.path = dialog->GetCurrentPath();
+        } else {
+            // IGFD only recognizes an absolute filename when it already exists.
+            const auto name = dialog->GetCurrentFileName();
+            result.path = std::filesystem::u8path(name).is_absolute() ? name : dialog->GetFilePathName();
+        }
     }
     _directoryKeys.erase(key);
     dialog->Close();

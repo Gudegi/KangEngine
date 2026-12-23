@@ -21,7 +21,11 @@ MAX_PNG_BYTES = 8 * 1024 * 1024
 MAX_CAPTURE_PIXELS = 4096 * 4096
 REQUESTS_PER_FRAME = 4
 MAX_ENCODING_JOBS = 2
-CONTROL_COMMANDS = {
+EDITOR_COMMANDS = {
+    "editor_documents", "editor_commands", "editor_execute", "editor_history",
+    "editor_changes", "editor_inspect", "editor_job",
+}
+CONTROL_COMMANDS = EDITOR_COMMANDS | {
     "camera_get",
     "camera_set",
     "scene_set_visibility",
@@ -254,7 +258,8 @@ class AutomationService:
                         result = self._control_command(
                             app, request.command, request.arguments
                         )
-                        if isinstance(result, dict):
+                        # An editor retry carries the frame of the original commit.
+                        if isinstance(result, dict) and request.command != "editor_execute":
                             result = {
                                 **result,
                                 "app_session_id": self.app_session_id,
@@ -312,6 +317,18 @@ class AutomationService:
             app._request_automation_frame()
 
     def _control_command(self, app, command, arguments):
+        editor = getattr(type(app), "_editor_request", None)
+        if command in EDITOR_COMMANDS:
+            if editor is None:
+                raise AutomationError("UNSUPPORTED", "The connected App has no editor")
+            return editor(app, self.app_session_id, command, arguments)
+        if editor is not None and command in {
+            "scene_create_primitive", "scene_set_transform", "scene_set_material",
+            "scene_set_visibility", "scene_delete",
+        }:
+            raise AutomationError(
+                "UNSUPPORTED", "Use editor_execute with a document ID and revision for editor writes"
+            )
         if command in AUTHORING_COMMANDS:
             if self._scene_authoring is None:
                 from .mcp.authoring import SceneAuthoring

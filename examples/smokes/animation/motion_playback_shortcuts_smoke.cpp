@@ -1,4 +1,5 @@
 #include "engine/core/ui/motion_sequencer_panel.hpp"
+#include "engine/core/ui/editor_theme.hpp"
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <iostream>
@@ -22,6 +23,21 @@ int main() {
     auto require = [](bool value, const char* message) {
         if (!value) throw std::runtime_error(message);
     };
+    ImGui::NewFrame();
+    auto* draw = ImGui::GetForegroundDrawList();
+    draw->PushClipRect({100, 0}, {140, 40});
+    const KE::UI::FrameTrack row{100, 0, 20, 10, 12};
+    require(row.frameAt(109.5f) == 12 && row.frameAt(110.f) == 13,
+            "Picking uses the track's first frame and inclusive left edge");
+    const int before = draw->VtxBuffer.Size;
+    row.drawInterval(draw, 0, 11, IM_COL32_WHITE);
+    row.drawInterval(draw, 16, 21, IM_COL32_WHITE);
+    require(draw->VtxBuffer.Size == before, "Outside intervals must emit no vertices");
+    row.drawInterval(draw, 11, 12, IM_COL32_WHITE);
+    require(draw->VtxBuffer.Size > before, "The last frame of an interval is inclusive");
+    draw->PopClipRect();
+    ImGui::EndFrame();
+
     bool builtIn = false;
     auto tick = [&](ImGuiKey key, bool down, bool typing = false) {
         io.AddKeyEvent(key, down);
@@ -155,7 +171,8 @@ int main() {
         ImGui::EndFrame();
     };
     drawPanel();
-    const ImGuiID inputId = ImGui::FindWindowByName(panel.name().c_str())->GetID("##current_frame");
+    auto* window = ImGui::FindWindowByName(panel.name().c_str());
+    const ImGuiID inputId = window->GetID("##current_frame");
     ImGui::ActivateItemByID(inputId);
     drawPanel();
     require(ImGui::GetActiveID() == inputId, "Frame input must accept keyboard focus");
@@ -176,8 +193,15 @@ int main() {
     drawPanel();
     panel.setFolded(false);
     drawPanel();
+    ImGui::ActivateItemByID(window->GetID("Range"));
+    drawPanel();
+    // Let the popup finish auto-sizing before editing its fields.
+    drawPanel();
+    const auto& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+    require(!popups.empty() && popups.back().Window, "Range must open its controls");
+    auto* rangePopup = popups.back().Window;
     auto activate = [&](const char* label) {
-        ImGui::ActivateItemByID(ImGui::FindWindowByName(panel.name().c_str())->GetID(label));
+        ImGui::ActivateItemByID(rangePopup->GetID(label));
         drawPanel();
     };
     activate("Loop range");
@@ -200,10 +224,93 @@ int main() {
     require(panel.currentFrame() == 10, "Playback must wrap after the inclusive end frame");
     activate("Loop range");
     require(!panel.loopRange(), "Disabling the range must restore whole-motion looping");
+    ImGui::ClosePopupsOverWindow(window, false);
     panel.clearMotions();
     builtIn = false;
     tick(ImGuiKey_Space, true);
     require(!panel.isPlaying(), "An empty timeline must ignore playback shortcuts");
+    tick(ImGuiKey_Space, false);
+
+    panel.setMotion("Precision", 10000, 30.0f);
+    panel.setCurrentTime(9999.0f / 30.0f);
+    require(panel.currentFrame() == 9999, "Float input must retain the final frame");
+    panel.setPlaying(true);
+    panel.setLoopRange(10, 62);
+    panel.setCurrentTime(63.0f / 30.0f);
+    require(panel.currentFrame() == 10, "A float loop boundary must wrap exactly once");
+
+    // The fitted panel draws last. Its scale must not affect the next frame
+    // of the unscaled panel, even after toggling fit on both panels.
+    KE::MotionSequencerPanel fitted;
+    fitted.setMotion("Long", 1000, 60.0f);
+    panel.setMotion("Short", 200, 30.0f);
+    panel.setView(20, true, -1, false);
+    ImVec2 ruler;
+    ImGuiID shortFit = 0, longFit = 0;
+    auto drawPair = [&]() {
+        ImGui::NewFrame();
+        for (auto* current : {&panel, &fitted}) {
+            const bool first = current == &panel;
+            ImGui::SetNextWindowPos(ImVec2(0, first ? 0 : 300));
+            ImGui::SetNextWindowSize(ImVec2(780, 285));
+            ImGui::Begin(first ? "Short" : "Long");
+            ImGui::PushID(current);
+            (first ? shortFit : longFit) = ImGui::GetID("Fit clip");
+            ImGui::PopID();
+            current->buildTimeline();
+            if (first) {
+                ruler = ImGui::GetItemRectMin();
+                ruler.x += int(current->legendWidth() * KE::panelScale());
+                ruler.y += 8;
+            }
+            ImGui::End();
+        }
+        ImGui::EndFrame();
+    };
+    drawPair();
+    drawPair();
+    io.AddMousePosEvent(ruler.x + 75, ruler.y);
+    drawPair();
+    io.AddMouseButtonEvent(0, true);
+    drawPair();
+    io.AddMouseButtonEvent(0, false);
+    drawPair();
+    require(panel.currentFrame() == 27 && fitted.currentFrame() == 0,
+            "The two rulers must retain independent scales and input");
+
+    io.AddKeyEvent(ImGuiMod_Alt, true);
+    io.AddMouseButtonEvent(2, true);
+    drawPair();
+    io.AddMousePosEvent(ruler.x + 25, ruler.y);
+    drawPair();
+    io.AddMouseButtonEvent(2, false);
+    io.AddKeyEvent(ImGuiMod_Alt, false);
+    drawPair();
+    require(std::get<0>(panel.view()) == 25 && std::get<0>(fitted.view()) == 0,
+            "Only the dragged timeline should pan");
+    for (auto id : {shortFit, longFit, longFit, shortFit}) {
+        ImGui::ActivateItemByID(id);
+        drawPair();
+    }
+    require(std::get<0>(panel.view()) == 25 && !std::get<3>(panel.view()) &&
+                std::get<3>(fitted.view()),
+            "Restoring fit must recover each timeline's own view");
+    KE::MotionSequencerPanel hidden;
+    hidden.setMotion("No UI", 90, 30.0);
+    hidden.setLoopRange(10, 62);
+    hidden.advance(62.9999995 / 30);
+    require(hidden.currentFrame() == 62, "No early seek outside the loop range");
+    hidden.setCurrentFrame(0);
+    hidden.setPlaying(true);
+    hidden.advance(63.0f / 30.0f);
+    require(hidden.currentFrame() == 10, "Float dt must wrap on the same boundary as seeking");
+    hidden.setLoop(false);
+    hidden.setCurrentFrame(0);
+    hidden.setPlaying(true);
+    for (int i = 0; i < 89; ++i)
+        hidden.advance(1.0 / 30);
+    require(hidden.currentFrame() == 89 && !hidden.isPlaying(),
+            "Non-looping playback must pause on the final sample without a draw");
     ImGui::DestroyContext();
     std::cout << "PASS playback keys, direct seeking, loop ranges, shared input guards and built-in acceleration\n";
 }

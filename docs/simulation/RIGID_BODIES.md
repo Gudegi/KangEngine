@@ -122,7 +122,7 @@ Run the ball drop or open your saved scene in the [Scene Editor](../tools/SCENE_
 
 ```bash
 python python/examples/simulation/scene_editor_ball_drop.py
-python python/tools/scene/scene_editor.py box.kscene
+python python/tools/kangengine_editor box.kscene
 ```
 
 - Select a body to edit its initial values in **Inspector**. Click the eye

@@ -67,7 +67,7 @@ class ForwardPass : public RenderPassBase {
     Backend::GraphicsPipeline*
     pipelineFor(const MeshInstancer& inst, bool transparent,
                 const Scene::RenderMaterialData& input,
-                bool wireframeEdges = false);
+                bool wireframeEdges, bool captureAlpha);
     void configureMaterialBindings(
         Backend::BindGroupLayout* texturedColorLayout,
         Backend::BindGroupLayout* phongLayout,
@@ -84,7 +84,8 @@ class ForwardPass : public RenderPassBase {
     updateUnlitMaterial(const MeshInstancer& inst,
                         const Scene::RenderMaterialData& input);
     PreparedDraws prepare(const std::vector<MeshInstancer*>& drawables,
-                          bool transparent, bool wireframeEdges = false);
+                          bool transparent, bool wireframeEdges = false,
+                          bool captureAlpha = false);
     // Drop cached bindings before a batch's material or textures are destroyed.
     void releaseBatch(const MeshInstancer& inst);
     void record(Backend::RenderPassEncoder& pass, const PreparedDraws& prepared,

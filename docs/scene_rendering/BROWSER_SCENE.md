@@ -101,11 +101,15 @@ pixels in total.
 
 1. Select a mesh, group, light, or camera. Open **Timeline** and click
    **Set key** at frame 0.
-2. Move the frame slider, change the transform, and click **Set key** again.
-3. Press **Play** to see the motion or drag the slider to preview a pose.
+2. Click the ruler or enter a **Frame** number, change the transform, and
+   click **Set key** again.
+3. Press **Play** to see the motion. Drag the ruler to pause and scrub.
+   Use the left and right arrow keys to step, or **Home** and **End** to
+   jump to the first and last frames.
 
 The timeline runs at 60 Hz. Setting a key at the same frame replaces it.
-Remove an item's keys before changing its parent.
+Use **Keys** to jump to a key and **Remove key** to delete it. Remove an
+item's keys before changing its parent.
 
 ### Save and reopen your work
 
@@ -119,7 +123,8 @@ Browser downloads embed the assets. The editor accepts up to 200 items,
 16 levels, and about 67 MB. Use opaque, lit PBR materials with a base-color
 texture or solid color.
 
-On desktop, use **File → Open**, **Save**, or **Save As**. In an initialized
+In the desktop [Scene Editor](../tools/SCENE_EDITOR.md), use **File → Open**,
+**Save**, or **Save As**. In an initialized
 Native App, load between frames and look up prims again after opening.
 
 ```python

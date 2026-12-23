@@ -51,9 +51,6 @@ class FbxCharacterViewer(ke.App):
         self.show_mesh = True
         self.show_skeleton = True
         self.cast_shadows = True
-        self.animate = True
-        self.playback_speed = 1.0
-        self.time = 0.0
         self.line_view = None
         self.mesh_views = []
         self.mesh_prims = []
@@ -90,6 +87,8 @@ class FbxCharacterViewer(ke.App):
             )
         self.meshes = character.skinned_meshes
         self.motion = character.motion
+        self.editor = ke.motion_module.MotionEditor(self.motion)
+        self.playback_controller.add_target(self.editor)
         self.parents = self.motion.parent_indices()
         self.names = self.motion.node_names()
 
@@ -425,22 +424,21 @@ class FbxCharacterViewer(ke.App):
         if self.was_key_pressed(keys.H):
             self.cast_shadows = not self.cast_shadows
             self._apply_shadow_casting()
-        if self.was_key_pressed(keys.SPACE):
-            self.animate = not self.animate
         if changed:
             self._apply_visibility()
-        if self.animate:
-            self.time += self.get_delta_time() * max(0.0, self.playback_speed)
-            self._apply_time(self.time)
+        if self.editor.update(self.get_delta_time()):
+            self._apply_time(self.editor.player.time)
         self.check_error()
 
     def render(self):
         imgui.begin("FBX Character")
         imgui.text(f"{Path(self.fbx_file).name}")
         imgui.text(f"Meshes: {len(self.meshes)}  Joints: {self.motion.num_joints()}")
-        state = "running" if self.animate else "paused"
-        duration = max(self.motion.duration(), 1e-6)
-        imgui.text(f"Time: {self.time % duration:.3f}s / {duration:.3f}s  |  {state}")
+        state = "running" if self.playback_controller.playing else "paused"
+        player = self.editor.player
+        imgui.text(
+            f"Time: {min(player.time, player.duration):.3f}s / {player.duration:.3f}s  |  {state}"
+        )
         imgui.text("Space: pause/resume    M: mesh    L: skeleton    H: shadow")
         mesh_changed, self.show_mesh = imgui.checkbox("show mesh", self.show_mesh)
         skeleton_changed, self.show_skeleton = imgui.checkbox(
@@ -451,10 +449,12 @@ class FbxCharacterViewer(ke.App):
             "cast shadows",
             self.cast_shadows,
         )
-        _, self.animate = imgui.checkbox("animate", self.animate)
-        _, self.playback_speed = imgui.slider_float(
+        changed, playing = imgui.checkbox("animate", self.playback_controller.playing)
+        if changed:
+            self.playback_controller.set_playing(playing)
+        _, player.time_scale = imgui.slider_float(
             "playback speed",
-            self.playback_speed,
+            player.time_scale,
             0.0,
             4.0,
         )

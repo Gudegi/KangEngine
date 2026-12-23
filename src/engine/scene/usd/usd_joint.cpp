@@ -7,6 +7,7 @@
 #include <pxr/usd/usdPhysics/articulationRootAPI.h>
 #include <pxr/usd/usdPhysics/driveAPI.h>
 #include <pxr/usd/usdPhysics/fixedJoint.h>
+#include <pxr/usd/usdPhysics/limitAPI.h>
 #include <pxr/usd/usdPhysics/prismaticJoint.h>
 #include <pxr/usd/usdPhysics/revoluteJoint.h>
 #include <pxr/usd/usdPhysics/rigidBodyAPI.h>
@@ -36,7 +37,7 @@ namespace USDReader {
 using namespace pxr;
 using USDSceneIO::value;
 
-ArticulationJoint readJoint(const UsdPrim& prim) {
+ArticulationJoint readJoint(const UsdPrim& prim, int rotationAxis) {
     const UsdPhysicsJoint api(prim);
     ArticulationJoint edge;
     auto& joint = edge.joint;
@@ -50,7 +51,8 @@ ArticulationJoint readJoint(const UsdPrim& prim) {
         joint.type = JointType::Fixed;
         return edge;
     }
-    const bool angular = prim.IsA<UsdPhysicsRevoluteJoint>();
+    const bool d6 = rotationAxis >= 0;
+    const bool angular = d6 || prim.IsA<UsdPhysicsRevoluteJoint>();
     const auto path = prim.GetPath().GetString();
     if (!angular && !prim.IsA<UsdPhysicsPrismaticJoint>())
         throw std::runtime_error("Unsupported USD joint: " + path);
@@ -77,22 +79,42 @@ ArticulationJoint readJoint(const UsdPrim& prim) {
                                      attr.GetPath().GetString());
         return v * factor;
     };
-    const std::string state =
-        angular ? "state:angular:physics:" : "state:linear:physics:";
+    std::string channel = angular ? "angular" : "linear";
+    if (d6) {
+        edge.axis = rotationAxis;
+        channel = std::string("rot") + "XYZ"[rotationAxis];
+        auto name = prim.GetAttribute(TfToken("KE:" + channel + ":name"));
+        if (!name)
+            name = prim.GetAttribute(TfToken("mjcf:" + channel + ":name"));
+        const auto fallback = joint.name + "_" + "xyz"[rotationAxis];
+        joint.name = name && name.GetTypeName() == SdfValueTypeNames->Token
+                         ? value(name, TfToken(fallback)).GetString()
+                         : value(name, fallback);
+        const auto translation =
+            std::string("limit:trans") + "XYZ"[rotationAxis] + ":physics:";
+        if (scalar(translation + "low", -FLT_MAX) <=
+            scalar(translation + "high", FLT_MAX))
+            throw std::runtime_error("USD D6 requires locked translation: " +
+                                     path);
+    }
+    const std::string state = "state:" + channel + ":physics:";
     edge.position = scalar(state + "position", 0, scale);
     edge.velocity = scalar(state + "velocity", 0, scale);
-    joint.loLimit = scalar("physics:lowerLimit", -FLT_MAX, scale);
-    joint.hiLimit = scalar("physics:upperLimit", FLT_MAX, scale);
-    const std::string prefix =
-        angular ? "drive:angular:physics:" : "drive:linear:physics:";
+    const std::string limit = "limit:" + channel + ":physics:";
+    joint.loLimit =
+        scalar(d6 ? limit + "low" : "physics:lowerLimit", -FLT_MAX, scale);
+    joint.hiLimit =
+        scalar(d6 ? limit + "high" : "physics:upperLimit", FLT_MAX, scale);
+    const std::string prefix = "drive:" + channel + ":physics:";
     if (value(prim.GetAttribute(TfToken(prefix + "type")), TfToken("force")) !=
         TfToken("force"))
         throw std::runtime_error("USD acceleration drives are not supported: " +
                                  path);
     if (scalar("physxJoint:jointFriction", 0) != 0)
         throw std::runtime_error("USD joint friction is unsupported: " + path);
-    joint.kp = scalar(prefix + "stiffness", 0);
-    joint.kd = scalar(prefix + "damping", 0);
+    // Angular drives are authored per degree, while engine targets use radians.
+    joint.kp = scalar(prefix + "stiffness", 0) / scale;
+    joint.kd = scalar(prefix + "damping", 0) / scale;
     joint.effortLimit = scalar(prefix + "maxForce", FLT_MAX);
     joint.armature = scalar("physxJoint:armature", 0);
     joint.velocityLimit = scalar("physxJoint:maxJointVelocity", FLT_MAX, scale);
@@ -135,10 +157,13 @@ void readArticulation(const UsdPrim& source, Prim& target) {
             return value(body.GetAttribute(originalName),
                          body.GetName().GetString());
         };
-        auto edge = USDReader::readJoint(prim);
-        edge.parent = endpoint(api.GetBody0Rel());
-        edge.child = endpoint(api.GetBody1Rel());
-        joints.push_back(std::move(edge));
+        const bool d6 = prim.GetTypeName() == TfToken("PhysicsJoint");
+        for (int k = 0; k < (d6 ? 3 : 1); ++k) {
+            auto edge = USDReader::readJoint(prim, d6 ? k : -1);
+            edge.parent = endpoint(api.GetBody0Rel());
+            edge.child = endpoint(api.GetBody1Rel());
+            joints.push_back(std::move(edge));
+        }
     }
     ArticulationComponent::setJointTree(target, std::move(joints));
 }
@@ -155,7 +180,11 @@ void writeArticulation(const ArticulationComponent& source,
                                  child.GetName().GetString()),
                            child.GetPath());
 
-    for (const auto& edge : source.joints()) {
+    const auto& edges = source.joints();
+    for (size_t i = 0; i < edges.size(); ++i) {
+        const auto& edge = edges[i];
+        const bool d6 =
+            i + 1 < edges.size() && edges[i + 1].child == edge.child;
         const auto& joint = edge.joint;
         auto name = TfMakeValidIdentifier(joint.name);
         for (int i = 0; target.GetChild(TfToken(name)); ++i)
@@ -164,7 +193,8 @@ void writeArticulation(const ArticulationComponent& source,
         const bool angular = joint.type == JointType::Revolute;
         const bool fixed = joint.type == JointType::Fixed;
         const auto prim =
-            fixed     ? UsdPhysicsFixedJoint::Define(stage, path).GetPrim()
+            d6        ? UsdPhysicsJoint::Define(stage, path).GetPrim()
+            : fixed   ? UsdPhysicsFixedJoint::Define(stage, path).GetPrim()
             : angular ? UsdPhysicsRevoluteJoint::Define(stage, path).GetPrim()
                       : UsdPhysicsPrismaticJoint::Define(stage, path).GetPrim();
         if (name != joint.name)
@@ -188,30 +218,57 @@ void writeArticulation(const ArticulationComponent& source,
                 reject(prim, "joint value exceeds USD float range");
             return v / scale;
         };
-        prim.GetAttribute(TfToken("physics:axis"))
-            .Set(TfToken(std::string(1, "XYZ"[edge.axis])));
-        const std::string state =
-            angular ? "state:angular:physics:" : "state:linear:physics:";
-        if (edge.position)
-            custom(prim, (state + "position").c_str(), SdfValueTypeNames->Float,
-                   external(edge.position));
-        if (edge.velocity)
-            custom(prim, (state + "velocity").c_str(), SdfValueTypeNames->Float,
-                   external(edge.velocity));
-        if (joint.loLimit != -FLT_MAX)
-            prim.GetAttribute(TfToken("physics:lowerLimit"))
-                .Set(external(joint.loLimit));
-        if (joint.hiLimit != FLT_MAX)
-            prim.GetAttribute(TfToken("physics:upperLimit"))
-                .Set(external(joint.hiLimit));
-        if (joint.kp || joint.kd || joint.effortLimit != FLT_MAX) {
-            const auto drive = UsdPhysicsDriveAPI::Apply(
-                prim, TfToken(angular ? "angular" : "linear"));
-            drive.CreateStiffnessAttr().Set(joint.kp);
-            drive.CreateDampingAttr().Set(joint.kd);
-            if (joint.effortLimit != FLT_MAX)
-                drive.CreateMaxForceAttr().Set(joint.effortLimit);
+        for (int k = 0; k < (d6 ? 3 : 1); ++k) {
+            const auto& coordinate = edges[i + k];
+            const auto& dof = coordinate.joint;
+            std::string channel = angular ? "angular" : "linear";
+            if (d6) {
+                if (dof.velocityLimit != joint.velocityLimit ||
+                    dof.armature != joint.armature)
+                    reject(
+                        prim,
+                        "USD D6 requires shared velocity limit and armature");
+                channel = std::string("rot") + "XYZ"[k];
+                const auto translation = UsdPhysicsLimitAPI::Apply(
+                    prim, TfToken(std::string("trans") + "XYZ"[k]));
+                translation.CreateLowAttr().Set(1.f);
+                translation.CreateHighAttr().Set(-1.f);
+                const auto rotation =
+                    UsdPhysicsLimitAPI::Apply(prim, TfToken(channel));
+                if (dof.loLimit != -FLT_MAX)
+                    rotation.CreateLowAttr().Set(external(dof.loLimit));
+                if (dof.hiLimit != FLT_MAX)
+                    rotation.CreateHighAttr().Set(external(dof.hiLimit));
+                custom(prim, ("KE:" + channel + ":name").c_str(),
+                       SdfValueTypeNames->String, dof.name);
+            } else {
+                prim.GetAttribute(TfToken("physics:axis"))
+                    .Set(TfToken(std::string(1, "XYZ"[edge.axis])));
+                if (joint.loLimit != -FLT_MAX)
+                    prim.GetAttribute(TfToken("physics:lowerLimit"))
+                        .Set(external(joint.loLimit));
+                if (joint.hiLimit != FLT_MAX)
+                    prim.GetAttribute(TfToken("physics:upperLimit"))
+                        .Set(external(joint.hiLimit));
+            }
+            const std::string state = "state:" + channel + ":physics:";
+            if (coordinate.position)
+                custom(prim, (state + "position").c_str(),
+                       SdfValueTypeNames->Float, external(coordinate.position));
+            if (coordinate.velocity)
+                custom(prim, (state + "velocity").c_str(),
+                       SdfValueTypeNames->Float, external(coordinate.velocity));
+            if (dof.kp || dof.kd || dof.effortLimit != FLT_MAX) {
+                const auto drive =
+                    UsdPhysicsDriveAPI::Apply(prim, TfToken(channel));
+                drive.CreateStiffnessAttr().Set(dof.kp * scale);
+                drive.CreateDampingAttr().Set(dof.kd * scale);
+                if (dof.effortLimit != FLT_MAX)
+                    drive.CreateMaxForceAttr().Set(dof.effortLimit);
+            }
         }
+        if (d6)
+            i += 2;
         if (joint.armature)
             custom(prim, "physxJoint:armature", SdfValueTypeNames->Float,
                    joint.armature);

@@ -599,6 +599,94 @@ def test_motion_velocities_interpolate_between_distinct_frames(backend, device):
             torch.testing.assert_close(getattr(held, field)[1, 1], v1)
 
 
+@pytest.fixture(params=["cpu", "cuda:0"])
+def frame_library(request):
+    device = request.param
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA is unavailable")
+    tree = ke.animation.SkeletonTree(["root"], [-1], [[0, 0, 0]], [[1, 0, 0, 0]])
+    rates = (30, 23.976, 24, 25, 29.97, 50, 59.94, 60, 90, 100, 120, 144)
+    clips = [
+        ke.animation.SkeletonMotion.from_arrays(
+            tree, np.zeros((181, 3)), np.tile((1, 0, 0, 0), (181, 1, 1)), fps, str(fps)
+        )
+        for fps in rates
+    ]
+    return ke.animation.MotionLibrary(clips, device=device)
+
+
+def test_adjacent_float_times_stay_on_the_correct_side_of_each_frame(frame_library):
+    library = frame_library
+    frames = torch.arange(1, 180, device=library.device)
+    ids = torch.arange(len(library.fps), device=library.device)[:, None]
+    boundary = (frames.double() / library.fps[ids]).float()
+    for direction, offset in ((0., -1), (float("inf"), 0)):
+        times = torch.nextafter(boundary, torch.full_like(boundary, direction))
+        sample = library.sample_skel_state(ids, times, loop=False, interpolate=False)
+        torch.testing.assert_close(sample.frame_indices, (frames + offset).expand_as(times))
+
+
+def test_frame_selection_recovers_exact_float_times_on_device(frame_library):
+    library = frame_library
+    device = library.device
+    frames = torch.arange(-360, 541, device=device)
+    for loop in (False, True):
+        state = library.sample_skel_state(0, frames / 30, loop=loop)
+        expected = frames % 180 if loop else frames.clamp(0, 180)
+        torch.testing.assert_close(state.frame_indices, expected)
+        torch.testing.assert_close(state.blend, torch.zeros_like(state.blend))
+    state = library.sample_skel_state(0, (123 - 0.001) / 30, interpolate=False)
+    assert int(state.frame_indices) == 122
+    time = torch.tensor(123 / 30, device=device, requires_grad=True)
+    library.sample_skel_state(0, time, loop=False).blend.backward()
+    assert float(time.grad) == 30
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+@pytest.mark.parametrize("precompute", [True, False])
+def test_all_samplers_wrap_stored_duration_multiples(device, precompute):
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA is unavailable")
+    layout = _layout()
+    q = np.zeros((40, layout.nq), dtype=np.float32)
+    q[:, 0] = np.arange(40)
+    q[:, 3] = 1
+    clip = ke.animation.ArticulationMotion.from_arrays(
+        layout=layout, q=q, qd=np.zeros((40, layout.nv)), fps=30
+    )
+    motion = ke.animation.ArticulationMotionMapper(layout).to_skeleton_motion(clip)
+    library = ke.animation.MotionLibrary(
+        [motion], adapter=ke.adapters.physx.PhysXMotionAdapter(layout),
+        device=device, precompute_kinematics=precompute,
+    )
+    laps = torch.tensor([-7, -3, 1, 3, 7], device=device)
+    for times in (
+        motion.duration() * 3, 117 / 30, library.durations[0] * laps,
+        library.durations[0].double() * laps, laps.double() * 39 / 30,
+    ):
+        sample = library.sample_skel_state(0, times)
+        assert not sample.frame_indices.any() and not sample.blend.any()
+        robot, bodies = library.sample_robot_state(0, times)
+        for roots in (
+            sample.root_pos, robot.root_pos, bodies.body_pos_w[..., 0, :],
+            library.sample_arti_state(0, times).root_pos,
+            library.sample_body_state(0, times).body_pos_w[..., 0, :],
+        ):
+            torch.testing.assert_close(roots, torch.zeros_like(roots))
+
+    # Preserve the neighboring subframes and the distinct integer-frame period.
+    boundary = (library.durations[0] * 3).requires_grad_()
+    library.sample_skel_state(0, boundary).blend.backward()
+    assert boundary.grad == 30
+    before = torch.nextafter(boundary.detach(), torch.zeros_like(boundary))
+    after = torch.nextafter(torch.tensor(117 / 30, device=device), boundary.detach() + 1)
+    for time, frame in ((before, 38), (after, 0)):
+        sample = library.sample_skel_state(0, time)
+        assert sample.frame_indices == frame and 0 < sample.blend < 1
+    assert library.sample_skel_state(0, boundary, loop=False).frame_indices == 39
+    assert library.sample_skel_state(0, frame_ids=117).frame_indices == 37
+
+
 def test_frame_selection_broadcasts_clamps_and_loops():
     layout = _layout()
     library = ke.animation.MotionLibrary(

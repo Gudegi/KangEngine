@@ -50,9 +50,14 @@ std::function<void()> TransformComponent::captureLocalTransform() const {
             ops = _xformAttributes]() mutable {
         if (!transform->isAttached())
             return;
-        transform->_xformAttributes = std::move(ops);
-        transform->markLocalTransformDirty();
+        transform->restoreLocalOps(std::move(ops));
     };
+}
+
+void TransformComponent::restoreLocalOps(LocalOps ops) {
+    requireAttached();
+    _xformAttributes = std::move(ops);
+    markLocalTransformDirty();
 }
 
 void TransformComponent::markLocalTransformDirty() {
@@ -185,19 +190,23 @@ void TransformComponent::setLocalRotationAxisAngle(glm::vec3 axis,
     setLocalRotation(glm::angleAxis(angleRadians, glm::normalize(axis)));
 }
 
-void TransformComponent::setLocalMatrix(const glm::mat4& matrix) {
-    requireAttached();
+void TransformComponent::setMatrixOp(LocalOps& ops, const glm::mat4& matrix) {
     // Repeated simulation poses replace only the matrix. Keep the authored
     // op order and evaluated local cache in sync without rebuilding either.
-    const auto it = _xformAttributes.find(XformTokens::opOrder);
+    const auto it = ops.find(XformTokens::opOrder);
     const auto* order =
-        it == _xformAttributes.end()
+        it == ops.end()
             ? nullptr
             : std::get_if<std::vector<std::string>>(&it->second);
     if (!order || order->size() != 1 || order->front() != "xformOp:transform")
-        _xformAttributes[XformTokens::opOrder] =
+        ops[XformTokens::opOrder] =
             std::vector<std::string>{"xformOp:transform"};
-    _xformAttributes[XformTokens::transform] = matrix;
+    ops[XformTokens::transform] = matrix;
+}
+
+void TransformComponent::setLocalMatrix(const glm::mat4& matrix) {
+    requireAttached();
+    setMatrixOp(_xformAttributes, matrix);
     _cachedLocalMat = matrix;
     _localDirty = false;
     markWorldTransformDirtyRecursive(false);

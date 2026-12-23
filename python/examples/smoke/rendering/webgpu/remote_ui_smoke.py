@@ -1,11 +1,36 @@
 """Check windowless panel capture, pointer controls, and resize ownership."""
 
+from contextlib import contextmanager
+import os
+from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import time
+from unittest.mock import patch
 
 import numpy as np
 import kangengine as ke
 from kangengine.sim.run_mode import SimulationRunConfig, SimulationRunMode
+
+
+@contextmanager
+def isolated_preferences(*, font_size=None):
+    """Share temporary settings across restarts without loading personal add-ons."""
+    with (
+        TemporaryDirectory() as folder,
+        patch.dict(os.environ, XDG_CONFIG_HOME=folder, APPDATA=folder),
+    ):
+        folder = Path(folder)
+        if font_size is not None:
+            # Coordinate-based probes depend on the original widget metrics.
+            path = preferences_path(folder)
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(f"font_size: {font_size}\n")
+        yield folder
+
+
+def preferences_path(folder):
+    return folder / ("KangEngine" if os.name == "nt" else "kangengine") / "preferences.yaml"
 
 
 class ProbeApp(ke.App):
@@ -45,6 +70,39 @@ def pointer(app, x, y, buttons):
     app.send_pointer_event(x=x, y=y, buttons=buttons)
     app.process_events()
     app.draw_frame()
+
+
+def click(app, x, y):
+    for buttons in (0, 1, 0, 0):
+        pointer(app, x, y, buttons)
+
+
+def widget_position(app, label, method="button"):
+    draw = getattr(ke.imgui, method)
+    positions = []
+
+    def locate(text, *args, **kwargs):
+        if text == label:
+            positions.append(ke.imgui.cursor_screen_pos())
+        return draw(text, *args, **kwargs)
+
+    with patch.object(ke.imgui, method, locate):
+        app.update_and_draw()
+    assert len(positions) == 1, (label, positions)
+    return positions[0]
+
+
+def click_button(app, label, *, colored=False):
+    x, y = widget_position(app, label, "_editor_button" if colored else "button")
+    click(app, x + 8, y + 7)
+
+
+def press(app, code):
+    app.send_key_event(key=code, down=True)
+    app.update_and_draw()
+    app.update_and_draw()  # A held key must not trigger a second action.
+    app.send_key_event(key=code, down=False)
+    app.update_and_draw()
 
 
 def main():

@@ -12,12 +12,13 @@ namespace KE {
 
 namespace {
 
-RenderImage readFramebuffer(Backend::Framebuffer* framebuffer, bool flipY) {
+RenderImage readFramebuffer(Backend::Framebuffer* framebuffer, bool flipY,
+                            bool withAlpha = false) {
     if (!framebuffer)
         throw std::runtime_error("No completed scene frame is available");
     const auto* color = framebuffer->getColorTexture();
     return {color->getWidth(), color->getHeight(),
-            framebuffer->readColorPixels(flipY)};
+            framebuffer->readColorPixels(flipY, withAlpha), Backend::colorChannels(withAlpha)};
 }
 
 } // namespace
@@ -528,6 +529,11 @@ void NativeRenderSystem::syncLights(const Scene::RenderLightData& lighting) {
 }
 
 void NativeRenderSystem::beginFrame() {
+    // Reuse full-resolution targets across consecutive exports only.
+    if (!_capturedLastFrame)
+        _capture.reset();
+    _capturedLastFrame = false;
+
     const glm::vec4& color = _renderer.settings().background.backgroundColor;
     rebuildSceneClearTarget(color);
     auto encoder = _device.createCommandEncoder();
@@ -631,10 +637,7 @@ void NativeRenderSystem::endFrame(const RenderPickHit& selection,
     }
 
     auto postScope = _device.profileContext()->cpuScope("render/post");
-    const auto& settings = _renderer.settings();
-    _postProcessor->process(finalSource, settings.gamma, settings.toneMapMode,
-                            settings.toneMapExposure, settings.bloom,
-                            settings.exposure);
+    postProcess(*_postProcessor, finalSource);
     if (_inspectionImage) {
         // Release only after post-processing no longer borrows this texture.
         _rasterizer->releaseInspection();
@@ -651,46 +654,57 @@ void NativeRenderSystem::present() {
     _postProcessor->blitToScreen(_width, _height);
 }
 
-Backend::Texture* NativeRenderSystem::renderCameraPreview(
-    const glm::mat4& view, const glm::mat4& projection, int width, int height) {
-    if (!_previewFramebuffer) {
+void NativeRenderSystem::postProcess(PostProcessor& post,
+                                     Backend::Texture* source,
+                                     bool straightAlpha) {
+    const auto& settings = _renderer.settings();
+    post.process(source, settings.gamma, settings.toneMapMode,
+                 settings.toneMapExposure, settings.bloom, settings.exposure,
+                 straightAlpha);
+}
+
+Backend::Texture*
+NativeRenderSystem::renderCameraPreview(const glm::mat4& view,
+                                        const glm::mat4& projection, int width,
+                                        int height, RenderImage* capture) {
+    if (capture && !_capture) {
+        _capture = std::make_unique<CameraTarget>();
+        _capture->resources = std::make_unique<OffscreenTarget>(_device);
+    }
+    auto& target = capture ? *_capture : _preview;
+    if (!target.scene) {
         Backend::FramebufferDesc desc;
         desc.width = width;
         desc.height = height;
         desc.stencil = true;
         desc.colorFormat = Backend::FramebufferColorFormat::RGBA16F;
-        _previewFramebuffer = _device.createFramebuffer(desc);
-    } else if (Backend::Texture* color =
-                   _previewFramebuffer->getColorTexture()) {
-        if (color->getWidth() != width || color->getHeight() != height)
-            _previewFramebuffer->resize(width, height);
+        auto scene = _device.createFramebuffer(desc);
+        target.post = std::make_unique<PostProcessor>();
+        target.post->init(&_device, width, height);
+        target.scene = std::move(scene);
+    } else {
+        const auto* color = target.scene->getColorTexture();
+        if (color->getWidth() != width || color->getHeight() != height) {
+            target.scene->resize(width, height);
+            target.post->resize(width, height);
+        }
     }
 
-    const RendererSettings& settings = _renderer.settings();
-
-    _renderer.renderSceneToFramebuffer(
-        view, projection, _previewFramebuffer.get(), width, height, true);
-    // Camera View owns its extent independently of the main surface.
-    if (!_previewPostProcessor) {
-        _previewPostProcessor = std::make_unique<PostProcessor>();
-        _previewPostProcessor->init(&_device, width, height);
-        _previewPostWidth = width;
-        _previewPostHeight = height;
-    } else if (_previewPostWidth != width || _previewPostHeight != height) {
-        _previewPostProcessor->resize(width, height);
-        _previewPostWidth = width;
-        _previewPostHeight = height;
+    _renderer.renderSceneToFramebuffer(view, projection, target.scene.get(),
+                                       width, height, true,
+                                       target.resources.get());
+    const bool transparent = _rasterizer->transparentBackground();
+    postProcess(*target.post, target.scene->getColorTexture(), transparent);
+    if (capture) {
+        *capture = readFramebuffer(target.post->getOutputFramebuffer(), true,
+                                   transparent);
+        _capturedLastFrame = true;
     }
-    _previewPostProcessor->process(_previewFramebuffer->getColorTexture(),
-                                   settings.gamma, settings.toneMapMode,
-                                   settings.toneMapExposure, settings.bloom,
-                                   settings.exposure);
-    return _previewPostProcessor->getResult();
+    return target.post->getResult();
 }
 
 Backend::Framebuffer* NativeRenderSystem::previewFramebuffer() const {
-    return _previewPostProcessor ? _previewPostProcessor->getOutputFramebuffer()
-                                 : nullptr;
+    return _preview.post ? _preview.post->getOutputFramebuffer() : nullptr;
 }
 
 RenderImage NativeRenderSystem::readImage(bool flipY) {
@@ -727,9 +741,8 @@ RenderImage NativeRenderSystem::readImageResized(int width, int height,
             _output->readColorPixelsResized(width, height, flipY)};
 }
 
-RenderImage NativeRenderSystem::readCameraPreview(bool flipY) {
-    return readFramebuffer(_previewFramebuffer ? previewFramebuffer() : nullptr,
-                           flipY);
+RenderImage NativeRenderSystem::readCameraPreview(bool flipY, bool withAlpha) {
+    return readFramebuffer(previewFramebuffer(), flipY, withAlpha);
 }
 
 int NativeRenderSystem::sampleCount() const {

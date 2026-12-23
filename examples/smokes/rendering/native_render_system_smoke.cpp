@@ -180,6 +180,23 @@ void checkMaterialSources(Backend::GraphicsDevice& device) {
             return renderer.readImage();
         };
         const auto green = draw();
+        if (model == MaterialShadingModel::PBR) {
+            // An intervening preview must not resize the export or lose its pixels.
+            RenderImage image;
+            auto capture = [&] {
+                return renderer.renderCameraPreview(camera, UpAxis::Y, 256, 192,
+                                                    false, true, &image)->resourceId();
+            };
+            const auto id = capture();
+            draw();
+            renderer.renderCameraPreview(camera.getViewMatrix(),
+                                         camera.getProjMatrix(), 64, 48);
+            const auto preview = renderer.readCameraPreview();
+            require(capture() == id && image.channels == 4 && image.hasPackedPixels(),
+                    "consecutive exports did not reuse the RGBA target");
+            require(renderer.readCameraPreview().pixels == preview.pixels,
+                    "camera export overwrote the preview");
+        }
         const size_t center = (48 * 128 + 64) * 3;
         require(green.pixels[center + 1] > green.pixels[center + 2] + 100,
                 "CPU material values did not reach Native output");

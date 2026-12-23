@@ -1,4 +1,7 @@
 #include "base_panel.hpp"
+#include "editor_widgets.hpp"
+#include "utils/asset_path.hpp"
+#include "preferences.hpp"
 #include "file_dialog.hpp"
 #include "scene_widgets.hpp"
 #include "renderer_widgets.hpp"
@@ -20,6 +23,7 @@
 #include "engine/scene/component/selection_component.hpp"
 #include "engine/scene/component/transform_component.hpp"
 #include "engine/scene/native/xform_token.hpp"
+#include "engine/scene/prim_path.hpp"
 #include <IconsFontAwesome7.h>
 #include <algorithm>
 #include <array>
@@ -34,6 +38,7 @@
 #include <limits>
 #include <type_traits>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace KE {
@@ -68,13 +73,28 @@ const char* cameraProjectionTypeLabel(Scene::CameraProjectionType type) {
     return "Unknown";
 }
 
+bool isCameraPrim(const Scene::Prim* prim) {
+    return prim && prim->getType() == Scene::PrimType::Camera &&
+           prim->hasCameraComponent();
+}
+
+bool hasCameraPrim(const Scene::Prim* prim) {
+    if (!prim || isCameraPrim(prim))
+        return prim != nullptr;
+    bool found = false;
+    prim->forEachChild([&](const Scene::Prim& child) {
+        if (!found)
+            found = hasCameraPrim(&child);
+    });
+    return found;
+}
+
 std::vector<Scene::Prim*> collectCameraPrims(Scene::SceneBackend* scene) {
     std::vector<Scene::Prim*> cameras;
     if (!scene || !scene->getRootPrim())
         return cameras;
     scene->getRootPrim()->traverse([&](Scene::Prim* prim) {
-        if (prim && prim->getType() == Scene::PrimType::Camera &&
-            prim->hasCameraComponent()) {
+        if (isCameraPrim(prim)) {
             cameras.push_back(prim);
         }
     });
@@ -91,18 +111,10 @@ std::string cameraDisplayName(const Scene::Prim* prim) {
     return std::string(ICON_FA_CAMERA " ") + prim->getPath();
 }
 
-
-std::string nextScenePath(Scene::SceneBackend* scene, const std::string& base) {
-    if (!scene)
-        return base;
-    if (!scene->getPrimAtPath(base))
-        return base;
-    for (int index = 1; index < 10000; ++index) {
-        const std::string candidate = base + "_" + std::to_string(index);
-        if (!scene->getPrimAtPath(candidate))
-            return candidate;
-    }
-    return base + "_many";
+Scene::Prim* defineEditorPrim(Scene::SceneBackend& scene, const std::string& base,
+                              Scene::PrimType type) {
+    const auto path = Scene::PrimPath::nextAvailable(scene, base, 10000);
+    return scene.definePrim(path.empty() ? base + "_many" : path, type);
 }
 
 bool isEngineOwnedPrim(const Scene::Prim* prim) {
@@ -174,9 +186,8 @@ Scene::Prim* addLightPrim(App* app, Scene::LightType type) {
         break;
     }
 
-    Scene::Prim* prim = app->getScene()->definePrim(
-        nextScenePath(app->getScene(), std::string("/lights/") + baseName),
-        Scene::PrimType::Light);
+    Scene::Prim* prim = defineEditorPrim(
+        *app->getScene(), std::string("/lights/") + baseName, Scene::PrimType::Light);
     if (!prim)
         return nullptr;
 
@@ -216,20 +227,24 @@ Scene::Prim* addLightPrim(App* app, Scene::LightType type) {
 bool setCameraWorldOrientation(Scene::Prim& prim, const glm::vec3& forward,
                                const glm::vec3& up);
 
+void applyViewportCamera(Scene::Prim& prim, Camera& camera) {
+    // Preserve the world view even under a transformed camera parent.
+    prim.setWorldMatrix(camera.getInvViewMatrix());
+    prim.getCameraComponent()->setPerspective(
+        camera.getFoV(), camera.getNearPlane(), camera.getFarPlane());
+}
+
 Scene::Prim* addCameraPrim(App* app) {
     if (!app || !app->getScene())
         return nullptr;
 
-    Scene::Prim* prim = app->getScene()->definePrim(
-        nextScenePath(app->getScene(), "/cameras/camera"),
-        Scene::PrimType::Camera);
+    Scene::Prim* prim = defineEditorPrim(*app->getScene(), "/cameras/camera",
+                                        Scene::PrimType::Camera);
     if (!prim)
         return nullptr;
 
-    prim->setLocalTranslation(app->getCamera().getCameraPos());
-    setCameraWorldOrientation(*prim, app->getCamera().getCameraLookDir(),
-                              app->getCamera().getCameraUpDir());
     prim->addCameraComponent();
+    applyViewportCamera(*prim, app->getCamera());
     app->selectPrim(prim);
     return prim;
 }
@@ -476,7 +491,7 @@ void drawTextureStatus(const char* label, const Backend::Texture* texture) {
     ImGui::TextDisabled("%s", label);
     ImGui::SameLine();
     if (texture)
-        ImGui::TextColored(ImVec4(0.45f, 0.82f, 0.52f, 1.0f), "Bound");
+        ImGui::TextColored(editorTheme().success, "Bound");
     else
         ImGui::TextDisabled("None");
 }
@@ -1151,7 +1166,7 @@ void PerformancePanel::buildResourceUsage() {
 }
 
 void PerformancePanel::buildPanel() {
-    if (!ImGui::Begin(name().c_str(), openPtr())) {
+    if (!ImGui::Begin(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
         ImGui::End();
         return;
     }
@@ -1161,12 +1176,15 @@ void PerformancePanel::buildPanel() {
             _app->setVSync(vsync);
         ImGui::SameLine();
         ImGui::Text("Displayed FPS: %.2f", _app->getMeasuredRenderFPS());
-        auto& renderer = _app->getRenderer();
-        RendererWidgets::performance(
-            renderer, _profileStatistic, _profileWindow,
-            [this] { buildTimingPlot(); }, [this] { buildResourceUsage(); });
+        buildProfiler();
     }
     ImGui::End();
+}
+
+void PerformancePanel::buildProfiler() {
+    RendererWidgets::performance(
+        _app->getRenderer(), _profileStatistic, _profileWindow,
+        [this] { buildTimingPlot(); }, [this] { buildResourceUsage(); });
 }
 
 RendererDebugPanel::RendererDebugPanel(App* app)
@@ -1178,7 +1196,7 @@ void RendererDebugPanel::buildPanel() {
     if (!_app)
         return;
 
-    if (!ImGui::Begin(name().c_str(), openPtr())) {
+    if (!ImGui::Begin(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
         ImGui::End();
         return;
     }
@@ -1192,8 +1210,7 @@ void RendererDebugPanel::buildPanel() {
             _app->setInteractionMode(
                 static_cast<InteractionMode>(interactionMode));
         }
-        ImGui::DragFloat("Camera Move Speed", &_app->inputController().moveSpeed, 0.2f,
-                         0.0f, 500.0f, "%.2f");
+        RendererWidgets::cameraMoveSpeed(_app->inputController().moveSpeed);
     };
 
     const auto lighting = [this] {
@@ -1220,8 +1237,16 @@ void RendererDebugPanel::buildPanel() {
         if (ImGui::ColorEdit3("Ambient", &light.ambient.x))
             _app->setLightAmbient(light.ambient);
     };
+    auto& layout = _app->panelLayout();
+    const bool separateSettings = layout.findPanel("Render Settings") != nullptr;
     RendererWidgets::debug(_app->getRenderer(), _app->presentedImageTopDown(),
-                           &_app->_renderWireframe, interaction, lighting);
+                           &_app->_renderWireframe, interaction, lighting,
+                           separateSettings);
+    if (separateSettings && ImGui::CollapsingHeader("Draw calls and GPU resources")) {
+        if (auto* performance = dynamic_cast<PerformancePanel*>(
+                layout.findPanel(PanelLayout::PANEL_PERFORMANCE)))
+            performance->buildProfiler();
+    }
     ImGui::End();
 }
 
@@ -1231,7 +1256,7 @@ InspectorPanel::InspectorPanel(App* app)
 InspectorPanel::~InspectorPanel() {}
 
 void InspectorPanel::buildPanel() {
-    if (!ImGui::Begin(name().c_str(), openPtr())) {
+    if (!ImGui::Begin(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
         if (_app)
             _app->_colliders.clearInspection();
         ImGui::End();
@@ -1241,17 +1266,34 @@ void InspectorPanel::buildPanel() {
     if (!_app || !_app->hasSelection()) {
         if (_app)
             _app->_colliders.clearInspection();
-        ImGui::TextDisabled("No selection");
+        if (drawPreviewInspector && drawPreviewInspector(nullptr)) {
+            ImGui::End();
+            return;
+        }
+        if (drawPreviewInspector) {
+            EditorWidgets::section("Selection");
+            ImGui::TextWrapped("Select an object in the viewport or Scene to edit its properties.");
+            ImGui::Spacing();
+            EditorWidgets::hint("Use Add to create an object.");
+        } else {
+            EditorWidgets::hint("No selection");
+        }
         ImGui::End();
         return;
     }
 
     const RayPickResult& selection = _app->getSelection();
     Scene::Prim* prim = selection.prim;
+    if (prim && drawPreviewInspector && _app->isPreviewPrim(prim) &&
+        drawPreviewInspector(prim)) {
+        _app->_colliders.clearInspection();
+        ImGui::End();
+        return;
+    }
     if (!prim) {
         _app->_colliders.clearInspection();
         ImGui::SeparatorText("Selection");
-        ImGui::TextColored(ImVec4(0.48f, 0.72f, 0.94f, 1.0f),
+        ImGui::TextColored(editorTheme().primary,
                            ICON_FA_LOCK "  ExternalBuffer");
         ImGui::Text("Handle: %u", static_cast<unsigned>(selection.handle));
         ImGui::Text("Instance: %d", selection.instanceIndex);
@@ -1273,13 +1315,80 @@ void InspectorPanel::buildPanel() {
     const bool external = batchCount || source == TransformSource::ExternalBuffer;
     const bool resourceMirror = isResourceNamespacePrim(prim);
     const bool preview = _app->_physicsPreview.active();
-    const bool locked = external || resourceMirror || preview;
+    const bool transient = _app->isPreviewPrim(prim);
+    const bool stateLocked = external || resourceMirror || preview;
+    const bool locked = stateLocked || transient;
+    const bool authoring = _app->_sceneAuthoring && !transient;
 
-    SceneWidgets::primSummary(
-        prim->getName().c_str(), prim->getPath().c_str(),
-        primTypeLabel(prim->getType()), external,
-        prim->getParent() ? prim->getParent()->getPath().c_str() : "None",
-        prim->isRenderable() ? "Yes" : "No");
+    const auto transform = prim->getTransformComponent();
+    const auto drawWorldTransform = [&] {
+        if (external) {
+            ImGui::TextColored(editorTheme().primary,
+                               ICON_FA_LOCK "  Owned by ExternalBuffer");
+        } else if (!transform) {
+            EditorWidgets::hint("No transform data");
+        } else {
+            glm::vec3 translation(0.0f);
+            glm::vec3 rotationDegrees(0.0f);
+            glm::vec3 scale(1.0f);
+            if (SceneWidgets::decomposeTransform(transform->computeWorldMatrix(),
+                                                 translation, rotationDegrees,
+                                                 scale)) {
+                if (drawPreviewInspector) {
+                    EditorWidgets::vector3("Position", &translation.x, 0, true);
+                    EditorWidgets::vector3("Rotation (degrees)", &rotationDegrees.x, 0, true);
+                    EditorWidgets::vector3("Scale", &scale.x, 0, true);
+                } else {
+                    ImGui::BeginDisabled();
+                    SceneWidgets::transform(translation, rotationDegrees, scale);
+                    ImGui::EndDisabled();
+                }
+            } else {
+                EditorWidgets::hint("Transform decomposition unavailable");
+            }
+        }
+    };
+
+    if (drawPreviewInspector) {
+        EditorWidgets::heading(prim->getName().c_str());
+        EditorWidgets::propertyRow("Type", primTypeLabel(prim->getType()));
+        if (!locked && authoring && transform && _app->_editorAction) {
+            EditorWidgets::section("Local transform");
+            glm::vec3 position, rotation, scale;
+            if (SceneWidgets::decomposeTransform(transform->computeLocalMatrix(),
+                                                 position, rotation, scale)) {
+                try {
+                    if (EditorWidgets::vector3("Position", &position.x, SceneWidgets::positionSpeed, false) &&
+                        _app->_editorAction("transform", prim->getPath()))
+                        prim->setLocalTranslation(position);
+                    if (EditorWidgets::vector3("Rotation (degrees)", &rotation.x, SceneWidgets::rotationSpeed, false) &&
+                        _app->_editorAction("transform", prim->getPath()))
+                        prim->setLocalRotation(glm::quat(glm::radians(rotation)));
+                    if (EditorWidgets::vector3("Scale", &scale.x, SceneWidgets::scaleSpeed, false) &&
+                        _app->_editorAction("transform", prim->getPath()))
+                        prim->setLocalScale(scale);
+                } catch (const std::invalid_argument& error) {
+                    EditorWidgets::hint(error.what());
+                }
+            } else {
+                EditorWidgets::hint("Transform decomposition unavailable");
+            }
+        } else {
+            EditorWidgets::section("World transform");
+            drawWorldTransform();
+        }
+    }
+    if (!drawPreviewInspector || ImGui::CollapsingHeader("Object details")) {
+        SceneWidgets::primSummary(
+            prim->getName().c_str(), prim->getPath().c_str(),
+            primTypeLabel(prim->getType()), external,
+            prim->getParent() ? prim->getParent()->getPath().c_str() : "None",
+            prim->isRenderable() ? "Yes" : "No");
+        if (drawPreviewInspector && transform)
+            ImGui::Text("Transform: attached=%s version=%llu",
+                        transform->isAttached() ? "true" : "false",
+                        static_cast<unsigned long long>(transform->version()));
+    }
 
     if (external) {
         // A batch prim represents the group, not any one body's live state.
@@ -1313,76 +1422,84 @@ void InspectorPanel::buildPanel() {
                 _app->_colliders.clearInspection();
         }
         SceneWidgets::runtimeDetails(*prim);
-        const bool editor = _app->getUILayoutMode() == UILayoutMode::Editor;
         SceneWidgets::physicsSummary(
-            *prim, editor ? &_app->_colliders.showSelected : nullptr,
-            _app->_colliders.pickedShapeIdx, preview);
+            *prim, &_app->_colliders.showSelected,
+            _app->_colliders.pickedShapeIdx, locked || !authoring);
     }
 
-    ImGui::SeparatorText("State");
-    if (locked)
-        ImGui::BeginDisabled();
-    bool active = prim->isActive();
-    if (ImGui::Checkbox("Active", &active))
-        prim->setActive(active);
+    EditorWidgets::section("State");
+    ImGui::BeginDisabled(stateLocked);
+    if (authoring) {
+        bool active = prim->isActive();
+        if (ImGui::Checkbox("Active", &active) &&
+            (!_app->_editorAction || _app->_editorAction("state", prim->getPath())))
+            prim->setActive(active);
+    }
+    // Preview visibility is local to the viewer and bypasses scene history.
     bool visible = prim->isVisible();
-    if (ImGui::Checkbox("Visible", &visible))
+    if (ImGui::Checkbox("Visible", &visible) &&
+        (transient || !_app->_editorAction || _app->_editorAction("state", prim->getPath())))
         prim->setVisible(visible);
 
-    const char* policyLabels[] = {"Inherit", "Self", "Parent", "Root",
-                                  "Disabled"};
-    int policy = static_cast<int>(prim->getManipulationPolicy());
-    if (ImGui::Combo("Manipulation", &policy, policyLabels,
-                     static_cast<int>(std::size(policyLabels)))) {
-        prim->setManipulationPolicy(
-            static_cast<Scene::ManipulationPolicy>(policy));
+    if (authoring) {
+        const char* policyLabels[] = {"Inherit", "Self", "Parent", "Root",
+                                      "Disabled"};
+        int policy = static_cast<int>(prim->getManipulationPolicy());
+        if (ImGui::Combo("Manipulation", &policy, policyLabels,
+                         static_cast<int>(std::size(policyLabels))) &&
+            (!_app->_editorAction || _app->_editorAction("state", prim->getPath()))) {
+            prim->setManipulationPolicy(
+                static_cast<Scene::ManipulationPolicy>(policy));
+        }
     }
-    if (locked)
-        ImGui::EndDisabled();
+    ImGui::EndDisabled();
     if (resourceMirror) {
         ImGui::TextDisabled(
             "Resource mirrors are managed by SceneResourceManager.");
     }
 
-    ImGui::SeparatorText("Selection");
-    if (selectionComponent) {
-        ImGui::Text(
-            "Component: attached=%s version=%llu",
-            selectionComponent->isAttached() ? "true" : "false",
-            static_cast<unsigned long long>(selectionComponent->version()));
-        if (ImGui::BeginTable("SelectionPolicy", 2,
-                              ImGuiTableFlags_SizingStretchProp)) {
-            const auto property = [](const char* label) {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::TextDisabled("%s", label);
-                ImGui::TableSetColumnIndex(1);
-            };
-            const auto yesNo = [](bool value) { return value ? "Yes" : "No"; };
+    if (!drawPreviewInspector || ImGui::CollapsingHeader("Selection details")) {
+        if (!drawPreviewInspector)
+            ImGui::SeparatorText("Selection");
+        if (selectionComponent) {
+            ImGui::Text(
+                "Component: attached=%s version=%llu",
+                selectionComponent->isAttached() ? "true" : "false",
+                static_cast<unsigned long long>(selectionComponent->version()));
+            if (ImGui::BeginTable("SelectionPolicy", 2,
+                                  ImGuiTableFlags_SizingStretchProp)) {
+                const auto property = [](const char* label) {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::TextDisabled("%s", label);
+                    ImGui::TableSetColumnIndex(1);
+                };
+                const auto yesNo = [](bool value) { return value ? "Yes" : "No"; };
 
-            property("Pickable");
-            ImGui::TextUnformatted(yesNo(selectionComponent->isPickable()));
-            property("Selectable");
-            ImGui::TextUnformatted(yesNo(selectionComponent->isSelectable()));
-            property("Manipulatable");
-            ImGui::TextUnformatted(
-                yesNo(selectionComponent->isManipulatable()));
-            property("Force Draggable");
-            ImGui::TextUnformatted(
-                yesNo(selectionComponent->isForceDraggable()));
-            property("Interaction Kind");
-            ImGui::TextUnformatted(Scene::interactionKindLabel(
-                selectionComponent->interactionKind()));
-            ImGui::EndTable();
+                property("Pickable");
+                ImGui::TextUnformatted(yesNo(selectionComponent->isPickable()));
+                property("Selectable");
+                ImGui::TextUnformatted(yesNo(selectionComponent->isSelectable()));
+                property("Manipulatable");
+                ImGui::TextUnformatted(
+                    yesNo(selectionComponent->isManipulatable()));
+                property("Force Draggable");
+                ImGui::TextUnformatted(
+                    yesNo(selectionComponent->isForceDraggable()));
+                property("Interaction Kind");
+                ImGui::TextUnformatted(Scene::interactionKindLabel(
+                    selectionComponent->interactionKind()));
+                ImGui::EndTable();
+            }
+            ImGui::Text("Metadata: env=%d obj=%d body=%d",
+                        selectionComponent->envId(), selectionComponent->objId(),
+                        selectionComponent->bodyId());
+            if (!selectionComponent->userTag().empty())
+                ImGui::TextWrapped("Tag: %s",
+                                   selectionComponent->userTag().c_str());
+        } else {
+            ImGui::TextDisabled("No SelectionComponent");
         }
-        ImGui::Text("Metadata: env=%d obj=%d body=%d",
-                    selectionComponent->envId(), selectionComponent->objId(),
-                    selectionComponent->bodyId());
-        if (!selectionComponent->userTag().empty())
-            ImGui::TextWrapped("Tag: %s",
-                               selectionComponent->userTag().c_str());
-    } else {
-        ImGui::TextDisabled("No SelectionComponent");
     }
 
     if (auto articulationRoot = prim->getArticulationComponent();
@@ -1518,62 +1635,49 @@ void InspectorPanel::buildPanel() {
         }
     }
 
-    ImGui::SeparatorText("Transform");
-    auto transform = prim->getTransformComponent();
-    if (transform) {
-        ImGui::Text("Component: attached=%s version=%llu",
-                    transform->isAttached() ? "true" : "false",
-                    static_cast<unsigned long long>(transform->version()));
-    } else {
-        ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1.0f),
-                           "Missing TransformComponent");
-    }
-
-    if (external) {
-        ImGui::TextColored(ImVec4(0.48f, 0.72f, 0.94f, 1.0f),
-                           ICON_FA_LOCK "  Owned by ExternalBuffer");
-    } else if (!transform) {
-        ImGui::TextDisabled("No transform data");
-    } else {
-        glm::vec3 translation(0.0f);
-        glm::vec3 rotationDegrees(0.0f);
-        glm::vec3 scale(1.0f);
-        if (SceneWidgets::decomposeTransform(transform->computeWorldMatrix(),
-                                             translation, rotationDegrees,
-                                             scale)) {
-            ImGui::BeginDisabled();
-            SceneWidgets::transform(translation, rotationDegrees, scale);
-            ImGui::EndDisabled();
+    if (!drawPreviewInspector) {
+        ImGui::SeparatorText("Transform");
+        if (transform) {
+            ImGui::Text("Component: attached=%s version=%llu",
+                        transform->isAttached() ? "true" : "false",
+                        static_cast<unsigned long long>(transform->version()));
         } else {
-            ImGui::TextDisabled("Transform decomposition unavailable");
+            ImGui::TextColored(editorTheme().danger,
+                               "Missing TransformComponent");
         }
+        drawWorldTransform();
     }
 
     drawMeshInspector(*prim);
 
     if (prim->hasRenderComponent()) {
-        ImGui::SeparatorText("Display Color");
+        EditorWidgets::section("Display color");
         auto color = prim->getDisplayColorAlpha().value_or(glm::vec4(1.0f));
         ImGui::BeginDisabled(locked);
-        if (ImGui::ColorEdit4("Tint", &color.x))
+        if (ImGui::ColorEdit4("Tint", &color.x) &&
+            (!_app->_editorAction || _app->_editorAction("tint", prim->getPath())))
             prim->setDisplayColorAlpha(color);
         ImGui::EndDisabled();
     }
 
     if (prim->hasMaterialBindingComponent()) {
-        ImGui::BeginDisabled(preview);
+        ImGui::BeginDisabled(locked);
         drawMaterialInspector(*prim);
         ImGui::EndDisabled();
     }
 
     if (prim->getType() == Scene::PrimType::Light) {
         ImGui::SeparatorText("Light");
-        drawLightComponentEditor(*prim, !locked);
+        drawLightComponentEditor(
+            *prim, !locked && (authoring || prim->hasLightComponent()));
     }
 
     if (prim->getType() == Scene::PrimType::Camera) {
         ImGui::SeparatorText("Camera");
-        drawCameraComponentEditor(_app, *prim, !locked);
+        drawCameraComponentEditor(
+            _app, *prim, !locked && (authoring || prim->hasCameraComponent()));
+        if (authoring && !locked && ImGui::Button("Apply Viewport Camera"))
+            applyViewportCamera(*prim, _app->getCamera());
     }
 
     if (prim->getType() == Scene::PrimType::Resource) {
@@ -1626,7 +1730,8 @@ void InspectorPanel::buildPanel() {
                 ImGui::TextWrapped("%s", token.str().c_str());
             ImGui::TableSetColumnIndex(1);
             const bool editable =
-                !locked && !Scene::XformTokens::isXformAttribute(token);
+                authoring && !locked &&
+                !Scene::XformTokens::isXformAttribute(token);
             if (drawAttributeValue(token.str(), value, editable))
                 prim->setAttribute(token, value);
             ImGui::PopID();
@@ -1668,51 +1773,248 @@ void MenuBarPanel::saveSceneFile(const std::string& path) {
     }
 }
 
+namespace {
+#ifdef KANGENGINE_USE_USD
+constexpr auto sceneFilters = ".kscene,.usd,.usda,.usdc";
+#else
+constexpr auto sceneFilters = ".kscene";
+#endif
+} // namespace
+
+void MenuBarPanel::openSceneDialog() {
+    _sceneDialog = "OpenScene";
+    FileDialogService::instance().openFile(
+        _sceneDialog, "Open scene", sceneFilters,
+        std::filesystem::path(_app->_scenePath).parent_path().string());
+}
+
+namespace {
+
+// Small vector previews stay sharp at the editor's current DPI.
+void samplePreview(ImDrawList& draw, std::string_view id, ImVec2 center, float em) {
+    const auto point = [&](float x, float y) {
+        return ImVec2(center.x + x * em, center.y + y * em);
+    };
+    const auto accent = ImGui::GetColorU32(ImGuiCol_CheckMark);
+    const auto guide = ImGui::GetColorU32(ImGuiCol_Text, 0.45f);
+    const auto line = [&](ImVec2 a, ImVec2 b, ImU32 color) {
+        draw.AddLine(a, b, color, 0.12f * em);
+    };
+    if (id == "physics") {
+        line(point(-1.25f, 1), point(1.25f, 1), guide);
+        auto ball = editorTheme().warning;
+        for (int i = 0; i < 3; ++i) {
+            ball.w = 0.25f + 0.375f * i;
+            draw.AddCircleFilled(point(-0.64f, i * 0.72f - 0.9f), 0.4f * em,
+                                 ImGui::GetColorU32(ball));
+        }
+        draw.AddRectFilled(point(0, 0), point(1, 1), accent, 0.12f * em);
+    } else if (id == "walk") {
+        draw.AddCircleFilled(point(0.28f, -1.1f), 0.29f * em, accent);
+        const auto hip = point(-0.14f, 0.14f);
+        const auto chest = point(0.12f, -0.65f);
+        line(chest, hip, accent);
+        line(chest, point(-0.87f, 0), guide);
+        line(chest, point(0.87f, -0.23f), accent);
+        line(hip, point(-0.97f, 1.05f), guide);
+        line(hip, point(0.58f, 0.38f), accent);
+        line(point(0.58f, 0.38f), point(0.83f, 1.05f), accent);
+    } else {
+        for (int side : {-1, 1}) {
+            const auto color = side < 0 ? guide : accent;
+            const float x = side * 0.82f;
+            const auto joint = point(x * 0.65f, 0);
+            line(point(x, -1), joint, color);
+            line(joint, point(x, 1), color);
+            for (auto p : {point(x, -1), joint, point(x, 1)})
+                draw.AddCircleFilled(p, 0.22f * em, color);
+        }
+    }
+}
+
+} // namespace
+
+std::pair<std::string, std::string> MenuBarPanel::welcome() {
+    constexpr auto title = "Welcome to KangEngine";
+    const auto* viewport = ImGui::GetMainViewport();
+    const float em = ImGui::GetFontSize();
+    const float width = std::min(52 * em, viewport->WorkSize.x * 0.94f);
+    const bool compact = width < 42 * em;
+    std::string motion;
+    if (!ImGui::IsPopupOpen(title)) {
+        _recentFiles = _app->preferences().recentFiles();
+        constexpr auto logo = "branding/favicon-512.png";
+        if (!_logo && assetExists(logo))
+            _logo = _app->getGraphicsDevice()->createTexture(getAssetPath(logo));
+        ImGui::OpenPopup(title);
+    }
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
+    ImGui::SetNextWindowSize({width, 0});
+    ImGui::SetNextWindowSizeConstraints({0, 0}, {width, viewport->WorkSize.y * 0.94f});
+    ImGui::SetNextWindowBgAlpha(1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                        {std::floor(1.4f * em), std::floor(1.2f * em)});
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, em * 0.7f);
+    std::string action;
+    if (ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_NoTitleBar |
+                               ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (_logo) {
+            ImGui::Image(_app->uiTextureId(_logo.get()), {3 * em, 3 * em});
+            ImGui::SameLine();
+        }
+        ImGui::BeginGroup();
+        EditorWidgets::heading("KangEngine", EditorTheme::titleScale);
+        ImGui::TextDisabled("Scene & Motion Editor");
+        ImGui::EndGroup();
+        ImGui::Spacing();
+
+        // Each row is one hit target, including its format or task hint.
+        const auto row = [&](const char* id, const char* icon, const char* label,
+                             const char* hint) {
+            const auto pos = ImGui::GetCursorScreenPos();
+            const float w = ImGui::GetContentRegionAvail().x;
+            const float h = 4.2f * em;
+            if (ImGui::InvisibleButton(id, {w, h}, ImGuiButtonFlags_EnableNav))
+                action = id;
+            auto* draw = ImGui::GetWindowDrawList();
+            const bool hovered = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+            const auto bg = ImGui::IsItemActive() ? ImGuiCol_ButtonActive :
+                            hovered ? ImGuiCol_ButtonHovered : ImGuiCol_FrameBg;
+            const ImVec2 end{pos.x + w, pos.y + h};
+            draw->AddRectFilled(pos, end, ImGui::GetColorU32(bg), em * 0.45f);
+            const auto accent = ImGui::GetColorU32(ImGuiCol_CheckMark);
+            draw->AddRect(pos, end, hovered ? accent : ImGui::GetColorU32(ImGuiCol_Border),
+                          em * 0.45f);
+            if (icon)
+                draw->AddText({pos.x + em, pos.y + (h - em) / 2}, accent, icon);
+            else
+                samplePreview(*draw, id, {pos.x + 2.1f * em, pos.y + h / 2}, em);
+            const float x = pos.x + (icon ? 2.65f : 4.2f) * em;
+            draw->PushClipRect(pos, end, true);
+            draw->AddText({x, pos.y + 0.92f * em}, ImGui::GetColorU32(ImGuiCol_Text), label);
+            draw->AddText({x, pos.y + 2.26f * em}, ImGui::GetColorU32(ImGuiCol_Text, 0.68f), hint);
+            draw->PopClipRect();
+        };
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {em, std::floor(em * 0.55f)});
+        if (ImGui::BeginTable("Start", compact ? 1 : 2, ImGuiTableFlags_SizingStretchSame)) {
+            ImGui::TableNextColumn();
+            EditorWidgets::section("Start");
+            row("empty", ICON_FA_CUBE, "New Scene", "Empty 3D workspace");
+            row("scene", ICON_FA_FOLDER_OPEN, "Open Scene", "Browse scene files");
+            row("edit", ICON_FA_FILE, "Open Motion or Project", "Preview BVH / FBX or edit NPZ");
+            ImGui::TableNextColumn();
+            EditorWidgets::section("Explore");
+            row("walk", nullptr, "Edit a Walk", "Pose a character with IK");
+            row("physics", nullptr, "Ball Drop", "Simulate rigid bodies");
+            row("retarget", nullptr, "Retarget Motion", "Character or robot");
+            ImGui::EndTable();
+        }
+        if (!_recentFiles.empty()) {
+            EditorWidgets::section("Recent files");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Clear")) {
+                _app->preferences().clearRecentFiles();
+                _recentFiles.clear();
+            }
+            for (const auto& file : _recentFiles) {
+                const std::filesystem::path path(file);
+                ImGui::PushID(file.c_str());
+                if (ImGui::Selectable(path.filename().string().c_str())) {
+                    const auto ext = path.extension();
+                    if (ext == ".kscene" || ext == ".usd" || ext == ".usda" || ext == ".usdc") {
+                        _sceneToOpen = file;
+                        action = "open";
+                    } else {
+                        motion = file;
+                        action = "motion";
+                    }
+                }
+                ImGui::SetItemTooltip("%s", file.c_str());
+                ImGui::PopID();
+            }
+        }
+        ImGui::Spacing();
+        ImGui::TextDisabled("Esc   Start empty");
+        if (!compact)
+            ImGui::SameLine();
+        ImGui::TextDisabled("?   Keyboard and mouse help");
+        ImGui::PopStyleVar();
+        // Keep the modal open on key-down so the same Escape cannot request exit.
+        if (ImGui::IsKeyReleased(ImGuiKey_Escape))
+            action = "empty";
+        if (!action.empty())
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar(2);
+    if (action == "scene")
+        openSceneDialog();
+    return {action, motion};
+}
+
 void MenuBarPanel::buildPanel() {
     auto& dialog = FileDialogService::instance();
     if (ImGui::BeginMainMenuBar()) {
-        const bool editable = _app && !_app->_physicsPreview.active();
+        const bool authoring = _app && _app->_sceneAuthoring;
+        const bool editable = authoring && !_app->_physicsPreview.active();
         if (ImGui::BeginMenu("File")) {
-            const bool native = _app && _app->getWindow() && _app->getScene() &&
-                                _app->getScene()->getBackendType() ==
-                                    Scene::BackendType::Native;
-            const std::filesystem::path file = native ? _app->_scenePath : "";
-#ifdef KANGENGINE_USE_USD
-            constexpr auto filters = ".kscene,.usd,.usda,.usdc";
-#else
-            constexpr auto filters = ".kscene";
-#endif
-            if (ImGui::MenuItem("Open...", nullptr, false,
-                                native && _app->getRasterizer())) {
-                _sceneDialog = "OpenScene";
-                dialog.openFile(_sceneDialog, "Open scene", filters,
-                                file.parent_path().string());
+            if (authoring) {
+                const bool native = _app->getWindow() && _app->getScene() &&
+                                    _app->getScene()->getBackendType() ==
+                                        Scene::BackendType::Native;
+                const std::filesystem::path file = native ? _app->_scenePath : "";
+                if (ImGui::MenuItem(drawFileTools ? "Open Scene..." : "Open...", nullptr,
+                                    false, native && _app->getRasterizer()))
+                    openSceneDialog();
+                const bool save =
+                    ImGui::MenuItem(drawFileTools ? "Save Scene" : "Save", nullptr,
+                                    false, native && editable);
+                const bool saveAs =
+                    ImGui::MenuItem(drawFileTools ? "Save Scene As..." : "Save As...",
+                                    nullptr, false, native && editable);
+                if (saveAs || (save && file.empty())) {
+                    _sceneDialog = "SaveScene";
+                    dialog.openSave(_sceneDialog, "Save scene", sceneFilters,
+                                    file.parent_path().string(),
+                                    file.empty() ? "scene.kscene"
+                                                 : file.filename().string());
+                } else if (save) {
+                    saveSceneFile(_app->_scenePath);
+                }
+                ImGui::Separator();
+                if (drawFileTools) {
+                    drawFileTools();
+                    ImGui::Separator();
+                }
             }
-            const bool save =
-                ImGui::MenuItem("Save", nullptr, false, native && editable);
-            const bool saveAs =
-                ImGui::MenuItem("Save As...", nullptr, false, native && editable);
-            if (saveAs || (save && file.empty())) {
-                _sceneDialog = "SaveScene";
-                dialog.openSave(_sceneDialog, "Save scene", filters,
-                                file.parent_path().string(),
-                                file.empty() ? "scene.kscene"
-                                             : file.filename().string());
-            } else if (save) {
-                saveSceneFile(_app->_scenePath);
-            }
-            ImGui::Separator();
             if (ImGui::MenuItem("Exit")) {
                 if (_app)
                     _app->requestClose();
             }
             ImGui::EndMenu();
         }
-        if (const auto* kind = SceneWidgets::addMenu(editable))
-            addScenePrim(*_app, kind);
-        if (ImGui::BeginMenu("Settings")) {
-            ImGui::EndMenu();
+        if (_app && _app->_editorAction) {
+            const auto& io = ImGui::GetIO();
+            if (editable && io.KeyCtrl && !io.WantTextInput && !ImGui::IsAnyItemActive() &&
+                !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+                if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
+                    _app->_editorAction(io.KeyShift ? "redo" : "undo", "");
+                else if (ImGui::IsKeyPressed(ImGuiKey_Y, false))
+                    _app->_editorAction("redo", "");
+                else if (!io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_S, false))
+                    _app->_editorAction(io.KeyShift ? "save_as" : "save", "");
+            }
+            if (ImGui::BeginMenu("Edit")) {
+                _app->_editorAction("menu", "");
+                ImGui::EndMenu();
+            }
         }
+        if (authoring) {
+            if (const auto* kind = SceneWidgets::addMenu(editable))
+                addScenePrim(*_app, kind);
+        }
+        if (_app)
+            _app->_preferences->menu();
         if (_app)
             _app->_panelManager.viewMenu();
         if (ImGui::BeginMenu("Help")) {
@@ -1723,6 +2025,8 @@ void MenuBarPanel::buildPanel() {
             }
             ImGui::EndMenu();
         }
+        if (_app && _app->_editorAction)
+            _app->_editorAction("title", "");
         if (_app && _app->getUILayoutMode() != UILayoutMode::Editor &&
             _app->manipulationTarget(_app->getSelection())) {
             _app->setInteractionMode(RendererWidgets::transformMenuBar(
@@ -1732,9 +2036,8 @@ void MenuBarPanel::buildPanel() {
             _app->_panelManager.layoutButtons([this](float right) {
 #ifdef KANGENGINE_USE_PHYSX
                 using Action = Scene::ScenePhysicsPreview::Action;
-                auto& preview = _app->_physicsPreview;
-                if (!preview.active() && _app->getSimulationHotkeysEnabled() &&
-                    !_app->_playbackToggle) {
+                const auto mode = _app->playbackMode();
+                if (mode == App::PlaybackMode::Simulation) {
                     const bool running = !_app->isSimulationPaused();
                     const auto action =
                         SceneWidgets::physicsControls(right, running);
@@ -1744,7 +2047,8 @@ void MenuBarPanel::buildPanel() {
                         _app->setSimulationPaused(true);
                         _app->requestSimulationStep();
                     }
-                } else if (_app->physicsPreviewAvailable()) {
+                } else if (mode == App::PlaybackMode::Preview) {
+                    auto& preview = _app->_physicsPreview;
                     if (auto action = SceneWidgets::physicsControls(
                             right, preview.running(), preview.active(),
                             preview.error().c_str()))
@@ -1752,27 +2056,50 @@ void MenuBarPanel::buildPanel() {
                                       _app->_upAxis);
                 }
 #endif
-            });
+            }, _app->_preferences->showFPS());
         }
 
         ImGui::EndMainMenuBar();
     }
 
+    if (_app) {
+        _app->_panelManager.workspaceBar();
+        _app->_preferences->draw();
+    }
+
     if (!_sceneDialog.empty()) {
-        const auto available = ImGui::GetMainViewport()->WorkSize;
-        const float font = ImGui::GetFontSize();
-        ImGui::SetNextWindowSize({std::min(42 * font, available.x * 0.9f),
-                                  std::min(28 * font, available.y * 0.9f)},
-                                 ImGuiCond_Appearing);
         const auto result = dialog.display(_sceneDialog);
         if (result.path) {
             if (_sceneDialog == "OpenScene")
-                _app->_pendingScenePath = *result.path;
+                _sceneToOpen = *result.path;
             else
                 saveSceneFile(*result.path);
         }
         if (result.finished)
             _sceneDialog.clear();
+    }
+    if (!_sceneToOpen.empty()) {
+        const auto warning = _app->sceneOpenWarning();
+        bool open = warning.empty();
+        if (!open) {
+            constexpr auto title = "Open another scene?";
+            if (!ImGui::IsPopupOpen(title))
+                ImGui::OpenPopup(title);
+            if (ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                ImGui::TextUnformatted(warning.c_str());
+                const bool cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+                ImGui::SetItemDefaultFocus();
+                ImGui::SameLine();
+                open = !cancel && ImGui::Button("Discard and Open");
+                if (cancel)
+                    _sceneToOpen.clear();
+                if (cancel || open)
+                    ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+        }
+        if (open)
+            _app->_pendingScenePath = std::exchange(_sceneToOpen, {});
     }
     if (_app && !_app->_sceneFileError.empty()) {
         ImGui::OpenPopup("Scene file error");
@@ -1805,23 +2132,22 @@ void ViewportPanel::buildPanel() {
     _hovered = false;
     _focused = false;
     _viewGuizmoCapturesMouse = false;
-    if (!ImGui::Begin(name().c_str(), openPtr())) {
+    if (!ImGui::Begin(windowName(), openPtr())) {
         _contentSize = {0.0f, 0.0f};
         ImGui::End();
         return;
     }
 
     _focused = ImGui::IsWindowFocused();
+    if (drawHeader)
+        drawHeader();
     RendererWidgets::viewport(_app ? _app->getPresentedTexture() : nullptr,
                               _app && _app->presentedImageTopDown(),
                               _contentMin, _contentSize, _imageMin, _imageSize);
 
     if (_app) {
-        if (auto* root = _app->getScene()->getRootPrim())
-            SceneWidgets::drawColliders(
-                _app->_colliders, *root, _app->getSelection().prim,
-                _app->getProjectionMatrix() * _app->getViewMatrix(), _imageMin,
-                _imageSize, _app->_physicsPreview.world());
+        _app->renderSceneColliders(_imageMin, _imageSize,
+                                   ImGui::GetWindowDrawList());
         const bool picking = _app->getRenderer().capabilities().screenPicking;
         const auto mode = RendererWidgets::viewportToolbox(
             _imageMin, _imageSize, _app->getInteractionMode(), _app->_gizmo,
@@ -1831,8 +2157,9 @@ void ViewportPanel::buildPanel() {
             _app->setInteractionMode(mode);
 
         _viewGuizmoCapturesMouse =
-            _camera &&
-            RendererWidgets::viewGizmo(*_camera, _imageMin, _imageSize);
+            _camera && _app->_preferences->showAxes() &&
+            RendererWidgets::viewGizmo(*_camera, _imageMin, _imageSize,
+                                       panelScale());
     }
 
     const ImVec2 imageMax(_imageMin.x + _imageSize.x,
@@ -1842,6 +2169,34 @@ void ViewportPanel::buildPanel() {
     if (_app && _camera)
         _app->renderSelectionGizmo(*_camera, _imageMin, _imageSize,
                                    ImGui::GetWindowDrawList());
+    if (drawOverlay && _imageSize.x > 0 && _imageSize.y > 0)
+        drawOverlay();
+    if (_app && _hovered && !hoverLabel.empty() && !_viewGuizmoCapturesMouse &&
+        !ImGui::IsAnyMouseDown() && !_app->_gizmo.isOver()) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        if (_app->_panelManager.showTooltips)
+            ImGui::SetTooltip("%s", hoverLabel.c_str());
+    }
+    const float em = ImGui::GetFontSize();
+    if (_app && _app->_sceneAuthoring && _imageSize.x > 0 &&
+        _contentMin.y + _contentSize.y - imageMax.y >= 2 * em) {
+        const auto mode = _app->playbackMode();
+        const char* action = mode == App::PlaybackMode::Motion ? "Space  Play / pause" :
+            mode == App::PlaybackMode::Preview ? "Enter  Play / pause    Space  Step" :
+                                                 "Click  Select";
+        const char* navigation = "Drag  Orbit    Wheel  Zoom    ?  Help";
+        const auto pad = em * 0.5f;
+        const float y = _contentMin.y + _contentSize.y - 2 * em;
+        const auto right = imageMax.x - pad - ImGui::CalcTextSize(navigation).x;
+        auto* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled({_imageMin.x, y}, {imageMax.x, y + 2 * em},
+                            ImGui::GetColorU32(ImGuiCol_WindowBg, 0.88f));
+        const float actionWidth = ImGui::CalcTextSize(action).x;
+        if (actionWidth + 2 * pad <= _imageSize.x)
+            draw->AddText({_imageMin.x + pad, y + pad}, ImGui::GetColorU32(ImGuiCol_Text), action);
+        if (right > _imageMin.x + 3 * pad + actionWidth)
+            draw->AddText({right, y + pad}, ImGui::GetColorU32(ImGuiCol_TextDisabled), navigation);
+    }
     ImGui::End();
 }
 
@@ -1852,8 +2207,76 @@ CameraViewPanel::CameraViewPanel(App* app, std::string name)
 
 CameraViewPanel::~CameraViewPanel() {}
 
+void CameraViewPanel::configureOutput(int width, int height, bool includeDebug) {
+    constexpr int minPixels = 2, maxPixels = 8192;
+    if (width < minPixels || height < minPixels ||
+        width > maxPixels || height > maxPixels)
+        throw std::invalid_argument("Output dimensions must be " +
+            std::to_string(minPixels) + " to " + std::to_string(maxPixels) + " pixels");
+    _outputWidth = width;
+    _outputHeight = height;
+    _includeDebug = includeDebug;
+}
+
+const Camera& CameraViewPanel::currentView() const {
+    return _app->syncActiveSceneCameraView() ? _app->_sceneCamera : _app->getCamera();
+}
+
+Backend::Texture* CameraViewPanel::renderPreview(int width, int height,
+                                                float aspect, bool transparent,
+                                                RenderImage* capture) {
+    if (!_outputWidth)
+        return _app->renderActiveSceneCameraPreview(width, height, aspect, capture);
+    return _app->renderCameraPreview(_locked ? _locked->camera : currentView(),
+                                     width, height, aspect, _includeDebug,
+                                     transparent, capture);
+}
+
+RenderImage CameraViewPanel::captureOutput(bool transparent) {
+    RenderImage image;
+    if (!_outputWidth ||
+        !renderPreview(_outputWidth, _outputHeight, 0, transparent, &image))
+        throw std::runtime_error("Camera output unavailable");
+    return image;
+}
+
+void CameraViewPanel::drawFraming(Scene::Prim*& activeCamera) {
+    ImGui::BeginDisabled(!_app->_sceneAuthoring || _app->physicsPreviewActive() ||
+                         _locked.has_value());
+    if (ImGui::Button("New from View")) {
+        if (auto* camera = addCameraPrim(_app)) {
+            _app->setActiveSceneCamera(camera);
+            activeCamera = camera;
+        }
+    }
+    ImGui::EndDisabled();
+    if (activeCamera) {
+        ImGui::SameLine();
+        if (ImGui::Button("Inspect")) {
+            _app->selectPrim(activeCamera);
+            auto& layout = _app->panelLayout();
+            layout.setPanelOpen(PanelLayout::PANEL_INSPECTOR, true);
+            if (auto* inspector = layout.findPanel(PanelLayout::PANEL_INSPECTOR))
+                ImGui::SetWindowFocus(inspector->windowName());
+        }
+        ImGui::SetItemTooltip("Edit the lens or apply the viewport in Inspector.");
+    }
+    bool locked = _locked.has_value();
+    if (ImGui::Checkbox("Lock view", &locked)) {
+        if (locked)
+            _locked = LockedView{currentView(), _app->activeSceneCameraPath()};
+        else
+            unlock();
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox("Thirds", &_thirds);
+    ImGui::Checkbox("Match output", &_matchOutput);
+    ImGui::SameLine();
+    ImGui::TextDisabled("%d x %d", _outputWidth, _outputHeight);
+}
+
 void CameraViewPanel::buildPanel() {
-    if (!ImGui::Begin(name().c_str(), openPtr())) {
+    if (!ImGui::Begin(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
         ImGui::End();
         return;
     }
@@ -1864,20 +2287,28 @@ void CameraViewPanel::buildPanel() {
         return;
     }
 
-    std::vector<Scene::Prim*> cameras = collectCameraPrims(_app->getScene());
-    Scene::Prim* activeCamera = nullptr;
-    for (Scene::Prim* camera : cameras) {
-        if (camera && camera->getPath() == _app->activeSceneCameraPath()) {
-            activeCamera = camera;
-            break;
-        }
-    }
+    auto* scene = _app->getScene();
+    Scene::Prim* activeCamera = _locked
+        ? (_locked->path.empty() ? nullptr : scene->getPrimAtPath(_locked->path))
+        : _app->activeSceneCameraPrim();
+    if (!isCameraPrim(activeCamera))
+        activeCamera = nullptr;
 
-    const std::string currentLabel = activeCamera
-                                         ? cameraDisplayName(activeCamera)
-                                         : "No active scene camera";
-    ImGui::SetNextItemWidth(std::min(360.0f, ImGui::GetContentRegionAvail().x));
-    if (ImGui::BeginCombo("Camera", currentLabel.c_str())) {
+    std::string currentLabel = _outputWidth ? "Viewport Camera" : "No active scene camera";
+    if (activeCamera)
+        currentLabel = cameraDisplayName(activeCamera);
+    else if (_locked && !_locked->path.empty())
+        currentLabel = _locked->path + " (snapshot)";
+    bool hasCamera = activeCamera != nullptr;
+    ImGui::BeginDisabled(_locked.has_value());
+    ImGui::SetNextItemWidth(_outputWidth ? -1.f : std::min(360.f, ImGui::GetContentRegionAvail().x));
+    if (ImGui::BeginCombo(_outputWidth ? "##Camera" : "Camera", currentLabel.c_str())) {
+        const auto cameras = collectCameraPrims(scene);
+        hasCamera = !cameras.empty();
+        if (_outputWidth && ImGui::Selectable("Viewport Camera", !activeCamera)) {
+            _app->clearActiveSceneCamera();
+            activeCamera = nullptr;
+        }
         for (Scene::Prim* camera : cameras) {
             const bool selected = camera == activeCamera;
             const std::string label = cameraDisplayName(camera);
@@ -1889,30 +2320,38 @@ void CameraViewPanel::buildPanel() {
                 ImGui::SetItemDefaultFocus();
         }
         ImGui::EndCombo();
+    } else if (!_outputWidth && !activeCamera) {
+        // The standalone panel distinguishes an empty scene from no selection.
+        hasCamera = hasCameraPrim(scene->getRootPrim());
     }
 
-    if (cameras.empty()) {
+    ImGui::EndDisabled();
+    if (_outputWidth)
+        drawFraming(activeCamera);
+    else if (!hasCamera) {
         ImGui::TextDisabled("No CameraComponent in scene");
         ImGui::End();
         return;
     }
 
-    const bool screenshotRequested = _controls.draw();
+    const bool match = _outputWidth && _matchOutput;
+    const bool screenshotRequested = !match && _controls.draw();
 
-    if (!activeCamera) {
+    if (!activeCamera && !_outputWidth) {
         ImGui::TextDisabled("Select a camera to preview");
         ImGui::End();
         return;
     }
 
     ImVec2 imageMin, imageSize;
-    _controls.fit(imageMin, imageSize);
-    const float aspectOverride = _controls.aspect();
+    const float aspectOverride = match ? float(_outputWidth) / _outputHeight
+                                       : _controls.aspect();
+    _controls.fit(imageMin, imageSize, aspectOverride);
 
     const int width = std::max(1, static_cast<int>(imageSize.x));
     const int height = std::max(1, static_cast<int>(imageSize.y));
     Backend::Texture* texture =
-        _app->renderActiveSceneCameraPreview(width, height, aspectOverride);
+        renderPreview(width, height, aspectOverride);
     if (!texture || texture->getWidth() <= 0 || texture->getHeight() <= 0) {
         ImGui::TextDisabled("Camera preview unavailable");
         ImGui::End();
@@ -1922,17 +2361,12 @@ void CameraViewPanel::buildPanel() {
         const ImVec2 captureSize = _controls.captureSize(imageSize);
         const int captureWidth = std::max(1, static_cast<int>(captureSize.x));
         const int captureHeight = std::max(1, static_cast<int>(captureSize.y));
-        const float captureAspect = aspectOverride > 0.0f
-                                        ? aspectOverride
-                                        : static_cast<float>(captureWidth) /
-                                              static_cast<float>(captureHeight);
-        const bool saved = _app->writeActiveSceneCameraPreviewPNG(
-            captureWidth, captureHeight, captureAspect);
+        RenderImage image;
+        const bool saved = renderPreview(captureWidth, captureHeight,
+                                         aspectOverride, false, &image) &&
+                           _app->writeScreenshotFrame(&image);
         _lastSaveStatus = saved ? "Saved Camera View screenshot"
                                 : "Failed to save screenshot";
-        // Capturing at a different resolution replaces the preview texture.
-        texture =
-            _app->renderActiveSceneCameraPreview(width, height, aspectOverride);
     }
 
     _imageMin = imageMin;
@@ -1945,7 +2379,19 @@ void CameraViewPanel::buildPanel() {
     ImGui::SetCursorScreenPos(
         ImVec2(_imageMin.x + ImGui::GetStyle().ItemSpacing.x,
                _imageMin.y + ImGui::GetStyle().ItemSpacing.y));
-    ImGui::TextDisabled("%s", activeCamera->getPath().c_str());
+    if (_thirds) {
+        auto* draw = ImGui::GetWindowDrawList();
+        const auto color = ImGui::GetColorU32(ImGuiCol_Text, 0.55f);
+        const float x = _imageMin.x, y = _imageMin.y;
+        const float w = _imageSize.x, h = _imageSize.y;
+        for (int i = 1; i <= 2; ++i) {
+            const float u = x + w * i / 3.f, v = y + h * i / 3.f;
+            draw->AddLine({u, y}, {u, y + h}, color);
+            draw->AddLine({x, v}, {x + w, v}, color);
+        }
+    }
+    if (!_outputWidth)
+        ImGui::TextDisabled("%s", activeCamera->getPath().c_str());
     if (!_lastSaveStatus.empty()) {
         ImGui::SetCursorScreenPos(
             ImVec2(_imageMin.x + ImGui::GetStyle().ItemSpacing.x,
@@ -1962,7 +2408,7 @@ ScenePanel::ScenePanel(App* app) : Panel(PanelLayout::PANEL_SCENE), _app(app) {}
 ScenePanel::~ScenePanel() {}
 
 void ScenePanel::buildPanel() {
-    if (!ImGui::Begin(name().c_str(), openPtr())) {
+    if (!ImGui::Begin(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
         ImGui::End();
         return;
     }
@@ -1986,6 +2432,7 @@ void ScenePanel::buildPanel() {
                     resource->handle() != Scene::InvalidResourceHandle &&
                     _app->getSceneResourceManager().usageCount(
                         resource->handle()) == 0;
+                const bool transient = _app->isPreviewPrim(prim);
                 const auto action = SceneWidgets::drawRow(
                     _tree,
                     {path, SceneWidgets::primTypeLabel(prim->getType()),
@@ -2009,8 +2456,9 @@ void ScenePanel::buildPanel() {
                         if (subtreeHasExternalPrim(_app, prim))
                             return "Subtree contains ExternalBuffer prims.";
                         return nullptr;
-                    });
-                if (action.toggleVisibility)
+                    }, _app->_sceneAuthoring && !transient);
+                if (action.toggleVisibility &&
+                    (transient || !_app->_editorAction || _app->_editorAction("state", prim->getPath())))
                     prim->setVisible(!prim->isVisible());
                 if (action.select)
                     _app->selectPrim(prim);
@@ -2028,7 +2476,7 @@ void ScenePanel::buildPanel() {
         ImGui::EndTable();
     }
     const auto path = _tree.confirmDelete();
-    if (!path.empty() && !preview)
+    if (!path.empty() && _app->_sceneAuthoring && !preview)
         _app->removePrim(path);
     ImGui::End();
 }

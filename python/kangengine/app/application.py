@@ -1908,10 +1908,9 @@ class App(_NativeApp):
 
     def toggle_video_recording(self):
         """Toggle framebuffer recording, matching the Shift+T shortcut."""
-        if self._video_capture.is_recording:
-            return self._video_capture.stop(self)
-        self._video_capture.configure(run_mode=self._recording_run_mode())
-        return self._video_capture.start(self)
+        if not self._video_capture.is_recording:
+            self._video_capture.configure(run_mode=self._recording_run_mode())
+        return self._video_capture.toggle(self)
 
     def is_video_recording(self) -> bool:
         return self._video_capture.is_recording

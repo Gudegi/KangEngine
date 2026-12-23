@@ -502,6 +502,8 @@ RenderableHandle SceneRenderSystem::handle(const RenderComponent& component,
 void SceneRenderSystem::validateSceneRegistrations(
     const SceneEditorState& editor) const {
     for (const auto& [component, registration] : _registrations) {
+        if (registration.prim && editor.isPreview(registration.prim->getPath()))
+            continue;
         if (registration.skinnedMesh) {
             // A pending character has no authored skeleton until publication.
             if (auto* parent = registration.prim->getParent();

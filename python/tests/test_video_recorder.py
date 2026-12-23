@@ -113,6 +113,24 @@ class VideoRecorderTest(unittest.TestCase):
 
 
 class VideoCaptureControllerTest(unittest.TestCase):
+    def test_failed_first_write_allows_retry_and_reports_actual_rate(self):
+        app = _FakeApp()
+        controller = VideoCaptureController(fps=60.0)
+        controller.quality = 8
+        with mock.patch.object(VideoRecorder, "_open_writer", side_effect=OSError("full")):
+            with self.assertRaisesRegex(OSError, "full"):
+                controller.start(app, "failed.mp4")
+        self.assertFalse(controller.is_recording)
+        self.assertFalse(app.capture_active)
+        self.assertIsNone(controller.output_path)
+
+        with mock.patch("imageio.v2.get_writer", return_value=_FakeWriter()) as writer:
+            controller.start(app, "retry.mp4", fps=23.976)
+            self.assertEqual(writer.call_args.kwargs["quality"], 8)
+            self.assertEqual(controller.recording_fps(app), 23.976)
+            controller.stop(app)
+        self.assertEqual(controller.recording_fps(app), 60.0)
+
     def test_offscreen_uses_fixed_update_rate_without_status_overlay(self):
         writer = _FakeWriter()
         app = _FakeApp(render_hz=0.0, fixed_update_hz=30.0)
@@ -192,6 +210,23 @@ class VideoCaptureControllerTest(unittest.TestCase):
         np.testing.assert_array_equal(writer.frames[2], writer.frames[1])
         self.assertEqual(int(writer.frames[3][0, 0, 0]), 2)
 
+    def test_paced_custom_reader_can_reuse_the_same_buffer(self):
+        writer = _FakeWriter()
+        app = _FakeApp()
+        pixels = np.zeros((4, 8, 3), dtype=np.uint8)
+        app.read_rgb_pixels = lambda flip_y: pixels
+        clock = _FakeClock()
+        controller = VideoCaptureController(fps=60.0, clock=clock)
+        with mock.patch.object(VideoRecorder, "_open_writer", return_value=writer):
+            controller.start(app, "paced.mp4")
+            for value in (1, 2):
+                pixels.fill(value)
+                clock.now = value / 30.0
+                controller.on_frame_rendered(app)
+            pixels.fill(3)
+            controller.stop(app)
+        self.assertEqual([frame[0, 0, 0] for frame in writer.frames], [0, 1, 1, 2])
+
     def test_paced_encoder_startup_is_excluded_from_recording_clock(self):
         writer = _FakeWriter()
         app = _FakeApp()
@@ -232,14 +267,14 @@ class VideoCaptureControllerTest(unittest.TestCase):
         controller = VideoCaptureController()
         controller.configure(run_mode="offscreen_fast")
         controller.start(app, "offscreen.mp4")
-        self.assertEqual(controller._capture_resolution, (1920, 1080))
+        self.assertEqual(controller.recording_resolution(app), (1920, 1080))
         controller.stop(app)
 
         # A smaller viewport must not be upscaled to the unchanged window size.
         app.get_render_width.return_value = 1280
         app.get_render_height.return_value = 720
         controller.start(app, "offscreen.mp4")
-        self.assertEqual(controller._capture_resolution, (1280, 720))
+        self.assertEqual(controller.recording_resolution(app), (1280, 720))
         controller.stop(app)
 
 

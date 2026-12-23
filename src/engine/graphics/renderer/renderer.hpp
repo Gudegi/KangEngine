@@ -28,6 +28,7 @@ class Rasterizer;
 class SelectionOutlineProcessor;
 class NativeRenderSystem;
 class NativeRenderExtension;
+class OffscreenTarget;
 
 namespace Scene {
 class Prim;
@@ -131,10 +132,15 @@ class Renderer {
 
     // Native GPU output for existing viewport and camera-preview consumers.
     Backend::Texture* presentedTexture();
+    Backend::Texture* renderCameraPreview(Camera& camera, UpAxis upAxis,
+                                          int width, int height,
+                                          bool includeDebug,
+                                          bool transparent = false,
+                                          RenderImage* capture = nullptr);
     Backend::Texture* renderCameraPreview(const glm::mat4& view,
                                           const glm::mat4& projection,
                                           int width, int height);
-    RenderImage readCameraPreview(bool flipY = true);
+    RenderImage readCameraPreview(bool flipY = true, bool withAlpha = false);
     int sampleCount() const;
     void rebuildSceneRenderTarget();
     void rebuildSceneClearTarget(const glm::vec4& clearColor);
@@ -206,7 +212,8 @@ class Renderer {
                                   int width, int height, bool clear = true);
     void renderSceneToFramebuffer(const glm::mat4& view, const glm::mat4& proj,
                                   Backend::Framebuffer* target, int width,
-                                  int height, bool clear = true);
+                                  int height, bool clear = true,
+                                  OffscreenTarget* resources = nullptr);
 
     RenderableHandle addRenderable(
         Material* material, Scene::Prim* prim,

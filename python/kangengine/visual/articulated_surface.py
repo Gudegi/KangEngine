@@ -71,13 +71,23 @@ class ArticulatedSurfaceAsset:
         target_coordinate_system: CoordinateSystem = CoordinateSystem.Z_UP_X_FORWARD,
     ) -> ArticulatedSurfaceAsset:
         """Load a reusable kinematic surface asset from MJCF."""
+        asset, _ = cls._load_mjcf(mjcf_path, scale, order, target_coordinate_system)
+        return asset
+
+    @classmethod
+    def _load_mjcf(cls, mjcf_path, scale, order, target_coordinate_system):
+        """Keep the parsed description available for a matching coordinate layout."""
         path = Path(mjcf_path).expanduser().resolve()
-        native = _ke.animation.ArticulationVisualAsset.from_mjcf(
-            str(path), float(scale), order, target_coordinate_system.value
+        data = _ke.asset.MJCFLoader.load(
+            mjcf_path=str(path),
+            order=order,
+            target_coordinate_system=target_coordinate_system.value,
         )
-        return cls(
-            native, _mesh_asset_path(path, scale, order, target_coordinate_system)
+        native = _ke.animation.ArticulationVisualAsset.from_data(
+            data=data, scale=float(scale), asset_path=str(path)
         )
+        mesh_path = _mesh_asset_path(path, scale, order, target_coordinate_system)
+        return cls(native, mesh_path), data
 
     @classmethod
     def from_urdf(

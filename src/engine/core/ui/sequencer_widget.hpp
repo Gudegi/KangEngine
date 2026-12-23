@@ -5,13 +5,29 @@
 // https://github.com/CedricGuillemet/ImGuizmo
 // v1.92.5 WIP
 
+#include <array>
 #include <cstddef>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 struct ImDrawList;
 struct ImRect;
 
 namespace KE {
 namespace UI {
+
+enum class PlaybackAction { None, Toggle, Step, Reset };
+
+PlaybackAction playbackButtons(bool playing, bool& loop, float playWidth,
+                               bool showStep);
+
+struct TimelineShortcuts {
+    float leftHold = 0.0f, rightHold = 0.0f;
+    std::optional<int> read(int current, int last, bool accelerate,
+                            bool* toggle = nullptr);
+};
 
 enum SequencerOptions {
     SequencerEditNone = 0,
@@ -23,7 +39,62 @@ enum SequencerOptions {
     SequencerEditAll = SequencerEditStartEnd | SequencerChangeFrame,
 };
 
+// One evaluated scalar per frame. Sparse keys remain in the associated track.
+struct CurveSeries {
+    std::vector<float> samples;
+    std::string unit;
+    int axis = -1;
+    float low = 0, high = 0;
+    float minSpan = 1;
+    std::vector<float> preview;
+    const auto& values() const { return preview.empty() ? samples : preview; }
+};
+
+struct CurveOverlay : CurveSeries {
+    std::string label;
+    std::vector<int> markers;
+    bool reference = false;
+};
+
+struct TimelineCurve : CurveSeries {
+    std::vector<CurveOverlay> overlays;
+    // Incoming and outgoing slopes in units per frame, parallel to the key track.
+    std::vector<std::array<std::optional<float>, 2>> tangents;
+    bool linkedTangents = false;
+    bool normalized = false;
+    int legendOffset = 0;
+    bool independent(const CurveOverlay& line) const {
+        return (normalized && !line.reference) || line.unit != unit;
+    }
+    void fit(int first, int last);
+};
+
+struct KeyInput {
+    bool context = false;
+    int hitStart = -1;
+    int overlay = -1;
+    int tangentSide = -1;
+    float slope = 0;
+    float valueDelta = 0;
+    std::optional<std::vector<std::pair<std::string, int>>> box;
+};
+
+// Read-only contact intervals use the panel's inclusive frame grid.
+using ContactRows = std::vector<std::pair<std::string, std::vector<std::array<int, 2>>>>;
+
 struct SequencerConfig {
+    const ContactRows* contacts = nullptr;
+    // Share the time span across different window widths and ImGui ID scopes.
+    float* visibleFrames = nullptr;
+    // Interactive motion panels can leave fit mode on cursor-centered zoom.
+    bool* fitToggle = nullptr;
+    std::optional<std::pair<int, int>> editRange, loopRange;
+    std::optional<std::pair<int, int>> frameSelection;
+    const char* dragStatus = nullptr;
+    int keyDelta = 0;
+    TimelineCurve* curve = nullptr;
+    float valueDelta = 0;
+    bool conflict = false;
     // Fit the full frame range into the available timeline width.
     bool fitToContent = false;
     // Refit once immediately, for example when a UI toggle is enabled.
@@ -66,8 +137,35 @@ struct SequencerConfig {
     float rectRounding = 7.0f;
 };
 
+struct FrameTrack {
+    float x, y, height;
+    double frameWidth;
+    int firstFrame = 0;
+
+    float xAt(double frame) const;
+    double frameAt(float pixel) const;
+    void drawInterval(ImDrawList* draw, int start, int end, unsigned int color,
+                      float rounding = 0.f, float keyRadius = 0.f) const;
+};
+
+struct KeyTrack {
+    std::string label;
+    // An explicit data color overrides the current theme.
+    std::optional<unsigned int> color;
+    // Inclusive frame bounds. A single frame represents a key.
+    std::vector<std::array<int, 2>> intervals;
+    std::vector<bool> selected;
+    bool locked = false;
+};
+
 struct SequenceInterface {
+    int contactRow = -1;
     bool focused = false;
+    int activeKeyTrack = -1;
+    bool keyTrackPressed = false;
+    KeyInput keyInput;
+    std::optional<std::pair<int, int>> requestedLoop;
+    std::optional<std::pair<int, int>> requestedFocus;
 
     virtual int GetFrameMin() const = 0;
     virtual int GetFrameMax() const = 0;
@@ -78,6 +176,7 @@ struct SequenceInterface {
     virtual int GetItemTypeCount() const { return 0; }
     virtual const char* GetItemTypeName(int typeIndex) const { return ""; }
     virtual const char* GetItemLabel(int index) const { return ""; }
+    virtual const KeyTrack* GetKeyTrack(int index) const { return nullptr; }
     // Optional cursor for one track, expressed in the shared frame space.
     // A negative value disables the per-track cursor.
     virtual int GetItemCurrentFrame(int index) const { return -1; }

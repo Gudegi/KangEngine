@@ -36,6 +36,16 @@ class AscendConfig(DatasetConfig):
     skeleton: SkeletonTree | None = None
     root_translation_offset: tuple[float, float, float] | None = None
 
+    def load_person(self, path: str | Path) -> dict:
+        """Read the selected person's SMPL fields from a trusted Ascend archive."""
+        archive = _load_archive(Path(path))
+        if self.person_key not in archive:
+            raise KeyError(
+                f"Ascend person {self.person_key!r} is absent; "
+                f"available={sorted(archive)}"
+            )
+        return _dictionary(archive[self.person_key], f"Ascend person {self.person_key!r}")
+
 
 # Ascend capture coordinates are Z-up/-Y-forward. SMPL skeleton and child
 # local joint frames remain in their native Y-up representation.
@@ -99,15 +109,7 @@ def load_motion(
     if config is not None and not isinstance(config, AscendConfig):
         raise TypeError("Ascend datasets require config=AscendConfig(...)")
     effective = AscendConfig() if config is None else config
-    archive = _load_archive(path)
-    if effective.person_key not in archive:
-        raise KeyError(
-            f"Ascend person {effective.person_key!r} is absent; "
-            f"available={sorted(archive)}"
-        )
-    person = _dictionary(
-        archive[effective.person_key], f"Ascend person {effective.person_key!r}"
-    )
+    person = effective.load_person(path)
     if effective.pose_key not in person or effective.translation_key not in person:
         raise KeyError(
             f"Ascend motion requires {effective.pose_key!r} and "

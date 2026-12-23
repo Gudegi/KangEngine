@@ -814,8 +814,9 @@ class WebGPUPixelReadback final : public PixelReadback {
 
 class WebGPUImageReadback final : public ImageReadback {
   public:
-    explicit WebGPUImageReadback(std::shared_ptr<WebGPUContext> context)
-        : _context(std::move(context)) {}
+    explicit WebGPUImageReadback(std::shared_ptr<WebGPUContext> context,
+                                 size_t capacity = 3)
+        : _context(std::move(context)), _slots(capacity) {}
 
     ~WebGPUImageReadback() override {
         // Cancel pending maps. Callbacks retain only their completion storage,
@@ -899,6 +900,21 @@ class WebGPUImageReadback final : public ImageReadback {
     }
 
     std::optional<ImageReadbackResult> poll() override {
+        return collect(false, false);
+    }
+
+    std::vector<uint8_t> read(Texture* source, bool flipY, bool withAlpha) {
+#ifdef __EMSCRIPTEN__
+        throw std::runtime_error(
+            "Synchronous WebGPU readback is unavailable in the browser");
+#else
+        request(source, 0, flipY);
+        return std::move(collect(true, withAlpha)->pixels);
+#endif
+    }
+
+  private:
+    std::optional<ImageReadbackResult> collect(bool wait, bool withAlpha) {
         requireOwnerThread();
         _context->check();
         if (!_pending)
@@ -908,13 +924,14 @@ class WebGPUImageReadback final : public ImageReadback {
         if (!slot.completion->done.load(std::memory_order_acquire))
             return std::nullopt;
 #else
-        // A zero-timeout future poll drives map completion without waiting for
-        // GPU work or processing unrelated instance callbacks each frame.
-        const auto status = _context->instance.WaitAny(slot.future, 0);
-        if (status == wgpu::WaitStatus::TimedOut)
+        const auto status =
+            _context->instance.WaitAny(slot.future, wait ? UINT64_MAX : 0);
+        if (!wait && status == wgpu::WaitStatus::TimedOut)
             return std::nullopt;
-        if (status != wgpu::WaitStatus::Success)
-            throw std::runtime_error("WebGPU image readback poll failed");
+        if (status != wgpu::WaitStatus::Success) {
+            consume(slot);
+            throw std::runtime_error("WebGPU image readback wait failed");
+        }
 #endif
         if (slot.completion->status != wgpu::MapAsyncStatus::Success) {
             const auto message = slot.completion->message;
@@ -932,23 +949,29 @@ class WebGPUImageReadback final : public ImageReadback {
         result.requestId = slot.requestId;
         result.width = slot.width;
         result.height = slot.height;
-        result.pixels.resize(size_t(slot.width) * slot.height * 3);
-        // Strip row padding and alpha, packing either source format as RGB8.
+        const int channels = colorChannels(withAlpha);
+        const size_t stride = size_t(slot.width) * channels;
+        result.pixels.resize(stride * slot.height);
         for (int y = 0; y < slot.height; ++y) {
             const int sourceY = slot.flipY ? y : slot.height - 1 - y;
             const auto* row = bytes + size_t(sourceY) * slot.pitch;
-            auto* output = result.pixels.data() + size_t(y) * slot.width * 3;
-            for (int x = 0; x < slot.width; ++x) {
-                output[x * 3] = row[x * 4 + (slot.bgra ? 2 : 0)];
-                output[x * 3 + 1] = row[x * 4 + 1];
-                output[x * 3 + 2] = row[x * 4 + (slot.bgra ? 0 : 2)];
+            auto* output = result.pixels.data() + size_t(y) * stride;
+            if (withAlpha && !slot.bgra) {
+                std::memcpy(output, row, stride);
+                continue;
+            }
+            for (int x = 0; x < slot.width; ++x, row += 4, output += channels) {
+                output[0] = row[slot.bgra ? 2 : 0];
+                output[1] = row[1];
+                output[2] = row[slot.bgra ? 0 : 2];
+                if (withAlpha)
+                    output[3] = row[3];
             }
         }
         consume(slot);
         return result;
     }
 
-  private:
     struct Completion {
 #ifdef __EMSCRIPTEN__
         std::atomic<bool> done{false};
@@ -977,7 +1000,7 @@ class WebGPUImageReadback final : public ImageReadback {
     }
     std::shared_ptr<WebGPUContext> _context;
     const std::thread::id _ownerThread = std::this_thread::get_id();
-    std::array<Slot, 3> _slots;
+    std::vector<Slot> _slots;
     size_t _read = 0, _write = 0, _pending = 0;
 };
 
@@ -985,6 +1008,7 @@ class WebGPUImageReadback final : public ImageReadback {
 
 struct WebGPUDevice::Impl {
     std::shared_ptr<WebGPUContext> context;
+    std::unique_ptr<WebGPUImageReadback> syncReadback;
     GLFWwindow* window = nullptr;
 #ifdef __EMSCRIPTEN__
     std::string canvasSelector;
@@ -1883,6 +1907,15 @@ std::unique_ptr<PixelReadback>
 WebGPUDevice::requestPixelReadback(TextureView* view) {
     checkError();
     return std::make_unique<WebGPUPixelReadback>(_impl->context, view);
+}
+
+std::vector<uint8_t> WebGPUDevice::readColorBytes(Texture* source, bool flipY,
+                                                  bool withAlpha) {
+    // Synchronous camera captures must never consume pending recording frames.
+    if (!_impl->syncReadback)
+        _impl->syncReadback =
+            std::make_unique<WebGPUImageReadback>(_impl->context, 1);
+    return _impl->syncReadback->read(source, flipY, withAlpha);
 }
 
 TextureReadback WebGPUDevice::readTexture(TextureView* view) {

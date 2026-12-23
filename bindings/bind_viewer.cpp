@@ -3,12 +3,16 @@
 ///
 
 #include "../src/kangEngine.hpp"
+#include "animation/rotation_degrees.hpp"
+#include "animation/skeleton_motion.hpp"
 #include "../src/engine/graphics/backend/graphics_factory.hpp"
 #include "../src/engine/graphics/material/material.hpp"
 #include "../src/engine/graphics/material/colors.hpp"
 #include "engine/graphics/material/phongMaterials.hpp"
 #include "engine/core/ui/file_dialog.hpp"
 #include "engine/core/ui/base_panel.hpp"
+#include "engine/core/ui/workflow_widgets.hpp"
+#include "engine/core/ui/preferences.hpp"
 #include "engine/core/ui/collider_lines.hpp"
 #include "engine/core/ui/renderer_widgets.hpp"
 #include "engine/core/ui/imgui_rhi_renderer.hpp"
@@ -18,6 +22,7 @@
 #include "py_texture_source.hpp"
 #include "engine/graphics/renderer/render_backend/native/native_render_extension.hpp"
 #include "engine/scene/component/render_component.hpp"
+#include "engine/scene/component/transform_component.hpp"
 #include "engine/scene/io/scene_document.hpp"
 #include "utils/coordinate_system.hpp"
 
@@ -38,6 +43,7 @@
 #include <cstring>
 #include <iomanip>
 #include <optional>
+#include <unordered_set>
 
 namespace py = pybind11;
 using namespace KE;
@@ -70,6 +76,13 @@ class PyApp : public App {
 
   public:
     using App::App;
+
+    std::string sceneOpenWarning() const override {
+        py::gil_scoped_acquire gil;
+        if (auto warning = py::get_override(this, "_scene_open_warning"))
+            return warning().cast<std::string>();
+        return {};
+    }
 
     void onSceneReplaced(const std::shared_ptr<Scene::SceneBackend>& previous,
                          const Scene::SceneDocument* document) override {
@@ -209,6 +222,7 @@ class PyPhysicsPreview final : public Scene::ScenePhysicsPreview::Session {
     py::object _runtime;
 };
 
+// TODO: Share clip data access with MotionSequencerPanel::MotionSequence while retaining nonzero frame origins.
 class SingleMotionSequence : public UI::SequenceInterface {
   public:
     SingleMotionSequence(int frameMin, int frameMax, const std::string& label)
@@ -230,7 +244,7 @@ class SingleMotionSequence : public UI::SequenceInterface {
         if (type)
             *type = 0;
         if (color)
-            *color = IM_COL32(96, 180, 255, 255);
+            *color = editorTheme().trackColor(0);
     }
 
   private:
@@ -250,6 +264,10 @@ static bool hasImGuiFrame() {
 void bind_imgui(py::module& m) {
     py::module imgui =
         m.def_submodule("imgui", "Small Dear ImGui wrapper for Python apps");
+    py::class_<RendererWidgets::RenderResultView>(imgui, "_RenderResultView")
+        .def(py::init<>())
+        .def("select", &RendererWidgets::RenderResultView::select)
+        .def("draw", &RendererWidgets::RenderResultView::draw);
 
     imgui.attr("WindowFlags_None") =
         py::int_(static_cast<int>(ImGuiWindowFlags_None));
@@ -267,6 +285,8 @@ void bind_imgui(py::module& m) {
         py::int_(static_cast<int>(ImGuiWindowFlags_NoInputs));
     imgui.attr("WindowFlags_HorizontalScrollbar") =
         py::int_(static_cast<int>(ImGuiWindowFlags_HorizontalScrollbar));
+    imgui.attr("WindowFlags_AlwaysVerticalScrollbar") =
+        py::int_(static_cast<int>(ImGuiWindowFlags_AlwaysVerticalScrollbar));
     imgui.def(
         "begin",
         [](const std::string& name, int flags) {
@@ -275,6 +295,29 @@ void bind_imgui(py::module& m) {
                                 static_cast<ImGuiWindowFlags>(flags));
         },
         py::arg("name"), py::arg("flags") = 0);
+    imgui.def("_begin_graph_editor", []() {
+        if (!hasImGuiFrame())
+            return false;
+        const auto* viewport = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(viewport->WorkPos);
+        ImGui::SetNextWindowSize(viewport->WorkSize);
+        ImGui::SetNextWindowBgAlpha(1.f);
+        const bool visible = ImGui::Begin("##GraphEditor", nullptr, ImGuiWindowFlags_NoDecoration |
+                            ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking |
+                            ImGuiWindowFlags_NoSavedSettings);
+        // The full window has room for looser spacing than a docked timeline.
+        const auto& style = ImGui::GetStyle();
+        const float gap = ImGui::GetFontSize() * 0.5f;
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x, gap));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(gap, gap * 0.5f));
+        return visible;
+    });
+    imgui.def("_end_graph_editor", []() {
+        if (hasImGuiFrame()) {
+            ImGui::PopStyleVar(2);
+            ImGui::End();
+        }
+    });
     imgui.def("end", []() {
         if (hasImGuiFrame())
             ImGui::End();
@@ -282,6 +325,247 @@ void bind_imgui(py::module& m) {
     imgui.def("collapsing_header", [](const std::string& label) {
         return hasImGuiFrame() && ImGui::CollapsingHeader(label.c_str());
     }, py::arg("label"));
+    imgui.def("_section", [](const std::string& label) {
+        if (hasImGuiFrame())
+            EditorWidgets::section(label.c_str());
+    });
+    imgui.attr("_editor_icons") = py::dict(
+        py::arg("previous") = ICON_FA_BACKWARD_STEP, py::arg("next") = ICON_FA_FORWARD_STEP,
+        py::arg("undo") = ICON_FA_ARROW_ROTATE_LEFT, py::arg("redo") = ICON_FA_ARROW_ROTATE_RIGHT,
+        py::arg("copy") = ICON_FA_COPY, py::arg("paste") = ICON_FA_PASTE,
+        py::arg("duplicate") = ICON_FA_CLONE);
+    imgui.def("_editor_button", [](const char* label, const char* tone, bool wide,
+                                   const char* tooltip, float width, const char* icon) {
+        if (!hasImGuiFrame())
+            return false;
+        if (!icon)
+            return EditorWidgets::button(label, tone, wide ? -1.f : width, tooltip);
+        ImGui::PushID(label);
+        const bool clicked = EditorWidgets::button(icon, tone, width, tooltip ? tooltip : label);
+        ImGui::PopID();
+        return clicked;
+    }, py::arg("label"), py::arg("tone") = "neutral", py::kw_only(),
+       py::arg("wide") = false, py::arg("tooltip") = nullptr, py::arg("width") = 0.f,
+       py::arg("icon") = nullptr);
+    imgui.def("_editor_row_height", []() {
+        return hasImGuiFrame() ? ImGui::GetFrameHeightWithSpacing() : 0.f;
+    });
+    imgui.def("_editor_row", [](const std::vector<std::string>& labels, const char* caption, bool stretch) {
+        return hasImGuiFrame() ? EditorWidgets::buttonRow(labels, caption, stretch)
+                               : std::make_pair(0.f, 1);
+    });
+    imgui.def("_field_label", [](const char* label, float minEm) {
+        if (hasImGuiFrame())
+            EditorWidgets::fieldLabel(label, minEm * ImGui::GetFontSize());
+    }, py::arg("label"), py::arg("min_em") = 6.f);
+    imgui.def("_align_end", [](const std::vector<std::string>& labels) {
+        if (!hasImGuiFrame() || labels.empty())
+            return;
+        float width = ImGui::GetStyle().ItemSpacing.x * (labels.size() - 1);
+        for (const auto& label : labels)
+            width += EditorWidgets::buttonWidth(label.c_str());
+        EditorWidgets::alignEnd(width);
+    });
+    imgui.def("_toolbar_divider", []() {
+        if (hasImGuiFrame())
+            EditorWidgets::toolbarDivider();
+    });
+    imgui.def("_editor_steps", [](const std::vector<std::string>& labels, size_t current) {
+        if (hasImGuiFrame())
+            EditorWidgets::steps(labels, current);
+    }, py::arg("labels"), py::arg("current"));
+    imgui.def("_editor_status", [](const char* text, std::string_view tone, bool singleLine) {
+        if (hasImGuiFrame())
+            EditorWidgets::status(text, tone, singleLine);
+    }, py::arg("text"), py::arg("tone") = "selected", py::arg("single_line") = false);
+    imgui.def("_editor_progress", [](float fraction) {
+        if (hasImGuiFrame())
+            EditorWidgets::progress(fraction);
+    }, py::arg("fraction") = -1.f);
+    py::class_<EditorWidgets::SearchPicker>(imgui, "_SearchPicker")
+        .def(py::init<std::vector<std::string>>(), py::arg("items"))
+        .def("draw", [](EditorWidgets::SearchPicker& picker, const char* label, int selected) {
+            return hasImGuiFrame() ? picker.draw(label, selected) : selected;
+        }, py::arg("label"), py::arg("selected"));
+    imgui.def("_editor_summary", [](const char* title, const char* detail,
+                                   const char* badge, std::string_view tone) {
+        if (hasImGuiFrame())
+            EditorWidgets::summary(title, detail, badge, tone);
+    }, py::arg("title"), py::arg("detail"), py::kw_only(),
+       py::arg("badge") = "", py::arg("tone") = "selected");
+    imgui.def("_channel_row", [](int index, const char* label, int depth, int count,
+                                 bool group, bool open, bool selected, bool pinned, bool locked) {
+        return hasImGuiFrame() ? EditorWidgets::channelRow(index, label, depth, count, group, open,
+                                                           selected, pinned, locked) : "";
+    });
+    imgui.def("_editor_mapping_row", [](const char* id, const char* source, const char* target,
+                                        bool selected, bool conflict) {
+        return hasImGuiFrame() && EditorWidgets::mappingRow(id, source, target, selected, conflict);
+    }, py::arg("id"), py::arg("source"), py::arg("target"), py::kw_only(),
+       py::arg("selected") = false, py::arg("conflict") = false);
+    // Measure rigid surfaces in their displayed pose, including mesh instances.
+    // A rotated link's bounding box can be lower than the actual sole.
+    imgui.def("_editor_mesh_floor", [](Scene::Prim& root, UpAxis up) -> std::optional<float> {
+        const int axis = up == UpAxis::Z ? 2 : 1;
+        std::optional<float> height;
+        const auto visit = [&](auto& self, Scene::Prim& prim) -> void {
+            if (const auto mesh = prim.resolveMeshData()) {
+                const auto world = prim.computeWorldMatrix();
+                const glm::vec3 row(world[0][axis], world[1][axis], world[2][axis]);
+                for (const auto& vertex : mesh->vertices) {
+                    const float y = glm::dot(row, vertex) + world[3][axis];
+                    if (!height || y < *height)
+                        height = y;
+                }
+            }
+            for (auto* child : prim.getChildren())
+                self(self, *child);
+        };
+        visit(visit, root);
+        return height;
+    });
+    imgui.def("_contact_points", [](App& app, const FloatArray& positions,
+                                    const py::array_t<bool, py::array::c_style>& planted,
+                                    const std::vector<std::string>& labels) {
+        auto* viewport = dynamic_cast<ViewportPanel*>(
+            app.panelLayout().findPanel(PanelLayout::PANEL_VIEWPORT));
+        if (!viewport || !hasImGuiFrame())
+            return;
+        const auto points = vec3ArrayView(positions, "positions");
+        if (labels.size() != points.count || planted.size() != py::ssize_t(points.count))
+            throw py::value_error("Expected one label and flag per contact point");
+        EditorWidgets::contactPoints(viewport->imageMin(), viewport->imageSize(),
+            app.getProjectionMatrix() * app.getViewMatrix(), points.data, planted.data(), labels);
+    });
+    imgui.def("_motion_trace", [](App& app, const FloatArray& positions, int focus,
+                                  const std::optional<IntArray>& parents,
+                                  const std::string& tone, int firstFrame) {
+        auto* viewport = dynamic_cast<ViewportPanel*>(
+            app.panelLayout().findPanel(PanelLayout::PANEL_VIEWPORT));
+        if (!viewport || !hasImGuiFrame())
+            return;
+        const auto points = vec3ArrayView(positions, "positions");
+        if (focus < 0 || size_t(focus) >= points.count)
+            throw py::value_error("Trace focus must identify a displayed point");
+        if (parents) {
+            if (parents->size() != py::ssize_t(points.count))
+                throw py::value_error("Expected a parent for each joint");
+            for (py::ssize_t i = 0; i < parents->size(); ++i)
+                if (parents->data()[i] >= parents->size())
+                    throw py::value_error("Parent outside the displayed pose");
+        }
+        EditorWidgets::motionTrace(viewport->imageMin(), viewport->imageSize(),
+            app.getProjectionMatrix() * app.getViewMatrix(), points.data, points.count,
+            parents ? parents->data() : nullptr, focus, tone, firstFrame);
+    });
+    imgui.def("_editor_viewport_pair", [](App& app, const char* source, const char* target,
+                                         const std::optional<glm::vec3>& a,
+                                         const std::optional<glm::vec3>& b) {
+        auto* viewport = dynamic_cast<ViewportPanel*>(
+            app.panelLayout().findPanel(PanelLayout::PANEL_VIEWPORT));
+        if (viewport && hasImGuiFrame())
+            EditorWidgets::viewportPair(viewport->imageMin(), viewport->imageSize(),
+                app.getProjectionMatrix() * app.getViewMatrix(), source, target, a, b);
+    }, py::arg("app"), py::arg("source"), py::arg("target"),
+       py::arg("source_point") = py::none(), py::arg("target_point") = py::none());
+    imgui.def("_editor_hint", [](const char* label) {
+        if (hasImGuiFrame())
+            EditorWidgets::hint(label);
+    });
+    imgui.def("_editor_color", [](std::string_view tone) {
+        if (!hasImGuiFrame())
+            throw std::runtime_error("Read editor colors inside a draw callback");
+        const auto& color = editorTheme().action(tone);
+        return glm::vec4(color.x, color.y, color.z, color.w);
+    });
+    imgui.def("_property_row", [](const char* label, const char* value) {
+        if (hasImGuiFrame())
+            EditorWidgets::propertyRow(label, value);
+    }, py::arg("label"), py::arg("value"));
+    imgui.def("_editor_rotation", [](const char* label, glm::quat rotation,
+                                     const std::optional<glm::quat>& relativeTo) {
+        if (!hasImGuiFrame())
+            return;
+        if (relativeTo)
+            rotation = glm::inverse(*relativeTo) * rotation;
+        auto degrees = Animation::rotationDegrees(rotation);
+        EditorWidgets::vector3(label, &degrees.x, 0, true);
+    }, py::arg("label"), py::arg("rotation"), py::kw_only(),
+       py::arg("relative_to") = py::none());
+    imgui.def("_editor_vector3", [](const char* label, std::array<float, 3> values,
+                                    float speed, bool readOnly) {
+        const bool changed = hasImGuiFrame() &&
+            EditorWidgets::vector3(label, values.data(), speed, readOnly);
+        return py::make_tuple(changed, values);
+    }, py::arg("label"), py::arg("values"), py::kw_only(), py::arg("speed") = 0.01f,
+       py::arg("read_only") = false);
+    imgui.def("_animation_progress", [](int done, int total, int frame,
+                                         const std::string& path) {
+        if (!hasImGuiFrame())
+            return false;
+        constexpr auto title = "Render Animation";
+        if (total && !ImGui::IsPopupOpen(title))
+            ImGui::OpenPopup(title);
+        if (!ImGui::BeginPopupModal(title, nullptr,
+                                    ImGuiWindowFlags_AlwaysAutoResize |
+                                    ImGuiWindowFlags_NoSavedSettings))
+            return false;
+        bool cancel = false;
+        if (total) {
+            const float width = 26.f * ImGui::GetFontSize();
+            ImGui::Text("Frame %d     %d / %d saved", frame, done, total);
+            ImGui::ProgressBar(float(done) / total, ImVec2(width, 0.f));
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+            ImGui::TextUnformatted(path.c_str());
+            ImGui::PopTextWrapPos();
+            cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+        }
+        if (!total || cancel)
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return cancel;
+    });
+    imgui.def("_combo", [](const std::string& label, int index,
+                           const std::vector<std::string>& choices) {
+        if (hasImGuiFrame() && ImGui::BeginCombo(label.c_str(), choices.at(index).c_str())) {
+            for (size_t i = 0; i < choices.size(); ++i) {
+                const bool selected = static_cast<int>(i) == index;
+                if (ImGui::Selectable(choices[i].c_str(), selected))
+                    index = static_cast<int>(i);
+                if (selected)
+                    ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        return index;
+    });
+    imgui.def("_input_int", [](const std::string& label, int value) {
+        if (hasImGuiFrame())
+            ImGui::InputInt(label.c_str(), &value, 0, 0);
+        return value;
+    });
+    imgui.def("_curve_value", [](const char* label, float value, bool enter) {
+        const bool commit = hasImGuiFrame() && ImGui::InputFloat(
+            label, &value, 0.f, 0.f, "%.4f", enter ? ImGuiInputTextFlags_EnterReturnsTrue : 0);
+        return py::make_tuple(commit, value);
+    }, py::arg("label"), py::arg("value"), py::arg("enter") = true);
+    imgui.def("_rotation_samples", [](const Animation::SkeletonMotion& motion, int jointIdx) {
+        if (jointIdx < 0 || jointIdx >= motion.numJoints())
+            throw std::invalid_argument("Joint outside the skeleton");
+        py::array_t<float> samples({motion.numFrames(), 3});
+        auto values = samples.mutable_unchecked<2>();
+        for (int i = 0; i < motion.numFrames(); ++i) {
+            const auto q = motion.localRotation(i, jointIdx);
+            const auto angles = Animation::rotationDegrees({q.w(), q.x(), q.y(), q.z()});
+            for (int axis = 0; axis < 3; ++axis)
+                values(i, axis) = angles[axis];
+        }
+        return samples;
+    });
+    imgui.def("_editing_value", [] {
+        return ImGui::GetCurrentContext() &&
+               (ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::GetIO().WantTextInput);
+    });
     imgui.def("begin_disabled", [](bool disabled) {
         if (hasImGuiFrame())
             ImGui::BeginDisabled(disabled);
@@ -387,13 +671,8 @@ void bind_imgui(py::module& m) {
             throw py::value_error("Heading scale must be positive and finite");
         if (!hasImGuiFrame())
             return;
-        const float previous = ImGui::GetCurrentWindow()->FontWindowScale;
-        ImGui::SetWindowFontScale(previous * scale);
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextUnformatted(text.c_str());
-        ImGui::PopTextWrapPos();
-        ImGui::SetWindowFontScale(previous);
-    }, py::arg("text"), py::arg("scale") = 1.2f,
+        EditorWidgets::heading(text.c_str(), scale);
+    }, py::arg("text"), py::arg("scale") = EditorTheme::headingScale,
        "Draw a wrapped heading at a relative font size; restore the window font scale afterward.");
     imgui.def("separator", []() {
         if (hasImGuiFrame())
@@ -403,6 +682,14 @@ void bind_imgui(py::module& m) {
         if (hasImGuiFrame())
             ImGui::SameLine();
     });
+    imgui.def("_same_line_if_fits", [](const char* label, float extraWidth, bool checkbox) {
+        if (hasImGuiFrame()) {
+            const float width = checkbox ? EditorWidgets::checkboxWidth(label)
+                                         : EditorWidgets::buttonWidth(label);
+            EditorWidgets::sameLineIfFits(width + extraWidth);
+        }
+    }, py::arg("label"), py::arg("extra_width") = 0.0f, py::kw_only(),
+       py::arg("checkbox") = false);
     imgui.def("cursor_screen_pos", []() {
         const ImVec2 pos =
             hasImGuiFrame() ? ImGui::GetCursorScreenPos() : ImVec2();
@@ -541,36 +828,23 @@ void bind_imgui(py::module& m) {
             const bool active = ImGui::IsItemActive();
             const bool pressed = ImGui::IsItemActivated();
             const double count = double(frameMax) - double(frameMin) + 1.0;
-            int frame = std::clamp(currentFrame, frameMin, frameMax);
-            if (active) {
-                const double fraction = std::clamp(
-                    double(ImGui::GetMousePos().x - origin.x) / trackWidth,
-                    0.0, 1.0);
-                frame = static_cast<int>(std::min(double(frameMax),
-                    double(frameMin) + std::floor(fraction * count)));
-            }
+            const UI::FrameTrack row{origin.x, origin.y, height, trackWidth / count, frameMin};
+            const int hovered = static_cast<int>(std::clamp(
+                row.frameAt(ImGui::GetMousePos().x), double(frameMin), double(frameMax)));
+            const int frame = active ? hovered : std::clamp(currentFrame, frameMin, frameMax);
             ImDrawList* draw = ImGui::GetWindowDrawList();
             draw->AddRectFilled(origin, ImVec2(origin.x + trackWidth, origin.y + height),
-                                IM_COL32(38, 42, 49, 255), 3.0f);
-            for (size_t index = 0; index < intervals.size(); ++index) {
-                const auto& interval = intervals[index];
-                if (interval[1] < interval[0] || interval[1] < frameMin || interval[0] > frameMax)
-                    continue;
-                const float left = float((double(std::max(interval[0], frameMin)) - frameMin) / count);
-                const float right = float((double(std::min(interval[1], frameMax)) - frameMin + 1.0) / count);
-                const auto& color = colors[index];
-                draw->AddRectFilled(
-                    ImVec2(origin.x + left * trackWidth, origin.y + 2.0f),
-                    ImVec2(origin.x + right * trackWidth, origin.y + height - 2.0f),
+                                ImGui::GetColorU32(ImGuiCol_FrameBg), ImGui::GetStyle().FrameRounding);
+            for (size_t idx = 0; idx < intervals.size(); ++idx) {
+                const auto& [start, end] = intervals[idx];
+                const auto& color = colors[idx];
+                row.drawInterval(draw, std::max(start, frameMin), std::min(end, frameMax),
                     ImGui::ColorConvertFloat4ToU32(ImVec4(color.r, color.g, color.b, color.a)));
             }
-            const float cursor = origin.x + float((double(frame) - frameMin + 0.5) / count) * trackWidth;
+            const float cursor = row.xAt(frame + 0.5);
             draw->AddLine(ImVec2(cursor, origin.y), ImVec2(cursor, origin.y + height),
-                          IM_COL32(255, 255, 255, 255), 2.0f);
+                          ImGui::GetColorU32(ImGuiCol_Text), 2.0f);
             if (ImGui::IsItemHovered()) {
-                const double fraction = std::clamp(double(ImGui::GetMousePos().x - origin.x) / trackWidth, 0.0, 1.0);
-                const int hovered = static_cast<int>(std::min(double(frameMax),
-                    double(frameMin) + std::floor(fraction * count)));
                 ImGui::SetTooltip("Frame %d | click to seek, drag to select", hovered);
             }
             return py::make_tuple(active, frame, pressed);
@@ -597,6 +871,20 @@ void bind_imgui(py::module& m) {
     imgui.def("button", [](const std::string& label) {
         return hasImGuiFrame() && ImGui::Button(label.c_str());
     });
+    imgui.def("_begin_key_menu", [](bool open, const char* name) {
+        if (!hasImGuiFrame())
+            return false;
+        if (open)
+            ImGui::OpenPopup(name);
+        return ImGui::BeginPopup(name);
+    });
+    imgui.def("_end_key_menu", [] {
+        if (hasImGuiFrame() && (ImGui::GetCurrentWindow()->Flags & ImGuiWindowFlags_Popup))
+            ImGui::EndPopup();
+    });
+    imgui.def("_menu_item", [](const char* label, bool enabled, const char* shortcut) {
+        return ImGui::MenuItem(label, shortcut, false, enabled);
+    }, py::arg("label"), py::arg("enabled"), py::arg("shortcut") = nullptr);
     imgui.def(
         "colored_button",
         [](const std::string& label, const glm::vec4& color) {
@@ -634,6 +922,10 @@ void bind_imgui(py::module& m) {
         },
         py::arg("key"), py::arg("title"), py::arg("filters"),
         py::arg("path") = ".", py::arg("file_name") = "");
+    imgui.def("_open_folder", [](const std::string& uri) {
+        return hasImGuiFrame() && uri.rfind("file://", 0) == 0 &&
+               RendererWidgets::openFolder(uri.c_str());
+    });
     imgui.def(
         "open_directory_dialog",
         [](const std::string& key, const std::string& title,
@@ -664,6 +956,14 @@ void bind_imgui(py::module& m) {
                 ImGui::SetNextItemWidth(width);
         }, py::arg("width"),
         "Set the width of the next ImGui input widget.");
+    imgui.def("_set_width_before_button", [](const char* label) {
+        if (!hasImGuiFrame())
+            return;
+        const auto& style = ImGui::GetStyle();
+        const float reserved = EditorWidgets::buttonWidth(label) + style.ItemSpacing.x;
+        const float room = ImGui::GetContentRegionAvail().x - reserved;
+        ImGui::SetNextItemWidth(room >= 4 * ImGui::GetFontSize() ? -reserved : -1.f);
+    });
     imgui.def(
         "selectable",
         [](const std::string& label, bool selected) {
@@ -774,6 +1074,7 @@ void bind_imgui(py::module& m) {
         },
         py::arg("fraction"), py::arg("width") = -1.0f, py::arg("height") = 0.0f,
         py::arg("overlay") = "");
+    // TODO: Share frame clamping and the UI::sequencer call with motion_sequencer_resizable.
     imgui.def(
         "motion_sequencer",
         [](const std::string& label, int currentFrame, int frameMin,
@@ -810,6 +1111,7 @@ void bind_imgui(py::module& m) {
         py::arg("frame_max"), py::arg("first_frame") = 0,
         py::arg("expanded") = true, py::arg("selected_entry") = -1,
         py::arg("item_label") = "Motion", py::arg("fit_to_content") = false);
+    // TODO: Use the same helper as motion_sequencer and keep legend_width in the six-value result.
     imgui.def(
         "motion_sequencer_resizable",
         [](const std::string& label, int currentFrame, int frameMin,
@@ -941,7 +1243,55 @@ void bind_keys(py::module& m) {
     keys.attr("MENU") = GLFW_KEY_MENU;
 }
 
+static CameraViewPanel* cameraPanel(App& app) {
+    return dynamic_cast<CameraViewPanel*>(
+        app.panelLayout().findPanel(PanelLayout::PANEL_CAMERA_VIEW));
+}
+
+namespace {
+// History must outlive selection changes without keeping a scene or Prim alive.
+struct EditorPrimState {
+    Scene::TransformComponent::LocalOps ops;
+    glm::mat4 local;
+    Scene::ManipulationPolicy policy;
+    std::optional<glm::vec4> tint;
+    bool active;
+    bool visible;
+
+    bool operator==(const EditorPrimState& other) const {
+        return active == other.active && visible == other.visible &&
+               policy == other.policy && tint == other.tint && ops == other.ops;
+    }
+};
+
+} // namespace
+
 void bind_viewer(py::module& m) {
+    py::class_<EditorPrimState>(m, "_EditorPrimState")
+        .def(py::self == py::self)
+        .def_readonly("local", &EditorPrimState::local)
+        .def_readonly("visible", &EditorPrimState::visible)
+        .def_readonly("active", &EditorPrimState::active)
+        .def_readonly("policy", &EditorPrimState::policy)
+        .def_readonly("tint", &EditorPrimState::tint)
+        .def("with_state", [](EditorPrimState state, bool active, bool visible) {
+            state.active = active;
+            state.visible = visible;
+            return state;
+        })
+        .def("with_matrix", [](EditorPrimState state,
+                               py::array_t<float, py::array::c_style> columns) {
+            if (columns.ndim() != 2 || columns.shape(0) != 4 || columns.shape(1) != 4)
+                throw std::invalid_argument("Expected a 4x4 transform");
+            glm::mat4 local;
+            std::memcpy(&local[0][0], columns.data(), 16 * sizeof(float));
+            if (local != state.local) {
+                state.local = local;
+                Scene::TransformComponent::setMatrixOp(state.ops, local);
+            }
+            return state;
+        });
+
     // The runtime caches these actor-local segments until a shape refresh.
     m.def("_collider_lines", [](ColliderLines::Type type,
                                 const std::array<float, 3>& size, bool simple) {
@@ -1069,8 +1419,115 @@ void bind_viewer(py::module& m) {
         .def_readonly("distance", &RayPickResult::distance)
         .def_readonly("position", &RayPickResult::position);
 
+    using KeyTrackInput = std::tuple<std::string, std::optional<glm::vec4>,
+                                     std::vector<std::array<int, 2>>>;
+    using CurveSamples = py::array_t<float, py::array::forcecast>;
+    using OverlayInput = std::tuple<std::string, CurveSamples, std::string, int, float, bool, std::vector<int>>;
+    const auto readSamples = [](const CurveSamples& values) {
+        if (values.ndim() != 1)
+            throw std::invalid_argument("Expected a one-dimensional curve");
+        if (values.flags() & py::array::c_style)
+            return std::vector<float>(values.data(), values.data() + values.size());
+        // XYZ column slices can be copied straight into the panel's owned storage.
+        const auto view = values.unchecked<1>();
+        std::vector<float> samples;
+        samples.reserve(values.size());
+        for (py::ssize_t i = 0; i < values.size(); ++i)
+            samples.push_back(view(i));
+        return samples;
+    };
     py::class_<MotionSequencerPanel>(m, "MotionSequencerPanel")
         .def(py::init<>())
+        .def("_set_contact_rows", &MotionSequencerPanel::setContactRows)
+        .def("_contact_row", &MotionSequencerPanel::contactRow)
+        .def("_set_key_tracks", [](MotionSequencerPanel& panel,
+                                   std::vector<KeyTrackInput> inputs,
+                                   const std::unordered_set<std::string>& locked) {
+            std::vector<UI::KeyTrack> tracks;
+            tracks.reserve(inputs.size());
+            for (auto& [label, color, intervals] : inputs) {
+                std::optional<ImU32> rgba;
+                if (color)
+                    rgba = ImGui::ColorConvertFloat4ToU32(
+                        ImVec4(color->r, color->g, color->b, color->a));
+                const bool readOnly = locked.count(label) != 0;
+                tracks.push_back({std::move(label), rgba, std::move(intervals), {}, readOnly});
+            }
+            panel.setKeyTracks(std::move(tracks));
+        }, py::arg("tracks"), py::arg("locked") = std::unordered_set<std::string>{})
+        .def("_build_timeline", &MotionSequencerPanel::buildTimeline)
+        .def("_set_key_selection", &MotionSequencerPanel::setKeySelection)
+        .def("_set_curve", [readSamples](MotionSequencerPanel& panel, CurveSamples values,
+                                         std::string unit, int axis, float minSpan,
+                                         MotionSequencerPanel::CurveBounds bounds,
+                                         std::vector<OverlayInput> overlays, bool normalized,
+                                         std::vector<std::array<std::optional<float>, 2>> tangents,
+                                         bool linkedTangents) {
+            UI::TimelineCurve curve;
+            curve.samples = readSamples(values);
+            curve.unit = std::move(unit);
+            curve.axis = axis;
+            curve.minSpan = minSpan;
+            curve.normalized = normalized;
+            curve.tangents = std::move(tangents);
+            curve.linkedTangents = linkedTangents;
+            curve.overlays.reserve(overlays.size());
+            for (auto& [label, data, units, component, span, reference, markers] : overlays) {
+                auto& line = curve.overlays.emplace_back();
+                line.label = std::move(label);
+                line.samples = readSamples(data);
+                line.unit = std::move(units);
+                line.axis = component;
+                line.minSpan = span;
+                line.reference = reference;
+                line.markers = std::move(markers);
+            }
+            panel.setCurve(std::move(curve), bounds);
+        })
+        .def("_curve_bounds", &MotionSequencerPanel::curveBounds)
+        .def("_set_curve_preview", [readSamples](MotionSequencerPanel& panel,
+                                                CurveSamples values, int overlay) {
+            panel.setCurvePreview(readSamples(values), overlay);
+        })
+        .def("_set_edit_range", &MotionSequencerPanel::setEditRange)
+        .def("_frame_range", &MotionSequencerPanel::frameRange)
+        .def("_set_key_preview", &MotionSequencerPanel::setKeyPreview)
+        .def("_key_input", [](const MotionSequencerPanel& panel, bool canRemove, bool editing) -> py::tuple {
+            if (!hasImGuiFrame())
+                return py::make_tuple(false, false, false, "", -1, 0.f, py::none(), -1, -1, 0.f);
+            const auto& io = ImGui::GetIO();
+            const char* action = "";
+            if ((canRemove || editing) && !(ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled) &&
+                !io.WantTextInput && !ImGui::IsAnyItemActive() &&
+                !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+                // The maximized graph's channel tree, plot and inspector share focus.
+                constexpr auto route = ImGuiInputFlags_RouteFromRootWindow;
+                if (canRemove && ImGui::Shortcut(ImGuiKey_Delete, route))
+                    action = "delete";
+                if (editing) {
+                    static constexpr std::pair<ImGuiKeyChord, const char*> shortcuts[] = {
+                        {ImGuiMod_Ctrl | ImGuiKey_A, "all"},
+                        {ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_A, "clear"},
+                        {ImGuiMod_Ctrl | ImGuiKey_C, "copy"},
+                        {ImGuiMod_Ctrl | ImGuiKey_V, "paste"},
+                        {ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_V, "flip"},
+                        {ImGuiMod_Ctrl | ImGuiKey_D, "duplicate"},
+                        {ImGuiMod_Ctrl | ImGuiKey_M, "mirror"},
+                        {ImGuiMod_Ctrl | ImGuiKey_G, "snap"},
+                    };
+                    for (const auto& [chord, name] : shortcuts)
+                        if (ImGui::Shortcut(chord, route))
+                            action = name;
+                }
+            }
+            const auto& input = panel.keyInput();
+            return py::make_tuple(input.context, io.KeyCtrl || io.KeySuper,
+                                  ImGui::IsMouseReleased(ImGuiMouseButton_Left), action,
+                                  input.hitStart, input.valueDelta, input.box, input.overlay,
+                                  input.tangentSide, input.slope);
+        })
+        .def("_view", &MotionSequencerPanel::view)
+        .def("_set_view", &MotionSequencerPanel::setView)
         .def("set_motion", &MotionSequencerPanel::setMotion,
              py::arg("motion_name"), py::arg("num_frames"), py::arg("fps"))
         .def("set_motions", &MotionSequencerPanel::setMotions,
@@ -1089,6 +1546,14 @@ void bind_viewer(py::module& m) {
              "Call instead of build_panel; ignores active widgets and popups. "
              "App-registered panels leave Space to the shared playback controller.")
         .def("duration", &MotionSequencerPanel::duration)
+        .def("_frame_spec", &MotionSequencerPanel::frameSpec)
+        .def("_set_motion_name", &MotionSequencerPanel::setMotionName)
+        .def("_source_frame", &MotionSequencerPanel::sourceFrame)
+        .def_static("_frame_at_time", &MotionSequencerPanel::frameAtTime)
+        .def("_advance", &MotionSequencerPanel::advance,
+             py::arg("dt"), py::arg("bounds") = py::none())
+        .def("_seek_source_frame", &MotionSequencerPanel::seekSourceFrame)
+        .def_property_readonly("_motion_id", &MotionSequencerPanel::motionId)
         .def("set_playing", &MotionSequencerPanel::setPlaying)
         .def("set_playing_changed_callback", &MotionSequencerPanel::setPlayingChangedCallback,
              py::arg("callback"), "Notify a playback owner when the panel changes play/pause state.")
@@ -1117,6 +1582,20 @@ void bind_viewer(py::module& m) {
         .def("set_folded", &MotionSequencerPanel::setFolded)
         .def("set_show_progress_bar", &MotionSequencerPanel::setShowProgressBar)
         .def("build_panel", &MotionSequencerPanel::buildPanel);
+
+    py::class_<PanelLayout>(m, "_PanelLayout")
+        .def("add_tool_panel", &PanelLayout::addToolPanel)
+        .def("add_workspace", &PanelLayout::addWorkspace, py::arg("name"),
+             py::arg("left") = py::tuple(), py::arg("bottom") = "",
+             py::arg("preview") = py::tuple(), py::arg("hidden") = py::tuple(),
+             py::arg("right") = py::tuple(), py::arg("inspector") = py::tuple())
+        .def("select_workspace", &PanelLayout::selectWorkspace)
+        .def_property_readonly("workspace", &PanelLayout::workspace)
+        .def("has_panel", [](const PanelLayout& layout, const char* name) {
+            return layout.findPanel(name) != nullptr;
+        })
+        .def("is_panel_open", &PanelLayout::isPanelOpen)
+        .def("set_panel_open", &PanelLayout::setPanelOpen);
 
     // App class with trampoline for Python overrides
     py::class_<App, PyApp>(
@@ -1222,6 +1701,109 @@ void bind_viewer(py::module& m) {
         .def("get_simulation_hotkeys_enabled",
              &App::getSimulationHotkeysEnabled)
         .def("_set_playback_toggle_callback", &App::setPlaybackToggleCallback)
+        .def("_enable_scene_authoring", &App::enableSceneAuthoring)
+        .def("_set_editor_action", &App::setEditorAction)
+        .def("_editor_prim", [](App& app, const std::string& path) {
+            auto& prim = app.editablePrim(path);
+            return EditorPrimState{prim.getTransformComponent()->localOps(),
+                                   prim.computeLocalMatrix(), prim.getManipulationPolicy(),
+                                   prim.getDisplayColorAlpha(), prim.isActive(), prim.isVisible()};
+        })
+        .def("_restore_editor_prim", [](App& app, const std::string& path,
+                                        const EditorPrimState& state) {
+            auto& prim = app.editablePrim(path);
+            auto transform = prim.getTransformComponent();
+            if (transform->localOps() != state.ops)
+                transform->restoreLocalOps(state.ops);
+            prim.setManipulationPolicy(state.policy);
+            prim.setActive(state.active);
+            prim.setVisible(state.visible);
+            if (auto render = prim.getRenderComponent()) {
+                if (state.tint)
+                    render->setDisplayColor(*state.tint);
+                else
+                    render->clearDisplayColor();
+            }
+        })
+        .def("_set_editor_controls", [](App& app, std::function<void()> fileTools,
+                                        std::function<bool(Scene::Prim*)> inspect,
+                                        std::function<std::string(const RayPickResult&)> describeHover,
+                                        std::function<bool()> toolOwnsInput,
+                                        std::function<void()> header, std::function<void()> overlay) {
+            auto& layout = app.panelLayout();
+            auto* menu = dynamic_cast<MenuBarPanel*>(layout.findPanel("Menu Bar"));
+            auto* inspector = dynamic_cast<InspectorPanel*>(
+                layout.findPanel(PanelLayout::PANEL_INSPECTOR));
+            auto* viewport = dynamic_cast<ViewportPanel*>(
+                layout.findPanel(PanelLayout::PANEL_VIEWPORT));
+            if (!menu || !inspector || !viewport)
+                throw std::runtime_error("Initialize the editor UI before setting controls");
+            menu->drawFileTools = std::move(fileTools);
+            inspector->drawPreviewInspector = std::move(inspect);
+            viewport->describeHover = std::move(describeHover);
+            viewport->toolOwnsInput = std::move(toolOwnsInput);
+            viewport->drawHeader = std::move(header);
+            viewport->drawOverlay = std::move(overlay);
+        })
+        .def("_remember_editor_file", [](App& app, const std::string& path) {
+            app.preferences().rememberFile(path);
+        })
+        .def("_editor_welcome", [](App& app) {
+            auto* menu = dynamic_cast<MenuBarPanel*>(app.panelLayout().findPanel("Menu Bar"));
+            if (!menu || !hasImGuiFrame())
+                throw std::runtime_error("Welcome requires an active editor UI frame");
+            return menu->welcome();
+        })
+        .def("_draw_render_settings", [](App& app) {
+            if (hasImGuiFrame())
+                RendererWidgets::renderSettings(app.getRenderer());
+        })
+        .def("_configure_camera_output", [](App& app, int width, int height, bool debug) {
+            auto* panel = cameraPanel(app);
+            if (!panel || !app.getRasterizer())
+                return false;
+            panel->configureOutput(width, height, debug);
+            return true;
+        })
+        .def("_unlock_output_camera", [](App& app) {
+            if (auto* panel = cameraPanel(app))
+                panel->unlock();
+        })
+        .def("_result_texture", [](App& app, const py::array& pixels) {
+            // The result tab owns this transient UI image, outside the authored scene.
+            auto* device = app.getGraphicsDevice();
+            if (!device)
+                throw std::runtime_error("Render Result requires a UI graphics device");
+            return device->createTexture(textureViewFromArray(pixels), Backend::SamplerDesc{});
+        })
+        .def("_capture_camera_output", [](App& app, const std::string& pngPath,
+                                          bool transparent) -> py::object {
+            auto* panel = cameraPanel(app);
+            if (!panel)
+                throw std::runtime_error("Camera output requires the native renderer");
+            auto image = panel->captureOutput(transparent);
+            if (pngPath.empty())
+                return imageArray(std::move(image));
+            if (!App::writeImagePNG(image, pngPath))
+                throw std::runtime_error("Cannot write " + pngPath);
+            return py::none();
+        }, py::arg("png_path") = "", py::arg("transparent") = false)
+        .def_property_readonly("_editor_addons", [](App& app) {
+            return app.preferences().editorAddons();
+        })
+        .def_property_readonly("_editor_addon_folders", [](App& app) {
+            return app.preferences().editorAddonFolders();
+        })
+        .def("_save_editor_addons", [](App& app, const std::vector<std::string>& ids,
+                                       const std::optional<std::vector<std::string>>& folders) {
+            auto& prefs = app.preferences();
+            return prefs.saveEditorAddons(ids, folders ? *folders : prefs.editorAddonFolders());
+        }, py::arg("ids"), py::arg("folders") = py::none())
+        .def_property_readonly("_panel_layout", &App::panelLayout,
+                               py::return_value_policy::reference_internal)
+        .def_property_readonly("_physics_preview_active", &App::physicsPreviewActive)
+        .def("_motion_preview_root", &App::motionPreviewRoot)
+        .def("_draw_physics_inspector", &App::drawPhysicsInspector)
         .def("_set_physics_preview_factory", [](App& app, py::object factory) {
             if (factory.is_none()) {
                 app.setPhysicsPreviewFactory({});
@@ -1299,31 +1881,15 @@ void bind_viewer(py::module& m) {
         .def(
             "read_rgb_pixels",
             [](App& self, bool flipY) {
-                auto image = self.readImage(flipY);
-                const int width = image.width;
-                const int height = image.height;
-                if (image.pixels.size() !=
-                    static_cast<std::size_t>(width) *
-                        static_cast<std::size_t>(height) * 3)
-                    throw std::runtime_error("Framebuffer RGB readback failed");
-                py::array_t<uint8_t> out({height, width, 3});
-                std::memcpy(out.mutable_data(), image.pixels.data(),
-                            image.pixels.size());
-                return out;
+                return imageArray(self.readImage(flipY));
             },
             py::arg("flip_y") = true,
             "Read the current framebuffer as a uint8 RGB numpy array.")
         .def(
             "read_rgb_pixels_resized",
             [](App& self, int width, int height, bool flipY) {
-                std::vector<uint8_t> pixels =
-                    self.readRgbPixelsResized(width, height, flipY);
-                if (pixels.size() != static_cast<std::size_t>(width) *
-                                         static_cast<std::size_t>(height) * 3)
-                    throw std::runtime_error("Framebuffer RGB readback failed");
-                py::array_t<uint8_t> out({height, width, 3});
-                std::memcpy(out.mutable_data(), pixels.data(), pixels.size());
-                return out;
+                return imageArray({width, height,
+                                   self.readRgbPixelsResized(width, height, flipY)});
             },
             py::arg("width"), py::arg("height"), py::arg("flip_y") = true,
             "Resize the completed frame and return uint8 RGB.")

@@ -93,6 +93,13 @@ struct SceneEditorState {
     std::set<std::string> skeletonRoots;
     std::map<std::string, SceneSkeleton> skeletons;
     std::map<std::string, SceneSkin> skins;
+    // Session-owned visuals are inspectable but never part of an authored file.
+    std::string previewRoot;
+    bool isPreview(const std::string& path) const {
+        const auto n = previewRoot.size();
+        return n && path.compare(0, n, previewRoot) == 0 &&
+               (path.size() == n || path[n] == '/');
+    }
 };
 
 struct SceneDocument {

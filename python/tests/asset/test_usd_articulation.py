@@ -263,7 +263,9 @@ def test_joint_frames_mass_units_and_instance_mesh(tmp_path):
     np.testing.assert_allclose(xyz(joint.axis), [0, 0, 1], atol=1e-6)
     assert joint.lo_limit == pytest.approx(-np.pi / 2)
     assert joint.hi_limit == pytest.approx(np.pi / 4)
-    assert (joint.kp, joint.kd, joint.effort_limit) == (20, 2, 30)
+    assert (joint.kp, joint.kd, joint.effort_limit) == pytest.approx(
+        (np.rad2deg(20), np.rad2deg(2), 30)
+    )
     assert data.inertials[0].mass == 2
     np.testing.assert_allclose(xyz(data.inertials[0].com), [.1, .2, .3])
     assert len(data.visual_geoms) == 1
@@ -292,6 +294,48 @@ def test_negative_joint_velocity_limit_is_rejected(tmp_path, joint_type):
     )
     with pytest.raises(ValueError, match="invalid velocity limit for hinge"):
         load(tmp_path, source)
+
+
+def test_rotational_d6_and_nested_capsule(tmp_path):
+    locks = "\n".join(
+        f"float limit:trans{axis}:physics:low = 1\nfloat limit:trans{axis}:physics:high = -1"
+        for axis in "XYZ"
+    )
+    source = USD.replace("PhysicsRevoluteJoint", "PhysicsJoint").replace(
+        'uniform token physics:axis = "Y"', locks
+    ).replace("drive:angular:", "drive:rotX:").replace(
+        "physics:lowerLimit", "limit:rotX:physics:low"
+    ).replace("physics:upperLimit", "limit:rotX:physics:high")
+    source = source.replace(locks, locks + '\n token mjcf:rotX:name = "hip_x"')
+    base_start = source.index("float physics:mass = 2")
+    base_end = source.index('    }\n    def Xform "tip"')
+    source = source[:base_start] + '''
+        def Xform "collisions" {
+            double3 xformOp:translate = (1,2,3)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            def Capsule "leg" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {
+                uniform token axis = "X"
+                double radius = 0.06
+                double height = 0.32
+            }
+        }
+    ''' + source[base_end:]
+    data = load(tmp_path, source).articulation
+    x, y, z = data.joints[1]
+    assert [x.name, y.name, z.name] == ["hip_x", "hinge_y", "hinge_z"]
+    assert x.kp == pytest.approx(np.rad2deg(20))
+    assert x.lo_limit == pytest.approx(-np.pi / 2)
+    assert y.kp == z.kp == 0
+    assert data.inertials[0].mass == pytest.approx(4.52389342)
+    np.testing.assert_allclose(xyz(data.inertials[0].com), [1, 2, 3])
+    np.testing.assert_allclose(
+        xyz(data.inertials[0].diag_inertia), [0.007817285, 0.06511991, 0.06511991], rtol=1e-5
+    )
+    assert data.collision_geoms[0][0].type == asset.CollisionGeomDescType.CAPSULE
+    denser = source.replace('def Xform "collisions"', 'float physics:density = 1500\n def Xform "collisions"')
+    assert load(tmp_path, denser).articulation.inertials[0].mass == pytest.approx(1.5 * 4.52389342)
+    with pytest.raises(RuntimeError, match="locked translation"):
+        load(tmp_path, source.replace("transY:physics:low = 1", "transY:physics:low = -2"))
 
 
 def test_child_anchor_preserves_joint_offset_and_zero_pose(tmp_path):

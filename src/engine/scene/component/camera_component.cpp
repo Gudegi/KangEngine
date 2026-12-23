@@ -5,8 +5,6 @@
 #include <algorithm>
 #include <cmath>
 #include <glm/geometric.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/trigonometric.hpp>
 #include <stdexcept>
 
 namespace KE {
@@ -36,28 +34,33 @@ void CameraComponent::detach() {
     detachBase();
 }
 
+CameraProjection CameraComponent::projection() const {
+    requireAttached();
+    return _projection;
+}
+
 CameraProjectionType CameraComponent::projectionType() const {
     requireAttached();
-    return _projectionType;
+    return _projection.type;
 }
 
 void CameraComponent::setPerspective(float verticalFovDegrees, float nearPlane,
                                      float farPlane) {
     requireAttached();
-    _projectionType = CameraProjectionType::Perspective;
-    _verticalFovDegrees = std::clamp(verticalFovDegrees, 1.0f, 179.0f);
-    _nearPlane = sanitizeNear(nearPlane);
-    _farPlane = sanitizeFar(_nearPlane, farPlane);
+    _projection.type = CameraProjectionType::Perspective;
+    _projection.verticalFovDegrees = std::clamp(verticalFovDegrees, 1.0f, 179.0f);
+    _projection.nearPlane = sanitizeNear(nearPlane);
+    _projection.farPlane = sanitizeFar(_projection.nearPlane, farPlane);
     markChanged();
 }
 
 void CameraComponent::setOrthographic(float verticalSize, float nearPlane,
                                       float farPlane) {
     requireAttached();
-    _projectionType = CameraProjectionType::Orthographic;
-    _orthographicSize = std::max(0.001f, verticalSize);
-    _nearPlane = sanitizeNear(nearPlane);
-    _farPlane = sanitizeFar(_nearPlane, farPlane);
+    _projection.type = CameraProjectionType::Orthographic;
+    _projection.orthographicSize = std::max(0.001f, verticalSize);
+    _projection.nearPlane = sanitizeNear(nearPlane);
+    _projection.farPlane = sanitizeFar(_projection.nearPlane, farPlane);
     markChanged();
 }
 
@@ -78,22 +81,22 @@ glm::vec2 CameraComponent::filmAperture() const {
 
 float CameraComponent::verticalFovDegrees() const {
     requireAttached();
-    return _verticalFovDegrees;
+    return _projection.verticalFovDegrees;
 }
 
 float CameraComponent::orthographicSize() const {
     requireAttached();
-    return _orthographicSize;
+    return _projection.orthographicSize;
 }
 
 float CameraComponent::nearPlane() const {
     requireAttached();
-    return _nearPlane;
+    return _projection.nearPlane;
 }
 
 float CameraComponent::farPlane() const {
     requireAttached();
-    return _farPlane;
+    return _projection.farPlane;
 }
 
 glm::vec3 CameraComponent::position() const {
@@ -122,15 +125,7 @@ glm::mat4 CameraComponent::viewMatrix() const {
 
 glm::mat4 CameraComponent::projectionMatrix(float aspect) const {
     requireAttached();
-    const float safeAspect = std::max(0.001f, aspect);
-    if (_projectionType == CameraProjectionType::Orthographic) {
-        const float halfHeight = _orthographicSize * 0.5f;
-        const float halfWidth = halfHeight * safeAspect;
-        return glm::ortho(-halfWidth, halfWidth, -halfHeight, halfHeight,
-                          _nearPlane, _farPlane);
-    }
-    return glm::perspective(glm::radians(_verticalFovDegrees), safeAspect,
-                            _nearPlane, _farPlane);
+    return _projection.matrix(aspect);
 }
 
 glm::mat4 CameraComponent::viewProjectionMatrix(float aspect) const {

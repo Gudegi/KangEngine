@@ -1,5 +1,6 @@
 // Stage authored scene resources and batches before retiring the live graph.
 #include "app.hpp"
+#include "engine/core/ui/preferences.hpp"
 
 #include "bridge/scene_motion_bridge.hpp"
 #include "bridge/skeletal_visual_bridge.hpp"
@@ -251,6 +252,8 @@ void App::saveScene(const std::string& path) {
     if (!_initialized || !_sceneDocument)
         throw std::runtime_error("Saving requires an initialized Native scene");
 
+    if (_editorAction && !_editorAction("saving", ""))
+        throw std::runtime_error("Finish the current scene edit before saving");
     const auto file = sceneFile(path);
     auto& editor = _sceneDocument->editor;
     _sceneRenderSystem.validateSceneRegistrations(editor);
@@ -271,6 +274,10 @@ void App::saveScene(const std::string& path) {
         replaceFile(file, text);
     }
     _scenePath = file.string();
+    if (_editorAction)
+        _editorAction("saved", "");
+    if (_sceneAuthoring && _preferences)
+        _preferences->rememberFile(_scenePath);
 }
 
 void App::releaseSceneDocumentTextures() {
@@ -413,6 +420,8 @@ void App::loadScene(const std::string& path) {
     _camera.updateProjMatrix(_width, _height);
     _sceneCamera = _camera;
     onSceneReplaced(oldScene, oldDocument.get());
+    if (_sceneAuthoring && _preferences)
+        _preferences->rememberFile(file.string());
 }
 
 } // namespace KE

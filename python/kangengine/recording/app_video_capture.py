@@ -3,13 +3,30 @@
 from __future__ import annotations
 
 from datetime import datetime
+from itertools import count
 import math
 from pathlib import Path
 import queue
 import threading
 import time
 
+from .._core import _ke
 from .video_recorder import VideoRecorder
+
+
+# imageArray transfers a separate pixel buffer to NumPy for each native read.
+_OWNED_READBACKS = (
+    _ke.App.read_rgb_pixels.__func__,
+    _ke.App.read_rgb_pixels_resized.__func__,
+)
+
+
+def _output_paths(base: Path, suffix: str):
+    for index in count():
+        name = f"{base.name}_{index}" if index else base.name
+        path = base.with_name(name + suffix)
+        if not path.exists(follow_symlinks=False):
+            yield path
 
 
 class VideoCaptureController:
@@ -24,6 +41,8 @@ class VideoCaptureController:
         max_resolution: tuple[int, int] | None = (1920, 1080),
     ):
         self.output_dir = Path(output_dir).expanduser()
+        self.filename_prefix = "recording"
+        self.quality: int | None = None
         self.default_fps = None if fps is None else float(fps)
         self.max_resolution = self._validate_resolution(max_resolution)
         self._clock = time.perf_counter if clock is None else clock
@@ -92,29 +111,36 @@ class VideoCaptureController:
             if output_path is None
             else Path(output_path).expanduser()
         )
-        recording_fps = self._resolve_fps(app, fps)
-        self._recorder = VideoRecorder(path, fps=recording_fps)
-        self._recorder.start()
-        self._output_path = path
+        recording_fps = self.recording_fps(app) if fps is None else float(fps)
+        recorder = VideoRecorder(path, fps=recording_fps, quality=self.quality)
+        self._capture_resolution = self.recording_resolution(app)
+        recorder.start()
         self._wall_start_time = None
         self._last_paced_frame = None
         self._scheduled_frame_count = 0
         self._encode_error = None
-        self._capture_resolution = self._resolve_capture_resolution(app)
         if not self.is_offscreen:
-            first_frame = self._read_frame(app).copy()
-            self._recorder.write(first_frame)
+            # A failed first write must leave the controller ready for a retry.
+            try:
+                first_frame = self._read_frame(app)
+                recorder.write(first_frame)
+            except Exception:
+                recorder.stop()
+                self._capture_resolution = None
+                raise
             self._last_paced_frame = first_frame
             self._scheduled_frame_count = 1
             self._wall_start_time = self._clock()
             self._encode_queue = queue.Queue(maxsize=8)
             self._encode_thread = threading.Thread(
                 target=self._paced_encode_worker,
-                args=(self._recorder, self._encode_queue),
+                args=(recorder, self._encode_queue),
                 name="kangengine-video-encoder",
                 daemon=True,
             )
             self._encode_thread.start()
+        self._recorder = recorder
+        self._output_path = path
         app.set_frame_capture_active(True)
         print(f"[INFO]: Started video recording: {path}")
         return path
@@ -133,12 +159,12 @@ class VideoCaptureController:
         self._last_paced_frame = None
         self._scheduled_frame_count = 0
         self._capture_resolution = None
-        if was_active and self._output_path is not None:
-            print(f"[INFO]: Saved video recording: {self._output_path}")
         if self._encode_error is not None:
             error = self._encode_error
             self._encode_error = None
             raise RuntimeError("video encoding failed") from error
+        if was_active and self._output_path is not None:
+            print(f"[INFO]: Saved video recording: {self._output_path}")
         return self._output_path
 
     def toggle(self, app) -> Path | None:
@@ -162,9 +188,10 @@ class VideoCaptureController:
     def close(self, app):
         self.stop(app)
 
-    def _resolve_fps(self, app, fps: float | None) -> float:
-        if fps is not None:
-            return float(fps)
+    def recording_fps(self, app) -> float:
+        """Return the active encoder rate or the rate for the next recording."""
+        if self.is_recording:
+            return self._recorder.get_fps()
         if self.default_fps is not None:
             return self.default_fps
         if self.is_offscreen and app.timing_config is not None:
@@ -182,12 +209,8 @@ class VideoCaptureController:
             self._recorder.write(frame)
             return
 
-        current_frame = frame.copy()
-        held_frame = (
-            current_frame if self._last_paced_frame is None else self._last_paced_frame
-        )
-        self._encode_queue.put_nowait((held_frame, current_frame, repeat_count))
-        self._last_paced_frame = current_frame
+        self._encode_queue.put_nowait((self._last_paced_frame, frame, repeat_count))
+        self._last_paced_frame = frame
         self._scheduled_frame_count += repeat_count
 
     def _paced_frame_count(self) -> int:
@@ -232,13 +255,17 @@ class VideoCaptureController:
 
     def _default_output_path(self) -> Path:
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
-        return self.output_dir / f"recording_{stamp}.mp4"
+        name = f"{self.filename_prefix}_{stamp}"
+        return next(_output_paths(self.output_dir / name, ".mp4"))
 
     @staticmethod
     def _mode_value(run_mode) -> str:
         return str(getattr(run_mode, "value", run_mode))
 
-    def _resolve_capture_resolution(self, app) -> tuple[int, int] | None:
+    def recording_resolution(self, app) -> tuple[int, int] | None:
+        """Return the active or expected video size, or None for native capture."""
+        if self.is_recording:
+            return self._capture_resolution
         if self.max_resolution is None:
             return None
         get_width = getattr(app, "get_render_width", None)
@@ -255,9 +282,15 @@ class VideoCaptureController:
 
     def _read_frame(self, app):
         if self._capture_resolution is None:
-            return app.read_rgb_pixels(True)
-        width, height = self._capture_resolution
-        return app.read_rgb_pixels_resized(width, height, True)
+            read = app.read_rgb_pixels
+            frame = read(True)
+        else:
+            read = app.read_rgb_pixels_resized
+            frame = read(*self._capture_resolution, True)
+        # Custom readers may reuse their buffer while the encoder is running.
+        if self.is_offscreen or getattr(read, "__func__", None) in _OWNED_READBACKS:
+            return frame
+        return frame.copy()
 
     @staticmethod
     def _validate_resolution(resolution):
