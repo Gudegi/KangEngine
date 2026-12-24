@@ -56,6 +56,18 @@ def _arm_motion(frames: int = 1) -> SkeletonMotion:
     )
 
 
+def test_bvh_export_roundtrips_subnormal_channels(tmp_path: Path) -> None:
+    motion = _arm_motion(2)
+    roots = np.array([[3.29e-40, 1e-30, 0], [1, 0, 0]], dtype=np.float32)
+    rotations = motion.local_rotations_wxyz()
+    rotations[0, 1, 1] = -3e-42
+    source = SkeletonMotion.from_arrays(motion.skeleton_tree, roots, rotations, 30)
+    restored = _bvh_roundtrip(tmp_path / "tiny.bvh", source)
+    assert restored.root_translations()[0, 0] == 0
+    assert restored.root_translations()[0, 1] == roots[0, 1]
+    assert restored.local_rotations_wxyz()[0, 1, 1] == 0
+
+
 def test_root_lock_preserves_each_input_translation() -> None:
     motion = _arm_motion(2)
     positions = np.array([[0, 0, 0], [1, 2, -3]], np.float32)
