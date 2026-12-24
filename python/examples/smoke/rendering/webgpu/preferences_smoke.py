@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 
 import kangengine as ke
-from remote_ui_smoke import click, isolated_preferences, preferences_path, press
+from remote_ui_smoke import SHORTCUT_MODIFIER, click, isolated_preferences, preferences_path, press
 
 
 @contextmanager
@@ -28,9 +28,9 @@ def session(*, override=False, hidden=False):
 
 
 def preferences(app):
-    app.send_key_event(key=ke.keys.LEFT_CONTROL, down=True)
+    app.send_key_event(key=SHORTCUT_MODIFIER, down=True)
     press(app, ke.keys.COMMA)
-    app.send_key_event(key=ke.keys.LEFT_CONTROL, down=False)
+    app.send_key_event(key=SHORTCUT_MODIFIER, down=False)
     app.update_and_draw()
 
 

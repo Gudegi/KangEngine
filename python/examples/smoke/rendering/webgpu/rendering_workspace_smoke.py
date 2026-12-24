@@ -166,11 +166,17 @@ def check_output(app, folder):
     settle(app)
     check_framing(capture(app)[559:887, 8:336], square)
     assert (app.get_render_width(), app.get_render_height()) == (1440, 900)
-    x, y = widget_position(app, "Transparent PNG", "checkbox")
-    click(app, x + 8, y + 8)
+
+    def toggle_transparency():
+        # A long temporary path in the save message can push the checkbox below the panel.
+        output.status = ""
+        x, y = widget_position(app, "Transparent PNG", "checkbox")
+        click(app, x + 8, y + 8)
+
+    toggle_transparency()
     assert output.transparent_png
     assert image("transparent")[0, 0, 3] == 0
-    click(app, x + 8, y + 8)
+    toggle_transparency()
     np.testing.assert_array_equal(image("opaque"), square)
 
     # Compare the preset widget and manual exposure after returning to this tab.

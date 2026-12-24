@@ -12,6 +12,8 @@ import numpy as np
 import kangengine as ke
 from kangengine.sim.run_mode import SimulationRunConfig, SimulationRunMode
 
+SHORTCUT_MODIFIER = ke.keys.LEFT_SUPER if sys.platform == "darwin" else ke.keys.LEFT_CONTROL
+
 
 @contextmanager
 def isolated_preferences(*, font_size=None):
@@ -20,7 +22,8 @@ def isolated_preferences(*, font_size=None):
         TemporaryDirectory() as folder,
         patch.dict(os.environ, XDG_CONFIG_HOME=folder, APPDATA=folder),
     ):
-        folder = Path(folder)
+        # Match resolved asset paths even when macOS uses /var for /private/var.
+        folder = Path(folder).resolve()
         if font_size is not None:
             # Coordinate-based probes depend on the original widget metrics.
             path = preferences_path(folder)
@@ -194,15 +197,11 @@ def main():
             app.draw_frame()
         assert app.text == "htw42", app.text
         np.testing.assert_array_equal(camera, np.array(app.get_camera().get_camera_pos()))
-        # Native ImGui uses Command for text shortcuts on macOS.
-        shortcut = (
-            ke.keys.LEFT_SUPER if sys.platform == "darwin" else ke.keys.LEFT_CONTROL
-        )
-        app.send_key_event(key=shortcut, down=True)
+        app.send_key_event(key=SHORTCUT_MODIFIER, down=True)
         app.send_key_event(key=ke.keys.A, down=True)
         app.draw_frame()
         app.send_key_event(key=ke.keys.A, down=False)
-        app.send_key_event(key=shortcut, down=False)
+        app.send_key_event(key=SHORTCUT_MODIFIER, down=False)
         app.draw_frame()
         app.send_text_input(text="7")
         app.draw_frame()

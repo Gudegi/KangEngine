@@ -6,7 +6,9 @@ from unittest.mock import patch
 
 import kangengine as ke
 import numpy as np
-from remote_ui_smoke import click, click_button, isolated_preferences, pointer, press, widget_position
+from remote_ui_smoke import (
+    SHORTCUT_MODIFIER, click, click_button, isolated_preferences, pointer, press, widget_position,
+)
 
 from kangengine.animation._editing.motion_document import MotionDocument, Target, pose_keys
 from kangengine.animation._editing.sample_motion import walking_clip
@@ -28,10 +30,10 @@ def drag(app, x, y, dx):
 
 
 def shortcut(app, letter):
-    app.send_key_event(key=ke.keys.LEFT_CONTROL, down=True)
+    app.send_key_event(key=SHORTCUT_MODIFIER, down=True)
     app.update_and_draw()
     press(app, ord(letter))
-    app.send_key_event(key=ke.keys.LEFT_CONTROL, down=False)
+    app.send_key_event(key=SHORTCUT_MODIFIER, down=False)
     app.update_and_draw()
 
 
@@ -396,9 +398,9 @@ def check_timeline(directory):
         assert doc.edits == before
         click_button(app, "Keys##timeline", colored=True)
         click(app, frame_x(24), pose_y)
-        app.send_key_event(key=ke.keys.LEFT_CONTROL, down=True)
+        app.send_key_event(key=SHORTCUT_MODIFIER, down=True)
         click(app, frame_x(40), path_y)
-        app.send_key_event(key=ke.keys.LEFT_CONTROL, down=False)
+        app.send_key_event(key=SHORTCUT_MODIFIER, down=False)
         selection = {("Pose", 24), ("Path", 40)}
         assert edit.key_tracks.selection == selection
         # The selection group is anchored to the right of the playback row.
@@ -567,11 +569,11 @@ def check_timeline(directory):
             dialog.assert_called_once()
 
         assert not doc.history.dirty and not app._scene_open_warning()
-        app.send_key_event(key=ke.keys.LEFT_CONTROL, down=True)
+        app.send_key_event(key=SHORTCUT_MODIFIER, down=True)
         press(app, ord("Z"))
         assert doc.history.dirty and app._scene_open_warning()
         press(app, ord("Y"))
-        app.send_key_event(key=ke.keys.LEFT_CONTROL, down=False)
+        app.send_key_event(key=SHORTCUT_MODIFIER, down=False)
         assert not doc.history.dirty and doc.edits == saved
         with patch.object(ke.imgui, "open_save_dialog") as picker:
             shortcut(app, "Z")
