@@ -25,6 +25,7 @@
 #include "engine/scene/component/render_component.hpp"
 #include "engine/scene/component/camera_component.hpp"
 #include "engine/scene/component/light_component.hpp"
+#include "engine/scene/component/rigid_body_component.hpp"
 #include "engine/scene/component/transform_component.hpp"
 #include "engine/scene/io/scene_document.hpp"
 #include "engine/scene/usd/usd_scene_io.hpp"
@@ -1314,6 +1315,7 @@ struct EditorPrimState {
     std::optional<glm::vec4> tint;
     bool active;
     bool visible;
+    std::optional<std::pair<glm::vec3, glm::vec3>> initialVelocity;
 #ifdef KANGENGINE_USE_USD
     Scene::USDSceneIO::Opinions usd;
     // Vertical FOV in degrees and clipping distances in stage units.
@@ -1326,7 +1328,8 @@ struct EditorPrimState {
         if (lens != other.lens || emission != other.emission)
             return false;
 #endif
-        return active == other.active && visible == other.visible &&
+        return initialVelocity == other.initialVelocity &&
+               active == other.active && visible == other.visible &&
                policy == other.policy && tint == other.tint && ops == other.ops;
     }
 
@@ -1374,6 +1377,7 @@ void bind_viewer(py::module& m) {
         .def_readonly("active", &EditorPrimState::active)
         .def_readonly("policy", &EditorPrimState::policy)
         .def_readonly("tint", &EditorPrimState::tint)
+        .def_readonly("initial_velocity", &EditorPrimState::initialVelocity)
 #ifdef KANGENGINE_USE_USD
         .def_readonly("lens", &EditorPrimState::lens)
         .def_readonly("emission", &EditorPrimState::emission)
@@ -1920,6 +1924,10 @@ void bind_viewer(py::module& m) {
             EditorPrimState state{prim.getTransformComponent()->localOps(),
                                   prim.computeLocalMatrix(), prim.getManipulationPolicy(),
                                   prim.getDisplayColorAlpha(), prim.isActive(), prim.isVisible()};
+            if (const auto body = prim.getRigidBodyComponent()) {
+                if (body->isDynamic())
+                    state.initialVelocity.emplace(body->linearVelocity(), body->angularVelocity());
+            }
 #ifdef KANGENGINE_USE_USD
             if (app.hasLinkedStage()) {
                 state.usd = Scene::USDSceneIO::opinions(app.linkedStage(), path);
@@ -1941,6 +1949,14 @@ void bind_viewer(py::module& m) {
             prim.setManipulationPolicy(state.policy);
             prim.setActive(state.active);
             prim.setVisible(state.visible);
+            if (state.initialVelocity) {
+                const auto body = prim.getRigidBodyComponent();
+                if (!body || !body->isDynamic())
+                    throw std::invalid_argument(path + ": missing dynamic rigid body");
+                const auto& [linear, angular] = *state.initialVelocity;
+                if (linear != body->linearVelocity() || angular != body->angularVelocity())
+                    body->setInitialVelocity(linear, angular);
+            }
 #ifdef KANGENGINE_USE_USD
             if (state.lens) {
                 const auto camera = prim.getCameraComponent();

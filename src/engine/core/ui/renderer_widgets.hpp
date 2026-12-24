@@ -34,9 +34,11 @@ struct ViewportTools {
     bool inspect;
     bool edit;
     bool force;
+    bool scale = true;
 };
 
-InteractionMode transformMenuBar(InteractionMode mode, GizmoController& gizmo);
+InteractionMode transformMenuBar(InteractionMode mode, GizmoController& gizmo,
+                                 bool allowScale = true);
 InteractionMode viewportToolbox(ImVec2 origin, ImVec2 size,
                                 InteractionMode mode, GizmoController& gizmo,
                                 ViewportTools enabled,

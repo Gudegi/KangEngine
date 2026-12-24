@@ -47,6 +47,29 @@ def test_editor_guidance_names_only_available_commands():
         assert (replacement in message if replacement else "editor_execute" not in message)
 
 
+def test_rigid_body_scale_rejected_before_writing_pose(fixture):
+    app, root, prim, editor = fixture
+    collider = ke.asset.CollisionGeomDesc(
+        type=ke.asset.CollisionGeomDescType.BOX, size=(0.5, 0.5, 0.5),
+        position=(0, 0, 0), quat_xyzw=(0, 0, 0, 1),
+    )
+    prim.set_rigid_body(ke.asset.RigidDesc(collision_geoms=[collider]), dynamic=True)
+    path = prim.get_path()
+    before = editor.object_inspect(app, path=path)
+    metadata = before["physics_metadata"]
+    assert metadata["rigid_body"] and metadata["dynamic"]
+    assert metadata["colliders"] == [dict(type="BOX", half_extents=[0.5, 0.5, 0.5])]
+    with pytest.raises(AutomationError, match="unit scale"):
+        editor.scene_set_transform(app, path=path, translation=[4, 0, 0], scale=[2, 1, 1])
+    assert editor.object_inspect(app, path=path)["local_matrix"] == before["local_matrix"]
+    editor.scene_set_transform(app, path=path, translation=[1, 2, 3], scale=[1, 1, 1])
+    position, _ = prim.compute_rigid_body_pose()
+    np.testing.assert_allclose(position, [11, 2, 3])
+    visual = prim.add_child("visual", ke.scene.PrimType.MESH)
+    editor.scene_set_transform(app, path=visual.get_path(), scale=[2, 1, 1])
+    assert np.asarray(visual.compute_local_matrix())[0, 0] == 2
+
+
 def test_complete_local_trs_preserves_parent_and_normalizes_quaternion(fixture):
     app, root, prim, editor = fixture
     result = editor.scene_set_transform(

@@ -1377,9 +1377,12 @@ void InspectorPanel::buildPanel() {
                     if (EditorWidgets::vector3("Rotation (degrees)", &rotation.x, SceneWidgets::rotationSpeed, false) &&
                         _app->_editorAction("transform", prim->getPath()))
                         prim->setLocalRotation(glm::quat(glm::radians(rotation)));
-                    if (EditorWidgets::vector3("Scale", &scale.x, SceneWidgets::scaleSpeed, false) &&
+                    const bool rigid = _app->_colliders.requiresRigidTransform(prim);
+                    if (EditorWidgets::vector3("Scale", &scale.x, SceneWidgets::scaleSpeed, rigid) &&
                         _app->_editorAction("transform", prim->getPath()))
                         prim->setLocalScale(scale);
+                    if (rigid)
+                        EditorWidgets::hint("Rigid bodies require unit scale. Scale a visual child instead.");
                 } catch (const std::invalid_argument& error) {
                     EditorWidgets::hint(error.what());
                 }
@@ -1439,7 +1442,9 @@ void InspectorPanel::buildPanel() {
         SceneWidgets::runtimeDetails(*prim);
         SceneWidgets::physicsSummary(
             *prim, &_app->_colliders.showSelected,
-            _app->_colliders.pickedShapeIdx, locked || !authoring);
+            _app->_colliders.pickedShapeIdx, locked || !authoring, [&] {
+                return !_app->_editorAction || _app->_editorAction("velocity", prim->getPath());
+            });
     }
 
     EditorWidgets::section("State");
@@ -2065,10 +2070,11 @@ void MenuBarPanel::buildPanel() {
         }
         if (_app && _app->_editorAction)
             _app->_editorAction("title", "");
-        if (_app && _app->getUILayoutMode() != UILayoutMode::Editor &&
-            _app->manipulationTarget(_app->getSelection())) {
-            _app->setInteractionMode(RendererWidgets::transformMenuBar(
-                _app->getInteractionMode(), _app->_gizmo));
+        if (_app && _app->getUILayoutMode() != UILayoutMode::Editor) {
+            if (auto* target = _app->manipulationTarget(_app->getSelection()))
+                _app->setInteractionMode(RendererWidgets::transformMenuBar(
+                    _app->getInteractionMode(), _app->_gizmo,
+                    !_app->_colliders.requiresRigidTransform(target)));
         }
         if (_app) {
             _app->_panelManager.layoutButtons([this](float right) {
@@ -2187,9 +2193,11 @@ void ViewportPanel::buildPanel() {
         _app->renderSceneColliders(_imageMin, _imageSize,
                                    ImGui::GetWindowDrawList());
         const bool picking = _app->getRenderer().capabilities().screenPicking;
+        auto* target = _app->manipulationTarget(_app->getSelection());
         const auto mode = RendererWidgets::viewportToolbox(
             _imageMin, _imageSize, _app->getInteractionMode(), _app->_gizmo,
-            {picking, picking && !_app->_physicsPreview.active(), picking},
+            {picking, picking && !_app->_physicsPreview.active(), picking,
+             !_app->_colliders.requiresRigidTransform(target)},
             _cameraLabel.c_str());
         if (mode != _app->getInteractionMode())
             _app->setInteractionMode(mode);

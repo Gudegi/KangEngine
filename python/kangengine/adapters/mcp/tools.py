@@ -238,7 +238,12 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
 
     @tool(annotations=read_only)
     async def object_inspect(path: str) -> CallToolResult:
-        """Read transforms, resource handles, render flags and physics metadata of one prim."""
+        """Read transforms, resources, render flags and physics metadata of one prim.
+
+        For a rigid body, inspect dynamic, collider_count and the first 16
+        collider types. Box half_extents and sphere radius use body-local units.
+        The collision_shape flag describes a separate debug component.
+        """
         return await json_call("object_inspect", path=path)
 
     @tool(annotations=read_only)

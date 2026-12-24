@@ -61,6 +61,8 @@ Select an object in **Scene** to edit its properties in **Inspector**.
 For editable scene objects, drag the local position, rotation in degrees or scale
 in **Inspector**. Read-only previews show world transforms.
 Use **Edit** in the viewport to move or rotate an editable selection.
+Rigid bodies and their parent frames require unit scale. To resize only the
+visual, scale a child mesh. This leaves the collider unchanged.
 Expand **Object details** or **Selection details** for scene metadata.
 
 ## Frame a scene and preview lighting

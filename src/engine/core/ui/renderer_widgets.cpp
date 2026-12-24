@@ -244,10 +244,10 @@ void physicsInspector(PhysicsDisplayOptions& o) {
     ImGui::Checkbox("Dynamic Colliders", &o.showDynamic);
     ImGui::EndDisabled();
     swatch(ColorType::PINK);
-    ImGui::Checkbox("Static Colliders (Simple)", &o.simpleStatic);
+    ImGui::Checkbox("Simple Static Colliders", &o.simpleStatic);
     ImGui::BeginDisabled(!o.hasDynamic);
     swatch(ColorType::GREEN);
-    ImGui::Checkbox("Dynamic Colliders (Simple)", &o.simpleDynamic);
+    ImGui::Checkbox("Simple Dynamic Colliders", &o.simpleDynamic);
     ImGui::EndDisabled();
 
     ImGui::Separator();
@@ -1113,11 +1113,14 @@ void interactionButtons(InteractionMode& mode, GizmoController& gizmo,
     }
 }
 
-void transformOptions(GizmoController& gizmo, float side) {
+void transformOptions(GizmoController& gizmo, float side, bool allowScale) {
     const bool scale = gizmo.operation() == GizmoOperation::Scale;
-    if (toolButton(ICON_FA_MAXIMIZE "##Scale", "Scale", side, scale))
+    if (toolButton(ICON_FA_MAXIMIZE "##Scale", "Scale", side, scale, allowScale))
         gizmo.setOperation(scale ? GizmoOperation::TranslateRotate
                                  : GizmoOperation::Scale);
+    if (!allowScale && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled |
+                                            ImGuiHoveredFlags_DelayShort))
+        ImGui::SetTooltip("Rigid bodies require unit scale. Scale a visual child instead.");
 
     // ImGuizmo always scales along local axes. Keep the move/rotate space
     // intact.
@@ -1135,11 +1138,12 @@ void transformOptions(GizmoController& gizmo, float side) {
 
 } // namespace
 
-InteractionMode transformMenuBar(InteractionMode mode, GizmoController& gizmo) {
+InteractionMode transformMenuBar(InteractionMode mode, GizmoController& gizmo,
+                                 bool allowScale) {
     const float side = ImGui::GetFrameHeight();
     interactionButtons(mode, gizmo, side, true, true);
     if (mode == InteractionMode::Edit)
-        transformOptions(gizmo, side);
+        transformOptions(gizmo, side, allowScale);
     return mode;
 }
 
@@ -1187,7 +1191,7 @@ InteractionMode viewportToolbox(ImVec2 origin, ImVec2 size,
         ImGui::SetCursorScreenPos({labelX, pos.y + side + style.ItemSpacing.y});
         if (ImGui::BeginChild("TransformOptions", optionsSize,
                               ImGuiChildFlags_Borders, flags))
-            transformOptions(gizmo, side);
+            transformOptions(gizmo, side, enabled.scale);
         ImGui::EndChild();
     }
     ImGui::PopStyleColor();

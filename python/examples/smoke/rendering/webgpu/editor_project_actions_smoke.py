@@ -8,9 +8,10 @@ from unittest.mock import patch
 import numpy as np
 
 import kangengine as ke
-from editor_workspace_smoke import finish_project, run_session
+from editor_workspace_smoke import drag, finish_project, run_session
 from remote_ui_smoke import click, isolated_preferences, press, widget_position
 from kangengine_editor.project_io import read_project
+from kangengine_editor.workspaces.simulation import start_sample
 
 
 def menu(app, item):
@@ -206,6 +207,56 @@ def check_files(app, directory):
     assert not app.should_close() and app.project.dirty
 
 
+def check_rigid_scale(app, directory):
+    start_sample(app)
+    app.save_project(directory / ("강체_실험_" + "long-project-name-" * 6 + ".kproj"))
+    finish_project(app)
+    doc = app.scene_edits.doc
+    revision = doc.history.revision
+    ball = app.scene.get_prim_at_path("/Ball")
+    before = np.asarray(ball.compute_local_matrix()).copy()
+    rejected = app.execute(
+        doc.id,
+        "scene.set_local_transform",
+        {
+            "path": "/Ball",
+            "translation": [4, 0, 0],
+            "scale": [2, 1, 1],
+        },
+    )
+    assert rejected["code"] == "UNSUPPORTED", rejected
+    app.set_interaction_mode(ke.InteractionMode.EDIT)
+    app.set_gizmo_operation(ke.GizmoOperation.SCALE)
+    app.update_and_draw()
+    assert app.get_gizmo_operation() == ke.GizmoOperation.TRANSLATE_ROTATE
+    drag(app, 1010, 600, 45, 0)  # Inspector Scale X
+    np.testing.assert_array_equal(ball.compute_local_matrix(), before)
+    assert doc.history.revision == revision and not app.project.dirty
+    click(app, 625, 10)  # Step
+    app.update_and_draw()
+    assert app._physics_preview_active and ball.get_world_translation().z < before[2, 3]
+    click(app, 681, 10)  # Stop
+    assert not app._physics_preview_active
+    app.save_project()
+    finish_project(app)
+    body = ball.get_rigid_body_component()
+    assert app._editor_action("velocity", "/Ball")
+    body.set_initial_velocity([0.2, 0, 0], [0, 0, 0])
+    assert app._editor_action("velocity", "/Ball")
+    body.set_initial_velocity([0.45, 0, 0], [0, 1, 0])
+    app.scene_edits.finish()
+    assert app.project.dirty
+    doc.ui("history.undo")
+    assert body.linear_velocity.x == body.angular_velocity.y == 0
+    assert not app.project.dirty
+    doc.ui("history.redo")
+    assert np.isclose(body.linear_velocity.x, 0.45) and body.angular_velocity.y == 1
+    doc.ui("history.undo")
+    app.scene.define_prim("/NewCamera", ke.scene.PrimType.CAMERA).add_camera_component()
+    app.update_and_draw()
+    assert not doc.history.future
+
+
 def check_pending_pose(app, directory):
     edit = app.open_motion()
     app.save_project(directory / "pose.kproj")
@@ -317,5 +368,6 @@ if __name__ == "__main__":
         run_session([], check_native_components, directory)
         run_session([], check_external_edits, directory)
         run_session([], check_startup_error, directory)
+        run_session([], check_rigid_scale, directory, width=1280, height=800)
         run_session([], check_pending_pose, directory)
     print("PASS: integrated project file commands and pending saves")

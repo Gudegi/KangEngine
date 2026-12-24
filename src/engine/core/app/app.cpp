@@ -3164,6 +3164,11 @@ void App::renderSelectionGizmo(Camera& camera, const ImVec2& rectMin,
     if (!target || (!isPreviewPrim(target) &&
                     !canEditScenePrim(target->getPath(), true)))
         return;
+    // A scale tool selected before switching objects can still be active.
+    if ((_gizmo.operation() == GizmoOperation::Scale ||
+         _gizmo.operation() == GizmoOperation::Universal) &&
+        _colliders.requiresRigidTransform(target))
+        _gizmo.setOperation(GizmoOperation::TranslateRotate);
     glm::mat4 transform = target->computeModelMatrix();
 
     if (_gizmo.manipulateTransform(camera, transform, rectMin.x, rectMin.y,

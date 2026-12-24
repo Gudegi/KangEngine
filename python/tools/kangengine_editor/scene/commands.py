@@ -149,7 +149,8 @@ class SceneEdits:
             ),
         }
         for kind, label in (("transform", "Transform"), ("state", "Object state"), ("tint", "Tint"),
-                            ("lens", "Camera lens"), ("light", "Light emission")):
+                            ("lens", "Camera lens"), ("light", "Light emission"),
+                            ("velocity", "Initial velocity")):
             operations["scene." + kind] = Command(label, {}, self._replace, kind="internal")
         self.doc = editor.commands.open(
             "Scene", self.history, operations, install=self._install, busy=lambda: self.gesture is not None,
@@ -213,13 +214,19 @@ class SceneEdits:
         if prim.get_children():
             raise Rejected("UNSUPPORTED", "Remote transforms require a leaf prim")
         old = state.get(path, self._read(path))
-        matrix = _update_transform(old.local, translation, rotation_wxyz, scale)
+        matrix = _update_transform(prim, old.local, translation, rotation_wxyz, scale)
         return self._replace(state, path=path, value=old.with_matrix(matrix))
 
     def _values(self, item):
         tint = item.tint
         values = dict(local=np.asarray(item.local).tolist(), active=item.active, visible=item.visible,
                       policy=item.policy.name, tint=[tint.x, tint.y, tint.z, tint.w] if tint else None)
+        if item.initial_velocity is not None:
+            linear, angular = item.initial_velocity
+            values["initial_velocity"] = dict(
+                linear_m_s=[linear.x, linear.y, linear.z],
+                angular_rad_s=[angular.x, angular.y, angular.z],
+            )
         if self.editor._has_linked_stage:
             lens, light = item.lens, item.emission
             if lens is not None:

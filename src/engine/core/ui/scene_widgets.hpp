@@ -18,6 +18,7 @@
 #endif
 #include "engine/core/app/scene_physics_preview.hpp"
 #include <string_view>
+#include <functional>
 #include <optional>
 #ifndef GLM_ENABLE_EXPERIMENTAL
 #define GLM_ENABLE_EXPERIMENTAL
@@ -65,7 +66,8 @@ physicsControls(float right, bool running,
 
     ImGui::PushID("ScenePhysics");
     if (compact) {
-        if (PanelLayout::menuBarButton(icon, failed ? tip : "Physics", running))
+        const auto menuIcon = std::string(icon) + " " ICON_FA_CARET_DOWN;
+        if (PanelLayout::menuBarButton(menuIcon.c_str(), failed ? tip : "Physics controls", running))
             ImGui::OpenPopup("Physics");
         if (ImGui::BeginPopup("Physics")) {
             if (ImGui::MenuItem(label))
@@ -193,7 +195,8 @@ inline void inspectSceneBody(SceneColliders& state, Scene::Prim& prim,
 }
 
 inline void physicsSummary(const Scene::Prim& prim, bool* showColliders,
-                           int pickedShapeIdx, bool readOnly) {
+                           int pickedShapeIdx, bool readOnly,
+                           const std::function<bool()>& beginVelocityEdit = {}) {
     if (const auto body = prim.getRigidBodyComponent()) {
         EditorWidgets::section("Rigid body");
         EditorWidgets::propertyRow("Type", body->isDynamic() ? "Dynamic" : "Static");
@@ -234,7 +237,7 @@ inline void physicsSummary(const Scene::Prim& prim, bool* showColliders,
             auto angular = body->angularVelocity();
             bool changed = EditorWidgets::vector3("Initial velocity (m/s)", &linear.x, 0.01f, false);
             changed |= EditorWidgets::vector3("Initial angular velocity (rad/s)", &angular.x, 0.01f, false);
-            if (changed)
+            if (changed && (!beginVelocityEdit || beginVelocityEdit()))
                 body->setInitialVelocity(linear, angular);
         }
         ImGui::EndDisabled();
