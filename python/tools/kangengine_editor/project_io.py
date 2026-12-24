@@ -70,14 +70,24 @@ class ProjectData:
     addons: dict[str, bytes]
 
 
+def addon_entry(owner, key):
+    """Use the same path rules for archive entries and add-on registrations."""
+    for token in (owner, key):
+        if (
+            not isinstance(token, str)
+            or token in (".", "..")
+            or not ADDON_ID.fullmatch(token)
+        ):
+            raise ValueError(f"Invalid add-on entry: {owner}/{key}")
+    return f"addons/{owner}/{key}.json"
+
+
 def _check_addon(name):
     parts = name.split("/")
     if len(parts) != 3 or parts[0] != "addons" or not parts[2].endswith(".json"):
         raise ValueError(f"Unexpected project entry: {name}")
 
-    for token in (parts[1], parts[2][:-5]):
-        if token in (".", "..") or not ADDON_ID.fullmatch(token):
-            raise ValueError(f"Invalid add-on entry: {name}")
+    addon_entry(parts[1], parts[2][:-5])
 
 
 def write_project(stream: BinaryIO, snapshot: ProjectSnapshot) -> None:

@@ -52,7 +52,7 @@ def engine_status(app) -> dict:
         "up_axis": app.up_axis.name,
         "units": {
             "length": "scene_unit",
-            "meters_per_unit": None,
+            "meters_per_unit": app._scene_viewport_info()[0] if editor else None,
             "time": "second",
             "angle": "radian",
         },

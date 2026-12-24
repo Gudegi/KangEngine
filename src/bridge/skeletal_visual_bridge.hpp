@@ -39,6 +39,8 @@ struct SkeletalVisualConfig {
     int segments = 8;
     bool visible = true;
     bool showJoints = true;
+    // ExternalBuffer poses bypass the preview parent and its unit conversion.
+    float displayScale = 1.0f;
 };
 
 class SkeletalVisualBridge {

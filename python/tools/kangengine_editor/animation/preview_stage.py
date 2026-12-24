@@ -92,11 +92,21 @@ def frame_preview(app, points, *, side_offset=0.0):
     span = upper - lower
     aspect = app.get_render_width() / max(1, app.get_render_height())
     half_fov = np.radians(app.get_camera().get_fov()) * 0.5
-    height = max(span[up], span[0] / max(aspect, 0.5), 0.25)
+    height = max(span[up], span[0] / max(aspect, 0.5), 0.25 * app.preview_units_per_meter)
     distance = 0.68 * height / np.tan(half_fov) + span[depth] * 0.5
     offset = stage_vector(app.up_axis, side_offset, 0.14, 1)
     app.set_camera_view(position=center + distance * np.asarray(offset), target=center)
     return center, height
+
+
+def motion_to_scene(app, up_axis):
+    """Map column vectors from motion meters to scene units, preserving the X axis."""
+    matrix = np.eye(4, dtype=np.float32)
+    if up_axis != app.up_axis:
+        sign = 1 if up_axis == ke.UpAxis.Y else -1
+        matrix[1:3, 1:3] = [[0, -sign], [sign, 0]]
+    matrix[:3, :3] *= app.preview_units_per_meter
+    return matrix
 
 
 class PreviewStage:
@@ -107,13 +117,14 @@ class PreviewStage:
         self.up_axis = up_axis
         self.path = f"{app._motion_preview_root()}/{name}"
         self.root = app.scene.define_prim(self.path, ke.scene.PrimType.XFORM)
-        self.basis = np.eye(4, dtype=np.float32)
+        self.units_per_meter = app.preview_units_per_meter
+        self.basis = motion_to_scene(app, up_axis)
         self.rotation = None
+        # Skeleton instances receive their scale separately from the root rotation.
         if up_axis != app.up_axis:
-            # Keep side-by-side placement on X when changing the vertical axis.
-            sign = 1 if up_axis == ke.UpAxis.Y else -1
-            self.basis[1:3, 1:3] = [[0, -sign], [sign, 0]]
-            self.rotation = matrix_to_quat_wxyz(torch.from_numpy(self.basis[:3, :3]))
+            self.axes = self.basis[:3, :3] / self.units_per_meter
+            self.rotation = matrix_to_quat_wxyz(torch.from_numpy(self.axes))
+        if self.rotation is not None or self.units_per_meter != 1:
             self.root.set_local_matrix(self.basis.T.copy())
 
     def setup_studio(self):
@@ -127,13 +138,13 @@ class PreviewStage:
 
     def points(self, points):
         points = np.asarray(points, dtype=np.float32)
-        if self.rotation is None:
+        if self.rotation is None and self.units_per_meter == 1:
             return points
         return points @ self.basis[:3, :3].T
 
     def display_state(self, state):
         if self.rotation is not None:
-            return place_skeleton(state, self.basis[:3, :3], self.rotation)
+            return place_skeleton(state, self.axes, self.rotation)
         return state
 
     def set_camera(self, position, target):

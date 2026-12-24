@@ -161,7 +161,8 @@ def ik(monkeypatch):
     app.get_delta_time.return_value = 1 / 60
     app.playback_controller = PlaybackController()
     editor = IKRetargetConfigEditor(app)
-    editor.stage = SimpleNamespace(path="/IK", app=app, up_axis=ke.UpAxis.Z, display_state=lambda state: state)
+    editor.stage = SimpleNamespace(path="/IK", app=app, up_axis=ke.UpAxis.Z,
+                                   units_per_meter=1.0, display_state=lambda state: state)
     monkeypatch.setattr(ik_retarget_editor, "frame_subjects", Mock())
     app.scene.native.get_prim_at_path.return_value = None
     monkeypatch.setattr(ke.visual.SkeletalVisual, "define", Mock(side_effect=Mock))
@@ -379,7 +380,7 @@ def test_changed_settings_block_stale_result_and_save(ik, monkeypatch):
 @pytest.fixture
 def mapped_ik():
     editor = IKRetargetConfigEditor(Mock())
-    editor.stage = Mock(up_axis=ke.UpAxis.Z, display_state=lambda state: state)
+    editor.stage = Mock(up_axis=ke.UpAxis.Z, units_per_meter=1.0, display_state=lambda state: state)
     editor.app.get_delta_time.return_value = 0.0
     editor.source_motion = walking_clip()
     root, joint = editor.source_motion.node_names()[:2]
@@ -415,8 +416,9 @@ def test_mapping_issues_distinguish_shared_sources_and_duplicate_targets(mapped_
 
 
 @pytest.mark.parametrize("up_axis", [ke.UpAxis.Y, ke.UpAxis.Z])
-def test_preview_floor_keeps_motion_and_vertical_travel(monkeypatch, up_axis):
-    app = Mock(up_axis=up_axis)
+@pytest.mark.parametrize("scale", [1.0, 100.0])
+def test_preview_floor_keeps_motion_and_vertical_travel(monkeypatch, up_axis, scale):
+    app = Mock(up_axis=up_axis, preview_units_per_meter=scale)
     stage = PreviewStage(app, "Angle", ke.UpAxis.Y)
     monkeypatch.setattr(ke.visual.SkeletalVisual, "define", Mock())
     motion = walking_clip()
@@ -425,7 +427,9 @@ def test_preview_floor_keeps_motion_and_vertical_travel(monkeypatch, up_axis):
     preview.align_floor()
     first = preview.points()[0].copy()
     preview.apply_frame(25)
-    np.testing.assert_allclose(preview.points()[0] - first, stage.points(roots[25] - roots[0]), atol=1e-6)
+    np.testing.assert_allclose(
+        (preview.points()[0] - first) / scale, stage.points(roots[25] - roots[0]) / scale, atol=1e-6
+    )
     np.testing.assert_array_equal(motion.root_translations(), roots)
 
 
@@ -452,7 +456,8 @@ def test_ik_preview_follows_source_root(mapped_ik):
 @pytest.fixture
 def g1_editor(monkeypatch):
     editor = IKRetargetConfigEditor(Mock())
-    editor.stage = SimpleNamespace(path="/IK", app=editor.app, up_axis=ke.UpAxis.Z, display_state=lambda state: state)
+    editor.stage = SimpleNamespace(path="/IK", app=editor.app, up_axis=ke.UpAxis.Z,
+                                   units_per_meter=1.0, display_state=lambda state: state)
     editor.app.scene.native.get_prim_at_path.return_value = None
     pair = Path(__file__).resolve().parents[3] / "assets/retarget/ik/pairs"
     load = Mock(return_value=Mock())
@@ -802,7 +807,7 @@ def test_ik_target_shares_one_mjcf_description(monkeypatch):
     app = Mock(up_axis=ke.UpAxis.Z)
     app.scene.native = ke.scene.create_backend(ke.scene.BackendType.NATIVE)
     editor = IKRetargetConfigEditor(app)
-    editor.stage = SimpleNamespace(path="/IK", points=np.asarray)
+    editor.stage = SimpleNamespace(path="/IK", units_per_meter=1.0, points=np.asarray)
     mjcf = Path(ke.__file__).resolve().parent / "assets/characters/kw/kw5.xml"
     profile = SimpleNamespace(
         visual_skeleton=mjcf, joint_order=(), rest_configuration=(),
@@ -831,7 +836,7 @@ def test_ik_target_shares_one_mjcf_description(monkeypatch):
 
 
 def test_preview_stage_points_keep_identity_and_convert_axes():
-    app = Mock(up_axis=ke.UpAxis.Z)
+    app = Mock(up_axis=ke.UpAxis.Z, preview_units_per_meter=1.0)
     points = np.asarray([[1, 2, 3]], dtype=np.float32)
     assert PreviewStage(app, "Z", ke.UpAxis.Z).points(points) is points
     converted = PreviewStage(app, "Y", ke.UpAxis.Y).points(points)
@@ -974,7 +979,7 @@ def test_mixed_rate_previews_use_the_source_clock(loop):
 def test_preview_samples_once_in_local_space_before_world_conversion(
     monkeypatch, child
 ):
-    stage = Mock()
+    stage = Mock(units_per_meter=1.0)
 
     def world_space(state):
         state.set_root_translation((5.0, 6.0, 7.0))

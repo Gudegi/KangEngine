@@ -626,9 +626,12 @@ class Editor(MotionTools, SceneEditor):
         edit = self.tools.get("Edit")
         if name == "Edit" and edit is not None and edit.stage is None:
             try:
-                edit.setup()
+                defer_skin = self._interactive_start and edit.document.skin is not None
+                edit.setup(defer_skin=defer_skin)
                 if edit.command_doc.session is None:
                     self.commands.attach(edit.command_doc)
+                if defer_skin:
+                    edit.load_linked_skin()
             except BaseException:
                 controller.remove_target(edit.timeline)
                 if edit.stage is not None:

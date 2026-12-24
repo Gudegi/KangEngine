@@ -107,11 +107,18 @@ buildTransforms(size_t count, StartAt startAt, EndAt endAt, ColorAt colorAt,
 std::pair<std::vector<glm::mat4>, std::vector<glm::vec4>>
 buildTransforms(const std::vector<glm::vec3>& starts,
                 const std::vector<glm::vec3>& ends,
-                const std::vector<glm::vec4>& colors, TransformFn makeFn) {
-    return buildTransforms(
+                const std::vector<glm::vec4>& colors, TransformFn makeFn,
+                float worldScale = 1.0f) {
+    auto instances = buildTransforms(
         starts.size(), [&](size_t i) { return starts[i]; },
         [&](size_t i) { return ends[i]; },
         [&](size_t i) { return pickColor(colors, i); }, makeFn);
+    if (worldScale != 1.0f) {
+        const auto scale = glm::scale(glm::mat4(1.f), glm::vec3(worldScale));
+        for (auto& transform : instances.first)
+            transform = scale * transform;
+    }
+    return instances;
 }
 
 std::pair<std::vector<glm::mat4>, std::vector<glm::vec4>>
@@ -261,9 +268,9 @@ RenderableHandle DebugDraw::logLines(App* app, Material* material,
                                      const std::vector<glm::vec3>& starts,
                                      const std::vector<glm::vec3>& ends,
                                      const std::vector<glm::vec4>& colors,
-                                     float radius, int segments) {
+                                     float radius, int segments, float worldScale) {
     auto component = logLineComponent(app, material, path, starts, ends, colors,
-                                      radius, segments);
+                                      radius, segments, worldScale);
     return component ? app->getSceneRenderSystem().handle(*component)
                      : InvalidHandle;
 }
@@ -271,14 +278,14 @@ RenderableHandle DebugDraw::logLines(App* app, Material* material,
 std::shared_ptr<RenderComponent> DebugDraw::logLineComponent(
     App* app, Material* material, const std::string& path,
     const std::vector<glm::vec3>& starts, const std::vector<glm::vec3>& ends,
-    const std::vector<glm::vec4>& colors, float radius, int segments) {
+    const std::vector<glm::vec4>& colors, float radius, int segments, float worldScale) {
     if (!app || !material || !app->getScene())
         return nullptr;
 
     validateLineInputs("DebugDraw::logLines", starts, ends, colors);
 
     auto [transforms, instanceColors] =
-        buildTransforms(starts, ends, colors, makeLineTransform);
+        buildTransforms(starts, ends, colors, makeLineTransform, worldScale);
     if (transforms.empty())
         return nullptr;
 
@@ -333,12 +340,12 @@ RenderableHandle DebugDraw::logLines(App* app, Material* material,
 void DebugDraw::updateLines(App* app, RenderableHandle handle,
                             const std::vector<glm::vec3>& starts,
                             const std::vector<glm::vec3>& ends,
-                            const std::vector<glm::vec4>& colors) {
+                            const std::vector<glm::vec4>& colors, float worldScale) {
     if (!app || handle == InvalidHandle)
         return;
     validateLineInputs("DebugDraw::updateLines", starts, ends, colors);
     auto [transforms, instanceColors] =
-        buildTransforms(starts, ends, colors, makeLineTransform);
+        buildTransforms(starts, ends, colors, makeLineTransform, worldScale);
     app->updateRenderableTransforms(handle, transforms, &instanceColors);
 }
 

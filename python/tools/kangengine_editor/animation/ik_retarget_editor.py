@@ -1513,7 +1513,7 @@ class IKRetargetConfigEditor:
             bottom = imgui._editor_mesh_floor(root, self.app.up_axis)
             origin = np.zeros(3, dtype=np.float32)
             if bottom is not None:
-                origin[2] = bottom + self._robot_origin[2]
+                origin[2] = bottom / self.stage.units_per_meter + self._robot_origin[2]
             if solved:
                 origin[:2] = self.solved_q[0, :2]
                 self._result_origin = origin

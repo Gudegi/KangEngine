@@ -44,6 +44,7 @@ from .preview_stage import (
     PreviewStage,
     frame_preview,
     motion_display,
+    motion_to_scene,
     set_motion_display,
 )
 from .retarget_editor_common import RetargetFileDialogs
@@ -206,8 +207,14 @@ class MotionEditor:
         )
 
     def _inspect(self, edits, offset, limit):
-        return dict(inspect_motion(edits, offset, limit), mirror=self.mirror.inspect(edits, offset, limit),
-                    contacts=self.contacts.inspect(offset, limit))
+        # A reopened project can be inspected before the preview is instantiated.
+        return dict(
+            inspect_motion(edits, offset, limit),
+            up_axis="Y", length_unit="meter",
+            motion_to_scene=motion_to_scene(self.app, ke.UpAxis.Y).tolist(),
+            mirror=self.mirror.inspect(edits, offset, limit),
+            contacts=self.contacts.inspect(offset, limit),
+        )
 
     def has_unsaved_edits(self):
         return self.document.history.dirty
@@ -287,9 +294,10 @@ class MotionEditor:
         self.command_doc.ui("motion.apply_preview", edits=edits)
 
     def setup(
-        self, skin: Clip | LoadedClip | LinkedSkin | None = None
+        self, skin: Clip | LoadedClip | LinkedSkin | None = None, *, defer_skin=False
     ) -> None:
         # A replacement preview can coexist with the old one during setup.
+        self._resume_skin = False
         self.stage = PreviewStage(self.app, f"Edit_{self.command_doc.id}", ke.UpAxis.Y)
         self.app.playback_controller.add_target(self.timeline, initial_playing=False)
 
@@ -309,21 +317,23 @@ class MotionEditor:
 
         self.size = max(float(np.ptp(joints, axis=0).max()), 0.1)
         materials = self.app.create_standard_materials()
+        config = ke.visual.SkeletalVisualConfig(
+            bone_radius=self.size * 0.012,
+            joint_radius=self.size * 0.022,
+            bone_color=ke.preset_rgba(ke.ColorType.STEEL_BLUE),
+            joint_color=ke.preset_rgba(ke.ColorType.PASTEL_CYAN),
+        )
+        config._display_scale = self.stage.units_per_meter
         self.skeleton = ke.visual.SkeletalVisual.define(
             app=self.app,
             path=f"{self.stage.path}/Actor",
             state=self.stage.display_state(self.result.motion.frame(self.frame)),
             material=self.app.rig_material() if has_skin else materials.common,
-            config=ke.visual.SkeletalVisualConfig(
-                bone_radius=self.size * 0.012,
-                joint_radius=self.size * 0.022,
-                bone_color=ke.preset_rgba(ke.ColorType.STEEL_BLUE),
-                joint_color=ke.preset_rgba(ke.ColorType.PASTEL_CYAN),
-            ),
+            config=config,
         )
         self.skeleton.set_bone_pickable(False)
         self.skeleton.set_joint_pickable(True)
-        if has_skin:
+        if has_skin and not defer_skin:
             self._setup_skin(skin)
 
         # Keep the scene-owned gizmo separate from the instanced trail points.
@@ -342,6 +352,22 @@ class MotionEditor:
         self.handle.set_base_color(ke.preset_rgba(ke.ColorType.ORANGE))
         self.handle.set_casts_shadow(False)
         self.resume()
+
+    def load_linked_skin(self):
+        self._resume_skin = False
+        settings = self.document.skin
+
+        def load():
+            try:
+                skin = yield from LinkedSkin.load(self.app, settings)
+            except GeneratorExit:
+                # Switching tools cancels uploads but keeps the skeleton alive.
+                self._resume_skin = True
+                raise
+            self._setup_skin(skin)
+            self._displayed_state = None
+
+        self.app.loading.start(Path(settings.path).name, load(), document=self.command_doc)
 
     def _setup_skin(self, skin):
         path = f"{self.stage.path}/Skin"
@@ -401,6 +427,8 @@ class MotionEditor:
         self.handle.set_visible(True)
         self.app.set_interaction_mode(ke.InteractionMode.EDIT)
         self._sync_gizmo()
+        if self._resume_skin:
+            self.load_linked_skin()
 
     def pre_render(self) -> None:
         if self.pending is None:
@@ -786,7 +814,7 @@ class MotionEditor:
                 elif frame_idx in keys:
                     color = ke.ColorType.ORANGE
                 colors.append(ke.preset_rgba(color))
-            self.trail.update_spheres(path, radii=0.009 * self.size, colors=colors)
+            self.trail.update_spheres(path, radii=0.009 * self.size * self.stage.units_per_meter, colors=colors)
 
     def _select_contact_range(self) -> None:
         start, stop = self.contacts.nearest(self.joint_idx, self.frame)

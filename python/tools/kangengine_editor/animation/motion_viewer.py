@@ -133,6 +133,7 @@ class Clip:
 class MotionTools:
     """Shared motion preview and controls for an initialized App."""
 
+    preview_units_per_meter = 1.0
     sequencer: ke.MotionSequencerPanel | None = None
     contacts: ui.MotionContacts | None = None
     _rig_material = None
@@ -291,18 +292,16 @@ class MotionTools:
     def _create_skeleton(self, path, motion, material):
         points = np.asarray(motion.frame(0).compute_global_matrices())[:, :3, 3]
         size = max(float(np.ptp(points, axis=0).max()), 0.1)
+        config = visual.SkeletalVisualConfig(
+            bone_color=ke.preset_rgba(ke.ColorType.STEEL_BLUE),
+            joint_color=ke.preset_rgba(ke.ColorType.PASTEL_CYAN),
+            bone_radius=size * 0.012,
+            joint_radius=size * 0.018,
+            segments=12,
+        )
+        config._display_scale = self.preview_units_per_meter
         return visual.SkeletalVisual.define(
-            app=self,
-            path=path,
-            material=material,
-            motion=motion,
-            config=visual.SkeletalVisualConfig(
-                bone_color=ke.preset_rgba(ke.ColorType.STEEL_BLUE),
-                joint_color=ke.preset_rgba(ke.ColorType.PASTEL_CYAN),
-                bone_radius=size * 0.012,
-                joint_radius=size * 0.018,
-                segments=12,
-            ),
+            app=self, path=path, material=material, motion=motion, config=config,
         )
 
     def _load_articulation(self, path: str) -> tuple[Clip, str]:
@@ -388,7 +387,12 @@ class MotionTools:
         if slot == "skeletal":
             self.loading.cancel()
         self.clip_id += 1
-        path = f"{self._motion_preview_root()}/Subjects/{slot}_{self.clip_id}"
+        subjects = f"{self._motion_preview_root()}/Subjects"
+        scale = self.preview_units_per_meter
+        if scale != 1:
+            parent = self.scene.define_prim(subjects, scene.PrimType.XFORM)
+            parent.set_local_scale(ke.Vec3(scale, scale, scale))
+        path = f"{subjects}/{slot}_{self.clip_id}"
         try:
             clip, detail = load(path, *args)
             clip.align_floor(self, path)
@@ -493,9 +497,9 @@ class MotionTools:
         if not points:
             # An empty studio has a Y-up floor and no subject bounds yet.
             points.append(np.array([[-0.6, 0.0, -0.25], [0.6, 1.7, 0.25]]))
+        bounds = points[0] if len(points) == 1 else np.concatenate(points)
         center, size = frame_preview(
-            self,
-            points[0] if len(points) == 1 else np.concatenate(points),
+            self, bounds * self.preview_units_per_meter,
             side_offset=SINGLE_VIEW_OFFSET if len(points) == 1 else 0.0,
         )
         if self.floor is not None:
@@ -579,7 +583,8 @@ class MotionTools:
 
     def _draw_motion_overlay(self):
         if self.contacts and self.clips["skeletal"].visible:
-            self.contacts.draw_overlay(self, self.clips["skeletal"].stage_points)
+            clip = self.clips["skeletal"]
+            self.contacts.draw_overlay(self, lambda p: clip.stage_points(p) * self.preview_units_per_meter)
             if "articulation" in self.clips and self.clips["articulation"].visible:
                 ui.viewport_pair(self, "Character", "Robot")
 

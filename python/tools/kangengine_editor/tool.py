@@ -20,6 +20,7 @@ class EditorTool:
         self.key_tracks = TimelineTracks(self.sequencer)
         self._callback_error = ""
         self.command_doc = None
+        self._project_data = None
         self._contacts = None
         self._subscriptions = []
 
@@ -40,11 +41,18 @@ class EditorTool:
                 info["contacts"] = contacts.inspect(offset, limit)
             return info
 
+        codec = editor.registry.project_data.get(name)
+        if codec:
+            data = editor.project.addon_data
+            state = data.restore(codec, state, prepare, install)
         self.command_doc = editor.commands.open(
             name, state, commands, prepare=prepare, install=install, describe=describe,
             inspect=inspect if mirror or contacts else None,
             busy=lambda: self.key_tracks.dragging, cancel=self.key_tracks.cancel,
         )
+        if codec:
+            data.bind(codec, self.command_doc)
+            self._project_data = data
         return self.command_doc
 
     def on_change(self, listener):
@@ -55,6 +63,9 @@ class EditorTool:
             remove()
         self._subscriptions.clear()
         if self.command_doc:
+            if self._project_data:
+                self._project_data.detach(self.command_doc.name)
+                self._project_data = None
             self.editor.commands.close(self.command_doc.name)
             self.command_doc = None
 

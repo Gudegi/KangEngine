@@ -1307,6 +1307,17 @@ def check_skinned_motion(app, directory):
     direct = app.tools["Edit"]
     assert direct.surface is not None and direct.last_frame == 31
 
+    # Returning to a suspended skeleton must resume its cancelled skin load.
+    app.close_motion()
+    app._interactive_start = True
+    app.activate("Edit")
+    assert app.loading.job and direct.surface is None
+    app.activate("Viewer")
+    assert not app.loading.job
+    app.activate("Edit")
+    finish_load(app)
+    assert direct.surface is not None, app.loading.error
+
 
 def check_joint_rotation(app):
     edit = app.tools["Edit"]

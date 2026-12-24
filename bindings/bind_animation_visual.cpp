@@ -223,6 +223,7 @@ void bind_animation_visual(py::module& m) {
                        "Radius used for bone line geometry.")
         .def_readwrite("joint_radius", &SkeletalVisualConfig::jointRadius,
                        "Radius used for joint point geometry.")
+        .def_readwrite("_display_scale", &SkeletalVisualConfig::displayScale)
         .def_readwrite("segments", &SkeletalVisualConfig::segments,
                        "Segment count for generated round geometry.")
         .def_readwrite("visible", &SkeletalVisualConfig::visible,

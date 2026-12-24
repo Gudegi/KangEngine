@@ -67,7 +67,7 @@ class ProjectFiles:
         ):
             raise RuntimeError("Finish the current edit first.")
 
-    def save(self, path):
+    def save(self, path, *, omit=None):
         project = self.app.project
         save_as = path is not None
         path = Path(path).expanduser().resolve() if path is not None else project.path
@@ -75,7 +75,7 @@ class ProjectFiles:
             raise ValueError("Choose a .kproj project filename.")
 
         # Only immutable captures and identifiers cross the publication boundary.
-        snapshot = project.capture(self.app, path)
+        snapshot = project.capture(self.app, path, omit=omit)
         steps = self._publish(
             path,
             snapshot,
@@ -104,6 +104,7 @@ class ProjectFiles:
         if save_as:
             project.set_destination(path)
         project.scene.mark_saved(state, structural_revision)
+        project.addon_data.mark_saved(snapshot)
         project.saved_source = project.source
         project.saved_motion_id = motion_id
         if project.motion is not None and project.motion_id == motion_id:
@@ -374,6 +375,8 @@ class ProjectFiles:
             dirty = app.unsaved_documents()
 
         project_names = {"Scene", "Edit"}
+        if app.commands.documents:
+            project_names.update(app.project.addon_data.bound)
         discard = {"import": "Replace", "remove": "Remove"}.get(action, "Discard")
         for name in dirty:
             doc = app.commands.documents.get(name)

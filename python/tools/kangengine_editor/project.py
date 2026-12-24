@@ -11,6 +11,7 @@ from uuid import uuid4
 from kangengine.animation._editing.motion_document import MotionDocument
 from kangengine.scene import has_usd_support
 
+from .project_addons import ProjectAddons
 from .project_io import (
     USD_EXTENSIONS,
     LinkedScene,
@@ -28,6 +29,14 @@ class MissingSource(ValueError):
     """A project can be retried with a different USD source."""
 
 
+@dataclass(frozen=True, kw_only=True)
+class ProjectSave(ProjectSnapshot):
+    """Keep immutable save points out of the archive and independent of live tools."""
+
+    # Entry -> immutable state at capture.
+    addon_states: dict[str, object]
+
+
 @dataclass
 class Project:
     """Keep the project destination and editable clip separate from scene exports."""
@@ -40,14 +49,18 @@ class Project:
     saved_motion_id: str | None = None
     saved_source: Path | None = None
     _revision: int = 0
-    addons: dict[str, bytes] = field(default_factory=dict)
+    addon_data: ProjectAddons = field(default_factory=ProjectAddons)
     # Reopening the same file starts a distinct editing session.
     id: str = field(default_factory=lambda: uuid4().hex, init=False)
 
     @property
+    def addons(self):
+        return self.addon_data.records
+
+    @property
     def revision(self):
         motion = self.motion.history.revision if self.motion else 0
-        return self._revision + self.scene.revision + motion
+        return self._revision + self.scene.revision + motion + self.addon_data.revision
 
     @property
     def motion_dirty(self):
@@ -61,6 +74,7 @@ class Project:
             self.scene.dirty
             or self.source != self.saved_source
             or self.motion_dirty
+            or self.addon_data.dirty
         )
 
     def set_destination(self, path: Path):
@@ -75,7 +89,7 @@ class Project:
         self.motion = edit.document if edit else None
         self.motion_id = edit.command_doc.id if edit else None
 
-    def capture(self, app, path: Path) -> ProjectSnapshot:
+    def capture(self, app, path: Path, *, omit=None) -> ProjectSave:
         """Capture committed documents for Save As without changing live paths."""
         directory = path.expanduser().resolve().parent
         app.files.check_idle()
@@ -97,7 +111,8 @@ class Project:
         else:
             scene = app._capture_scene(str(directory))
         motion = self.motion.capture(directory) if self.motion is not None else None
-        return ProjectSnapshot(scene, motion, self.addons.copy())
+        records, states = self.addon_data.capture(omit)
+        return ProjectSave(scene, motion, records, addon_states=states)
 
 
 @dataclass(frozen=True)
@@ -136,7 +151,8 @@ class PreparedProject:
         if project.motion is not None:
             edit = MotionEditor(app, project.motion, prepared=data.motion)
             project.motion_id = project.saved_motion_id = edit.command_doc.id
-        project.addons = data.records or {}
+        if data.records is not None:
+            project.addon_data.prepare(data.records, app.registry)
         return cls(project, data.scene, edit, revisions, discard)
 
     @staticmethod

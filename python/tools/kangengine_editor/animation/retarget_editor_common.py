@@ -199,7 +199,7 @@ def floor_delta(app, points, surface_path=None):
         root = app.scene.native.get_prim_at_path(surface_path)
         bottom = imgui._editor_mesh_floor(root, app.up_axis)
         if bottom is not None:
-            return -bottom
+            return -bottom / app.preview_units_per_meter
     up = 2 if app.up_axis == ke.UpAxis.Z else 1
     return JOINT_RADIUS - float(points[:, up].min())
 
@@ -321,6 +321,7 @@ class RetargetMotionPreview:
         self.offset = tuple(float(value) for value in offset)
         self.origin = (0.0, 0.0, 0.0)
         visual_config = ke.visual.SkeletalVisualConfig() if config is None else config
+        visual_config._display_scale = stage.units_per_meter
         self.visual = ke.visual.SkeletalVisual.define(
             app=stage.app,
             material=material,
@@ -371,14 +372,14 @@ class RetargetMotionPreview:
         if self._points is None:
             self._points = np.asarray(self.display_state.compute_global_matrices())[
                 :, :3, 3
-            ]
+            ] * self.stage.units_per_meter
         return self._points
 
     def align_floor(self):
         # Sample once at the start of a clip. Re-snapping every frame erases jumps.
         self.apply_frame(0)
         path = f"{self.path}/surface" if self.surface is not None else None
-        delta = floor_delta(self.stage.app, self.points(), path)
+        delta = floor_delta(self.stage.app, self.points() / self.stage.units_per_meter, path)
         root = self.motion.root_translation(0)
         if self.stage.up_axis == ke.UpAxis.Z:
             self.origin = (root.x, root.y, self.origin[2] - delta)

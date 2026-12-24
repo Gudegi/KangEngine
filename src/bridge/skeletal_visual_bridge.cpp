@@ -54,24 +54,29 @@ void SkeletalVisualBridge::applyState(const Animation::SkeletonState& state) {
     if (!_app || !_material)
         return;
 
-    const Animation::SkeletonBoneLines bones = Animation::boneLines(state);
+    const float scale = _config.displayScale;
+    const auto bones = Animation::boneLines(state);
     const std::vector<glm::vec4> boneColors =
         repeatedColor(bones.starts.size(), _config.boneColor);
 
     if (_boneHandle == InvalidHandle) {
         _boneHandle = Scene::DebugDraw::logLines(
             _app, _material, _basePath + "/bones", bones.starts, bones.ends,
-            boneColors, _config.boneRadius, _config.segments);
+            boneColors, _config.boneRadius, _config.segments, scale);
         _app->setRenderableCastsShadow(_boneHandle, false);
         if (auto* prim = _app->getScene()->getPrimAtPath(_basePath + "/bones"))
             prim->setVisible(_config.visible);
     } else {
         Scene::DebugDraw::updateLines(_app, _boneHandle, bones.starts,
-                                      bones.ends, boneColors);
+                                      bones.ends, boneColors, scale);
     }
 
-    const std::vector<glm::vec3> joints = Animation::jointPositions(state);
     if (_config.showJoints || _jointHandle != InvalidHandle) {
+        auto joints = Animation::jointPositions(state);
+        if (scale != 1.f) {
+            for (auto& point : joints)
+                point *= scale;
+        }
         const std::vector<glm::vec4> jointColors =
             repeatedColor(joints.size(), _config.jointColor);
 
@@ -90,7 +95,7 @@ void SkeletalVisualBridge::applyState(const Animation::SkeletonState& state) {
 
         if (_jointHandle != InvalidHandle) {
             _app->updateRenderableTransforms(
-                _jointHandle, jointTransforms(joints, _config.jointRadius),
+                _jointHandle, jointTransforms(joints, _config.jointRadius * scale),
                 &jointColors);
         }
     }

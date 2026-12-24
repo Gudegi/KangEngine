@@ -237,6 +237,7 @@ class EditableSkeleton:
                     visible=True,
                     show_joints=False,
                 )
+                config._display_scale = app.preview_units_per_meter
                 state = self._world_position_state()
                 self.bvh_overlay = visual.SkeletalVisual.define(
                     app=app,
@@ -286,7 +287,7 @@ class EditableSkeleton:
         positions = np.asarray(
             [_vec3_tuple(prim.get_world_translation()) for prim in self.joint_prims],
             dtype=np.float32,
-        )
+        ) / self.app.preview_units_per_meter
         parents = self.tree.parent_indices()
         translations = positions.copy()
         for joint, parent in enumerate(parents):
@@ -346,7 +347,7 @@ class EditableSkeleton:
     def align_floor(self, *, center=False):
         points = np.asarray(
             [_vec3_tuple(j.get_world_translation()) for j in self.joint_prims]
-        )
+        ) / self.app.preview_units_per_meter
         path = f"{self.root_path}/surface" if self.surface else None
         delta = floor_delta(self.app, points, path)
         # Translate only the display group. Bind height remains an explicit edit.
@@ -912,8 +913,9 @@ class RetargetEditor:
         a = self.source_edit.joint_prims[0].get_world_translation()
         b = self.target_edit.joint_prims[0].get_world_translation()
         depth = b.y - a.y if self.app.up_axis == ke.UpAxis.Z else a.z - b.z
+        scale = self.stage.units_per_meter
         target_root.set_local_translation(
-            (current.x + a.x - b.x, current.y, current.z + depth)
+            (current.x + (a.x - b.x) / scale, current.y, current.z + depth / scale)
         )
         self.overlapped = True
 
