@@ -158,6 +158,34 @@ bool Prim::removeChild(const std::string& name) {
     return true;
 }
 
+std::unique_ptr<Prim> Prim::takeChild(Prim& child, size_t& index) {
+    auto it = std::find_if(_children.begin(), _children.end(),
+                           [&](const auto& p) { return p.get() == &child; });
+    if (it == _children.end() || child.containsStagedImport())
+        throw std::invalid_argument("Cannot detach " + child._path);
+    index = size_t(it - _children.begin());
+    auto result = std::move(*it);
+    _children.erase(it);
+    _childrenMap.erase(child._name);
+    child._parent = nullptr;
+    child.observeEdits(nullptr);
+    child.markWorldTransformDirtyRecursive();
+    markStructureChanged();
+    return result;
+}
+
+void Prim::restoreChild(std::unique_ptr<Prim>& child, size_t index) {
+    if (_childrenMap.count(child->_name))
+        throw std::invalid_argument("Object already exists at " + child->_path);
+    _children.reserve(_children.size() + 1);
+    _childrenMap.emplace(child->_name, child.get());
+    child->_parent = this;
+    child->observeEdits(_editObserver);
+    child->markWorldTransformDirtyRecursive();
+    _children.insert(_children.begin() + std::min(index, _children.size()), std::move(child));
+    markStructureChanged();
+}
+
 bool Prim::reparent(Prim& parent) {
     // Registered links must stay siblings for the lifetime of their binding.
     if (_rigidBodyComponent && _rigidBodyComponent->isRegistered() &&

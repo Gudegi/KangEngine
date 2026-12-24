@@ -99,11 +99,12 @@ add-on has its own history. The Edit menu identifies the action and its origin,
 including changes made through MCP. One drag creates one entry. Press **Esc**
 to cancel a preview before applying it.
 
-Scene history covers local transforms, visibility, active state, manipulation
-policy and tint. Deleting an object removes its subtree and the corresponding
-changes from history. You can still undo edits to other objects.
-In **Layout** and **Simulation**, shortcuts control scene history.
-When another tool owns the shortcuts, use the
+Native scene history covers objects created with **Add** or **New from View**,
+deletion from the **Scene** context menu, local transforms,
+visibility, active state, manipulation policy, tint and initial velocities.
+Undoing a deletion restores the entire subtree, including inactive children.
+In **Layout** and **Simulation** the
+shortcuts control scene history. When another tool owns the shortcuts, use the
 **Scene** section of **Edit** for scene changes.
 
 Linked USD history includes supported camera and light overrides.

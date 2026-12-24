@@ -70,8 +70,7 @@ class PyApp : public App {
 
     static void retainPrims(Scene::Prim* prim, py::handle owner) {
         retainView(prim, typeid(Scene::Prim), owner);
-        for (auto* child : prim->getChildren())
-            retainPrims(child, owner);
+        prim->forEachChild([&](auto& child) { retainPrims(&child, owner); });
     }
 
     bool isTextureBorrowed(const Backend::Texture* texture) const override {
@@ -81,6 +80,13 @@ class PyApp : public App {
 
   public:
     using App::App;
+
+    static void setEditorSubtree(App& app, const std::shared_ptr<EditorSubtree>& tree,
+                                 bool present) {
+        app.setSubtreePresent(*tree, present);
+        if (tree->root)
+            retainPrims(tree->root.get(), py::cast(tree));
+    }
 
     std::string sceneOpenWarning() const override {
         py::gil_scoped_acquire gil;
@@ -1369,6 +1375,7 @@ App::PreparedScene prepareUsdScene(const std::string& path,
 } // namespace
 
 void bind_viewer(py::module& m) {
+    py::class_<App::EditorSubtree, std::shared_ptr<App::EditorSubtree>>(m, "_EditorSubtree");
     py::class_<EditorPrimState>(m, "_EditorPrimState")
         .def(py::self == py::self)
         .def("same_native", &EditorPrimState::sameNative)
@@ -1919,6 +1926,9 @@ void bind_viewer(py::module& m) {
         })
         .def("_view_scene_camera", &App::viewSceneCamera, py::arg("path"))
         .def("_set_editor_action", &App::setEditorAction)
+        .def("_editor_subtree", &App::editorSubtree)
+        .def("_set_subtree_present", &PyApp::setEditorSubtree,
+             py::arg("tree").none(false), py::arg("present"))
         .def("_editor_prim", [](App& app, const std::string& path) {
             auto& prim = app.editablePrim(path);
             EditorPrimState state{prim.getTransformComponent()->localOps(),

@@ -25,6 +25,7 @@
 namespace KE {
 
 class Material;
+class App;
 namespace Asset {
 struct RigidDesc;
 class SceneImport;
@@ -69,6 +70,10 @@ enum class ManipulationPolicy {
 // Scene Graph Node (USD Prim처럼)
 class Prim {
   private:
+    friend class ::KE::App;
+    // Editor history retains the original subtree, including inactive children.
+    std::unique_ptr<Prim> takeChild(Prim& child, size_t& index);
+    void restoreChild(std::unique_ptr<Prim>& child, size_t index);
     friend class TransformComponent;
     friend class ScenePhysicsSystem;
     friend class Asset::SceneImport;

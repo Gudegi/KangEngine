@@ -128,6 +128,17 @@ class Editor(MotionTools, SceneEditor):
         return self.commands.documents.get(self.active, self.commands.documents["Scene"])
 
     def _editor_action(self, action, path):
+        if action in ("can_add", "created", "delete"):
+            try:
+                if action != "created":
+                    self.files.check_idle()
+                if action != "can_add":
+                    self.scene_edits.change_tree(path, created=action == "created")
+                self._history_error = ""
+                return True
+            except (ValueError, RuntimeError) as error:
+                self._history_error = str(error)
+                return False
         if action == "project_step":
             self.files.step()
             return True

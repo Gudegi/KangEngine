@@ -492,6 +492,17 @@ class App {
     std::string motionPreviewRoot();
     bool isPreviewPrim(const Scene::Prim* prim) const;
     Scene::Prim& editablePrim(const std::string& path);
+    struct EditorSubtree {
+        std::shared_ptr<Scene::SceneDocument> document;
+        std::weak_ptr<Scene::TransformComponent> identity;
+        std::string path, parent, selected, camera;
+        size_t index = 0;
+        std::unique_ptr<Scene::Prim> root;
+        Scene::SceneEditorState metadata;
+        std::vector<std::shared_ptr<Scene::RenderComponent>> renders;
+    };
+    std::shared_ptr<EditorSubtree> editorSubtree(const std::string& path);
+    void setSubtreePresent(EditorSubtree& tree, bool present);
     bool drawPhysicsInspector();
     void setPhysicsPreviewFactory(Scene::ScenePhysicsPreview::Factory factory) {
         requireOwnerThread();

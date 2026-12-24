@@ -1,7 +1,7 @@
 """Keep a sparse set of edited prim paths, including their authored local operations."""
 
 from collections import deque
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from itertools import islice
 from sys import getsizeof
 
@@ -18,6 +18,22 @@ def _within(path, root):
     return path == root or path.startswith(root + "/")
 
 
+@dataclass
+class _Branch:
+    path: str
+    native: object
+    # Reserve the original edit index for this object even if its path is reused.
+    original: dict = field(default_factory=dict)
+    state: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _TreeChange:
+    branch: _Branch
+    present: bool
+    generation: int
+
+
 class SceneHistory(EditHistory):
     """Keep the current scene index in memory and store only changed paths per entry."""
 
@@ -27,16 +43,18 @@ class SceneHistory(EditHistory):
         self.original = {}
         self.modified = set()
         self.deleted = False
-        self._external = 0
+        self._external = self._generation = 0
         self._saved_structure = self.structural_revision
 
     @property
     def structural_revision(self):
         # Untracked edits must stay dirty even after navigating the tree history.
-        return self._external
+        return self._external, self._generation
 
     @staticmethod
     def _patch_size(patch):
+        if isinstance(patch, _TreeChange):
+            return getsizeof(patch) + getsizeof(patch.branch.native)
         # Both sides of a patch own a path index.
         return 2 * getsizeof(patch) + sum(map(getsizeof, patch.values()))
 
@@ -53,7 +71,29 @@ class SceneHistory(EditHistory):
         before = {path: self.current(path) for path in patch}
         return self._push(before, patch, label, origin)
 
+    def commit_tree(self, branch, present, label):
+        before = _TreeChange(branch, not present, self._generation)
+        after = _TreeChange(branch, present, self.revision + 1)
+        return self._push(before, after, label, "ui")
+
     def _advance(self, patch):
+        if isinstance(patch, _TreeChange):
+            branch = patch.branch
+            if patch.present:
+                self.original.update(branch.original)
+                self.state.update(branch.state)
+                branch.original.clear()
+                branch.state.clear()
+            else:
+                for path in list(self.original):
+                    if _within(path, branch.path):
+                        branch.original[path] = self.original.pop(path)
+                        if path in self.state:
+                            branch.state[path] = self.state.pop(path)
+            self._generation = patch.generation
+            self.revision += 1
+            self._compare_saved()
+            return
         for path, value in patch.items():
             original = self.original[path]
             if value == original:
@@ -87,7 +127,7 @@ class SceneHistory(EditHistory):
 
     def remove(self, root):
         # A direct API removal bypasses the editor and destroys the native prim.
-        self._invalidate(lambda path: _within(path, root))
+        self._invalidate(lambda path: _within(path, root), root)
 
     def external_change(self, paths):
         """Keep unrelated undo entries when native edits replace tracked values."""
@@ -96,7 +136,7 @@ class SceneHistory(EditHistory):
             return
         self._invalidate(paths.__contains__)
 
-    def _invalidate(self, affected):
+    def _invalidate(self, affected, root=None):
         removed = {path for path in self.original if affected(path)}
         for path in removed:
             self.original.pop(path)
@@ -107,6 +147,12 @@ class SceneHistory(EditHistory):
         if self.past:
             kept = deque()
             for entry in self.past:
+                if isinstance(entry.before, _TreeChange):
+                    path = entry.before.branch.path
+                    if root is None or not (_within(path, root) or _within(root, path)):
+                        kept.append(entry)
+                    continue
+                # A prior object with the same path may now be in a detached branch.
                 before = {path: value for path, value in entry.before.items() if not affected(path)}
                 if len(before) == len(entry.before):
                     kept.append(entry)
@@ -171,9 +217,24 @@ class SceneEdits:
         self.history.remove(path)
         self.doc.session.record(self.doc, "scene.remove", "removed", path=path)
 
-    def collect(self):
+    def change_tree(self, path, *, created):
+        """Claim Add's completed subtree or detach a confirmed Scene deletion."""
+        self.collect(added=path if created else None)
+        branch = _Branch(path, self.editor._editor_subtree(path))
+        if not created:
+            self.editor._set_subtree_present(branch.native, False)
+        label = ("Add " if created else "Delete ") + path
+        entry = self.history.commit_tree(branch, created, label)
+        self.doc.session.record(
+            self.doc, "scene.add" if created else "scene.remove", "applied",
+            path=path, label=label, transaction_id=entry.transaction_id,
+        )
+
+    def collect(self, *, added=None):
         """Count native changes once, after the active gesture has claimed its path."""
         paths = self.editor._take_scene_edits()
+        if added:
+            paths = {path for path in paths if not _within(path, added)}
         if self.gesture:
             paths.discard(self.gesture[1])
         if not paths:
@@ -240,10 +301,16 @@ class SceneEdits:
                 for path, value in islice(state.items(), offset, offset + limit)}
 
     def _describe(self, before, patch):
+        if isinstance(patch, _TreeChange):
+            yield dict(path=patch.branch.path, present=patch.present)
+            return
         for path, value in patch.items():
             yield dict(path=path, before=self._values(self.history.current(path)), after=self._values(value))
 
     def _install(self, patch):
+        if isinstance(patch, _TreeChange):
+            self.editor._set_subtree_present(patch.branch.native, patch.present)
+            return
         writes = []
         layer = []
         for path, value in patch.items():

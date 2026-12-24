@@ -8,6 +8,7 @@
 #include "engine/graphics/renderer/render_backend/native/native_render_system.hpp"
 #include "engine/graphics/renderer/render_backend/native/native_render_extension.hpp"
 #include "engine/scene/component/render_component.hpp"
+#include "engine/scene/component/rigid_body_component.hpp"
 #include "engine/scene/component/scene_physics_system.hpp"
 #include "engine/scene/io/scene_archive.hpp"
 #include "engine/scene/io/scene_validation.hpp"
@@ -265,6 +266,125 @@ void App::bakeMotion(
     else
         editor.timeline->endFrame =
             std::max(editor.timeline->endFrame, endFrame);
+}
+
+std::shared_ptr<App::EditorSubtree> App::editorSubtree(const std::string& path) {
+    auto& prim = editablePrim(path);
+    if (!_sceneDocument || hasLinkedStage() || prim.containsStagedImport())
+        throw std::invalid_argument("Cannot edit this subtree");
+    auto tree = std::make_shared<EditorSubtree>();
+    tree->document = _sceneDocument;
+    tree->identity = prim.getTransformComponent();
+    tree->path = path;
+    tree->parent = prim.getParent()->getPath();
+    return tree;
+}
+
+void App::setSubtreePresent(EditorSubtree& tree, bool present) {
+    requireOwnerThread();
+    if (tree.document != _sceneDocument || physicsPreviewActive())
+        throw std::invalid_argument("Scene changed or physics is running");
+    auto& editor = _sceneDocument->editor;
+    auto* parent = _scene->getPrimAtPath(tree.parent);
+    if (!parent)
+        throw std::invalid_argument("Missing parent " + tree.parent);
+    const auto within = [&](const std::string& path) {
+        return path == tree.path || path.rfind(tree.path + "/", 0) == 0;
+    };
+
+    // Keep the exact prim identities and authored data while the branch is
+    // absent. Only runtime render registrations must be rebuilt on restore.
+    auto& saved = tree.metadata;
+    if (!present) {
+        auto& root = editablePrim(tree.path);
+        if (tree.root || root.getTransformComponent() != tree.identity.lock() ||
+            root.getParent() != parent || root.containsStagedImport())
+            throw std::invalid_argument("Object changed at " + tree.path);
+        for (const auto& [path, skin] : editor.skins)
+            if (within(skin.skeleton) && !within(path))
+                throw std::invalid_argument("Skeleton still bound to " + path);
+        tree.renders.clear();
+        tree.selected.clear();
+        tree.camera.clear();
+        const auto visit = [&](auto&& self, Scene::Prim& prim) -> void {
+            const auto& path = prim.getPath();
+            if (isPreviewPrim(&prim) || path == "/lights/default_directional")
+                throw std::invalid_argument("Cannot delete " + path);
+            if (auto body = prim.getRigidBodyComponent(); body && body->isRegistered())
+                throw std::invalid_argument("Stop physics before deleting " + path);
+            if (auto render = prim.getRenderComponent()) {
+                if (render->transformSource() == TransformSource::ExternalBuffer)
+                    throw std::invalid_argument("Cannot delete external geometry " + path);
+                if (_sceneRenderSystem.isRegistered(*render))
+                    tree.renders.push_back(render);
+            }
+            if (isPrimSelected(&prim))
+                tree.selected = path;
+            prim.forEachChild([&](auto& child) { self(self, child); });
+        };
+        visit(visit, root);
+        if (!tree.selected.empty())
+            clearSelection();
+        if (within(_activeSceneCameraPath))
+            tree.camera = std::exchange(_activeSceneCameraPath, {});
+        for (const auto& render : tree.renders)
+            _sceneRenderSystem.unregister(*render);
+        tree.root = parent->takeChild(root, tree.index);
+        const auto extract = [&](auto& source, auto& dest) {
+            for (auto it = source.begin(); it != source.end();) {
+                if (within(it->first))
+                    dest.insert(source.extract(it++));
+                else
+                    ++it;
+            }
+        };
+        extract(editor.skeletons, saved.skeletons);
+        extract(editor.skins, saved.skins);
+        for (auto it = editor.skeletonRoots.begin(); it != editor.skeletonRoots.end();) {
+            if (within(*it))
+                saved.skeletonRoots.insert(editor.skeletonRoots.extract(it++));
+            else
+                ++it;
+        }
+        if (editor.timeline)
+            extract(editor.timeline->tracks, saved.timeline.emplace().tracks);
+    } else {
+        if (!tree.root)
+            throw std::invalid_argument("Object is already attached");
+        auto* root = tree.root.get();
+        parent->restoreChild(tree.root, tree.index);
+        try {
+            for (const auto& render : tree.renders) {
+                auto* prim = render->owner();
+                auto skin = saved.skins.find(prim->getPath());
+                if (skin == saved.skins.end()) {
+                    if (!_sceneRenderSystem.registerRenderable(render, prim->getMaterial()))
+                        throw std::runtime_error("Cannot restore " + prim->getPath());
+                } else {
+                    if (!_sceneRenderSystem.registerSkinnedRenderable(
+                            render, prim->getMaterial(), skin->second.source))
+                        throw std::runtime_error("Cannot restore skin " + prim->getPath());
+                    if (!skin->second.palette.empty())
+                        _sceneRenderSystem.updateSkinning(*render, skin->second.palette);
+                }
+            }
+        } catch (...) {
+            for (const auto& render : tree.renders)
+                _sceneRenderSystem.unregister(*render);
+            tree.root = parent->takeChild(*root, tree.index);
+            throw;
+        }
+        editor.skeletonRoots.merge(saved.skeletonRoots);
+        editor.skeletons.merge(saved.skeletons);
+        editor.skins.merge(saved.skins);
+        if (saved.timeline && editor.timeline)
+            editor.timeline->tracks.merge(saved.timeline->tracks);
+        if (!tree.camera.empty())
+            setActiveSceneCamera(_scene->getPrimAtPath(tree.camera));
+        if (!tree.selected.empty())
+            selectPrim(_scene->getPrimAtPath(tree.selected));
+    }
+    _sceneResourceManager.invalidateUsageCache();
 }
 
 void App::trackMaterial(const Scene::Prim& prim) {

@@ -1796,6 +1796,10 @@ MenuBarPanel::~MenuBarPanel() {}
 std::string MenuBarPanel::addScenePrim(App& app, const std::string& kind) {
     if (app.hasLinkedStage())
         throw std::invalid_argument("Cannot add prims to a linked USD scene");
+    if (app._editorAction && !app._editorAction("can_add", ""))
+        return {};
+    const char* parent = kind == "Camera" ? "/cameras" : "/lights";
+    const bool newParent = !app.getScene()->getPrimAtPath(parent);
     Scene::Prim* prim = nullptr;
     if (kind == "Camera")
         prim = addCameraPrim(&app);
@@ -1811,6 +1815,8 @@ std::string MenuBarPanel::addScenePrim(App& app, const std::string& kind) {
         prim = addLightPrim(&app, Scene::LightType::Dome);
     else
         throw std::invalid_argument("Unknown scene object type");
+    if (prim && app._editorAction)
+        app._editorAction("created", newParent ? parent : prim->getPath());
     return prim ? prim->getPath() : "";
 }
 
@@ -2290,7 +2296,8 @@ void CameraViewPanel::drawFraming(Scene::Prim*& activeCamera) {
     ImGui::BeginDisabled(!_app->_sceneAuthoring || _app->physicsPreviewActive() ||
                          _app->hasLinkedStage() || _locked.has_value());
     if (ImGui::Button("New from View")) {
-        if (auto* camera = addCameraPrim(_app)) {
+        auto path = MenuBarPanel::addScenePrim(*_app, "Camera");
+        if (auto* camera = path.empty() ? nullptr : _app->getScene()->getPrimAtPath(path)) {
             _app->setActiveSceneCamera(camera);
             activeCamera = camera;
         }
@@ -2523,9 +2530,25 @@ void ScenePanel::buildPanel() {
             draw(draw, child, false);
         ImGui::EndTable();
     }
-    const auto path = _tree.confirmDelete();
-    if (!path.empty() && _app->_sceneAuthoring && !preview && !_app->hasLinkedStage())
-        _app->removePrim(path);
+    const auto path = _tree.confirmDelete([&](const std::string& target) {
+        // Include inactive descendants in the confirmation count.
+        size_t count = 0;
+        auto visit = [&](auto& self, const Scene::Prim& prim) -> void {
+            prim.forEachChild([&](const Scene::Prim& child) {
+                ++count;
+                self(self, child);
+            });
+        };
+        if (const auto* prim = _app->getScene()->getPrimAtPath(target))
+            visit(visit, *prim);
+        return count;
+    }, bool(_app->_editorAction));
+    if (!path.empty() && _app->_sceneAuthoring && !preview && !_app->hasLinkedStage()) {
+        if (_app->_editorAction)
+            _app->_editorAction("delete", path);
+        else
+            _app->removePrim(path);
+    }
     ImGui::End();
 }
 

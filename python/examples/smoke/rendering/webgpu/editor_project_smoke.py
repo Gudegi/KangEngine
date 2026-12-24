@@ -341,6 +341,18 @@ def check_open(app, directory):
     assert app.get_scene_render_system().registration_count == 2
     app.update_and_draw()
 
+    # A bound skeleton cannot be deleted by itself. The complete rig can.
+    assert not app._editor_action("delete", "/Rig/Bones")
+    assert not app.project.dirty
+    snapshot = app._capture_scene(str(directory))
+    assert app._editor_action("delete", "/Rig")
+    assert app.get_scene_render_system().registration_count == 1
+    app.update_and_draw()
+    app.scene_edits.doc.ui("history.undo")
+    app.update_and_draw()
+    assert app.get_scene_render_system().is_registered(skin.get_render_component())
+    assert app._capture_scene(str(directory)) == snapshot and not app.project.dirty
+
     # A failed preview can be retried without reopening or losing the clip.
     edit = app.tools["Edit"]
     assert edit.stage is None and edit.source.fps() == 30
