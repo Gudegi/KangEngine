@@ -9,21 +9,55 @@ USD files require a build with USD support.
 ```bash
 python python/tools/kangengine_editor
 python python/tools/kangengine_editor robot.kscene
+python python/tools/kangengine_editor layout.kproj
 ```
 
-On the start screen, choose **New Scene** or press **Esc** for an empty grid.
-**Open Motion or Project** previews BVH and FBX files in the viewer and
-opens saved NPZ motion projects in the editor.
+On the start screen, choose **New Project** or press **Esc** for an empty grid.
+Choose **Open Project** to continue a `.kproj` or **Open Scene** to start
+an untitled project from a `.kscene` or USD file. **Open Motion** previews
+BVH and FBX files and imports legacy NPZ motion projects for editing.
 Try **Edit a Walk** to pose a joint or **Ball Drop** to run a simulation.
 The desktop editor keeps the last four scenes, motion files opened for editing,
-and saved motion projects in **Recent files**. Hover over a name to see its
+and projects in **Recent files**. Hover over a name to see its
 path. **Clear** removes the list and leaves the files on disk.
 Passing a file or an explicit workspace skips the start screen.
 In the editor, **Esc** opens the exit confirmation when no tool or dialog
 is handling the key. Press **Esc** again to cancel.
 
-Use **File → Open Scene** to switch scenes. Select an object in **Scene** to edit
-its properties in **Inspector**. Use **File → Save Scene As** to save a copy.
+The desktop editor opens projects, native scenes and USD files in the
+background. The current scene stays visible until the replacement is ready.
+Choose **Cancel** or press **Esc** to keep the current scene. If you edit it
+while another file is loading, the editor keeps your changes and stops the
+replacement. Headless runs and scripted captures load before the first frame.
+
+## Save a project or export a scene
+
+**File → Save Project** saves the scene, viewport and one optional editable
+motion in a `.kproj` file from any workspace. Use **Ctrl+S** or **Command+S**
+on macOS. Choose **Save Project As** (add **Shift** to the shortcut) to work
+in a new copy. Finish a drag or stop physics and recording before saving.
+After the editor captures the current state, it writes the archive in the
+background. You can continue editing. Later changes remain unsaved.
+
+- **Native scenes** store the scene in the project. Keep linked meshes,
+  textures and other external assets accessible.
+- **USD scenes** keep a link to the source and a small edit layer. Keep the
+  source and its dependencies with the project. If the source moves, choose
+  **Relink...** when opening the project, locate the file and save again.
+  Supported overrides include static local transforms, visibility, perspective
+  camera field of view and clipping distances, and light color and intensity.
+  The editor disables unsupported controls on linked objects.
+- **File → Export USD Layer** writes a separate `.usda` file that composes
+  the edits over the original USD source. It still needs the source files.
+- **File → Export Scene** writes a snapshot as `.kscene` or a supported USD
+  file. It includes authored playback tracks. To share the evaluated motion
+  separately, use **Export BVH**.
+
+Exports leave the project destination and save status unchanged. Retarget
+configurations have their own save actions. When you switch projects or exit,
+resolve each unsaved document separately. **Cancel** keeps the current work open.
+
+Select an object in **Scene** to edit its properties in **Inspector**.
 For editable scene objects, drag the local position, rotation in degrees or scale
 in **Inspector**. Read-only previews show world transforms.
 Use **Edit** in the viewport to move or rotate an editable selection.
@@ -56,19 +90,29 @@ history unchanged.
 ## Undo and save status
 
 Use **Edit → Undo** (Ctrl+Z) and **Edit → Redo** (Ctrl+Shift+Z or Ctrl+Y).
-Check the document name in the menu bar. An asterisk marks changes since the
-last save. Each scene, motion project, retarget configuration and participating
+Check the project name in the menu bar. An asterisk marks changes to the
+scene or editable motion since the last project save, even in another
+workspace. Each scene, editable motion, retarget configuration and participating
 add-on has its own history. The Edit menu identifies the action and its origin,
 including changes made through MCP. One drag creates one entry. Press **Esc**
 to cancel a preview before applying it.
 
 Scene history covers local transforms, visibility, active state, manipulation
-policy and tint. Deleting a scene object permanently removes its subtree and
-the corresponding changes from history. You can still undo edits to other
-objects. Save a scene, motion project or retarget config to mark its
-current contents saved. Exporting a motion leaves the project status unchanged.
+policy and tint. Deleting an object removes its subtree and the corresponding
+changes from history. You can still undo edits to other objects.
+In **Layout** and **Simulation**, shortcuts control scene history.
+When another tool owns the shortcuts, use the
+**Scene** section of **Edit** for scene changes.
+
+Linked USD history includes supported camera and light overrides.
+Saving a project preserves the current Undo and Redo entries.
 Undo can return to the saved state. Editing after Undo clears Redo. Reopening
 a document starts a fresh history. File writes cannot be undone.
+
+If you save with a pending pose, **Review in Animation** returns to the
+preview. **Apply and Save** commits the pose and continues saving.
+**Discard Pose** drops the preview and **Cancel** leaves it open.
+Neither action writes the project.
 
 Use the checkbox beside a motion preview in **Scene** to hide or show it.
 Preview visibility leaves the object's active state and scene history unchanged.
@@ -100,13 +144,14 @@ python python/tools/kangengine_editor --motion walk.bvh
 ```
 
 In **Motion Tools**, choose **Open motion...** or try **Preview walk**.
-This leaves the source untouched and starts no editing project.
+Previewing a clip leaves the source untouched and keeps it out of the saved project.
 For a different scale, axis convention or FBX clip, expand **Import settings**
 and choose **Load character** after changing the settings.
 
 The desktop editor reads BVH and FBX character clips in the background in
-Motion Viewer and Motion Editor. This also applies to Angle source and target
-files and Robot IK source clips. You can keep inspecting the current preview
+Motion Viewer and Motion Editor, including Angle source and target files
+and Robot IK source clips. Motion Editor also opens saved NPZ clips and
+their linked FBX skins in the background. You can inspect the current preview
 while the next file loads. Choose **Cancel** or press **Esc** to keep the
 current clip. Starting another load replaces the pending request. Editing
 the document being replaced also cancels its pending load.
@@ -144,7 +189,7 @@ objects. Opening another scene clears the preview.
 1. Open a character BVH or FBX in **Motion Viewer**. In **Mirror Motion**,
    switch between **Original** and **Mirrored** at the same playhead position.
    Expand **joint pairs** to review the left and right joints. **Edit Original**
-   starts a project from the source even while the mirror is visible.
+   adds the source clip to the current project even while the mirror is visible.
 2. Choose **Export Mirrored** for a single BVH or **Export Both** for two.
    Selecting `walk.bvh` for both writes `walk.bvh` and `walk_mirrored.bvh`.
    Choose new names. The default folder is `output/motions`.
@@ -174,7 +219,7 @@ Preview and export leave project history and the original file intact.
    the interval. Use **Full Clip** to clear the loop and **Fit clip** to zoom out.
 4. Choose a frame where the foot is well placed, then click **Pin contact**.
    This creates one IK position constraint for the entire interval. Use
-   **Unpin contact** to remove it or **Save project** to keep it in the NPZ project.
+   **Unpin contact** to remove it or **Save project** to keep it in the project.
    Contact estimates update after edits. The pin retains its original range.
 
 The control appears for recognized foot, toe or heel joints. **Thresholds**
@@ -417,9 +462,8 @@ sample. In **Pose**, time changes move XYZ together. Manual slopes scale
 with the value and time factors. Selections containing IK targets or
 contacts support frame offsets only.
 
-Save an NPZ project to keep editable keys and tangents. This editor reads
-project versions 1 through 5 and writes version 5, which older editors cannot
-open. BVH export contains the evaluated motion.
+Save the project to keep editable keys and tangents. The editor imports
+legacy motion NPZ versions 1 through 5. BVH export contains the evaluated motion.
 
 ### Edit or retarget a motion
 
@@ -438,8 +482,8 @@ whole character. **Inspector** shows joint position, local rotation and constrai
 lists the independently keyed axes at the same frame. IK targets and pins
 appear under **Constraints** and can exist without either kind of key.
 Expand **Solver** for IK settings. Use **Timeline** for Pose and Path keys,
-Undo and Redo. In **Motion Tools → Project**, use **Save project** for an
-editable NPZ or **Export BVH** for the evaluated motion. **Ctrl+S** asks
+Undo and Redo. In **Motion Tools → Project**, use **Save project** for the
+scene and editable motion or **Export BVH** for the evaluated motion. **Ctrl+S** asks
 for a path on the first save and updates that project on subsequent saves.
 Use **Ctrl+Shift+S** to save a separate copy and continue editing it.
 
@@ -475,14 +519,13 @@ joint's position and local rotation changes in **Inspector**.
 #### Save and resume
 
 Choose **Back to Viewer** to pause editing and return to the viewer's frame
-and camera. **Resume Editing** restores the project, edits, editing frame
-and camera. To start a different project, save any changes and choose
-**Close Project...**. **File → Open Scene**
-asks before replacing a motion project with unsaved changes, even while paused.
-Choose **Cancel** to keep editing or **Discard and Open** to switch scenes.
-Use **File → Save Motion Project** to keep your edits in an NPZ file or
-**File → Export BVH** to share the motion.
-The NPZ stores the original motion, rig and edits. It links to the FBX for
+and camera. **Close Editing** releases the preview and keeps the motion,
+edits and history in the project. Choose **Resume Editing** to continue.
+**File → Remove Motion from Project** removes the editable clip.
+**File → Import Motion for Editing** replaces it while keeping the scene.
+If the clip has unsaved changes, choose **Save**, **Replace** or **Cancel**.
+
+The project stores the original motion, rig and edits. It links to the FBX for
 the mesh and materials. Keep the FBX and its textures with the project.
 If the FBX is missing or its rig has changed, the project opens with the
 skeleton. BVH exports contain motion and a skeleton only.
@@ -671,7 +714,7 @@ The editor owns removal of the preview root.
 
 ### Load a motion in an add-on
 
-Call `editor.open_motion_async(path)` to open a BVH or FBX in Motion Editor.
+Call `editor.open_motion_async(path)` to open a BVH, FBX or saved NPZ clip in Motion Editor.
 It returns a job ID. For scripts that need the document immediately, use
 `editor.open_motion(path)`.
 
