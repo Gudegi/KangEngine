@@ -1,7 +1,7 @@
 """Output controls for the desktop editor. The app owns live capture."""
 
 from dataclasses import dataclass
-from math import isclose
+from math import isclose, isfinite
 from pathlib import Path
 
 from kangengine import imgui
@@ -366,8 +366,8 @@ class RenderOutput:
         self._custom_rate = rate is None
         if self._custom_rate:
             # Preserve fractional rates set by the app until the user edits them.
-            value = imgui._input_int("Custom FPS", int(fps))
-            if value != int(fps):
+            changed, value = ui.curve_value("Custom FPS", fps, enter=False)
+            if changed:
                 fps = value
         else:
             fps = rate
@@ -397,7 +397,7 @@ class RenderOutput:
         directory = Path(folder).expanduser()
         if directory.exists() and not directory.is_dir():
             raise ValueError("Choose a directory for the output folder.")
-        if fps <= 0:
+        if not isfinite(fps) or fps <= 0:
             raise ValueError("Output FPS must be positive.")
         self._sync_camera(app, size)
         old_folder, old_name, old_size, old_fps = current
@@ -450,17 +450,21 @@ class RenderOutput:
 
     def draw(self, app):
         capture = self.capture
-        current = (
-            str(capture.output_dir),
-            capture.filename_prefix,
-            self._size(app),
-            capture.recording_fps(app),
-        )
         timeline = app._active_timeline() if self.available else None
         imgui.begin_disabled(self._draft is not None and not capture.is_recording)
         if timeline is not None:
             imgui.begin_disabled(capture.is_recording or self.animation is not None)
             render = ui.button("Render Animation", "primary", wide=True)
+            if self.format == "MP4" and self.step > 0:
+                _, rate = timeline.panel._frame_spec()
+                target = rate / self.step
+                fps = capture.recording_fps(app)
+                if not isclose(fps, target, rel_tol=1e-6):
+                    imgui.text_wrapped(f"MP4 playback {fps / target:.3g}x at {fps:g} FPS")
+                    if ui.button("Match source speed", tooltip=f"Set output to {target:g} FPS"):
+                        app.set_video_recording_fps(target)
+                        self._custom_rate = False
+                        self.status = ""
             imgui.end_disabled()
         if self.available:
             if ui.button("Save PNG", "primary" if timeline is None else "neutral"):
@@ -478,6 +482,12 @@ class RenderOutput:
 
         ui.section("Output")
         imgui.begin_disabled(capture.is_recording)
+        current = (
+            str(capture.output_dir),
+            capture.filename_prefix,
+            self._size(app),
+            capture.recording_fps(app),
+        )
         fields = self._fields(*(self._draft or current))
         ui.section("Image options")
         _, self.include_debug = imgui.checkbox(

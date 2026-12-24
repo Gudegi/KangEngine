@@ -1183,6 +1183,11 @@ is odd, the panel shows **PNG Sequence** until both are even again.
    count, duration, and playback speed before choosing **Render Animation**
    at the top of **Render Output**.
 
+If MP4 playback would be faster or slower than the source, choose
+**Match source speed** below **Render Animation** to set the output FPS
+to the source FPS divided by **Step**. For a 30 FPS clip with a step of 2,
+this sets the output to 15 FPS. Live recording shares this FPS setting.
+
 The editor applies each pose and saves it before advancing. You can start
 while paused. A low display FPS limit slows the export without dropping
 frames. At 60 FPS, frames 0–300 with a step of 1 produce 301 frames and

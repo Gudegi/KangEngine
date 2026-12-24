@@ -227,6 +227,17 @@ def check_output(app, folder):
 
     edit = app.open_motion()
     edit._seek(45)
+    output.format = "MP4"
+    output.step = 2
+    settle(app)
+    assert output.capture.recording_fps(app) == 24
+    click_button(app, "Match source speed", colored=True)
+    settle(app)
+    assert output.capture.recording_fps(app) == 15
+    output.step = 1
+    click_button(app, "Match source speed", colored=True)
+    settle(app)
+    assert output.capture.recording_fps(app) == 30 and edit.frame == 45
     output.format = "PNG Sequence"
     output.capture.filename_prefix = "walk"
     settle(app)
