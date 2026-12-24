@@ -7,6 +7,8 @@ import time
 from unittest.mock import Mock, patch
 
 import kangengine as ke
+from kangengine.animation._editing.motion_document import MotionDocument
+from kangengine.animation._editing.motion_evaluator import evaluate
 from kangengine.animation._editing.sample_motion import walking_clip
 from kangengine.app.mcp.control import camera_get
 from kangengine.exports import save_motion_bvh
@@ -20,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from kangengine_editor import ui
 from kangengine_editor.editor import Editor, parse_args
+from kangengine_editor.project_io import ProjectSnapshot, publish_project, read_project
 from kangengine_editor.workspaces import registry
 from simulation.scene_editor_ball_drop import BallDrop
 from view_fbx_character import default_fbx_file
@@ -420,8 +423,12 @@ def check_studio(app):
         app.update_and_draw()
     assert app.up_axis == ke.UpAxis.Y and app._panel_layout.workspace == "Animation"
     stage = f"{app._motion_preview_root()}/Studio"
-    for name in ("Floor", "Fill", "Rim"):
-        assert app.scene.get_prim_at_path(f"{stage}/{name}") is not None
+    assert app.scene.get_prim_at_path(f"{stage}/Floor") is not None
+    assert app.viewport_stage.mode == "Studio"
+    assert len(app.get_renderer().point_lights()) == 2
+    assert app.scene.get_prim_at_path("/lights/default_directional") is None
+    for name in ("Fill", "Rim"):
+        assert app.scene.get_prim_at_path(f"{stage}/{name}") is None
     assert app.sequencer is not None
 
 
@@ -550,6 +557,47 @@ def check_scene_commands(app, directory):
     doc.ui("scene.set_state", path=path, visible=True)
     doc.ui("history.undo")
     assert not replacement.is_visible()
+
+
+def check_project_archive(app, directory):
+    """Capture scene and motion edits together from the Layout workspace."""
+    edit = app.tools["Edit"]
+    edit.command_doc.ui(
+        "motion.put_keys",
+        keys=[dict(frame=3, channel=-1, value=[0.25, 1.0, 0.0])],
+    )
+
+    app._panel_layout.select_workspace("Layout")
+    app.update_and_draw()
+    app.scene.add_mesh(
+        "/Box", ke.geometry.create_cube_data(1), app.create_pbr_material()
+    )
+    scene = app.scene_edits.doc
+    scene.ui("scene.set_local_transform", path="/Box", translation=[3, 1, 0])
+    assert scene.history.dirty
+    assert edit.has_unsaved_edits()
+
+    # Publishing bytes alone must not advance either document's save marker.
+    path = directory / "walk.kproj"
+    text = app._capture_scene(str(directory))
+    publish_project(path, ProjectSnapshot(text, edit.document.capture(directory)))
+    assert not app._scene_path
+    assert scene.history.dirty
+    assert edit.has_unsaved_edits()
+
+    # Only authored scene content belongs in the archive.
+    with path.open("rb") as stream:
+        data = read_project(stream)
+    assert data.scene == text
+    assert "Box" in data.scene
+    assert "MotionPreview" not in data.scene
+
+    restored = MotionDocument.from_snapshot(
+        data.motion_metadata, data.arrays, directory
+    )
+    assert restored.edits == edit.edits
+    result = evaluate(restored.source, restored.edits)
+    np.testing.assert_allclose(result.matrices, edit.result.matrices)
 
 
 def check_workspaces(app, directory):
@@ -1051,6 +1099,8 @@ def check_motion_viewer(app, directory):
 
 def check_skinned_motion(app, directory):
     clip = app.clips["skeletal"]
+    for name in ("Fill", "Rim"):
+        assert app.scene.get_prim_at_path(f"{clip.parent.get_path()}/{name}") is None
     app.sequencer.set_current_frame(24)
     for _ in range(4):
         app.update_and_draw()
@@ -1061,7 +1111,7 @@ def check_skinned_motion(app, directory):
     history = app.scene_edits.doc.history
     revision = history.revision
     for visible in (False, True):
-        click(app, 1556, 190)
+        click(app, 1556, 164)
         assert root.is_visible() == visible and root.is_active()
         assert history.revision == revision and not history.dirty
 
@@ -1375,6 +1425,9 @@ def main():
 
     with isolated_preferences() as directory:
         run_session(["--workspace", "Layout"], check_scene_commands, directory, width=1920, height=1080)
+
+    with isolated_preferences() as directory:
+        run_session(["--edit"], check_project_archive, directory)
 
     with isolated_preferences():
         run_session(["--edit"], check_joint_rotation, width=1920, height=1080)

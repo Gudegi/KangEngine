@@ -6,6 +6,7 @@
 #include "engine/scene/component/render_component.hpp"
 #include "engine/scene/component/selection_component.hpp"
 #include "engine/scene/component/scene_render_system.hpp"
+#include "engine/scene/io/scene_document.hpp"
 #include "engine/scene/native/prim.hpp"
 #include "engine/scene/render/scene_render_bridge.hpp"
 #include "engine/scene/scene_resource_manager.hpp"
@@ -145,10 +146,16 @@ void RenderSceneUpdateTracker::accept(const RenderSceneFrame& update) {
     _initialized = true;
 }
 
-RenderLightData RenderLightCollector::collect(Prim* root) {
+RenderLightData RenderLightCollector::collect(Prim* root,
+                                              const SceneEditorState* editor) {
     RenderLightData result;
     if (!root)
         return result;
+    const auto* lighting =
+        editor && editor->lighting ? &*editor->lighting : nullptr;
+    if (lighting && !lighting->automatic && !lighting->preview.lights.empty())
+        return lighting->preview;
+
     if (_root.lock() != root->getTransformComponent() ||
         _structureVersion != root->structureVersion()) {
         collectPrims(root, _prims, [](const Prim& prim) {
@@ -157,9 +164,12 @@ RenderLightData RenderLightCollector::collect(Prim* root) {
         _root = root->getTransformComponent();
         _structureVersion = root->structureVersion();
     }
-    result.authored = !_prims.empty();
     result.lights.reserve(_prims.size());
     for (auto* prim : _prims) {
+        // Hidden and disabled authored lights still suppress automatic fill.
+        if (lighting && editor->isPreview(prim->getPath()))
+            continue;
+        result.authored = true;
         if (!prim->isActiveInHierarchy() || !prim->isVisibleInHierarchy())
             continue;
         RenderLightSource source;
@@ -184,6 +194,8 @@ RenderLightData RenderLightCollector::collect(Prim* root) {
         }
         result.lights.push_back(std::move(source));
     }
+    if (lighting && lighting->automatic && !result.authored)
+        return lighting->preview;
     return result;
 }
 

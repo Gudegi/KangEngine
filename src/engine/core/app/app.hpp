@@ -50,6 +50,7 @@
 #include "engine/scene/scene_backend.hpp"
 #include "engine/scene/scene_resource_manager.hpp"
 #include "engine/scene/component/scene_render_system.hpp"
+#include "engine/scene/io/scene_document.hpp"
 #include "engine/scene/native/prim.hpp"
 namespace KE {
 
@@ -67,10 +68,6 @@ struct SkeletalVisualConfig;
 
 class ViewportPanel;
 class Preferences;
-namespace Scene {
-struct SceneDocument;
-struct SceneViewport;
-}
 namespace Backend {
 class OpenGLImagePresenter;
 }
@@ -201,6 +198,10 @@ class App {
     std::string _activeSceneCameraPath;
 
     Scene::SceneViewport prepareSceneSave();
+    const Scene::SceneEditorState* viewportEditor() const;
+    void requireSceneInstall() const;
+    void replaceScene(std::shared_ptr<Scene::SceneDocument> next,
+                      std::string scenePath);
     void releaseSceneDocumentTextures();
     virtual bool isTextureBorrowed(const Backend::Texture*) const {
         return false;
@@ -460,7 +461,15 @@ class App {
     // Scene tools opt in independently of the viewport layout.
     using EditorAction = std::function<bool(const std::string&, const std::string&)>;
     void setEditorAction(EditorAction callback) { _editorAction = std::move(callback); }
-    void enableSceneAuthoring() { _sceneAuthoring = true; }
+    void enableSceneAuthoring(bool defaultLight = true) {
+        _sceneAuthoring = true;
+        _createDefaultLight = defaultLight;
+    }
+    std::pair<double, bool> sceneViewportInfo() const;
+    Geometry::AABB sceneBounds(bool selection) const;
+    void setViewportLighting(bool automatic, const DirectionalLight* key,
+                             const std::vector<PointLight>& points);
+    void viewSceneCamera(const std::string& path);
     PanelLayout& panelLayout() { return _panelManager; }
     Preferences& preferences();
     bool physicsPreviewActive() const { return _physicsPreview.active(); }
@@ -515,6 +524,7 @@ class App {
     float _renderHz = 0.0f;
     FixedStepClock _fixedStepClock;
     bool _sceneAuthoring = false;
+    bool _createDefaultLight = true;
     EditorAction _editorAction;
     bool _simulationHotkeysEnabled = false;
     std::function<void()> _playbackToggle;
@@ -543,6 +553,15 @@ class App {
     const std::string& scenePath() const { return _scenePath; }
     // Capture YAML for the destination directory without committing a save.
     std::string captureScene(const std::string& directory);
+
+    // Decode independently and install once on the App's owner thread.
+    struct PreparedScene {
+        std::unique_ptr<Scene::SceneDocument> document;
+    };
+    static PreparedScene prepareScene(const std::string& text,
+                                      const std::string& directory);
+    void installScene(PreparedScene& candidate);
+
     void loadScene(const std::string& path);
     void saveScene(const std::string& path);
     void bakeMotion(

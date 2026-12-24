@@ -206,7 +206,7 @@ def floor_delta(app, points, surface_path=None):
 
 def frame_subjects(stage, *groups):
     points = np.concatenate([p for p in groups if p is not None])
-    frame_preview(stage.app, points, stage.lights)
+    frame_preview(stage.app, points)
 
 
 def viewport_controls(editor, step, *, overlay, ready, busy=False):

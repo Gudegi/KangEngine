@@ -305,7 +305,7 @@ void App::releaseSceneDocumentTextures() {
     _sceneDocumentTextures.erase(unused, _sceneDocumentTextures.end());
 }
 
-void App::loadScene(const std::string& path) {
+void App::requireSceneInstall() const {
     requireOwnerThread();
     if (!_initialized || !getRasterizer() ||
         _scene->getBackendType() != Scene::BackendType::Native)
@@ -313,7 +313,24 @@ void App::loadScene(const std::string& path) {
             "Opening requires an initialized Native scene and renderer");
     if (_inFrame)
         throw std::runtime_error("Open scenes between frames");
+}
 
+App::PreparedScene App::prepareScene(const std::string& text,
+                                     const std::string& directory) {
+    return {Scene::SceneArchive::read(text, fs::path(directory))};
+}
+
+void App::installScene(PreparedScene& candidate) {
+    requireSceneInstall();
+    if (!candidate.document)
+        throw std::runtime_error("Prepared scene already consumed");
+
+    // Failed uploads or registrations can leave partial GPU bindings.
+    replaceScene(std::move(candidate.document), {});
+}
+
+void App::loadScene(const std::string& path) {
+    requireSceneInstall();
     const auto file = sceneFile(path);
     std::shared_ptr<Scene::SceneDocument> next;
 #ifdef KANGENGINE_USE_USD
@@ -329,6 +346,16 @@ void App::loadScene(const std::string& path) {
         data << input.rdbuf();
         next = Scene::SceneArchive::read(data.str(), file.parent_path());
     }
+
+    // Save As protects the original USD layer stack after importing a snapshot.
+    replaceScene(std::move(next),
+                 file.extension() == ".kscene" ? file.string() : "");
+    if (_sceneAuthoring && _preferences)
+        _preferences->rememberFile(file.string());
+}
+
+void App::replaceScene(std::shared_ptr<Scene::SceneDocument> next,
+                       std::string scenePath) {
     const auto frame =
         Scene::RenderSceneDataCollector{}.collect(next->scene, next->resources);
     NativeRenderSystem::validateLights(frame.lighting);
@@ -414,8 +441,7 @@ void App::loadScene(const std::string& path) {
     _sceneDocument = std::move(next);
     std::move(textures.begin(), textures.end(),
               std::back_inserter(_sceneDocumentTextures));
-    // Save As protects the original USD layer stack after importing a snapshot.
-    _scenePath = file.extension() == ".kscene" ? file.string() : "";
+    _scenePath = std::move(scenePath);
     _upAxis = _sceneDocument->upAxis;
 
     const auto view = _sceneDocument->editor.viewport.value_or(
@@ -427,8 +453,6 @@ void App::loadScene(const std::string& path) {
     _camera.updateProjMatrix(_width, _height);
     _sceneCamera = _camera;
     onSceneReplaced(oldScene, oldDocument.get());
-    if (_sceneAuthoring && _preferences)
-        _preferences->rememberFile(file.string());
 }
 
 } // namespace KE

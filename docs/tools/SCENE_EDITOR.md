@@ -29,6 +29,30 @@ in **Inspector**. Read-only previews show world transforms.
 Use **Edit** in the viewport to move or rotate an editable selection.
 Expand **Object details** or **Selection details** for scene metadata.
 
+## Frame a scene and preview lighting
+
+Opening a scene restores its saved viewport. Without a saved view, the
+editor fits the visible geometry and sets the navigation speed using the
+scene's size and units.
+
+Open **View** (the eye icon inside the viewport). Choose **Frame Scene** to
+fit the whole scene or **Frame Selection** to focus on the selected object
+and its children. For an interior, choose a scene camera under **Camera**
+to copy its view. Navigating from there leaves the scene camera in place.
+
+Use **Lighting** in the same menu to choose a preview.
+
+| Mode | What you see |
+| --- | --- |
+| **Auto** (default) | Scene lights when present, otherwise **Environment**. Hidden, disabled and zero-intensity lights still count. |
+| **Scene** | Only the scene's lights. A scene without lights can appear dark. |
+| **Environment** | A directional light and ambient fill aligned with the scene's up axis. |
+| **Studio** | Key, fill and rim lights for inspecting a character. |
+
+Saving a scene records the current viewport. The lighting mode stays in the
+editor session. Framing and switching modes leave scene lights and undo
+history unchanged.
+
 ## Undo and save status
 
 Use **Edit → Undo** (Ctrl+Z) and **Edit → Redo** (Ctrl+Shift+Z or Ctrl+Y).

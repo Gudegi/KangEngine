@@ -22,7 +22,8 @@ void physicsInspector(PhysicsDisplayOptions& options);
 void physicsInspectorContents(SceneColliders* colliders, const std::function<void()>& inspector);
 void viewMenu(ImVec2 origin, ImVec2 size, bool editor, SceneColliders* colliders,
               const std::function<void()>& inspector = {},
-              const std::function<void()>& renderOutput = {});
+              const std::function<void()>& renderOutput = {},
+              const std::function<void()>& viewControls = {});
 
 bool viewGizmo(Camera& camera, ImVec2 imageMin, ImVec2 imageSize,
                float scale = 1.f);

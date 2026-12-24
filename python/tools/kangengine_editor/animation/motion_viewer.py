@@ -23,11 +23,12 @@ from .clip_loading import default_scale, load_clip, read_clip
 from .preview_stage import (
     SINGLE_VIEW_OFFSET,
     frame_preview,
-    light_skin,
     motion_display,
     place_skeleton,
     set_motion_display,
     studio_floor,
+    studio_key,
+    studio_points,
 )
 
 
@@ -227,7 +228,7 @@ class MotionTools:
         self.mirror = None
         self.contacts = None
         self.clips.clear()
-        self.sequencer = self.floor = self.fill = self.rim = None
+        self.sequencer = self.floor = None
         self.robot_material = None
         self.pending_png = None
 
@@ -238,17 +239,6 @@ class MotionTools:
 
         stage = f"{self._motion_preview_root()}/Studio"
         self.floor = studio_floor(self, f"{stage}/Floor", ke.UpAxis.Y)
-
-        key = scene.DirectionalLight()
-        key.direction = ke.Vec3(-0.5, -1.0, -0.65)
-        key.color = ke.Vec3(1.0, 0.90, 0.79)
-        key.ambient = ke.Vec3(0.09, 0.105, 0.135)
-        key.intensity = 2.2
-        self.scene.get_prim_at_path(
-            "/lights/default_directional"
-        ).set_directional_light(key)
-        self.fill = self.scene.define_prim(f"{stage}/Fill", scene.PrimType.LIGHT)
-        self.rim = self.scene.define_prim(f"{stage}/Rim", scene.PrimType.LIGHT)
 
     def _open_skeletal(self, *, background):
         source = _file(self.skeletal_path, "BVH or FBX motion")
@@ -283,9 +273,6 @@ class MotionTools:
             source, result.motion, surface, basis, parent, coordinates,
             skin=FBXSkin(str(source), scale, clip_idx, coordinates),
         )
-        center = (clip.lower + clip.upper) * 0.5
-        size = max(float((clip.upper - clip.lower).max()), 0.1)
-        light_skin(self, path, center @ basis, size)
         return clip, ""
 
     def _walk(self, path):
@@ -506,11 +493,13 @@ class MotionTools:
         if not points:
             # An empty studio has a Y-up floor and no subject bounds yet.
             points.append(np.array([[-0.6, 0.0, -0.25], [0.6, 1.7, 0.25]]))
-        lights = (self.fill, self.rim) if self.floor is not None else None
-        if len(points) == 1:
-            frame_preview(self, points[0], lights, side_offset=SINGLE_VIEW_OFFSET)
-        else:
-            frame_preview(self, np.concatenate(points), lights)
+        center, size = frame_preview(
+            self,
+            points[0] if len(points) == 1 else np.concatenate(points),
+            side_offset=SINGLE_VIEW_OFFSET if len(points) == 1 else 0.0,
+        )
+        if self.floor is not None:
+            self._light_studio(center, size)
 
     def _apply_pose(self) -> None:
         pose = (self.sequencer.current_time(), self.sequencer.loop())
@@ -744,6 +733,20 @@ class MotionViewer(MotionTools, ke.App):
     def _motion_preview_root(self) -> str:
         # The standalone viewer owns its entire scene.
         return ""
+
+    def _create_stage(self):
+        super()._create_stage()
+        self.scene.get_prim_at_path("/lights/default_directional").set_directional_light(
+            studio_key(ke.UpAxis.Y)
+        )
+        self.studio_lights = [
+            self.scene.define_prim(f"/Studio/{name}", scene.PrimType.LIGHT)
+            for name in ("Fill", "Rim")
+        ]
+
+    def _light_studio(self, center, size):
+        for prim, light in zip(self.studio_lights, studio_points(center, size, self.up_axis)):
+            prim.set_point_light(light)
 
     def setup(self) -> None:
         super().setup()

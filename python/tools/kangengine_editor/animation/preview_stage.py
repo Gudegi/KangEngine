@@ -52,36 +52,38 @@ def studio_floor(app, path, up_axis):
     return floor
 
 
-def preview_lights(app, path):
-    return tuple(app.scene.define_prim(f"{path}/{name}", ke.scene.PrimType.LIGHT)
-                 for name in ("Fill", "Rim"))
+def stage_vector(up_axis, x, y, z):
+    """Rotate a Y-up stage offset into the document's world frame."""
+    return (x, -z, y) if up_axis == ke.UpAxis.Z else (x, y, z)
 
 
-def light_skin(app, path, center, size):
-    # Parent both lights to the preview so they disappear with the character.
-    if app.args.path is not None or app.args.studio:
-        return
-    # The standard viewport has no studio key light. Add one stop of fill.
-    studio_lights(*preview_lights(app, path), center, size, ke.UpAxis.Y, gain=2.0)
+def studio_key(up_axis):
+    key = ke.scene.DirectionalLight()
+    key.direction = ke.Vec3(*stage_vector(up_axis, -0.5, -1.0, -0.65))
+    key.color = ke.Vec3(1.0, 0.90, 0.79)
+    key.ambient = ke.Vec3(0.09, 0.105, 0.135)
+    key.intensity = 2.2
+    return key
 
 
-def studio_lights(fill, rim, center, size, up_axis, *, gain=1.0):
-    for prim, offset, color, intensity in (
-        (fill, (-1.25, 0.75, 1.1), (0.52, 0.72, 1.0), 7.5),
-        (rim, (0.85, 0.9, -1.1), (1.0, 0.69, 0.43), 10.0),
+def studio_points(center, size, up_axis):
+    """Scale fill and rim intensity with squared distance in scene units."""
+    lights = []
+    for offset, color, intensity in (
+        ((-1.25, 0.75, 1.1), (0.52, 0.72, 1.0), 7.5),
+        ((0.85, 0.9, -1.1), (1.0, 0.69, 0.43), 10.0),
     ):
-        if up_axis == ke.UpAxis.Z:
-            x, y, z = offset
-            offset = (x, -z, y)
         light = ke.scene.PointLight()
-        light.position = ke.Vec3(*(center + size * np.asarray(offset)))
+        offset = np.asarray(stage_vector(up_axis, *offset))
+        light.position = ke.Vec3(*(center + size * offset))
         light.color = ke.Vec3(*color)
-        light.intensity = gain * intensity * size**2
+        light.intensity = intensity * size**2
         light.range = size * 6.0
-        prim.set_point_light(light)
+        lights.append(light)
+    return lights
 
 
-def frame_preview(app, points, lights=None, *, side_offset=0.0):
+def frame_preview(app, points, *, side_offset=0.0):
     """Fit world-space bounds with margin for the viewport labels and controls."""
     lower, upper = points.min(axis=0), points.max(axis=0)
     center = (lower + upper) * 0.5
@@ -92,17 +94,17 @@ def frame_preview(app, points, lights=None, *, side_offset=0.0):
     half_fov = np.radians(app.get_camera().get_fov()) * 0.5
     height = max(span[up], span[0] / max(aspect, 0.5), 0.25)
     distance = 0.68 * height / np.tan(half_fov) + span[depth] * 0.5
-    offset = (side_offset, -1, 0.14) if up == 2 else (side_offset, 0.14, 1)
-    if lights:
-        studio_lights(*lights, center, height, app.up_axis)
+    offset = stage_vector(app.up_axis, side_offset, 0.14, 1)
     app.set_camera_view(position=center + distance * np.asarray(offset), target=center)
+    return center, height
 
 
 class PreviewStage:
+    """Place a temporary animation rig in the document's coordinate frame."""
+
     def __init__(self, app, name, up_axis):
         self.app = app
         self.up_axis = up_axis
-        self.lights = None
         self.path = f"{app._motion_preview_root()}/{name}"
         self.root = app.scene.define_prim(self.path, ke.scene.PrimType.XFORM)
         self.basis = np.eye(4, dtype=np.float32)
@@ -115,14 +117,13 @@ class PreviewStage:
             self.root.set_local_matrix(self.basis.T.copy())
 
     def setup_studio(self):
-        # Leave an open scene or the Motion Viewer studio in control of its lighting.
+        # Avoid adding a second floor over the scene or Motion Viewer studio.
         if self.app.args.path is not None or self.app.args.studio:
             return
         floor = studio_floor(self.app, f"{self.path}/Floor", self.up_axis)
         floor.prim.set_local_translation(
             (0, -0.002, 0) if self.up_axis == ke.UpAxis.Y else (0, 0, -0.002)
         )
-        self.lights = preview_lights(self.app, self.path)
 
     def points(self, points):
         points = np.asarray(points, dtype=np.float32)

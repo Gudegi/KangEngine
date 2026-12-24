@@ -335,7 +335,8 @@ void physicsInspectorContents(SceneColliders* colliders,
 
 void viewMenu(ImVec2 origin, ImVec2 size, bool editor,
               SceneColliders* colliders, const std::function<void()>& inspector,
-              const std::function<void()>& renderOutput) {
+              const std::function<void()>& renderOutput,
+              const std::function<void()>& viewControls) {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float margin = style.ItemSpacing.x;
     if (ImGui::GetTopMostPopupModal())
@@ -370,6 +371,8 @@ void viewMenu(ImVec2 origin, ImVec2 size, bool editor,
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
             ImGui::SetTooltip("View");
         if (ImGui::BeginPopup("ViewOptions")) {
+            if (viewControls)
+                viewControls();
             if (ImGui::BeginMenu("Physics Inspector", colliders || inspector)) {
                 physicsInspectorContents(colliders, inspector);
                 ImGui::EndMenu();

@@ -110,10 +110,15 @@ class Commands:
         self._event_id = 0
 
     def open(self, name, state, commands, **options):
-        self.close(name)
         history = state if isinstance(state, EditHistory) else EditHistory(state)
-        doc = Document(name, history, commands, **options)
-        self.documents[name] = doc
+        return self.attach(Document(name, history, commands, **options))
+
+    def attach(self, doc):
+        """Transfer a prepared document without rebuilding its command bindings."""
+        if doc.session is not None:
+            doc.session.close(doc.name)
+        self.close(doc.name)
+        self.documents[doc.name] = doc
         doc.session = self
         self.record(doc, "file.open", "opened")
         return doc

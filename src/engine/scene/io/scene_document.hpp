@@ -3,6 +3,7 @@
 // Keep the loaded scene and its non-owning material bindings alive together.
 #include "engine/graphics/material/material.hpp"
 #include "engine/scene/native/native_scene.hpp"
+#include "engine/scene/render/render_light_data.hpp"
 #include "engine/scene/scene_resource_manager.hpp"
 #include "utils/types.hpp"
 #include <glm/gtc/matrix_transform.hpp>
@@ -87,8 +88,15 @@ struct SceneSkin {
     }
 };
 
+// Render-only lights have no prim, resource handle or serialization lifetime.
+struct ViewportLighting {
+    bool automatic = false;
+    RenderLightData preview;
+};
+
 struct SceneEditorState {
     std::optional<SceneViewport> viewport;
+    std::optional<ViewportLighting> lighting;
     std::optional<SceneTimeline> timeline;
     std::set<std::string> skeletonRoots;
     std::map<std::string, SceneSkeleton> skeletons;

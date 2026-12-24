@@ -556,14 +556,16 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
     _sceneRenderSystem.bind(&_renderer, &_sceneResourceManager);
     registerBuiltinRenderResources();
 
-    DirectionalLight defaultLight;
-    defaultLight.direction =
-        (_upAxis == UpAxis::Z) ? glm::normalize(glm::vec3(-0.2f, -0.5f, -1.0f))
-                               : glm::normalize(glm::vec3(-0.5f, -1.0f, -0.2f));
-    if (Scene::Prim* lightPrim = defaultDirectionalLightPrim())
-        lightPrim->setDirectionalLight(defaultLight);
-    else
-        getRenderer().setLight(defaultLight);
+    if (_createDefaultLight) {
+        DirectionalLight defaultLight;
+        defaultLight.direction = glm::normalize(
+            _upAxis == UpAxis::Z ? glm::vec3(-0.2f, -0.5f, -1.0f)
+                                 : glm::vec3(-0.5f, -1.0f, -0.2f));
+        if (Scene::Prim* lightPrim = defaultDirectionalLightPrim())
+            lightPrim->setDirectionalLight(defaultLight);
+        else
+            getRenderer().setLight(defaultLight);
+    }
     if (!hideUI)
         _preferences = std::make_unique<Preferences>(*this);
     _initialized = true;
@@ -861,7 +863,7 @@ void App::requestClose() {
 
 void App::renderSceneToFramebuffer(Camera& camera, Backend::Framebuffer* target,
                                    int width, int height, bool clear) {
-    getRenderer().syncSceneLights(getScene());
+    getRenderer().syncSceneLights(getScene(), viewportEditor());
     getRenderer().renderSceneToFramebuffer(camera, target, width, height,
                                            clear);
 }
@@ -882,7 +884,7 @@ Backend::Texture* App::renderCameraPreview(Camera camera, int width, int height,
     if (!_graphicsDevice || !getRasterizer() || width <= 1 || height <= 1)
         return nullptr;
     camera.setAspectRatio(aspect > 0 ? aspect : float(width) / height);
-    _renderer.syncSceneLights(getScene());
+    _renderer.syncSceneLights(getScene(), viewportEditor());
     return _renderer.renderCameraPreview(camera, _upAxis, width, height,
                                          includeDebug, transparent, capture);
 }
@@ -1155,7 +1157,8 @@ void App::executeFrame(bool update, bool displayPaced) {
     {
         auto sceneSync = profile.cpuScope("scene_sync");
         _sceneRenderSystem.syncScene(*_scene, _sceneResourceManager);
-        _renderer.syncFrame(getScene(), _viewMatrix, _projectionMatrix);
+        _renderer.syncFrame(getScene(), _viewMatrix, _projectionMatrix,
+                            viewportEditor());
     }
     // Scene policy changes can move a selected object to another batch.
     const auto& selection = _interaction.selection();
@@ -1760,6 +1763,80 @@ bool App::isPreviewPrim(const Scene::Prim* prim) const {
     return prim && _sceneDocument && _sceneDocument->editor.isPreview(prim->getPath());
 }
 
+const Scene::SceneEditorState* App::viewportEditor() const {
+    return _sceneDocument && _sceneDocument->editor.lighting
+               ? &_sceneDocument->editor
+               : nullptr;
+}
+
+std::pair<double, bool> App::sceneViewportInfo() const {
+    if (!_sceneDocument)
+        throw std::runtime_error("Viewport requires a native scene");
+    return {_sceneDocument->metersPerUnit,
+            _sceneDocument->editor.viewport.has_value()};
+}
+
+Geometry::AABB App::sceneBounds(bool selection) const {
+    requireOwnerThread();
+    auto bounds = Geometry::AABB::empty();
+    if (!_scene)
+        return bounds;
+    auto* root = selection ? getSelection().prim : _scene->getRootPrim();
+    if (!root)
+        return bounds;
+
+    // Shared meshes need one local box, but each prim has its own world pose.
+    std::unordered_map<const Scene::MeshData*, Geometry::AABB> boxes;
+    root->traverse([&](Scene::Prim* prim) {
+        if (isPreviewPrim(prim) || SceneTree::isResource(prim->getPath()) ||
+            !prim->isVisibleInHierarchy())
+            return;
+        const auto interaction = prim->getSelectionComponent();
+        if (interaction &&
+            (interaction->interactionKind() == Scene::InteractionKind::Helper ||
+             interaction->interactionKind() ==
+                 Scene::InteractionKind::DebugVisual))
+            return;
+        const auto render = prim->getRenderComponent();
+        if (!render || render->transformSource() != TransformSource::SceneGraph)
+            return;
+        const auto mesh = prim->getMeshData();
+        if (!mesh)
+            return;
+        auto [it, inserted] = boxes.try_emplace(mesh.get());
+        if (inserted)
+            it->second = mesh->computeLocalAABB();
+        bounds.expand(
+            Geometry::transformAABB(it->second, prim->computeWorldMatrix()));
+    });
+    return bounds;
+}
+
+void App::setViewportLighting(bool automatic, const DirectionalLight* key,
+                              const std::vector<PointLight>& points) {
+    requireOwnerThread();
+    if (!_sceneDocument)
+        throw std::runtime_error("Viewport requires a native scene");
+    auto& lighting = _sceneDocument->editor.lighting.emplace();
+    lighting.automatic = automatic;
+    if (key)
+        lighting.preview.lights.push_back({"Key", *key});
+    for (size_t idx = 0; idx < points.size(); ++idx)
+        lighting.preview.lights.push_back(
+            {"Point" + std::to_string(idx), points[idx]});
+}
+
+void App::viewSceneCamera(const std::string& path) {
+    requireOwnerThread();
+    auto* prim = _scene ? _scene->getPrimAtPath(path) : nullptr;
+    if (!prim || isPreviewPrim(prim) || !prim->hasCameraComponent())
+        throw std::invalid_argument("Expected an authored camera");
+    // Copy the current view. Navigation must never edit the camera prim.
+    _camera.setSceneView(prim->computeWorldMatrix(),
+                         prim->getCameraComponent()->projection(),
+                         float(_renderWidth) / _renderHeight);
+}
+
 Scene::Prim& App::editablePrim(const std::string& path) {
     auto* prim = _scene ? _scene->getPrimAtPath(path) : nullptr;
     if (!prim || path == "/" || SceneTree::isResource(path) ||
@@ -1836,7 +1913,10 @@ void App::renderViewMenu() {
         }
     };
     RendererWidgets::viewMenu(origin, size, editor, colliders,
-                              _physicsInspector, renderOutput);
+                              _physicsInspector, renderOutput, [this] {
+                                  if (_editorAction)
+                                      _editorAction("view", "");
+                              });
 }
 
 void App::renderRecordingIndicator() {

@@ -1601,6 +1601,8 @@ void bind_viewer(py::module& m) {
         .def("is_panel_open", &PanelLayout::isPanelOpen)
         .def("set_panel_open", &PanelLayout::setPanelOpen);
 
+    py::class_<App::PreparedScene>(m, "_PreparedScene");
+
     // App class with trampoline for Python overrides
     py::class_<App, PyApp>(
         m, "App",
@@ -1611,6 +1613,10 @@ void bind_viewer(py::module& m) {
         .def("save_scene", &App::saveScene, py::arg("path"),
              "Save the authored scene.")
         .def("_capture_scene", &App::captureScene, py::arg("directory"))
+        .def_static("_prepare_scene", &App::prepareScene, py::arg("text"),
+                    py::arg("directory"),
+                    py::call_guard<py::gil_scoped_release>())
+        .def("_install_scene", &App::installScene, py::arg("candidate"))
         .def_property_readonly("_scene_path", &App::scenePath)
         .def("_bake_motion", &App::bakeMotion, py::arg("path"),
              py::arg("motion"), py::arg("parts"), py::arg("config"),
@@ -1707,7 +1713,35 @@ void bind_viewer(py::module& m) {
         .def("get_simulation_hotkeys_enabled",
              &App::getSimulationHotkeysEnabled)
         .def("_set_playback_toggle_callback", &App::setPlaybackToggleCallback)
-        .def("_enable_scene_authoring", &App::enableSceneAuthoring)
+        .def("_enable_scene_authoring", &App::enableSceneAuthoring,
+             py::arg("default_light") = true)
+        .def("_scene_viewport_info", &App::sceneViewportInfo)
+        .def("_scene_bounds", [](const App& app, bool selection) -> py::object {
+            const auto bounds = app.sceneBounds(selection);
+            if (!bounds.isValid())
+                return py::none();
+            return py::make_tuple(bounds.min, bounds.max);
+        }, py::arg("selection") = false)
+        .def("_set_viewport_lighting", &App::setViewportLighting,
+             py::arg("automatic"), py::arg("key"), py::arg("points"))
+        .def("_set_viewport_pose", [](App& app, const glm::vec3& position,
+                                       const glm::vec3& target) {
+            auto& camera = app.getCamera();
+            camera.init(position, target, camera.getUpAxis());
+            camera.updateProjMatrix(app.getRenderWidth(), app.getRenderHeight());
+        })
+        .def("_viewport_cameras", [](App& app) {
+            std::vector<std::string> paths;
+            if (auto* scene = app.getScene()) {
+                scene->getRootPrim()->traverse([&](Scene::Prim* prim) {
+                    if (prim->hasCameraComponent() && !app.isPreviewPrim(prim))
+                        paths.push_back(prim->getPath());
+                });
+            }
+            std::sort(paths.begin(), paths.end());
+            return paths;
+        })
+        .def("_view_scene_camera", &App::viewSceneCamera, py::arg("path"))
         .def("_set_editor_action", &App::setEditorAction)
         .def("_editor_prim", [](App& app, const std::string& path) {
             auto& prim = app.editablePrim(path);

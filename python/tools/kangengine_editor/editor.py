@@ -16,8 +16,10 @@ from kangengine.utils._example_args import render_example_parser
 from .animation.motion_viewer import Clip, MotionTools, MotionViewer, PreviewVisual, add_motion_arguments
 from .commands import Commands
 from .loading import Loading
+from .project import PreparedProject, Project
 from .scene.commands import SceneEdits
 from .scene.scene_editor import SceneEditor, parse_scene_args, run_editor
+from .scene.viewport import ViewportStage
 from .tool import EditorTool
 from .workspaces import BUILTINS, Registry, WorkspaceError, animation, simulation
 
@@ -46,13 +48,27 @@ def _call_tool(tool, event, *args):
         return event == "has_unsaved_edits"
 
 
+def _unsaved_documents(editor):
+    """Include independent tool edits even when their workspace is inactive."""
+    edits = [
+        name
+        for name, tool in editor.tools.items()
+        if _call_tool(tool, "has_unsaved_edits")
+    ]
+    scene = getattr(editor, "scene_edits", None)
+    if scene and scene.doc.history.dirty:
+        edits.insert(0, "Scene")
+    return edits
+
+
 class Editor(MotionTools, SceneEditor):
     GRID_PATH = "editor/grid"
     _DOCUMENT_TITLES = {"Edit": "Motion", "IK": "Robot IK", "Angle": "Angle Retarget"}
 
     def __init__(self, args):
-        super().__init__(args.path, backend=args.backend)
+        super().__init__(args.path, backend=args.backend, default_light=False)
         self.args = args
+        self.viewport_stage = ViewportStage(studio=args.studio)
         self.tools = {}
         self.active = "Viewer"
         self._suspended = {}
@@ -64,6 +80,9 @@ class Editor(MotionTools, SceneEditor):
         self.registry = None
         self.commands = Commands(self._check_document_change)
         self.loading = Loading(self.commands)
+        self.project = Project()
+        self._pending_project = None
+        self._installing_project = False
         self.scene_edits = None
         self._history_error = ""
         self._suppress_drag = False
@@ -85,6 +104,9 @@ class Editor(MotionTools, SceneEditor):
         return self.commands.documents.get(self.active, self.commands.documents["Scene"])
 
     def _editor_action(self, action, path):
+        if action == "view":
+            self.viewport_stage.draw(self)
+            return True
         scene = self.scene_edits
         if action == "preview":
             if self._suppress_drag or self.is_video_recording():
@@ -110,6 +132,9 @@ class Editor(MotionTools, SceneEditor):
             return True
         doc = self._focused_document()
         if action == "cancel":
+            if self._pending_project is not None:
+                self._pending_project = None
+                return True
             if self.loading.cancel():
                 return True
             active = self.commands.documents.get(self.active)
@@ -160,6 +185,7 @@ class Editor(MotionTools, SceneEditor):
         super().setup()
         if self.scene_edits is None:
             self.scene_edits = SceneEdits(self)
+            self.viewport_stage.install(self)
         owner = weakref.ref(self)
         self._set_editor_action(lambda action, path: owner()._editor_action(action, path))
         if not self.hide_ui:
@@ -192,6 +218,12 @@ class Editor(MotionTools, SceneEditor):
         else:
             self._start_motion_tools()
 
+    def _light_studio(self, center, size):
+        stage = self.viewport_stage
+        stage.center, stage.size = center, size
+        if stage.mode == "Studio":
+            stage.set_lighting(self, stage.mode)
+
     def _show_grid(self):
         # One persistent batch in the empty Z-up viewport, outside the scene file.
         import numpy as np
@@ -218,16 +250,62 @@ class Editor(MotionTools, SceneEditor):
 
     def _scene_open_warning(self) -> str:
         edits = [
-            name for name, tool in self.tools.items()
-            if _call_tool(tool, "has_unsaved_edits")
+            "scene" if name == "Scene" else name for name in _unsaved_documents(self)
         ]
-        scene = getattr(self, "scene_edits", None)
-        if scene and scene.doc.history.dirty:
-            edits.insert(0, "scene")
         return f"Discard unsaved {', '.join(edits)} edits?" if edits else ""
+
+    def _check_project_open(self, discard):
+        """Recheck gestures and individual discard decisions at each boundary."""
+        self._check_document_change()
+        if self.loading.job or self._installing_project:
+            raise RuntimeError("Finish the current file operation first.")
+
+        documents = self.commands.documents.values()
+        if any(doc.preview for doc in documents) or self._tool_owns_input():
+            raise RuntimeError("Finish the current edit before opening a project.")
+
+        unsaved = frozenset(_unsaved_documents(self))
+        unresolved = unsaved - discard
+        if unresolved:
+            raise RuntimeError("Unsaved edits in " + ", ".join(sorted(unresolved)))
+        return {doc.id: doc.history.revision for doc in documents}, unsaved
+
+    def _prepare_project(self, path, *, discard=()) -> PreparedProject:
+        """Stage an Open after the caller has resolved each unsaved document by name."""
+        self._pending_project = None
+        revisions, unsaved = self._check_project_open(frozenset(discard))
+        self._pending_project = PreparedProject.read(
+            self, Path(path), revisions, unsaved
+        )
+        return self._pending_project
+
+    def _install_project(self, candidate: PreparedProject) -> None:
+        """Commit only the latest request, between frames on the App thread."""
+        if candidate is not self._pending_project:
+            raise RuntimeError("Project open request superseded.")
+        self._pending_project = None
+        revisions, _ = self._check_project_open(candidate.discard)
+        if revisions != candidate.revisions:
+            raise RuntimeError("Documents changed while opening the project.")
+
+        # Native installation calls _on_scene_replaced synchronously on success.
+        self._installing_project = True
+        try:
+            self._install_scene(candidate.scene)
+        finally:
+            self._installing_project = False
+
+        self.project = candidate.project
+        if candidate.edit is not None:
+            self.tools["Edit"] = candidate.edit
+            self.commands.attach(candidate.edit.command_doc)
+        if not self.hide_ui:
+            self._remember_editor_file(str(self.project.path))
+        self._notify_scene_replaced()
 
     def _on_scene_replaced(self, up_axis) -> None:
         # Clear the viewport overlay without removing prims in the new document.
+        self._pending_project = None
         self.clear_debug_lines(self.GRID_PATH)
         if self.output is not None:
             self.output.reset(self, scene_replaced=True)
@@ -240,6 +318,14 @@ class Editor(MotionTools, SceneEditor):
         if self.scene_edits:
             self.scene_edits.gesture = None
         self.scene_edits = SceneEdits(self)
+        self.viewport_stage.install(self)
+
+        # A project must attach its clip and add-on data before observers run.
+        if not self._installing_project:
+            self.project = Project()
+            self._notify_scene_replaced()
+
+    def _notify_scene_replaced(self):
         if self.registry is not None:
             self.registry.notify(self, "on_scene_replaced")
 
@@ -311,6 +397,7 @@ class Editor(MotionTools, SceneEditor):
         self._confirm_close = False
 
     def cleanup(self):
+        self._pending_project = None
         self.loading.cancel()
         self._set_editor_action(None)
         if "IK" in self.tools:
@@ -334,6 +421,8 @@ class Editor(MotionTools, SceneEditor):
                 subjects.set_visible(visible)
         elif name in self.tools:
             tool = self.tools[name]
+            if name == "Edit" and tool.stage is None:
+                return
             if isinstance(tool, EditorTool):
                 tool.key_tracks.cancel()
                 root = self.scene.get_prim_at_path(tool.path)
@@ -448,9 +537,12 @@ class Editor(MotionTools, SceneEditor):
             return
         if self._physics_preview_active:
             raise RuntimeError("Stop scene physics before switching tools.")
+
+        previous = self.active
         self.loading.cancel()
         if self.output is not None:
             self.output.cancel_animation(self)
+
         # A viewer comparison and an edit can have completely different framing.
         if self.active in ("Viewer", "Edit") and not self.has_active_scene_camera():
             camera = self.get_camera()
@@ -462,6 +554,7 @@ class Editor(MotionTools, SceneEditor):
         if self.active in self.commands.documents:
             self.commands.documents[self.active].cancel_preview()
         self._show(self.active, False)
+
         self.clear_selection()
         self.set_interaction_mode(ke.InteractionMode.INSPECT)
         self._confirm_close = False
@@ -474,8 +567,24 @@ class Editor(MotionTools, SceneEditor):
             self.set_camera_view(*view)
         for target in self._suspended.pop(name, ()):
             controller.add_target(target, initial_playing=False)
-        if name in ("Edit", "Angle") and name in self.tools:
+
+        # Project Open restores the document without changing the saved viewport.
+        edit = self.tools.get("Edit")
+        if name == "Edit" and edit is not None and edit.stage is None:
+            try:
+                edit.setup()
+            except BaseException:
+                controller.remove_target(edit.timeline)
+                if edit.stage is not None:
+                    self.remove_prim(edit.stage.path)
+                    edit.stage = None
+                    edit.surface = None
+                self.activate(previous)
+                self._motion_views.pop("Edit", None)
+                raise
+        elif name in ("Edit", "Angle") and name in self.tools:
             self.tools[name].resume()
+
         if self.registry is not None:
             self.registry.clear_tool_errors()
 
@@ -547,6 +656,7 @@ class Editor(MotionTools, SceneEditor):
         self.activate("Edit")
         editor.setup(skin)
         self.tools["Edit"] = editor
+        self.project.motion = document
         return editor
 
     def close_motion(self):
@@ -555,7 +665,10 @@ class Editor(MotionTools, SceneEditor):
             self.commands.close("Edit")
         self._suspended.pop("Edit", None)
         self._motion_views.pop("Edit", None)
-        self.remove_prim(self.tools.pop("Edit").stage.path)
+        edit = self.tools.pop("Edit")
+        if edit.stage is not None:
+            self.remove_prim(edit.stage.path)
+        self.project.motion = None
 
     def open_retarget(self, mode, *, background=False, **options):
         if mode == "Angle":

@@ -52,9 +52,11 @@ def create_newton_preview(root, axis, dt):
 class SceneEditor(ke.App):
     """Start with an empty scene or open a .kscene or USD file."""
 
-    def __init__(self, path: Path | None = None, *, backend: str = "physx"):
+    def __init__(
+        self, path: Path | None = None, *, backend: str = "physx", default_light: bool = True
+    ):
         super().__init__()
-        self._enable_scene_authoring()
+        self._enable_scene_authoring(default_light=default_light)
         self.path = path
         self.set_physics_preview_backend(backend)
 

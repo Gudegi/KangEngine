@@ -43,7 +43,6 @@ from .preview_stage import (
     SINGLE_VIEW_OFFSET,
     PreviewStage,
     frame_preview,
-    light_skin,
     motion_display,
     set_motion_display,
 )
@@ -95,6 +94,8 @@ class MotionEditor:
     def __init__(self, app, document: MotionDocument, *, frame: int = 0, commands=None) -> None:
         self.app = app
         self.document = document
+        # A project can own the edited clip before its first viewport preview.
+        self.stage = None
         self.surface = None
         self.skin_basis = None
         self.display = "Skeleton"
@@ -294,9 +295,6 @@ class MotionEditor:
         self.skeleton.set_joint_pickable(True)
         if has_skin:
             self._setup_skin(skin)
-            if self.surface is not None:
-                center = (joints.min(axis=0) + joints.max(axis=0)) * 0.5
-                light_skin(self.app, self.stage.path, center, self.size)
 
         # Keep the scene-owned gizmo separate from the instanced trail points.
         self.trail = self.app.debug.geometry.add_spheres(

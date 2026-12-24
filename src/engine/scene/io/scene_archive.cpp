@@ -411,13 +411,32 @@ void writeVectors(Node node, const char* key, const std::vector<V>& data) {
     node[key] = values;
 }
 
-Node writeMesh(const SceneResourceManager::Entry& entry,
+// Emit dense arrays directly. A YAML node per coordinate can take many times
+// the memory of the mesh and the resulting text combined.
+template <class V>
+void emitVectors(YAML::Emitter& out, const char* key,
+                 const std::vector<V>& data) {
+    if (data.empty())
+        return;
+    out << YAML::Key << key << YAML::Value << YAML::BeginSeq;
+    for (const auto& v : data) {
+        out << YAML::Flow << YAML::BeginSeq;
+        for (int i = 0; i < V::length(); ++i)
+            out << finiteValue(v[i]);
+        out << YAML::EndSeq;
+    }
+    out << YAML::EndSeq;
+}
+
+void writeMesh(YAML::Emitter& out, const SceneResourceManager::Entry& entry,
                const fs::path& directory) {
     Node node(YAML::NodeType::Map);
     const auto& mesh = *entry.mesh;
     checkMesh(mesh, entry.name);
-    if (writePrimitive(mesh, node))
-        return node;
+    if (writePrimitive(mesh, node)) {
+        out << node;
+        return;
+    }
 
     // A display URI alone cannot identify the geometry or an OBJ subset.
     const auto* file =
@@ -436,18 +455,19 @@ Node writeMesh(const SceneResourceManager::Entry& entry,
             node["source"] = source;
             if (origin.subset)
                 node["subset"] = *origin.subset;
-            return node;
+            out << node;
+            return;
         }
     }
 
-    writeVectors(node, "vertices", mesh.vertices);
-    writeVectors(node, "normals", mesh.normals);
-    writeVectors(node, "uvs", mesh.uvs);
-    writeVectors(node, "colors", mesh.colors);
-    writeVectors(node, "tangents", mesh.tangents);
-    node["indices"] = mesh.indices;
-    node["indices"].SetStyle(YAML::EmitterStyle::Flow);
-    return node;
+    out << YAML::BeginMap;
+    emitVectors(out, "vertices", mesh.vertices);
+    emitVectors(out, "normals", mesh.normals);
+    emitVectors(out, "uvs", mesh.uvs);
+    emitVectors(out, "colors", mesh.colors);
+    emitVectors(out, "tangents", mesh.tangents);
+    out << YAML::Key << "indices" << YAML::Value << YAML::Flow << mesh.indices;
+    out << YAML::EndMap;
 }
 
 std::string resolveTexturePath(const std::string& file,
@@ -1158,7 +1178,7 @@ struct Writer {
     const SceneEditorState& editor;
     bool zUpMeters;
     fs::path directory;
-    Node meshes{YAML::NodeType::Map};
+    std::vector<ResourceHandle> meshes;
     Node textures{YAML::NodeType::Map};
     Node materials{YAML::NodeType::Map};
     std::unordered_map<ResourceHandle, std::string> names;
@@ -1183,7 +1203,7 @@ struct Writer {
             suffixes.emplace(name, 0);
         }
         if (mesh) {
-            meshes.force_insert(name, writeMesh(entry, directory));
+            meshes.push_back(entry.handle);
         } else if (entry.type == ResourceType::Texture) {
             textures.force_insert(
                 name, writeTexture(*entry.textureSource, directory));
@@ -1209,6 +1229,25 @@ struct Writer {
             materials.force_insert(name, node);
         }
         return name;
+    }
+
+    void writeResources(YAML::Emitter& out) const {
+        if (meshes.empty() && !textures.size() && !materials.size())
+            return;
+        out << YAML::Key << "resources" << YAML::Value << YAML::BeginMap;
+        if (!meshes.empty()) {
+            out << YAML::Key << "meshes" << YAML::Value << YAML::BeginMap;
+            for (auto handle : meshes) {
+                out << YAML::Key << names.at(handle) << YAML::Value;
+                writeMesh(out, *resources.entry(handle), directory);
+            }
+            out << YAML::EndMap;
+        }
+        if (textures.size())
+            out << YAML::Key << "textures" << YAML::Value << textures;
+        if (materials.size())
+            out << YAML::Key << "materials" << YAML::Value << materials;
+        out << YAML::EndMap;
     }
 
     void writeBinding(const Prim& prim, Node node) {
@@ -1555,23 +1594,27 @@ std::string write(const SceneResourceManager& resources, UpAxis upAxis,
     writePrimState(sceneRoot, state);
     const auto scene = writer.writeChildren(sceneRoot);
 
+    YAML::Emitter out;
+    out << YAML::BeginMap;
+    out << YAML::Key << "version" << YAML::Value << 1;
+    out << YAML::Key << "upAxis" << YAML::Value
+        << (upAxis == UpAxis::Y ? "Y" : "Z");
+    out << YAML::Key << "metersPerUnit" << YAML::Value << metersPerUnit;
+    writer.writeResources(out);
+
     Node root;
-    root["version"] = 1;
-    root["upAxis"] = upAxis == UpAxis::Y ? "Y" : "Z";
-    root["metersPerUnit"] = metersPerUnit;
-    if (writer.meshes.size())
-        root["resources"]["meshes"] = writer.meshes;
-    if (writer.textures.size())
-        root["resources"]["textures"] = writer.textures;
-    if (writer.materials.size())
-        root["resources"]["materials"] = writer.materials;
     if (state.size())
         root["root"] = state;
     root["scene"] = scene;
     writeEditor(root, viewport ? viewport : editor.viewport, editor.timeline,
                 *resources.scene());
     writeSkeletons(root, editor);
-    return YAML::Dump(root) + "\n";
+    for (const auto& item : root)
+        out << YAML::Key << item.first << YAML::Value << item.second;
+    out << YAML::EndMap << YAML::Newline;
+    if (!out.good())
+        throw std::runtime_error(out.GetLastError());
+    return {out.c_str(), out.size()};
 }
 
 } // namespace KE::Scene::SceneArchive
