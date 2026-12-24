@@ -41,6 +41,8 @@ def main():
             assert not path.exists()
             app.set_camera_move_speed(91)
             preferences(app)
+            press(app, ke.keys.ESCAPE)
+            preferences(app)
             click(app, 598, 439)  # Tooltips
             click(app, 240, 327)  # Navigation
             click(app, 598, 463)  # Invert mouse Y

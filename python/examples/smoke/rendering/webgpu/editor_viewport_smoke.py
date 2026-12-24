@@ -5,9 +5,9 @@ import numpy as np
 import kangengine as ke
 from kangengine.app.mcp.control import camera_get
 
-from editor_workspace_smoke import run_session, switch
+from editor_workspace_smoke import finish_project, run_session, switch
 from remote_ui_smoke import click, isolated_preferences, widget_position
-from kangengine_editor.project_io import ProjectSnapshot, publish_project, read_project
+from kangengine_editor.project_io import read_project
 
 
 def scene_text(axis, scale):
@@ -70,10 +70,12 @@ def check_lighting(app):
     np.testing.assert_array_equal(pixels("Auto"), auto)
     assert not app.get_renderer().point_lights()
 
+    assert not app.project.dirty
     sun = app.scene.define_prim("/Sun", ke.scene.PrimType.LIGHT)
     light = ke.scene.DirectionalLight()
     sun.set_directional_light(light)
     authored = pixels()
+    assert app.project.dirty
     assert not np.array_equal(authored, auto)
     np.testing.assert_array_equal(pixels("Scene"), authored)
     pixels("Auto")
@@ -92,14 +94,14 @@ def check_lighting(app):
     light.ambient = ke.Vec3(0, 0, 0)
     sun.set_directional_light(light)
     np.testing.assert_array_equal(pixels(), dark)
-    assert not app.scene_edits.doc.history.dirty
+    revision = app.project.revision
     app.remove_prim("/Sun")
     np.testing.assert_array_equal(pixels(), auto)
+    assert app.project.revision == revision + 1
 
 
 def check_document(app, directory, axis, scale):
     history = app.scene_edits.doc.history
-    revision = history.revision
     stage = app.viewport_stage
     assert app.up_axis == getattr(ke.UpAxis, axis)
     assert camera_get(app)["target"] == [3 * scale, 0, 0]
@@ -109,6 +111,7 @@ def check_document(app, directory, axis, scale):
     for _ in range(4):
         app.update_and_draw()
     check_lighting(app)
+    revision = history.revision
 
     # A tool can own geometry and lights without changing the authored bounds.
     root = app._motion_preview_root()
@@ -142,22 +145,23 @@ def check_document(app, directory, axis, scale):
     switch(app, "Animation")
     switch(app, "Layout")
     assert camera_get(app) == view and len(app.get_renderer().point_lights()) == 2
-    # Only deletion of the authored sun should have counted as an edit.
-    assert history.revision == revision + 1 and history.dirty and not history.past
+    # Navigation, previews and workspace switches leave the authored revision intact.
+    assert history.revision == revision and history.dirty and not history.past
 
     text = app._capture_scene(str(directory))
     path = directory / "scene.kproj"
-    publish_project(path, ProjectSnapshot(text))
+    app.save_project(path)
+    finish_project(app)
     with path.open("rb") as stream:
         assert read_project(stream).scene == text
     exported = directory / "export.kscene"
-    app.save_scene(exported)
+    app._export_scene(str(exported))
     assert exported.read_text() == text
     assert not history.dirty
     assert "type: Light" not in text and "MotionPreview" not in text
     if ke.scene.has_usd_support():
         usd = directory / "export.usda"
-        app.save_scene(usd)
+        app._export_scene(str(usd))
         assert "Light" not in usd.read_text() and "MotionPreview" not in usd.read_text()
 
     stage.set_lighting(app, "Auto")

@@ -16,7 +16,15 @@ from kangengine.animation._editing.sample_motion import walking_clip
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools"))
 from kangengine_editor import ui
 from kangengine_editor.editor import Editor, parse_args
+from kangengine_editor.project_io import read_project
 from kangengine_editor.workspaces import registry
+from editor_workspace_smoke import finish_project
+
+
+def saved_motion(path):
+    with path.open("rb") as stream:
+        project = read_project(stream)
+    return MotionDocument.from_snapshot(project.motion_metadata, project.arrays, path.parent)
 
 
 def drag(app, x, y, dx):
@@ -541,7 +549,7 @@ def check_timeline(directory):
             assert app.is_simulation_paused() and not app.playback_controller.playing
 
         # Keep saving independent of Timeline visibility and the host file picker.
-        path = directory / "timeline.npz"
+        path = directory / "timeline.kproj"
         with (
             patch.object(ke.imgui, "open_save_dialog") as picker,
             patch.object(ke.imgui, "display_file_dialog", return_value=(False, None)) as dialog,
@@ -550,22 +558,22 @@ def check_timeline(directory):
             dialog.assert_not_called()
             shortcut(app, "S")
             picker.assert_called_once()
-            with patch.object(doc, "save", side_effect=OSError("read-only")):
+            with patch.object(doc, "capture", side_effect=OSError("read-only")):
                 dialog.return_value = (True, str(path))
                 app.update_and_draw()
-            assert "read-only" in edit.status and "retry" in edit.status
+            assert "read-only" in app.files.error and app.project.path is None
+            with patch.object(ke.imgui, "_project_prompt", return_value="Cancel"):
+                app.update_and_draw()
             dialog.return_value = (False, None)
             click_button(app, "Save project", colored=True)
-            assert picker.call_args.args[-2:] == (str(directory.resolve()), path.name)
+            assert picker.call_args.args[-1] == "untitled.kproj"
             app._panel_layout.set_panel_open("Timeline", False)
             dialog.reset_mock()
             dialog.return_value = (True, str(path))
             app.update_and_draw()
-            dialog.assert_called_once_with("npz")
-
-            with patch.object(ui, "status", wraps=ui.status) as text:
-                app.update_and_draw()
-                text.assert_any_call(f"Saved {path}", "success", single_line=True)
+            dialog.assert_called_once_with("project_save")
+            finish_project(app)
+            assert app.project.path == path
             dialog.assert_called_once()
 
         assert not doc.history.dirty and not app._scene_open_warning()
@@ -579,12 +587,14 @@ def check_timeline(directory):
             shortcut(app, "Z")
             assert doc.history.dirty
             shortcut(app, "S")
-            assert not doc.history.dirty and MotionDocument.load(path).edits == doc.edits
+            finish_project(app)
+            assert not doc.history.dirty and saved_motion(path).edits == doc.edits
             shortcut(app, "Y")
             shortcut(app, "S")
+            finish_project(app)
             picker.assert_not_called()
         assert doc.edits == saved
-        reopened = MotionDocument.load(path)
+        reopened = saved_motion(path)
         reopened.undo()
         assert reopened.edits == doc.edits
         np.testing.assert_array_equal(
@@ -592,7 +602,7 @@ def check_timeline(directory):
         )
 
         # The native file picker must honor a new absolute filename outside its current folder.
-        copy = directory / "copies" / "walk.npz"
+        copy = directory / "copies" / "walk.kproj"
         copy.parent.mkdir()
         app.send_key_event(key=ke.keys.LEFT_SHIFT, down=True)
         shortcut(app, "S")
@@ -603,7 +613,8 @@ def check_timeline(directory):
         app.send_text_input(text=str(copy))
         app.update_and_draw()
         click(app, 645, 742)  # OK
-        assert edit.project_path == copy and MotionDocument.load(copy).edits == saved
+        finish_project(app)
+        assert app.project.path == copy and saved_motion(copy).edits == saved
     finally:
         app.close()
 

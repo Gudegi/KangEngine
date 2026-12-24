@@ -73,7 +73,7 @@ def check_motion_tools(app, motion):
     click_button(app, "Edit Motion", colored=True)
     edit = app.tools["Edit"]
     assert app.active == "Edit" and edit.frame == 35
-    assert not app._scene_open_warning()
+    assert app._scene_open_warning() and not edit.has_unsaved_edits()
     edit.command_doc.ui("motion.set_solver", lock_root=False)
     assert app._scene_open_warning()
     assert app._panel_layout.is_panel_open("Timeline")
@@ -93,14 +93,15 @@ def check_motion_tools(app, motion):
     assert app._panel_layout.is_panel_open("Timeline")
     assert app.active == "Edit" and app.tools["Edit"] is edit and edit.frame == 20
     assert camera_get(app) == edit_camera
-    click_button(app, "Close Project...")
-    assert app._confirm_close and app.active == "Edit"
-    click_button(app, "Cancel")
-    assert not app._confirm_close and app.tools["Edit"] is edit
-    click_button(app, "Close Project...")
-    click_button(app, "Discard", colored=True)
+    click_button(app, "Close Editing")
+    assert app.active == "Viewer" and edit.stage is None
+    assert app.project.motion is edit.document and "Edit" not in app.commands.documents
+    assert app._scene_open_warning()
+    click_button(app, "Resume Editing", colored=True)
+    assert edit.command_doc.session is app.commands and edit.frame == 20
+    app.remove_motion()
     assert app.active == "Viewer" and "Edit" not in app.tools
-    assert not app._scene_open_warning()
+    assert not app.project.motion_dirty and app.unsaved_documents() == ["Scene"]
     # The last sample belongs to the clip until the entire interval has elapsed.
     viewer.set_current_time(89.75 / viewer._frame_spec()[1])
     click_button(app, "Edit Motion", colored=True)
@@ -155,6 +156,14 @@ def check_motion_tools(app, motion):
     app.activate("Viewer")
     assert controller.get_targets() == [viewer] and not viewer.is_playing()
     app._panel_layout.select_workspace("Animation")
+
+
+def finish_project(app):
+    deadline = time.monotonic() + 10
+    while app.files.job:
+        assert time.monotonic() < deadline, app.files.job
+        app.update_and_draw()
+    assert not app.files.error, app.files.error
 
 
 def finish_load(app):
@@ -432,7 +441,7 @@ def check_studio(app):
     assert app.sequencer is not None
 
 
-def check_scene_gestures(app):
+def check_scene_gestures(app, directory):
     group = app.scene.define_prim("/Group", ke.scene.PrimType.XFORM)
     group.set_local_translation(ke.Vec3(1, 0, 0))
     path = "/Group/Ball"
@@ -448,9 +457,10 @@ def check_scene_gestures(app):
         app.update_and_draw()
 
     doc = app.scene_edits.doc
-    original = app._editor_prim(path)
     assert doc.history.dirty
-    doc.saved()
+    app.save_project(directory / "gesture.kproj")
+    finish_project(app)
+    original = app._editor_prim(path)
     # Native controls in the fixed FHD Layout preset, in screen pixels.
     gizmo_x = (785, 575)
     inspector_position_x = (1530, 616)
@@ -494,8 +504,8 @@ def check_scene_commands(app, directory):
     child.set_local_translation(ke.Vec3(1, 0, 0))
     child.set_local_scale(ke.Vec3(2, 1, 1))
     doc = app.scene_edits.doc
-    app.scene_edits.collect()
-    doc.saved()
+    app.save_project(directory / "before.kproj")
+    finish_project(app)
     initial = doc.history.revision
     original = app._editor_prim(path)
     for x in (7, 8, 9):
@@ -531,7 +541,10 @@ def check_scene_commands(app, directory):
     assert doc.history.dirty and doc.history.revision == revision
     assert app.commands.changes()["latest"] == before
     app.save_scene(saved)
-    assert not doc.history.dirty and saved.read_text() == text
+    assert doc.history.dirty and saved.read_text() == text
+    app.save_project(directory / "local.kproj")
+    finish_project(app)
+    assert not doc.history.dirty
     doc.ui("history.undo")
     assert doc.history.dirty
     candidate = directory / "other"
@@ -710,6 +723,7 @@ def check_workspaces(app, directory):
     assert app.sequencer is None and not app.clips and not app.tools
     ball = app.scene.get_prim_at_path("/Ball")
     assert ball.get_world_translation().z == 3
+    cursor = app.commands.changes()["latest"]
     click(app, 485, 10)  # Step, then cross workspaces before Stop.
     switch(app, "Layout")
     assert app.timeline_frame() is None
@@ -718,6 +732,7 @@ def check_workspaces(app, directory):
         app._capture_scene(str(directory))
     click(app, 541, 10)
     assert not app._physics_preview_active and ball.get_world_translation().z == 3
+    assert not app.project.dirty, app.commands.changes(after=cursor)
 
     # Replacing a source must leave exactly one live preview and timeline.
     layout.select_workspace("Retarget")
@@ -742,6 +757,13 @@ def check_workspaces(app, directory):
     angle.target_edit.multiply_root_scale(2)
     app.activate("Viewer")
     assert "Angle" in app._scene_open_warning()
+    app.save_project(directory / "retarget.kproj")
+    finish_project(app)
+    assert not app.project.dirty and angle.has_unsaved_edits()
+    app.scene.define_prim("/Extra", ke.scene.PrimType.XFORM)
+    app.update_and_draw()
+    angle._export_config()
+    assert not angle.has_unsaved_edits() and app.project.dirty
 
 
 def toggle_addon(app, name):
@@ -1082,28 +1104,31 @@ def check_motion_viewer(app, directory):
     )
     assert edit.edits.target(22, edit.joint_idx)
     click_button(app, "Undo", colored=True)
-    project = directory / "walk.npz"
+    project = directory / "walk.kproj"
     with patch.object(ke.imgui, "open_save_dialog"), patch.object(
         ke.imgui, "display_file_dialog",
-        side_effect=lambda key: (True, str(project)) if key == "npz" else (False, None),
+        side_effect=lambda key: (True, str(project)) if key == "project_save" else (False, None),
     ):
         click_button(app, "Save project", colored=True)
+        app.update_and_draw()
+    finish_project(app)
     assert project.is_file() and not edit.has_unsaved_edits()
-    click_button(app, "Close Project...")
+    click_button(app, "Close Editing")
     assert app.active == "Viewer"
 
-    for path, active in ((save_motion_bvh(directory / "walk.bvh", walking_clip()), "Viewer"),
-                         (project, "Edit")):
-        app._opening_motion = "Viewer"
-        with patch.object(ke.imgui, "display_file_dialog",
-                          side_effect=lambda key: (True, str(path)) if key == "motion" else (False, None)):
-            app.update_and_draw()
-        finish_load(app)
-        assert app.active == active
-        if active == "Viewer":
-            assert app.clips["skeletal"].source == path and "Edit" not in app.tools
+    path = save_motion_bvh(directory / "walk.bvh", walking_clip())
+    app._opening_motion = "Viewer"
+    with patch.object(ke.imgui, "display_file_dialog",
+                      side_effect=lambda key: (True, str(path)) if key == "motion" else (False, None)):
+        app.update_and_draw()
+    finish_load(app)
+    assert app.active == "Viewer" and app.clips["skeletal"].source == path
+    assert app.project.motion is edit.document
+    app.open_project(project)
+    finish_project(app)
+    app.activate("Edit")
     reopened = app.tools["Edit"]
-    assert reopened.project_path == project and reopened.edits == edit.edits
+    assert app.project.path == project and reopened.edits == edit.edits
     np.testing.assert_allclose(reopened.result.matrices[20], pose, atol=1e-5)
 
 
@@ -1178,7 +1203,7 @@ def check_skinned_motion(app, directory):
     # At FHD the default timeline gets a third of the screen, with IK actions above the footer.
     assert timeline_rect(app)[3] >= 1080 / 3
     _, target_y = widget_position(app, "Add target", "_editor_button")
-    _, footer_y = widget_position(app, "Close Project...")
+    _, footer_y = widget_position(app, "Close Editing")
     assert target_y + (save[1] - footer_y) <= footer_y
     click_button(app, "Pin contact", colored=True)
     pin, = edit.edits.targets
@@ -1272,6 +1297,10 @@ def check_skinned_motion(app, directory):
     reopened = app.open_motion(project)
     assert reopened.surface is not None and reopened.edits == edit.edits
     np.testing.assert_allclose(reopened.result.matrices[frame], pose, atol=1e-5)
+    app.close_motion()
+    app.open_motion_async(project)
+    finish_load(app)
+    assert app.tools["Edit"].surface is not None, app.loading.error
     app.close_motion()
     app.open_motion_async(clip.source, still_frames=32)
     finish_load(app)
@@ -1430,8 +1459,8 @@ def main():
     with isolated_preferences() as directory:
         run_session(["--workspace", "Animation"], check_motion_viewer, directory, width=1920, height=1080)
 
-    with isolated_preferences():
-        run_session(["--workspace", "Layout"], check_scene_gestures, width=1920, height=1080)
+    with isolated_preferences() as directory:
+        run_session(["--workspace", "Layout"], check_scene_gestures, directory, width=1920, height=1080)
 
     with isolated_preferences() as directory:
         run_session(["--workspace", "Layout"], check_scene_commands, directory, width=1920, height=1080)

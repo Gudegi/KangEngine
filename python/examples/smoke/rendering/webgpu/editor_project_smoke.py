@@ -1,6 +1,8 @@
 """Exercise project Open and rollback between frames in the integrated editor."""
 
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event, get_ident
+from time import monotonic
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -11,9 +13,10 @@ from kangengine.animation._editing.motion_document import Edits, MotionDocument,
 from kangengine.animation._editing.sample_motion import walking_clip
 from kangengine.app.mcp.control import camera_get
 
-from editor_workspace_smoke import run_session
+from editor_workspace_smoke import finish_load, finish_project, run_session
 from remote_ui_smoke import isolated_preferences
-from kangengine_editor.project_io import ProjectSnapshot, publish_project
+from kangengine_editor.project import PreparedProject
+from kangengine_editor.project_io import LinkedScene, ProjectSnapshot, publish_project
 
 
 EMPTY = "version: 1\nupAxis: Z\nmetersPerUnit: 1\nscene: {}\n"
@@ -132,6 +135,20 @@ def check_rollback(app, path, old_path):
 
     # Invalid edit values fail in motion evaluation before any live tool retires.
     bad = path.with_name("bad.kproj")
+    if not ke.scene.has_usd_support():
+        viewport = dict(
+            position=[3, 2, 5],
+            target=[0, 0, 0],
+            verticalFovDegrees=45,
+            nearPlane=0.1,
+            farPlane=200,
+        )
+        linked = LinkedScene("source.usda", "#usda 1.0\n", viewport)
+        publish_project(bad, ProjectSnapshot(linked))
+        with np.testing.assert_raises_regex(RuntimeError, "USE_USD=ON"):
+            app._prepare_project(bad, discard=discard)
+        check_previous()
+
     motion = MotionDocument(walking_clip()).capture(path.parent)
     motion.metadata["edits"]["keys"] = [dict(frame=0, channel=-1, value=[1, 2])]
     publish_project(bad, ProjectSnapshot(EMPTY, motion))
@@ -178,6 +195,91 @@ def check_rollback(app, path, old_path):
     assert len(scene.history.past) == len(scene.history.future) == 1
     assert len(edit.document.history.past) == 1
     check_previous()
+
+
+def check_async_open(app, directory):
+    """Cancel both CPU work and a partial upload without publishing resources."""
+    path = directory / "async.kproj"
+    (directory / "triangle.obj").write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    image = directory / "color.png"
+    Image.new("RGB", (2048, 2304), "blue").save(image)
+    publish_project(path, ProjectSnapshot(SCENE))
+    previous = app.project
+    count = app.get_scene_render_system().registration_count
+    owner = get_ident()
+    entered, release = Event(), Event()
+    prepare = PreparedProject.prepare
+
+    def delayed(*args):
+        assert get_ident() != owner
+        entered.set()
+        assert release.wait(5)
+        return prepare(*args)
+
+    with patch.object(PreparedProject, "prepare", delayed):
+        try:
+            job = app.open_project(path)
+            app.update_and_draw()
+            assert entered.wait(5)
+            app.update_and_draw()
+            assert app.files.cancel()
+            assert app.commands.jobs[job]["status"] == "cancelled"
+        finally:
+            release.set()
+
+    # The decoded RGBA image exceeds a single frame's byte budget.
+    app.open_project(path)
+    deadline = monotonic() + 10
+    while app.files._stage != "uploading":
+        assert app.files.job and monotonic() < deadline, app.files.error
+        app.update_and_draw()
+    assert app._editor_action("cancel", "")
+    assert app.project is previous and app.scene.get_prim_at_path("/Static") is None
+    assert app.get_scene_render_system().registration_count == count
+
+    def expect_failure(message):
+        current = app.project
+        registrations = app.get_scene_render_system().registration_count
+        job = app.open_project(path)
+        deadline = monotonic() + 10
+        while app.files.job:
+            assert monotonic() < deadline
+            app.update_and_draw()
+        assert app.commands.jobs[job]["status"] == "failed" and app.project is current
+        assert app.get_scene_render_system().registration_count == registrations
+        assert message in app.files.error, app.files.error
+        app.files.error = ""
+
+    image.write_bytes(b"invalid")
+    expect_failure("color.png")
+
+    Image.new("RGB", (4, 2), "white").save(image)
+    app.open_project(path)
+    finish_project(app)
+    assert app.get_scene_render_system().registration_count == 2
+    assert app.scene.get_prim_at_path("/Rig/Skin").get_material().base_color_texture.width == 4
+
+    # A late registration failure must also retire the candidate's GPU buffers.
+    singular = SCENE.replace("scale: [1, 1, 1]", "scale: [0, 1, 1]")
+    publish_project(path, ProjectSnapshot(singular))
+    expect_failure("singular skin transform")
+
+    # Embedded RGB must remain RGB in the archive after an RGBA strip upload.
+    embedded = SCENE.replace(
+        "source: color.png", "width: 2, height: 1, channels: 3, pixels: !!binary /wAAAP8A"
+    )
+    native = directory / "embedded.kscene"
+    native.write_text(embedded)
+    app.open_project(native)
+    finish_project(app)
+    assert app.scene.get_prim_at_path("/Static").get_material().base_color_texture.width == 2
+    assert "channels: 3" in app._capture_scene(str(directory))
+
+    clip = directory / "saved.npz"
+    MotionDocument(walking_clip()).save(clip)
+    app.open_motion_async(clip)
+    finish_load(app)
+    assert app.project.motion is not None, app.loading.error
 
 
 def check_open(app, directory):
@@ -275,4 +377,5 @@ def check_open(app, directory):
 if __name__ == "__main__":
     with isolated_preferences() as directory:
         run_session(["--workspace", "Layout"], check_open, directory)
+        run_session(["--workspace", "Layout"], check_async_open, directory)
     print("PASS: project Open, rollback and lazy motion preview")

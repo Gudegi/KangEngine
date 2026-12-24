@@ -32,6 +32,7 @@ from kangengine_editor.animation.retarget_editor_common import (
     PairBrowser, RetargetMotionPreview, RetargetViewMode,
 )
 from kangengine_editor.editor import Editor
+from kangengine_editor.project_files import ProjectFiles
 
 
 def frame_number_motion(count, fps):
@@ -499,6 +500,45 @@ def test_scene_open_warns_for_unsaved_retarget_edits(tmp_path, g1_editor):
     assert "Angle" in Editor._scene_open_warning(app)
     angle.target_edit.uniform_root_scale.return_value = 1.0
     assert not Editor._scene_open_warning(app)
+
+
+def test_project_exit_resolves_independent_drafts(monkeypatch, g1_editor, tmp_path):
+    angle = Mock()
+    angle.has_unsaved_edits.return_value = True
+    g1_editor.root_height_offset += 0.12
+    app = SimpleNamespace(tools={"Angle": angle, "IK": g1_editor},
+                          commands=SimpleNamespace(documents={}), request_close=Mock())
+    app.unsaved_documents = lambda: Editor.unsaved_documents(app)
+    files = ProjectFiles(app)
+    assert app.unsaved_documents() == ["Angle", "IK"]
+
+    # Discarding one draft leaves both tools alive while the next decision is pending.
+    prompt = Mock(side_effect=["Discard", "Save", "Cancel", "Cancel", "Discard", "Save"])
+    monkeypatch.setattr(ke.imgui, "_project_prompt", prompt)
+    monkeypatch.setattr(ke.imgui, "open_save_dialog", Mock())
+    path = tmp_path / "saved_ik_retarget.json"
+    monkeypatch.setattr(ke.imgui, "display_file_dialog", Mock(return_value=(True, str(path))))
+    files.request("exit")
+    files.draw()
+    files.draw()
+    assert files.dialog == "IK"
+    with monkeypatch.context() as patch:
+        patch.setattr(g1_editor, "_save", Mock(side_effect=OSError("read-only")))
+        files.draw()
+    assert "read-only" in files.error and g1_editor.has_unsaved_edits()
+    files.draw()
+    assert files.intent
+    files.draw()
+    assert not files.intent and app.unsaved_documents() == ["Angle", "IK"]
+    app.request_close.assert_not_called()
+
+    files.request("exit")
+    files.draw()
+    files.draw()
+    files.draw()
+    assert path.exists() and app.unsaved_documents() == ["Angle"]
+    files.draw()
+    app.request_close.assert_called_once()
 
 
 def test_target_profile_replacement_round_trips_and_rejects_mismatch(tmp_path, g1_editor):

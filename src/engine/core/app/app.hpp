@@ -473,6 +473,7 @@ class App {
     // Scene tools opt in independently of the viewport layout.
     using EditorAction = std::function<bool(const std::string&, const std::string&)>;
     void setEditorAction(EditorAction callback) { _editorAction = std::move(callback); }
+    void requestProjectStep() { _projectStep = true; }
     void trackSceneEdits();
     std::unordered_set<std::string> takeSceneEdits();
     void acceptSceneEdit(const std::string& path) { _sceneEdits.erase(path); }
@@ -541,6 +542,7 @@ class App {
     bool _sceneAuthoring = false;
     bool _createDefaultLight = true;
     EditorAction _editorAction;
+    bool _projectStep = false;
     bool _simulationHotkeysEnabled = false;
     std::function<void()> _playbackToggle;
     bool _simulationPauseKeyWasDown = false;

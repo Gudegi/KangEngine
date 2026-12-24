@@ -23,7 +23,7 @@ def draw_solver(app):
 def choose_motion(app, *, edit=False):
     from ..animation.retarget_editor_common import RetargetFileDialogs
 
-    title = "Open for editing" if edit else "Preview motion or open project"
+    title = "Import motion for editing" if edit else "Preview motion or import NPZ"
     RetargetFileDialogs.open_file("motion", title, "Motion{.npz,.bvh,.fbx}")
     app._opening_motion = "Edit" if edit else "Viewer"
 
@@ -36,7 +36,7 @@ def process_open_dialog(app):
     if not path:
         return
     if mode == "Edit" or Path(path).suffix.lower() == ".npz":
-        open_file(app, path)
+        app.files.request("import", path)
     else:
         app._panel_layout.select_workspace("Animation")
         app.activate("Viewer")
@@ -45,22 +45,29 @@ def process_open_dialog(app):
         app._try_load("skeletal")
 
 
-def open_file(app, path):
-    app._panel_layout.select_workspace("Animation")
-    try:
-        if Path(path).suffix.lower() == ".npz":
-            app.open_motion(path)
-        else:
-            app.open_motion_async(path)
-    except (OSError, ValueError, RuntimeError) as error:
-        app.registry.panel_errors["Motion Tools"] = str(error)
-
-
 def draw_file_menu(app):
     project = app.tools.get("Edit")
-    available = not app._physics_preview_active and not app.output.animation
-    if imgui._menu_item("Preview Motion or Open Project...", available and project is None):
+    available = not app._document_busy() and not app.files.job and not app.loading.job
+    for action, title, shortcut in (
+        ("new", "New Project", None),
+        ("project", "Open Project...", None),
+        ("scene", "Open Scene...", None),
+        ("save", "Save Project", ui.SAVE_SHORTCUT),
+        ("save_as", "Save Project As...", ui.SAVE_AS_SHORTCUT),
+        ("export", "Export Scene...", None),
+    ):
+        if imgui._menu_item(title, available, shortcut):
+            app.files.request(action)
+    if app.project.source and imgui._menu_item("Export USD Layer...", available):
+        app.files.request("layer")
+    imgui.text_wrapped(f"Project: {app.project.path or 'Untitled'}")
+    if app.project.source:
+        imgui.text_wrapped(f"USD source: {app.project.source}")
+    imgui.separator()
+    if imgui._menu_item("Preview Motion...", available):
         choose_motion(app)
+    if imgui._menu_item("Import Motion for Editing...", available):
+        choose_motion(app, edit=True)
     if project is None:
         return
     if app.active != "Edit":
@@ -69,6 +76,8 @@ def draw_file_menu(app):
             app.activate("Edit")
     else:
         project.draw_save_actions(menu=True, enabled=available and not project.command_doc.preview)
+    if imgui._menu_item("Remove Motion from Project", available):
+        app.files.request("remove")
 
 
 def draw_playback(app):
@@ -163,15 +172,6 @@ def draw_tools(app):
             app.activate("Viewer")
             return
         project.draw_summary()
-        if app._confirm_close:
-            ui.status("Discard unsaved motion edits?", "warning")
-            if ui.button("Discard", "danger"):
-                app.close_motion()
-                return
-            ui.same_line_if_fits("Cancel")
-            if imgui.button("Cancel"):
-                app._confirm_close = False
-            return
     elif app.active == "Viewer":
         app._ensure_motion_tools()
         ui.heading("Motion Viewer")
@@ -218,15 +218,13 @@ def _draw_project(app, editor):
     imgui.separator()
     ui.heading("Project")
     hidden = not app._panel_layout.is_panel_open("Timeline")
-    close = "Close Project..."
+    close = "Close Editing"
     ui.align_end(("Show Timeline", close) if hidden else (close,))
     if hidden:
         if imgui.button("Show Timeline"):
             app._panel_layout.set_panel_open("Timeline", True)
         imgui.same_line()
     if imgui.button(close):
-        if not editor.has_unsaved_edits():
-            app.close_motion()
-            return
-        app._confirm_close = True
-    editor.draw_save_actions(enabled=not editor.command_doc.preview)
+        app.close_motion()
+        return
+    editor.draw_save_actions(enabled=not editor.command_doc.preview and not app.files.job)

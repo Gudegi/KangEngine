@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -33,7 +33,7 @@ from kangengine.utils.batched_rotations import matrix_to_quat_wxyz
 
 from .. import ui
 from ..commands import Commands
-from .clip_loading import LoadedClip, default_scale, read_clip
+from .clip_loading import LoadedClip, default_scale, load_clip, read_clip
 from .motion_channels import MotionChannels
 from .motion_commands import describe_motion, inspect_motion, key_ref, motion_commands
 from .motion_key_tools import motion_key_tools
@@ -50,6 +50,24 @@ from .retarget_editor_common import RetargetFileDialogs
 
 _DEFAULT_EDIT_SPAN = 60
 _EDIT_COORDINATES = ke.utils.CoordinateSystem.Y_UP_Z_FORWARD
+
+
+@dataclass
+class LinkedSkin:
+    """Keep a missing or unreadable FBX separate from the saved clip."""
+
+    clip: LoadedClip | None
+    error: str = ""
+
+    @classmethod
+    def load(cls, app, settings):
+        try:
+            clip = yield from load_clip(
+                app, Path(settings.path), settings.scale, clip_index=settings.clip_index
+            )
+            return cls(clip)
+        except (OSError, RuntimeError, ValueError) as error:
+            return cls(None, str(error))
 
 
 def _open_document(
@@ -91,7 +109,17 @@ def _rotation_wxyz(rotation: np.ndarray) -> tuple[float, float, float, float]:
 class MotionEditor:
     """Preview sparse pose and trajectory edits on a skeleton and its optional skin."""
 
-    def __init__(self, app, document: MotionDocument, *, frame: int = 0, commands=None) -> None:
+    @staticmethod
+    def prepare_motion(document: MotionDocument):
+        """Evaluate a detached clip before creating timeline and preview controls."""
+        matrices = document.source.global_matrices()
+        result = evaluate(document.source, document.edits, source_matrices=matrices)
+        return matrices, result
+
+    def __init__(
+        self, app, document: MotionDocument, *, frame: int = 0, commands=None,
+        prepared: tuple[np.ndarray, Evaluation] | None = None,
+    ) -> None:
         self.app = app
         self.document = document
         # A project can own the edited clip before its first viewport preview.
@@ -137,9 +165,8 @@ class MotionEditor:
 
         self.pending: Edits | None = None
         self.gizmo_changed = False
-        self._save_extension: str | None = None
-        self.project_path: Path | None = None
-        self._save_paths: dict[str, str] = {}
+        self._exporting_bvh = False
+        self._bvh_path = "motion.bvh"
         self.preview_error: float | None = None
         self._preview_rotation: ke.Quat | None = None
         self._preview_target: Target | None = None
@@ -158,14 +185,14 @@ class MotionEditor:
         self.upper = 150.0
 
         # The source is immutable throughout this session.
-        self.source_matrices = self.source.global_matrices()
+        self.source_matrices, result = prepared or self.prepare_motion(document)
         self._path_points: np.ndarray | None = None
         self._path_key: tuple[int, tuple[float, float, float]] | None = None
         self.mirror = ui.MotionMirror(
             self.source, name=Path(document.skin.path).stem if document.skin else None, remote=True
         )
         self.contacts = ui.MotionContacts(self.source, self.timeline.panel, remote=True)
-        self._set_evaluation(self._prepare(self.edits))
+        self._set_evaluation(result)
 
         operations = motion_commands(self.last_frame + 1, len(self.names), self._evaluation)
         operations.update(self.mirror.commands())
@@ -259,8 +286,11 @@ class MotionEditor:
     def _commit(self, edits: Edits) -> None:
         self.command_doc.ui("motion.apply_preview", edits=edits)
 
-    def setup(self, skin: Clip | LoadedClip | None = None) -> None:
-        self.stage = PreviewStage(self.app, "Edit", ke.UpAxis.Y)
+    def setup(
+        self, skin: Clip | LoadedClip | LinkedSkin | None = None
+    ) -> None:
+        # A replacement preview can coexist with the old one during setup.
+        self.stage = PreviewStage(self.app, f"Edit_{self.command_doc.id}", ke.UpAxis.Y)
         self.app.playback_controller.add_target(self.timeline, initial_playing=False)
 
         joints = self.result.matrices[self.frame, :, :3, 3]
@@ -327,7 +357,13 @@ class MotionEditor:
                 # A saved project owns its animation even when the FBX has moved.
                 if not Path(settings.path).is_file():
                     raise FileNotFoundError(settings.path)
-                skin = read_clip(Path(settings.path), settings.scale, clip_index=settings.clip_index)
+                skin = LinkedSkin(
+                    read_clip(Path(settings.path), settings.scale, clip_index=settings.clip_index)
+                )
+            if isinstance(skin, LinkedSkin):
+                if skin.clip is None:
+                    raise ValueError(skin.error)
+                skin = skin.clip
                 tree = skin.motion.skeleton_tree
                 if self.skin_basis is not None:
                     tree = ke.animation.convert_skeleton_coordinates(
@@ -847,11 +883,12 @@ class MotionEditor:
         self.tracks.draw(self)
 
     def draw_summary(self, *, paused=False):
-        dirty = self.has_unsaved_edits()
-        title = self.project_path.name if self.project_path else self.timeline.motion_name
-        if self.project_path is None and self.document.skin:
+        dirty = self.app.project.dirty
+        path = self.app.project.path
+        title = path.name if path else self.timeline.motion_name
+        if path is None and self.document.skin:
             title = Path(self.document.skin.path).name
-        state = "Saved" if self.project_path else "Original"
+        state = "Saved" if path else "Original"
         detail = (
             f"Editing paused at frame {self.frame}" if paused
             else f"Frame {self.frame} / {self.last_frame}   /   {self.source.fps():g} fps"
@@ -868,7 +905,7 @@ class MotionEditor:
         if self.status:
             ui.status(self.status, self.status_tone, single_line=True)
         else:
-            ui.hint("Ctrl+S  Save project     Ctrl+Shift+S  Save as")
+            ui.hint(f"{ui.SAVE_SHORTCUT}  Save project     {ui.SAVE_AS_SHORTCUT}  Save as")
 
     def draw_review(self):
         imgui.begin_disabled(self.command_doc.preview)
@@ -1451,73 +1488,53 @@ class MotionEditor:
 
     def draw_save_actions(self, *, menu=False, enabled=True):
         if menu:
-            if imgui._menu_item("Save Motion Project", enabled, "Ctrl+S"):
-                self.request_save("npz")
-            if imgui._menu_item("Save Motion Project As...", enabled, "Ctrl+Shift+S"):
-                self.request_save("npz", save_as=True)
             if imgui._menu_item("Export BVH...", enabled):
-                self.request_save("bvh")
+                self._export_bvh()
         else:
             imgui.begin_disabled(not enabled)
             row = ui.ButtonRow(("Save project", "Export BVH"))
-            if row.button("Save project", "primary" if self.has_unsaved_edits() else "neutral",
-                          tooltip="Save project (Ctrl+S) or Save As (Ctrl+Shift+S)"):
-                self.request_save("npz")
+            if row.button("Save project", "primary" if self.app.project.dirty else "neutral",
+                          tooltip=f"Save project ({ui.SAVE_SHORTCUT}) or Save As ({ui.SAVE_AS_SHORTCUT})"):
+                self.app.files.request("save")
             if row.button("Export BVH"):
-                self.request_save("bvh")
+                self._export_bvh()
             imgui.end_disabled()
 
         self.mirror.draw(self.command_doc, menu=menu, enabled=enabled)
 
-    def request_save(self, ext, *, save_as=False):
-        if ext == "npz" and self.project_path and not save_as:
-            self._save(self.project_path, ext)
+    def _export_bvh(self):
+        try:
+            self.result.check_export()
+        except ValueError as error:
+            self.status, self.status_tone = str(error), "danger"
             return
-        if ext == "bvh":
-            try:
-                self.result.check_export()
-            except ValueError as error:
-                self.status, self.status_tone = str(error), "danger"
-                return
-        title = "Save Motion Project As" if ext == "npz" else "Export BVH"
-        default = self.project_path if ext == "npz" and self.project_path else f"motion.{ext}"
-        RetargetFileDialogs.open_save(ext, title, f"Motion{{.{ext}}}", self._save_paths.get(ext, str(default)))
-        self._save_extension = ext
+        RetargetFileDialogs.open_save("bvh", "Export BVH", "Motion{.bvh}", self._bvh_path)
+        self._exporting_bvh = True
 
     def process_save_dialog(self) -> None:
-        ext = self._save_extension
         if self.app.hide_ui or self.app._physics_preview_active:
             return
         self.mirror.process_dialog(self.command_doc)
-        if ext is None:
+        if not self._exporting_bvh:
             return
-        finished, filename = imgui.display_file_dialog(ext)
+        finished, filename = imgui.display_file_dialog("bvh")
         if not finished:
             return
-        self._save_extension = None
-        if filename:
-            self._save(Path(filename).with_suffix("." + ext), ext)
+        self._exporting_bvh = False
+        if not filename:
+            return
 
-    def _save(self, path, ext):
+        path = Path(filename).with_suffix(".bvh")
         try:
-            self._save_paths[ext] = str(path)
-            if ext == "npz":
-                if self.command_doc.preview:
-                    raise ValueError("Apply or cancel the current preview first")
-                self.document.save(path)
-                self.project_path = path
-                self.command_doc.session.record(self.command_doc, "file.save", "saved")
-                self.app._remember_editor_file(str(path))
-            else:
-                self.result.check_export()
-                save_motion_bvh(path, self.result.motion)
-                self.command_doc.session.record(self.command_doc, "file.export", "exported")
+            self._bvh_path = str(path)
+            self.result.check_export()
+            save_motion_bvh(path, self.result.motion)
+            self.command_doc.session.record(self.command_doc, "file.export", "exported")
             self.status = f"Saved {path}"
             self.status_tone = "success"
         except (OSError, ValueError) as error:
             self.command_doc.session.record(
-                self.command_doc, "file.save" if ext == "npz" else "file.export", "failed", reason=str(error)
+                self.command_doc, "file.export", "failed", reason=str(error)
             )
-            action = "Save project" if ext == "npz" else "Export BVH"
-            self.status = f"Save failed. {error} Choose {action} to retry."
+            self.status = f"Save failed. {error} Choose Export BVH to retry."
             self.status_tone = "danger"

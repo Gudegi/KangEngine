@@ -170,6 +170,11 @@ class Commands:
         cursor = events[-1]["event_id"] if len(events) == limit else self._event_id
         return dict(events=deepcopy(events), gap=gap, cursor=cursor, latest=self._event_id)
 
+    def start_file_job(self, command, **fields):
+        job = self.start_job(command, job_id=uuid4().hex, **fields)
+        self.record(self.documents.get("Scene"), **job)
+        return job
+
     def start_job(self, command, *, status="running", **fields):
         job = dict(command=command, status=status, **fields)
         self.jobs[job["job_id"]] = job

@@ -16,6 +16,7 @@ class Preferences {
     void beforeFrame();
     void menu();
     void draw();
+    bool closeWindow();
     std::vector<std::string> recentFiles() const;
     void rememberFile(const std::string& path);
     void clearRecentFiles() { store("recent_files", std::vector<std::string>{}); }

@@ -1,4 +1,8 @@
-"""Edit scenes, motions and retarget configurations in one application."""
+"""Edit scenes, motions and retarget configurations in one application.
+
+Open a .kproj to resume editing, a .kscene to start from a snapshot, or a USD
+file to edit a linked scene. Save Project keeps the USD source unchanged.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +21,7 @@ from .animation.motion_viewer import Clip, MotionTools, MotionViewer, PreviewVis
 from .commands import Commands
 from .loading import Loading
 from .project import PreparedProject, Project
+from .project_files import ProjectFiles
 from .scene.commands import SceneEdits
 from .scene.scene_editor import SceneEditor, parse_scene_args, run_editor
 from .scene.viewport import ViewportStage
@@ -53,27 +58,34 @@ def _unsaved_documents(editor):
     edits = [
         name
         for name, tool in editor.tools.items()
-        if _call_tool(tool, "has_unsaved_edits")
+        if name != "Edit" and _call_tool(tool, "has_unsaved_edits")
     ]
     scene = getattr(editor, "scene_edits", None)
-    if scene and scene.doc.history.dirty:
-        edits.insert(0, "Scene")
+    if scene:
+        scene.collect()
+        project = editor.project
+        if project.motion_dirty:
+            edits.insert(0, "Edit")
+        if scene.doc.history.dirty or project.source != project.saved_source:
+            edits.insert(0, "Scene")
     return edits
 
 
 class Editor(MotionTools, SceneEditor):
     GRID_PATH = "editor/grid"
-    _DOCUMENT_TITLES = {"Edit": "Motion", "IK": "Robot IK", "Angle": "Angle Retarget"}
+
+    @property
+    def preview_units_per_meter(self):
+        return self.viewport_stage.units_per_meter
 
     def __init__(self, args):
-        super().__init__(args.path, backend=args.backend, default_light=False)
+        super().__init__(backend=args.backend, default_light=False)
         self.args = args
         self.viewport_stage = ViewportStage(studio=args.studio)
         self.tools = {}
         self.active = "Viewer"
         self._suspended = {}
         self._motion_views = {}
-        self._confirm_close = False
         self._welcome = False
         self._opening_motion = None
         self.output = None
@@ -81,6 +93,7 @@ class Editor(MotionTools, SceneEditor):
         self.commands = Commands(self._check_document_change)
         self.loading = Loading(self.commands)
         self.project = Project()
+        self.files = ProjectFiles(self)
         self._pending_project = None
         self._installing_project = False
         self.scene_edits = None
@@ -89,6 +102,17 @@ class Editor(MotionTools, SceneEditor):
 
     def execute(self, document_id, command, args=None, *, expected_revision=None):
         return self.commands.execute(document_id, command, args, expected_revision=expected_revision)
+
+    def unsaved_documents(self):
+        return _unsaved_documents(self)
+
+    def open_project(self, path):
+        """Queue a project or scene open and return its job ID. Refuse unsaved work."""
+        return self.files.open(Path(path))
+
+    def save_project(self, path=None):
+        """Capture the current project and return the publication job ID."""
+        return self.files.save(path)
 
     def _editor_request(self, session, command, arguments):
         if command == "editor_execute":
@@ -104,6 +128,12 @@ class Editor(MotionTools, SceneEditor):
         return self.commands.documents.get(self.active, self.commands.documents["Scene"])
 
     def _editor_action(self, action, path):
+        if action == "project_step":
+            self.files.step()
+            return True
+        if action == "exit":
+            self.files.request("exit")
+            return True
         if action == "view":
             self.viewport_stage.draw(self)
             return True
@@ -128,10 +158,12 @@ class Editor(MotionTools, SceneEditor):
         if action == "saving":
             return not scene.doc.preview
         if action == "saved":
-            scene.doc.saved()
+            # A standalone scene write cannot establish a project save point.
             return True
         doc = self._focused_document()
         if action == "cancel":
+            if self.files.cancel():
+                return True
             if self._pending_project is not None:
                 self._pending_project = None
                 return True
@@ -150,32 +182,42 @@ class Editor(MotionTools, SceneEditor):
                     tool.key_tracks.graph.maximized = False
                 return True
             return False
-        h = doc.history
         if action == "title":
-            name = self._DOCUMENT_TITLES.get(doc.name, doc.name)
-            imgui.text(name + (" *" if h.dirty else ""))
+            name = self.project.path.name if self.project.path else "Untitled"
+            imgui._project_title(name, str(self.project.path or name), self.project.dirty)
             return True
-        blocked = self._physics_preview_active or doc.preview or self.is_video_recording()
         if action in ("save", "save_as"):
-            if blocked or self.output.animation or doc is not self.commands.documents.get("Edit"):
+            if self._document_busy() or self.files.job:
                 return False
-            self.tools["Edit"].request_save("npz", save_as=action == "save_as")
+            self.files.request(action)
             return True
-        for key, stack in (("undo", h.past), ("redo", h.future)):
-            enabled = bool(stack) and not blocked
-            if action == "menu":
-                label = key.title()
-                if stack:
-                    label += f" {stack[-1].label} ({stack[-1].origin})"
-                if not imgui._menu_item(label, enabled):
+        # Keep shortcuts on the current tool, but let users undo Scene changes
+        # such as New from View without leaving the Rendering workspace.
+        documents = [doc]
+        if action == "menu" and doc is not scene.doc:
+            documents.append(scene.doc)
+        for target in documents:
+            h = target.history
+            if target is not doc:
+                if not h.past and not h.future:
                     continue
-            elif action != key or not enabled:
-                continue
-            result = self.commands.execute(doc.id, "history." + key, origin="ui")
-            self._history_error = result.get("reason", "")
-            break
+                imgui.separator()
+                imgui.text_disabled("Scene")
+            for key, stack in (("undo", h.past), ("redo", h.future)):
+                enabled = bool(stack) and not self._document_busy() and not target.preview
+                if action == "menu":
+                    label = key.title()
+                    if stack:
+                        label += f" {stack[-1].label} ({stack[-1].origin})"
+                    if not imgui._menu_item(label + "##" + target.name, enabled):
+                        continue
+                elif action != key or not enabled:
+                    continue
+                result = self.commands.execute(target.id, "history." + key, origin="ui")
+                self._history_error = result.get("reason", "")
+                return True
         if action == "menu":
-            if blocked:
+            if self._document_busy() or doc.preview:
                 imgui.text("Finish the current edit, simulation or recording first.")
             if self._history_error:
                 imgui.text_wrapped(self._history_error)
@@ -185,6 +227,7 @@ class Editor(MotionTools, SceneEditor):
         super().setup()
         if self.scene_edits is None:
             self.scene_edits = SceneEdits(self)
+            self.project.scene = self.scene_edits.history
             self.viewport_stage.install(self)
         owner = weakref.ref(self)
         self._set_editor_action(lambda action, path: owner()._editor_action(action, path))
@@ -198,14 +241,27 @@ class Editor(MotionTools, SceneEditor):
                 lambda: owner()._draw_viewport("draw_viewport_header"),
                 lambda: owner()._draw_viewport("draw_viewport_overlay"),
             )
-            if self.args.path is None and not self.args.studio:
+            if not self.args.studio:
                 self.set_background_color(ke.Vec4(0.035, 0.046, 0.074, 1.0))
-                if self.args.edit is None and not self.args.retarget:
+                if self.args.path is None and self.args.edit is None and not self.args.retarget:
                     self._show_grid()
-        if self.args.path is None and self.args.edit is not None:
+        if self.args.path is not None:
+            if self._interactive_start:
+                self.files.open(self.args.path, startup=True)
+                return
+            self._install_project(self._prepare_project(self.args.path))
+            if self.project.path is None and not self.hide_ui:
+                self._remember_editor_file(str(self.args.path.resolve()))
+        elif self.args.edit is not None:
             self.scene.add_ground(path=f"{self._motion_preview_root()}/Ground")
+        self._start_project_tools()
+
+    def _start_project_tools(self):
+        # A startup scene must be installed before attaching its previews.
         if self.args.edit is not None:
-            interactive = self._interactive_start and Path(self.args.edit).suffix.lower() in (".bvh", ".fbx")
+            interactive = self._interactive_start and Path(self.args.edit).suffix.lower() in (
+                ".bvh", ".fbx", ".npz"
+            )
             open_clip = self.open_motion_async if interactive else self.open_motion
             open_clip(
                 self.args.edit,
@@ -254,21 +310,18 @@ class Editor(MotionTools, SceneEditor):
         ]
         return f"Discard unsaved {', '.join(edits)} edits?" if edits else ""
 
-    def _check_project_open(self, discard):
+    def _check_project_open(self, discard, *, installing=False):
         """Recheck gestures and individual discard decisions at each boundary."""
-        self._check_document_change()
-        if self.loading.job or self._installing_project:
-            raise RuntimeError("Finish the current file operation first.")
-
+        self.files.check_idle(installing=installing)
         documents = self.commands.documents.values()
-        if any(doc.preview for doc in documents) or self._tool_owns_input():
-            raise RuntimeError("Finish the current edit before opening a project.")
 
         unsaved = frozenset(_unsaved_documents(self))
         unresolved = unsaved - discard
         if unresolved:
             raise RuntimeError("Unsaved edits in " + ", ".join(sorted(unresolved)))
-        return {doc.id: doc.history.revision for doc in documents}, unsaved
+        revisions = {doc.id: doc.history.revision for doc in documents}
+        revisions[self.project.id] = self.project.revision
+        return revisions, unsaved
 
     def _prepare_project(self, path, *, discard=()) -> PreparedProject:
         """Stage an Open after the caller has resolved each unsaved document by name."""
@@ -284,7 +337,7 @@ class Editor(MotionTools, SceneEditor):
         if candidate is not self._pending_project:
             raise RuntimeError("Project open request superseded.")
         self._pending_project = None
-        revisions, _ = self._check_project_open(candidate.discard)
+        revisions, _ = self._check_project_open(candidate.discard, installing=True)
         if revisions != candidate.revisions:
             raise RuntimeError("Documents changed while opening the project.")
 
@@ -296,16 +349,18 @@ class Editor(MotionTools, SceneEditor):
             self._installing_project = False
 
         self.project = candidate.project
+        self.project.scene = self.scene_edits.history
         if candidate.edit is not None:
             self.tools["Edit"] = candidate.edit
             self.commands.attach(candidate.edit.command_doc)
-        if not self.hide_ui:
+        if not self.hide_ui and self.project.path is not None:
             self._remember_editor_file(str(self.project.path))
         self._notify_scene_replaced()
 
     def _on_scene_replaced(self, up_axis) -> None:
         # Clear the viewport overlay without removing prims in the new document.
         self._pending_project = None
+        self._welcome = False
         self.clear_debug_lines(self.GRID_PATH)
         if self.output is not None:
             self.output.reset(self, scene_replaced=True)
@@ -322,7 +377,7 @@ class Editor(MotionTools, SceneEditor):
 
         # A project must attach its clip and add-on data before observers run.
         if not self._installing_project:
-            self.project = Project()
+            self.project = Project(scene=self.scene_edits.history)
             self._notify_scene_replaced()
 
     def _notify_scene_replaced(self):
@@ -394,9 +449,9 @@ class Editor(MotionTools, SceneEditor):
         self._suspended.clear()
         self._motion_views.clear()
         self.active = "Viewer"
-        self._confirm_close = False
 
     def cleanup(self):
+        self.files.close()
         self._pending_project = None
         self.loading.cancel()
         self._set_editor_action(None)
@@ -557,7 +612,6 @@ class Editor(MotionTools, SceneEditor):
 
         self.clear_selection()
         self.set_interaction_mode(ke.InteractionMode.INSPECT)
-        self._confirm_close = False
         self.active = name
         if name == "Edit" and self.output is not None:
             self._panel_layout.set_panel_open("Timeline", True)
@@ -573,6 +627,8 @@ class Editor(MotionTools, SceneEditor):
         if name == "Edit" and edit is not None and edit.stage is None:
             try:
                 edit.setup()
+                if edit.command_doc.session is None:
+                    self.commands.attach(edit.command_doc)
             except BaseException:
                 controller.remove_target(edit.timeline)
                 if edit.stage is not None:
@@ -597,26 +653,33 @@ class Editor(MotionTools, SceneEditor):
         return self._install_document(path, document, skin)
 
     def open_motion_async(self, path, *, scale=None, still_frames=None):
-        """Open a BVH or skinned FBX without stopping the current preview."""
+        """Read a saved motion, BVH or skinned FBX while the preview keeps running."""
         from .animation.clip_loading import default_scale, load_clip
-        from .animation.motion_editor import _document_from_clip
+        from .animation.motion_editor import (
+            LinkedSkin, MotionEditor, _document_from_clip, _open_document,
+        )
 
         self._check_document_change()
         path = Path(path).expanduser()
-        if scale is None:
-            scale = default_scale(path)
 
         def load():
-            clip = yield from load_clip(self, path, scale)
-            document, skin = _document_from_clip(clip, path, scale, still_frames)
-            self._install_document(path, document, skin)
+            if path.suffix.lower() == ".npz":
+                document, skin = yield self.files.worker.submit(
+                    _open_document, path, scale, still_frames
+                )
+                if document.skin is not None:
+                    skin = yield from LinkedSkin.load(self, document.skin)
+            else:
+                factor = default_scale(path) if scale is None else scale
+                clip = yield from load_clip(self, path, factor)
+                document, skin = _document_from_clip(clip, path, factor, still_frames)
+            prepared = yield self.files.worker.submit(MotionEditor.prepare_motion, document)
+            self._install_document(path, document, skin, prepared=prepared)
 
         return self.loading.start(path.name, load(), document=self.commands.documents.get("Edit"))
 
-    def _install_document(self, path, document, skin):
-        editor = self._edit_document(document, skin=skin)
-        if path and path.suffix.lower() == ".npz":
-            editor.project_path = path
+    def _install_document(self, path, document, skin, *, prepared=None):
+        editor = self._edit_document(document, skin=skin, prepared=prepared)
         if path and not self.hide_ui:
             self._remember_editor_file(str(path))
         return editor
@@ -646,29 +709,55 @@ class Editor(MotionTools, SceneEditor):
                 editor.select_contact(self.contacts.selected_joint)
         return editor
 
-    def _edit_document(self, document, *, frame=0, skin=None):
+    def _edit_document(self, document, *, frame=0, skin=None, prepared=None):
         from .animation.motion_editor import MotionEditor
 
-        # Construction evaluates the new clip before replacing the old document.
-        editor = MotionEditor(self, document, frame=frame, commands=self.commands)
-        if "Edit" in self.tools:
-            self.close_motion()
+        # Keep the outgoing preview and command bindings until setup succeeds.
+        self._check_document_change()
+        editor = MotionEditor(self, document, frame=frame, prepared=prepared)
+        old = self.tools.get("Edit")
+        previous = self.active
+        if previous == "Edit":
+            self.activate("Viewer")
+        self.tools.pop("Edit", None)
+        self._suspended.pop("Edit", None)
         self.activate("Edit")
-        editor.setup(skin)
+        try:
+            editor.setup(skin)
+        except BaseException:
+            self.playback_controller.remove_target(editor.timeline)
+            if editor.stage is not None:
+                self.remove_prim(editor.stage.path)
+            self.activate("Viewer")
+            if old:
+                self.tools["Edit"] = old
+                if old.stage:
+                    self._suspended["Edit"] = [old.timeline]
+            self.activate(previous)
+            raise
+        if old and old.stage:
+            self.remove_prim(old.stage.path)
+        self.commands.attach(editor.command_doc)
         self.tools["Edit"] = editor
-        self.project.motion = document
+        self.project.replace_motion(editor)
         return editor
 
     def close_motion(self):
-        self.activate("Viewer")
-        if self.tools["Edit"].command_doc.session:
-            self.commands.close("Edit")
+        """Release the preview while keeping the clip and its undo history."""
+        if self.active == "Edit":
+            self.activate("Viewer")
+        self.commands.close("Edit")
         self._suspended.pop("Edit", None)
         self._motion_views.pop("Edit", None)
-        edit = self.tools.pop("Edit")
+        edit = self.tools["Edit"]
         if edit.stage is not None:
             self.remove_prim(edit.stage.path)
-        self.project.motion = None
+            edit.stage = edit.surface = edit.handle = edit.skeleton = edit.trail = None
+
+    def remove_motion(self):
+        self.close_motion()
+        self.tools.pop("Edit")
+        self.project.replace_motion(None)
 
     def open_retarget(self, mode, *, background=False, **options):
         if mode == "Angle":
@@ -727,6 +816,7 @@ class Editor(MotionTools, SceneEditor):
     def render(self):
         if not self.hide_ui:
             self.loading.draw()
+            self.files.draw()
         if self._welcome:
             action, path = self._editor_welcome()
             self._welcome = not action
@@ -734,8 +824,13 @@ class Editor(MotionTools, SceneEditor):
                 simulation.start_sample(self)
             elif action == "retarget":
                 self._panel_layout.select_workspace("Retarget")
-            elif action == "motion":
-                animation.open_file(self, path)
+            elif action in ("project", "scene"):
+                self.files.request(action)
+            elif action == "recent":
+                if Path(path).suffix.lower() in (".npz", ".bvh", ".fbx"):
+                    self.files.request("import", path)
+                else:
+                    self.files.request("open", path)
             elif action in ("walk", "edit"):
                 self._panel_layout.select_workspace("Animation")
                 if action == "walk":
@@ -873,7 +968,7 @@ def parse_args(argv=None):
     )
     tool.add_argument(
         "--edit", nargs="?", const="", metavar="MOTION",
-        help="Edit a motion or project, or start with the sample walk",
+        help="Import BVH, FBX or legacy NPZ for editing, or start with the sample walk",
     )
     tool.add_argument("--retarget", choices=("angle", "ik"))
     parser.add_argument(
@@ -899,6 +994,10 @@ def parse_args(argv=None):
     parser.add_argument("--headless", action="store_true")
     args = parse_scene_args(parser, argv)
     editing = args.edit is not None
+    if args.path and args.path.suffix.lower() == ".kproj" and (
+        editing or args.motion or args.articulation or args.retarget
+    ):
+        parser.error("Open a .kproj without --edit, --motion, --articulation or --retarget.")
     # Explicit launch targets and automated captures bypass the start screen.
     args.welcome = (
         args.workspace is None and not args.studio and not args.headless

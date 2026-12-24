@@ -851,9 +851,16 @@ void App::start(bool closeOnExit) {
 }
 
 bool App::shouldClose() {
+    if (_closed || !_initialized || _closeRequested)
+        return true;
     GLFWwindow* window = _window.getGlfwWindow();
-    return _closed || !_initialized || _closeRequested ||
-           (window && glfwWindowShouldClose(window));
+    if (!window || !glfwWindowShouldClose(window))
+        return false;
+    if (!_hideUI && _editorAction && _editorAction("exit", "")) {
+        glfwSetWindowShouldClose(window, false);
+        return false;
+    }
+    return true;
 }
 
 void App::requestClose() {
@@ -979,6 +986,9 @@ void App::executeFrame(bool update, bool displayPaced) {
             _sceneFileError = error.what();
         }
     }
+    // Clear the request before dispatch so a pending job can request another frame.
+    if (std::exchange(_projectStep, false) && _editorAction)
+        _editorAction("project_step", "");
     struct FrameGuard {
         bool& active;
         Backend::GraphicsDevice* device = nullptr;
@@ -2726,7 +2736,7 @@ void App::renderExitConfirmation() {
                 _io->isEscKeyPressed = true;
             ImGui::CloseCurrentPopup();
             _showExitConfirmation = false;
-            if (yes || enter)
+            if ((yes || enter) && (!_editorAction || !_editorAction("exit", "")))
                 requestClose();
         }
         ImGui::EndPopup();
@@ -2788,6 +2798,8 @@ void App::processInput() {
                             !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
                             _editorAction("cancel", "");
     if (escape == Shortcut::Cancel && !uiOwnsEscape && !cancelEdit) {
+        if (!_hideUI && _preferences && _preferences->closeWindow())
+            return;
         _renderer.cancelPick();
         _mousePickRequested = false;
         _io->pointer.begin(InputController::Action::None);

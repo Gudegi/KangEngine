@@ -893,6 +893,55 @@ void bind_imgui(py::module& m) {
     imgui.def("_menu_item", [](const char* label, bool enabled, const char* shortcut) {
         return ImGui::MenuItem(label, shortcut, false, enabled);
     }, py::arg("label"), py::arg("enabled"), py::arg("shortcut") = nullptr);
+    imgui.def("_project_title", [](const char* name, const char* path, bool dirty) {
+        if (!hasImGuiFrame())
+            return;
+        // Keep the four transport controls centered even with a long file name.
+        const auto start = ImGui::GetCursorScreenPos();
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        const float height = ImGui::GetFrameHeight();
+        const float limit = ImGui::GetWindowWidth() * 0.5f - 2 * height - 3 * spacing;
+        const float marker = dirty ? ImGui::CalcTextSize(" *").x : 0.f;
+        const float width = std::clamp(limit - ImGui::GetCursorPosX() - marker,
+                                       0.f, ImGui::CalcTextSize(name).x);
+        if (width < ImGui::GetFontSize()) {
+            if (dirty)
+                ImGui::TextUnformatted("*");
+            return;
+        }
+        auto* draw = ImGui::GetWindowDrawList();
+        const float right = start.x + width;
+        const float top = start.y + ImGui::GetStyle().FramePadding.y;
+        ImGui::Dummy({width + marker, height});
+        ImGui::RenderTextEllipsis(draw, {start.x, top}, {right, start.y + height},
+                                  right, right, name, nullptr, nullptr);
+        if (dirty)
+            draw->AddText({right, top}, ImGui::GetColorU32(ImGuiCol_Text), " *");
+        ImGui::SetItemTooltip("%s", path);
+    });
+    imgui.def("_project_prompt", [](const char* message, const std::vector<std::string>& actions) {
+        const char* title = "Project";
+        std::string choice;
+        if (!ImGui::IsPopupOpen(title))
+            ImGui::OpenPopup(title);
+        if (ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32);
+            ImGui::TextUnformatted(message);
+            ImGui::PopTextWrapPos();
+            ImGui::Spacing();
+            for (const auto& action : actions) {
+                if (ImGui::Button(action.c_str()))
+                    choice = action;
+                ImGui::SameLine();
+            }
+            if (ImGui::Button("Cancel") || ImGui::IsKeyReleased(ImGuiKey_Escape))
+                choice = "Cancel";
+            if (!choice.empty())
+                ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        return choice;
+    });
     imgui.def(
         "colored_button",
         [](const std::string& label, const glm::vec4& color) {
@@ -1680,6 +1729,7 @@ void bind_viewer(py::module& m) {
         .def_property_readonly("_has_linked_stage", &App::hasLinkedStage)
         .def("_can_edit_scene_prim", &App::canEditScenePrim)
         .def("_export_scene", &App::exportScene)
+        .def("_request_project_step", &App::requestProjectStep)
         .def("_track_scene_edits", &App::trackSceneEdits)
         .def("_take_scene_edits", &App::takeSceneEdits)
         .def("_accept_scene_edit", &App::acceptSceneEdit)

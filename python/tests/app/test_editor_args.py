@@ -14,6 +14,7 @@ def test_welcome_only_for_interactive_launch_without_a_target():
     assert parse_args([]).welcome
     assert not parse_args(["--workspace", "Layout"]).welcome
     assert not parse_args(["robot.kscene"]).welcome
+    assert not parse_args(["walk.kproj"]).welcome
     assert not parse_args(["--edit"]).welcome
     assert not parse_args(["--frames", "1"]).welcome
     assert not parse_args(["--studio"]).welcome
@@ -51,6 +52,10 @@ def test_tool_launch_preserves_the_scene_axis_and_selects_the_tool_workspace():
     "options",
     [
         ["--edit", "--motion", "walk.bvh"],
+        ["walk.kproj", "--edit"],
+        ["walk.kproj", "--motion", "walk.bvh"],
+        ["walk.kproj", "--articulation", "robot.npz"],
+        ["walk.kproj", "--retarget", "angle"],
         ["--edit", "--renderer", "ovrtx"],
         ["--studio", "robot.kscene"],
         ["--studio", "--edit"],

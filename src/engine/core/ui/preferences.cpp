@@ -252,7 +252,7 @@ void Preferences::setVSync(bool enabled) {
 void Preferences::menu() {
     if (!ImGui::BeginMenu("Settings"))
         return;
-    if (ImGui::MenuItem("Preferences...", "Ctrl+,"))
+    if (ImGui::MenuItem("Preferences...", ImGui::GetIO().ConfigMacOSXBehaviors ? "Cmd+," : "Ctrl+,"))
         _open = true;
     auto& layout = _app.panelLayout();
     if (const auto* addons = layout.findPanel(PanelLayout::PANEL_ADDONS))
@@ -465,6 +465,13 @@ void Preferences::drawWindow() {
     }
     ImGui::End();
     ImGui::PopStyleVar();
+}
+
+bool Preferences::closeWindow() {
+    if (!_open)
+        return false;
+    _open = false;
+    return true;
 }
 
 void Preferences::draw() {

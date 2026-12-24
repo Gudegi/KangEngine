@@ -1,6 +1,7 @@
 """Shared panel widgets for built-in tools and local editor add-ons."""
 
 from collections.abc import Iterable
+import sys
 
 from kangengine import imgui
 from kangengine.animation._editing.curves import (
@@ -16,6 +17,10 @@ from .motion_contacts import MotionContacts as MotionContacts
 from .motion_mirror import MotionMirror as MotionMirror
 from .motion_review import MotionReview as MotionReview
 from .timeline import CurveOverlay as CurveOverlay, TimelineTracks as TimelineTracks
+
+_MODIFIER = "Cmd" if sys.platform == "darwin" else "Ctrl"
+SAVE_SHORTCUT = f"{_MODIFIER}+S"
+SAVE_AS_SHORTCUT = f"{_MODIFIER}+Shift+S"
 
 heading = imgui.text_heading
 hint = imgui._editor_hint

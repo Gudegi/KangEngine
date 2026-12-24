@@ -1943,9 +1943,10 @@ std::pair<std::string, std::string> MenuBarPanel::welcome() {
         if (ImGui::BeginTable("Start", compact ? 1 : 2, ImGuiTableFlags_SizingStretchSame)) {
             ImGui::TableNextColumn();
             EditorWidgets::section("Start");
-            row("empty", ICON_FA_CUBE, "New Scene", "Empty 3D workspace");
+            row("empty", ICON_FA_CUBE, "New Project", "Empty 3D workspace");
+            row("project", ICON_FA_FOLDER_OPEN, "Open Project", "Continue editing a .kproj");
             row("scene", ICON_FA_FOLDER_OPEN, "Open Scene", "Browse scene files");
-            row("edit", ICON_FA_FILE, "Open Motion or Project", "Preview BVH / FBX or edit NPZ");
+            row("edit", ICON_FA_FILE, "Open Motion", "Preview BVH / FBX or import NPZ");
             ImGui::TableNextColumn();
             EditorWidgets::section("Explore");
             row("walk", nullptr, "Edit a Walk", "Pose a character with IK");
@@ -1964,14 +1965,8 @@ std::pair<std::string, std::string> MenuBarPanel::welcome() {
                 const std::filesystem::path path(file);
                 ImGui::PushID(file.c_str());
                 if (ImGui::Selectable(path.filename().string().c_str())) {
-                    const auto ext = path.extension();
-                    if (ext == ".kscene" || ext == ".usd" || ext == ".usda" || ext == ".usdc") {
-                        _sceneToOpen = file;
-                        action = "open";
-                    } else {
-                        motion = file;
-                        action = "motion";
-                    }
+                    motion = file;
+                    action = "recent";
                 }
                 ImGui::SetItemTooltip("%s", file.c_str());
                 ImGui::PopID();
@@ -1991,8 +1986,6 @@ std::pair<std::string, std::string> MenuBarPanel::welcome() {
         ImGui::EndPopup();
     }
     ImGui::PopStyleVar(2);
-    if (action == "scene")
-        openSceneDialog();
     return {action, motion};
 }
 
@@ -2002,19 +1995,22 @@ void MenuBarPanel::buildPanel() {
         const bool authoring = _app && _app->_sceneAuthoring;
         const bool editable = authoring && !_app->_physicsPreview.active();
         if (ImGui::BeginMenu("File")) {
-            if (authoring) {
+            if (authoring && drawFileTools) {
+                drawFileTools();
+                ImGui::Separator();
+            } else if (authoring) {
                 const bool native = _app->getWindow() && _app->getScene() &&
                                     _app->getScene()->getBackendType() ==
                                         Scene::BackendType::Native;
                 const std::filesystem::path file = native ? _app->_scenePath : "";
-                if (ImGui::MenuItem(drawFileTools ? "Open Scene..." : "Open...", nullptr,
+                if (ImGui::MenuItem("Open...", nullptr,
                                     false, native && _app->getRasterizer()))
                     openSceneDialog();
                 const bool save =
-                    ImGui::MenuItem(drawFileTools ? "Save Scene" : "Save", nullptr,
+                    ImGui::MenuItem("Save", nullptr,
                                     false, native && editable);
                 const bool saveAs =
-                    ImGui::MenuItem(drawFileTools ? "Save Scene As..." : "Save As...",
+                    ImGui::MenuItem("Save As...",
                                     nullptr, false, native && editable);
                 if (saveAs || (save && file.empty())) {
                     _sceneDialog = "SaveScene";
@@ -2026,20 +2022,17 @@ void MenuBarPanel::buildPanel() {
                     saveSceneFile(_app->_scenePath);
                 }
                 ImGui::Separator();
-                if (drawFileTools) {
-                    drawFileTools();
-                    ImGui::Separator();
-                }
             }
             if (ImGui::MenuItem("Exit")) {
-                if (_app)
+                if (_app && (!_app->_editorAction || !_app->_editorAction("exit", "")))
                     _app->requestClose();
             }
             ImGui::EndMenu();
         }
         if (_app && _app->_editorAction) {
             const auto& io = ImGui::GetIO();
-            if (editable && io.KeyCtrl && !io.WantTextInput && !ImGui::IsAnyItemActive() &&
+            const bool shortcut = io.KeyCtrl || (io.ConfigMacOSXBehaviors && io.KeySuper);
+            if (editable && shortcut && !io.WantTextInput && !ImGui::IsAnyItemActive() &&
                 !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
                 if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
                     _app->_editorAction(io.KeyShift ? "redo" : "undo", "");
