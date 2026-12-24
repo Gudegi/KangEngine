@@ -17,7 +17,31 @@
 
 namespace KE {
 
-void MeshInstancer::_initMeshData(const Scene::MeshData& mesh) {
+MeshInstancer::Attributes
+MeshInstancer::prepareAttributes(const Scene::MeshData& mesh) {
+    const auto count = mesh.vertices.size();
+    if (mesh.uvs.size() == count && mesh.tangents.size() == count)
+        return {};
+
+    Scene::MeshData scratch;
+    scratch.vertices = mesh.vertices;
+    scratch.normals = mesh.normals;
+    scratch.indices = mesh.indices;
+    if (mesh.uvs.size() == count)
+        scratch.uvs = mesh.uvs;
+    else
+        scratch.uvs.assign(count, glm::vec2(0.0f));
+    if (scratch.normals.size() == count)
+        Geometry::computeTangents(scratch);
+    else
+        scratch.tangents = mesh.tangents;
+    if (scratch.tangents.size() != count)
+        scratch.tangents.assign(count, glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
+    return {std::move(scratch.uvs), std::move(scratch.tangents)};
+}
+
+void MeshInstancer::_initMeshData(const Scene::MeshData& mesh,
+                                  const Attributes* prepared) {
     if (!mesh.colors.empty() && mesh.colors.size() != mesh.vertices.size())
         throw std::invalid_argument(
             "Mesh colors must be empty or match the vertex count");
@@ -36,38 +60,28 @@ void MeshInstancer::_initMeshData(const Scene::MeshData& mesh) {
     // AABB.
     _localSphere = Geometry::computeBoundingSphere(_localBounds);
 
-    Scene::MeshData tangentMesh;
-    const Scene::MeshData* uploadMesh = &mesh;
-    if ((!mesh.vertices.empty() && mesh.uvs.size() != mesh.vertices.size()) ||
-        mesh.tangents.size() != mesh.vertices.size()) {
-        // Tangent generation does not need vertex colors.
-        tangentMesh.vertices = mesh.vertices;
-        tangentMesh.normals = mesh.normals;
-        tangentMesh.uvs = mesh.uvs;
-        tangentMesh.tangents = mesh.tangents;
-        tangentMesh.indices = mesh.indices;
-        if (tangentMesh.uvs.size() != tangentMesh.vertices.size())
-            tangentMesh.uvs.assign(tangentMesh.vertices.size(), glm::vec2(0.0f));
-        if (tangentMesh.normals.size() == tangentMesh.vertices.size())
-            Geometry::computeTangents(tangentMesh);
-        if (tangentMesh.tangents.size() != tangentMesh.vertices.size())
-            tangentMesh.tangents.assign(tangentMesh.vertices.size(),
-                                        glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
-        uploadMesh = &tangentMesh;
+    Attributes local;
+    if (!prepared) {
+        local = prepareAttributes(mesh);
+        prepared = &local;
     }
+    const auto& uvs = prepared->uvs.empty() ? mesh.uvs : prepared->uvs;
+    const auto& tangents =
+        prepared->tangents.empty() ? mesh.tangents : prepared->tangents;
+    if (uvs.size() != _vertexCount || tangents.size() != _vertexCount)
+        throw std::invalid_argument("Upload attributes must match the mesh");
 
     Backend::BufferDesc indexDesc;
-    indexDesc.size = sizeof(unsigned int) * uploadMesh->indices.size();
+    indexDesc.size = sizeof(unsigned int) * mesh.indices.size();
     indexDesc.usage = Backend::BufferUsage::Index;
     indexDesc.label = "mesh_indices";
-    _indexBuffer =
-        _device->createBuffer(indexDesc, uploadMesh->indices.data());
-    _numIndices = (int)uploadMesh->indices.size();
+    _indexBuffer = _device->createBuffer(indexDesc, mesh.indices.data());
+    _numIndices = (int)mesh.indices.size();
     _wireframeIndexBuffer.reset();
     _wireframeTriangleIds.clear();
     if (!_device->supportsWireframe())
-        _wireframeTriangleIds = uploadMesh->indices;
-    _hasTangents = uploadMesh->tangents.size() == uploadMesh->vertices.size();
+        _wireframeTriangleIds = mesh.indices;
+    _hasTangents = true;
 
     Backend::BufferDesc alphaParamsDesc;
     alphaParamsDesc.size = sizeof(glm::vec4);
@@ -94,11 +108,10 @@ void MeshInstancer::_initMeshData(const Scene::MeshData& mesh) {
         _vertexBufferBindings.push_back({rawBuffer, attr});
     };
 
-    addGeomAttr(uploadMesh->vertices, RendererAttribute::Position, 3);
-    addGeomAttr(uploadMesh->normals, RendererAttribute::Normal, 3);
-    addGeomAttr(uploadMesh->uvs, RendererAttribute::TexCoord, 2);
-    if (_hasTangents)
-        addGeomAttr(uploadMesh->tangents, RendererAttribute::Tangent, 4);
+    addGeomAttr(mesh.vertices, RendererAttribute::Position, 3);
+    addGeomAttr(mesh.normals, RendererAttribute::Normal, 3);
+    addGeomAttr(uvs, RendererAttribute::TexCoord, 2);
+    addGeomAttr(tangents, RendererAttribute::Tangent, 4);
 }
 
 void MeshInstancer::_setupSkinningAttribs(
@@ -138,23 +151,25 @@ void MeshInstancer::_setupSkinningAttribs(
 
 void MeshInstancer::init(Backend::GraphicsDevice* device,
                          const Scene::MeshData& mesh,
-                         TransformSource transformSource, Material* material) {
+                         TransformSource transformSource, Material* material,
+                         const Attributes* prepared) {
     _device = device;
     _material = material;
     _transformSource = transformSource;
 
-    _initMeshData(mesh);
+    _initMeshData(mesh, prepared);
     _initOverrideInstanceData();
 }
 
 void MeshInstancer::init(Backend::GraphicsDevice* device,
                          const Scene::SkinnedMeshData& skinnedMesh,
-                         TransformSource transformSource, Material* material) {
+                         TransformSource transformSource, Material* material,
+                         const Attributes* prepared) {
     _device = device;
     _material = material;
     _transformSource = transformSource;
 
-    _initMeshData(skinnedMesh.mesh);
+    _initMeshData(skinnedMesh.mesh, prepared);
     _setupSkinningAttribs(skinnedMesh);
 
     Backend::BufferDesc boneBufferDesc;

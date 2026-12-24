@@ -7,6 +7,7 @@
 #include "engine/scene/native/prim.hpp"
 #include "engine/scene/render/scene_render_bridge.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <stdexcept>
 #include <unordered_set>
@@ -124,6 +125,25 @@ void TextureSourceResource::validate() const {
             pixels.size())
         throw std::invalid_argument(
             "Texture source requires a file or packed RGB8/RGBA8 pixels");
+}
+
+std::vector<uint8_t>
+TextureSourceResource::copyPixelsForUpload(bool expandRGB) const {
+    const size_t stride = size_t(width) * (expandRGB ? 4 : channels);
+    std::vector<uint8_t> output(stride * height);
+    for (int y = 0; y < height; ++y) {
+        const auto* row = pixels.data() + size_t(y) * width * channels;
+        auto* out = output.data() + (flip ? height - 1 - y : y) * stride;
+        if (!expandRGB || channels == 4) {
+            std::copy_n(row, stride, out);
+            continue;
+        }
+        for (int x = 0; x < width; ++x, row += 3, out += 4) {
+            std::copy_n(row, 3, out);
+            out[3] = 255;
+        }
+    }
+    return output;
 }
 
 ResourceHandle SceneResourceManager::registerShaderSource(

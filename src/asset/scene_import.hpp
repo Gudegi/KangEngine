@@ -1,9 +1,9 @@
 #pragma once
 
+#include "engine/core/tasks/mesh_upload_budget.hpp"
 #include "engine/core/tasks/task_types.hpp"
 #include "engine/core/tasks/texture_batch.hpp"
 #include "engine/graphics/renderer/renderer_types.hpp"
-#include <chrono>
 #include <optional>
 #include <variant>
 
@@ -70,12 +70,8 @@ class SceneImport {
     friend class AssetManager;
     // Manual requests get their own budget. The App passes one across all
     // managed requests and rotates the first consumer each frame.
-    struct FrameBudget {
-        static constexpr size_t MaxMeshes = 12;
+    struct FrameBudget : MeshUploadBudget {
         size_t bytes = TextureBatch::DefaultBytesPerFrame;
-        size_t meshes = MaxMeshes;
-        std::chrono::steady_clock::duration registration =
-            std::chrono::milliseconds(3);
     };
     struct Deferred {};
     SceneImport(Deferred, App& app, BackgroundTasks& tasks, std::string path,

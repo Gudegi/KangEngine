@@ -21,8 +21,9 @@ void require(bool ok, const char* message) {
 }
 
 struct Fixture {
+    // Match the canonical material paths even when /var aliases /private/var.
     fs::path dir =
-        fs::temp_directory_path() /
+        fs::canonical(fs::temp_directory_path()) /
         ("ke_import_" +
          std::to_string(
              std::chrono::steady_clock::now().time_since_epoch().count()));

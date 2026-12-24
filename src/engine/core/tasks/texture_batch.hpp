@@ -6,6 +6,9 @@
 
 namespace KE {
 class App;
+namespace Scene {
+struct SceneDocument;
+}
 namespace Backend {
 class Texture;
 }
@@ -32,7 +35,12 @@ class TextureBatch {
     // Python owns its textures through App._remember_scene_texture.
     bool advanceTo(Textures& destination, size_t* remainingBytes = nullptr);
 
+    // A replacement scene owns its textures independently of the live cache.
+    bool advanceScene(Scene::SceneDocument& scene,
+                      std::vector<std::unique_ptr<Backend::Texture>>& textures);
+
   private:
+    bool advanceFrame(size_t* remainingBytes);
     struct State;
     std::unique_ptr<State> _state;
 };

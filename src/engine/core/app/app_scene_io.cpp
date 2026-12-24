@@ -1,5 +1,6 @@
 // Stage authored scene resources and batches before retiring the live graph.
 #include "app.hpp"
+#include "scene_upload.hpp"
 #include "engine/core/ui/preferences.hpp"
 
 #include "bridge/scene_motion_bridge.hpp"
@@ -488,13 +489,34 @@ void App::exportUsdLayer(const std::string& path) {
 }
 #endif
 
+std::optional<TaskProgress> App::advanceScene(PreparedScene& candidate,
+                                              BackgroundTasks& tasks) {
+    requireSceneInstall();
+    if (!candidate.document)
+        throw std::runtime_error("Prepared scene already consumed");
+    _window.makeContextCurrent();
+    if (!candidate.upload)
+        candidate.upload =
+            std::make_shared<SceneUpload>(*this, tasks, *candidate.document);
+    auto& upload = *candidate.upload;
+    if (&upload.app != this || &upload.tasks != &tasks)
+        throw std::logic_error("Scene upload belongs to another session");
+    const auto progress = upload.advance(*candidate.document);
+    if (upload.ready())
+        return std::nullopt;
+    return progress;
+}
+
 void App::installScene(PreparedScene& candidate) {
     requireSceneInstall();
     if (!candidate.document)
         throw std::runtime_error("Prepared scene already consumed");
+    if (candidate.upload &&
+        (&candidate.upload->app != this || !candidate.upload->ready()))
+        throw std::runtime_error("Scene upload is not ready for this App");
 
     // Failed uploads or registrations can leave partial GPU bindings.
-    replaceScene(std::move(candidate.document), {});
+    replaceScene(std::move(candidate.document), {}, std::move(candidate.upload));
 }
 
 void App::loadScene(const std::string& path) {
@@ -522,15 +544,21 @@ void App::loadScene(const std::string& path) {
         _preferences->rememberFile(file.string());
 }
 
-void App::replaceScene(std::shared_ptr<Scene::SceneDocument> next,
-                       std::string scenePath) {
-    const auto frame =
-        Scene::RenderSceneDataCollector{}.collect(next->scene, next->resources);
-    NativeRenderSystem::validateLights(frame.lighting);
+void App::replaceScene(
+    std::shared_ptr<Scene::SceneDocument> next, std::string scenePath,
+    std::shared_ptr<SceneUpload> upload) {
+    Scene::RenderSceneFrame frame;
+    std::vector<std::unique_ptr<Backend::Texture>> textures;
+    if (upload) {
+        frame = std::move(upload->frame);
+        textures = std::move(upload->textures);
+    } else {
+        frame = Scene::RenderSceneDataCollector{}.collect(next->scene, next->resources);
+        NativeRenderSystem::validateLights(frame.lighting);
+    }
 
     // Native batches read live material pointers. Upload each source only once.
     _window.makeContextCurrent();
-    std::vector<std::unique_ptr<Backend::Texture>> textures;
     const auto resolveTexture = [&](Scene::ResourceHandle handle) {
         if (auto* bound = next->resources.texture(handle))
             return bound;
@@ -564,6 +592,8 @@ void App::replaceScene(std::shared_ptr<Scene::SceneDocument> next,
     std::swap(_sceneResourceManager, next->resources);
     try {
         registerBuiltinRenderResources();
+        Rasterizer::ScopedUploads staged(*getRasterizer(),
+                                         upload ? &upload->meshes : nullptr);
         for (const auto& object : frame.objects) {
             auto* prim = next->scene.getPrimAtPath(object.path);
             const auto skin = next->editor.skins.find(object.path);

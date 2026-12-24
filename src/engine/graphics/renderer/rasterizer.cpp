@@ -262,14 +262,20 @@ Rasterizer::registerMeshBatch(const Scene::RenderMeshData& input,
         key.batchId = _nextBatchId++;
         auto [newIt, inserted] = _instancers.emplace(key, MeshInstancer{});
         try {
-            if (skinnedMesh)
+            Uploads::node_type upload;
+            if (_sceneUploads && transformSource == TransformSource::SceneGraph)
+                upload = _sceneUploads->extract(
+                    UploadKey{meshData.get(), material, skinnedMesh});
+            if (upload)
+                newIt->second = std::move(upload.mapped());
+            else if (skinnedMesh)
                 newIt->second.init(_graphicsDevice, *skinnedMesh,
                                    transformSource, material);
-            else {
+            else
                 newIt->second.init(_graphicsDevice, *meshData, transformSource,
                                    material);
+            if (!skinnedMesh)
                 _raycastMeshes.try_emplace(meshData.get(), meshData);
-            }
             newIt->second.setDoubleSided(state.doubleSided);
             newIt->second.setCastsShadow(state.castsShadow);
             newIt->second.setAlphaMode(state.alphaMode, state.alphaCutoff);

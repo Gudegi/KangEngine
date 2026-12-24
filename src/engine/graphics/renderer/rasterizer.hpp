@@ -64,6 +64,24 @@ class Rasterizer : public RenderPipeline {
     static constexpr int MaxShadowCascades = 4;
 
   private:
+    friend class App;
+    // Only borrowed during the final registration of a replacement scene.
+    using UploadKey = std::tuple<const Scene::MeshData*, Material*,
+                                 const Scene::SkinnedMeshData*>;
+    using Uploads = std::multimap<UploadKey, MeshInstancer>;
+    Uploads* _sceneUploads = nullptr;
+    struct ScopedUploads {
+        Rasterizer& rasterizer;
+        Uploads* previous;
+
+        ScopedUploads(Rasterizer& target, Uploads* uploads)
+            : rasterizer(target),
+              previous(std::exchange(target._sceneUploads, uploads)) {}
+        ~ScopedUploads() { rasterizer._sceneUploads = previous; }
+        ScopedUploads(const ScopedUploads&) = delete;
+        ScopedUploads& operator=(const ScopedUploads&) = delete;
+    };
+
     friend class NativeRenderSystem;
     friend class Renderer;
     void attachScenePrim(RenderableHandle handle, Scene::Prim& prim,

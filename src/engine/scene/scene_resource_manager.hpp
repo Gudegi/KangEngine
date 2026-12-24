@@ -55,6 +55,8 @@ struct TextureSourceResource {
     // Original row order; flip applies during upload, not to the stored source.
     std::vector<uint8_t> pixels;
     void validate() const;
+    // Copy validated embedded pixels in upload order. Strip uploads need RGBA8.
+    std::vector<uint8_t> copyPixelsForUpload(bool expandRGB) const;
 };
 
 // Scene-owned manager for shared resource identities and editor mirrors.

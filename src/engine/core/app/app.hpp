@@ -211,8 +211,9 @@ class App {
     Scene::SceneViewport prepareSceneSave();
     const Scene::SceneEditorState* viewportEditor() const;
     void requireSceneInstall() const;
+    struct SceneUpload;
     void replaceScene(std::shared_ptr<Scene::SceneDocument> next,
-                      std::string scenePath);
+                      std::string scenePath, std::shared_ptr<SceneUpload> upload = {});
     void releaseSceneDocumentTextures();
     virtual bool isTextureBorrowed(const Backend::Texture*) const {
         return false;
@@ -571,6 +572,8 @@ class App {
     // Decode independently and install once on the App's owner thread.
     struct PreparedScene {
         std::unique_ptr<Scene::SceneDocument> document;
+        // After the first upload, release or install on the App thread.
+        std::shared_ptr<SceneUpload> upload;
     };
     static PreparedScene prepareScene(const std::string& text,
                                       const std::string& directory);
@@ -584,6 +587,9 @@ class App {
     std::tuple<std::string, std::string, Scene::SceneViewport> captureUsd();
     void exportUsdLayer(const std::string& path);
 #endif
+    // Advance between frames until no work remains, then call installScene.
+    std::optional<TaskProgress> advanceScene(PreparedScene& candidate,
+                                             BackgroundTasks& tasks);
     void installScene(PreparedScene& candidate);
 
     void loadScene(const std::string& path);

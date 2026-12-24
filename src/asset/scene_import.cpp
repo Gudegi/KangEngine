@@ -318,16 +318,12 @@ struct SceneImport::State {
 
         // A single mesh is indivisible. Leave time for input and drawing.
         app._window.makeContextCurrent();
-        using Clock = std::chrono::steady_clock;
-        while ((immediate || (budget.meshes &&
-                              budget.registration > Clock::duration::zero())) &&
+        while ((immediate || budget.available()) &&
                children.size() < plan.parts.size()) {
-            const auto start = Clock::now();
+            const auto start = MeshUploadBudget::Clock::now();
             addPart(cache);
-            if (!immediate) {
-                --budget.meshes;
-                budget.registration -= Clock::now() - start;
-            }
+            if (!immediate)
+                budget.consume(start);
         }
         version = root->owner()->structureVersion();
         if (children.size() == plan.parts.size()) {

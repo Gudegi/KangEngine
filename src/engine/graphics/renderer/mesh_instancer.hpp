@@ -61,6 +61,13 @@ constexpr uint32_t vertexBufferSlot(MeshVertexBufferSlot slot) {
 
 // Instanced renderer for one mesh/material combination.
 class MeshInstancer {
+  public:
+    // Derived upload data stays separate from authored mesh attributes.
+    struct Attributes {
+        std::vector<glm::vec2> uvs;
+        std::vector<glm::vec4> tangents;
+    };
+    static Attributes prepareAttributes(const Scene::MeshData& mesh);
 
   private:
     struct VertexBufferBinding {
@@ -137,7 +144,7 @@ class MeshInstancer {
 
     void _recordForwardIndices(Backend::RenderPassEncoder& pass,
                                bool wireframeEdges) const;
-    void _initMeshData(const Scene::MeshData& mesh);
+    void _initMeshData(const Scene::MeshData& mesh, const Attributes* prepared);
     void _setupSkinningAttribs(const Scene::SkinnedMeshData& skinnedMesh);
     void _initOverrideInstanceData();
     // Recreate instance VBOs when transform/color capacity grows.
@@ -169,10 +176,11 @@ class MeshInstancer {
     // Upload static geometry. Must be called before addPrim/update/render.
     void init(Backend::GraphicsDevice* device, const Scene::MeshData& mesh,
               TransformSource transformSource,
-              Material* material = nullptr);
+              Material* material = nullptr, const Attributes* prepared = nullptr);
     void init(Backend::GraphicsDevice* device,
               const Scene::SkinnedMeshData& skinnedMesh,
-              TransformSource transformSource, Material* material = nullptr);
+              TransformSource transformSource, Material* material = nullptr,
+              const Attributes* prepared = nullptr);
 
     void addPrim(Scene::Prim* prim);
     void removePrim(Scene::Prim* prim);

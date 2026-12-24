@@ -3,7 +3,6 @@
 #include "engine/graphics/renderer/rasterizer.hpp"
 #include "engine/graphics/renderer/fullscreen_pass.hpp"
 #include "engine/scene/scene_resource_manager.hpp"
-#include <algorithm>
 
 namespace KE {
 
@@ -28,12 +27,7 @@ std::unique_ptr<Backend::Texture> NativeRenderExtension::createTexture(
     const uint8_t* pixels = source.pixels.data();
     std::vector<uint8_t> flipped;
     if (source.flip) {
-        flipped.resize(source.pixels.size());
-        const size_t rowBytes =
-            static_cast<size_t>(source.width) * source.channels;
-        for (int row = 0; row < source.height; ++row)
-            std::copy_n(pixels + row * rowBytes, rowBytes,
-                        flipped.data() + (source.height - 1 - row) * rowBytes);
+        flipped = source.copyPixelsForUpload(false);
         pixels = flipped.data();
     }
     Backend::TextureDesc desc{source.width, source.height, source.channels,

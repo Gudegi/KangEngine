@@ -9,6 +9,7 @@
 #include "../src/engine/graphics/material/material.hpp"
 #include "../src/engine/graphics/material/colors.hpp"
 #include "engine/graphics/material/phongMaterials.hpp"
+#include "engine/core/tasks/background_tasks.hpp"
 #include "engine/core/ui/file_dialog.hpp"
 #include "engine/core/ui/base_panel.hpp"
 #include "engine/core/ui/workflow_widgets.hpp"
@@ -1666,6 +1667,13 @@ void bind_viewer(py::module& m) {
         .def_static("_prepare_scene", &App::prepareScene, py::arg("text"),
                     py::arg("directory"),
                     py::call_guard<py::gil_scoped_release>())
+        .def("_advance_scene", [](App& app, App::PreparedScene& scene,
+                                  BackgroundTasks& tasks) -> py::object {
+            auto p = app.advanceScene(scene, tasks);
+            if (!p)
+                return py::none();
+            return py::make_tuple(p->stage, p->completed, p->total);
+        })
         .def("_install_scene", &App::installScene, py::arg("candidate"))
         .def_static("_prepare_usd_scene", &prepareUsdScene, py::arg("path"),
                     py::arg("edits") = py::none(), py::arg("viewport") = py::none())
