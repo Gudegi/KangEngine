@@ -10,6 +10,7 @@
 #include "engine/scene/component/render_component.hpp"
 #include "engine/scene/component/rigid_body_component.hpp"
 #include "engine/scene/component/scene_physics_system.hpp"
+#include "engine/scene/component/selection_component.hpp"
 #include "engine/scene/io/scene_archive.hpp"
 #include "engine/scene/io/scene_validation.hpp"
 #include "engine/scene/render/material_texture_slots.hpp"
@@ -385,6 +386,107 @@ void App::setSubtreePresent(EditorSubtree& tree, bool present) {
             selectPrim(_scene->getPrimAtPath(tree.selected));
     }
     _sceneResourceManager.invalidateUsageCache();
+}
+
+size_t App::reparentScenePrim(const std::string& path, const std::string& parent,
+                              std::optional<size_t> index) {
+    requireOwnerThread();
+    if (!_sceneDocument || hasLinkedStage())
+        throw std::invalid_argument("This scene has a fixed hierarchy.");
+    auto& prim = editablePrim(path);
+    auto& target = parent == "/" ? *_scene->getRootPrim() : editablePrim(parent);
+    if (prim.getPath() != path || target.getPath() != parent)
+        throw std::invalid_argument("Expected absolute scene paths.");
+    auto& editor = _sceneDocument->editor;
+    const auto within = [&](const std::string& key) {
+        return key == path || key.rfind(path + "/", 0) == 0;
+    };
+    if (within(parent))
+        throw std::invalid_argument("Cannot move an object into its own subtree.");
+    if (target.getChild(prim.getName()))
+        throw std::invalid_argument(parent + " already contains " + prim.getName());
+    Scene::SceneValidation::checkName(target, prim.getName());
+    const auto destination = (parent == "/" ? "" : parent) + "/" + prim.getName();
+    if (editor.isPreview(destination) || destination == "/lights/default_directional" ||
+        parent == "/lights/default_directional")
+        throw std::invalid_argument("Reserved scene path.");
+    if (editor.timeline && editor.timeline->tracks.count(path))
+        throw std::invalid_argument("Move the parent of the animated object instead.");
+    for (auto* p = prim.getParent(); p; p = p->getParent())
+        if (editor.skeletonRoots.count(p->getPath()) || p->hasArticulationComponent())
+            throw std::invalid_argument("Move the entire rig instead.");
+
+    // Include inactive children. A group cannot bypass its members' ownership.
+    bool rigid = false;
+    const auto check = [&](auto& self, Scene::Prim& node) -> void {
+        const auto selection = node.getSelectionComponent();
+        const auto render = node.getRenderComponent();
+        const auto body = node.getRigidBodyComponent();
+        rigid |= bool(body);
+        TransformSource source = TransformSource::SceneGraph;
+        if (node.getPath() == "/lights/default_directional" || isPreviewPrim(&node) ||
+            (body && body->isRegistered()) || (selection && selection->batchInstanceCount()) ||
+            (render && render->transformSource() == TransformSource::ExternalBuffer) ||
+            (getPrimTransformSource(&node, source) && source == TransformSource::ExternalBuffer))
+            throw std::invalid_argument("Cannot move managed object " + node.getPath());
+        node.forEachChild([&](auto& child) { self(self, child); });
+    };
+    check(check, prim);
+    for (auto* p = &target; p; p = p->getParent())
+        if (p->hasArticulationComponent() || editor.skeletonRoots.count(p->getPath()))
+            throw std::invalid_argument("Cannot change the hierarchy inside a rig.");
+    if (rigid) {
+        if (target.hasRigidBodyComponent())
+            throw std::invalid_argument("Cannot nest rigid bodies.");
+        target.computeRigidPose();
+    }
+
+    // Preserve sibling order on Undo. A singular source parent would block Undo.
+    auto* previous = prim.getParent();
+    const float det = glm::determinant(previous->computeWorldMatrix());
+    if (!std::isfinite(det) || std::abs(det) < 1e-8f)
+        throw std::invalid_argument("The current parent transform is singular.");
+    const auto& siblings = previous->_children;
+    const auto it = std::find_if(siblings.begin(), siblings.end(),
+                                 [&](const auto& item) { return item.get() == &prim; });
+    const size_t oldIndex = it - siblings.begin();
+    if (!prim.reparent(target, index))
+        throw std::invalid_argument("Cannot move to " + parent + ". Check its transform and child names.");
+
+    // Render registrations retain Prim pointers. Animation and cameras use paths.
+    const auto remap = [&](std::string& key) {
+        if (within(key))
+            key.replace(0, path.size(), destination);
+    };
+    const auto moveKeys = [&](auto& entries) {
+        for (auto it = entries.begin(); it != entries.end();) {
+            if (!within(it->first)) {
+                ++it;
+                continue;
+            }
+            auto item = entries.extract(it++);
+            remap(item.key());
+            entries.insert(std::move(item));
+        }
+    };
+    if (editor.timeline)
+        moveKeys(editor.timeline->tracks);
+    moveKeys(editor.skeletons);
+    moveKeys(editor.skins);
+    for (auto& [key, skin] : editor.skins)
+        remap(skin.skeleton);
+    for (auto it = editor.skeletonRoots.begin(); it != editor.skeletonRoots.end();) {
+        if (!within(*it)) {
+            ++it;
+            continue;
+        }
+        auto item = editor.skeletonRoots.extract(it++);
+        remap(item.value());
+        editor.skeletonRoots.insert(std::move(item));
+    }
+    remap(_activeSceneCameraPath);
+    _sceneResourceManager.invalidateUsageCache();
+    return oldIndex;
 }
 
 void App::trackMaterial(const Scene::Prim& prim) {

@@ -65,6 +65,13 @@ Rigid bodies and their parent frames require unit scale. To resize only the
 visual, scale a child mesh. This leaves the collider unchanged.
 Expand **Object details** or **Selection details** for scene metadata.
 
+In a native scene, drag an object name in **Scene** onto its new parent.
+To move it to the top level, drop it on **Root (/)** in the filter bar
+while dragging. The object and its children keep their world transforms
+at the current frame. The new parent controls subsequent motion and inherited
+visibility. Stop physics first. Move rigs as a unit and move the parent
+of an object with transform keys. Rigid bodies cannot be nested.
+
 ## Build a physics test scene
 
 Start a **New Project** and choose a shape from **Add**. Enter dimensions
@@ -139,8 +146,9 @@ including changes made through MCP. One drag creates one entry. Press **Esc**
 to cancel a preview before applying it.
 
 Native scene history covers objects created with **Add** or **New from View**,
-deletion from the **Scene** context menu, collider dimensions, local transforms,
-visibility, active state, manipulation policy, tint and initial velocities.
+deletion from the **Scene** context menu, parent changes, collider dimensions,
+local transforms, visibility, active state, manipulation policy, tint and
+initial velocities.
 Undoing a deletion restores the entire subtree, including inactive children.
 A flight of stairs is one creation step. In **Layout** and **Simulation** the
 shortcuts control scene history. When another tool owns the shortcuts, use the

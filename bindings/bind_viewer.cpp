@@ -1981,7 +1981,18 @@ void bind_viewer(py::module& m) {
             return paths;
         })
         .def("_view_scene_camera", &App::viewSceneCamera, py::arg("path"))
-        .def("_set_editor_action", &App::setEditorAction)
+        .def("_set_editor_action", &App::setEditorAction,
+             py::arg("callback"), py::arg("reparent") = nullptr)
+        .def("_reparent_prim", [](App& app, const std::string& path, const std::string& parent,
+                                  std::optional<size_t> index, const EditorPrimState* restore) {
+            auto& prim = app.editablePrim(path);
+            const auto previous = app.reparentScenePrim(path, parent, index);
+            if (restore)
+                prim.getTransformComponent()->restoreLocalOps(restore->ops);
+            app.acceptSceneEdit(prim.getPath());
+            return py::make_tuple(prim.getPath(), previous);
+        }, py::arg("path"), py::arg("parent"), py::arg("index") = py::none(),
+           py::arg("restore") = nullptr)
         .def("_editor_subtree", &App::editorSubtree)
         .def("_set_subtree_present", &PyApp::setEditorSubtree,
              py::arg("tree").none(false), py::arg("present"))

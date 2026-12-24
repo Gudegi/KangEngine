@@ -186,7 +186,7 @@ void Prim::restoreChild(std::unique_ptr<Prim>& child, size_t index) {
     markStructureChanged();
 }
 
-bool Prim::reparent(Prim& parent) {
+bool Prim::reparent(Prim& parent, std::optional<size_t> index) {
     // Registered links must stay siblings for the lifetime of their binding.
     if (_rigidBodyComponent && _rigidBodyComponent->isRegistered() &&
         ((_parent && _parent->hasArticulationComponent()) ||
@@ -216,8 +216,11 @@ bool Prim::reparent(Prim& parent) {
                            [this](const auto& p) { return p.get() == this; });
     if (it == siblings.end())
         return false;
+    auto& children = parent._children;
+    const size_t slot = std::min(index.value_or(children.size()), children.size());
+    children.reserve(children.size() + 1);
     parent._childrenMap.emplace(_name, this);
-    parent._children.push_back(std::move(*it));
+    children.insert(children.begin() + slot, std::move(*it));
     siblings.erase(it);
     _parent->_childrenMap.erase(_name);
     _parent->markStructureChanged();

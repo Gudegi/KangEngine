@@ -130,6 +130,13 @@ class Editor(MotionTools, SceneEditor):
             return self.commands.documents["Scene"]
         return self.commands.documents.get(self.active, self.commands.documents["Scene"])
 
+    def _editor_reparent(self, path, parent):
+        try:
+            self.scene_edits.reparent(path, parent)
+        except (ValueError, RuntimeError) as error:
+            return str(error)
+        return ""
+
     def _editor_action(self, action, path):
         if action == "add_menu":
             self._shape_dialog = shapes.add_menu(self)
@@ -251,7 +258,10 @@ class Editor(MotionTools, SceneEditor):
             self.project.scene = self.scene_edits.history
             self.viewport_stage.install(self)
         owner = weakref.ref(self)
-        self._set_editor_action(lambda action, path: owner()._editor_action(action, path))
+        self._set_editor_action(
+            lambda action, path: owner()._editor_action(action, path),
+            lambda path, parent: owner()._editor_reparent(path, parent),
+        )
         if not self.hide_ui:
             self._setup_workspaces()
             self._set_editor_controls(

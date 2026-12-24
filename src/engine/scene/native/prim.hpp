@@ -137,7 +137,7 @@ class Prim {
     bool removeChild(const std::string& name);
     // Move within one scene and preserve world pose. Path-based consumers
     // must refresh their bindings after moving a subtree.
-    bool reparent(Prim& parent);
+    bool reparent(Prim& parent, std::optional<size_t> index = {});
     Prim* getChild(const std::string& name) const;
     Prim* getPrimAtPath(const std::string& path); // "/World/Cube" 경로로 탐색
     bool hasChildren() const;

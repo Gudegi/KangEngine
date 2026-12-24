@@ -472,7 +472,11 @@ class App {
     double getMaxFrameDelta() const;
     // Scene tools opt in independently of the viewport layout.
     using EditorAction = std::function<bool(const std::string&, const std::string&)>;
-    void setEditorAction(EditorAction callback) { _editorAction = std::move(callback); }
+    using EditorReparent = std::function<std::string(const std::string&, const std::string&)>;
+    void setEditorAction(EditorAction callback, EditorReparent reparent = {}) {
+        _editorAction = std::move(callback);
+        _editorReparent = std::move(reparent);
+    }
     void requestProjectStep() { _projectStep = true; }
     void trackSceneEdits();
     std::unordered_set<std::string> takeSceneEdits();
@@ -503,6 +507,8 @@ class App {
     };
     std::shared_ptr<EditorSubtree> editorSubtree(const std::string& path);
     void setSubtreePresent(EditorSubtree& tree, bool present);
+    size_t reparentScenePrim(const std::string& path, const std::string& parent,
+                             std::optional<size_t> index);
     bool drawPhysicsInspector();
     void setPhysicsPreviewFactory(Scene::ScenePhysicsPreview::Factory factory) {
         requireOwnerThread();
@@ -553,6 +559,7 @@ class App {
     bool _sceneAuthoring = false;
     bool _createDefaultLight = true;
     EditorAction _editorAction;
+    EditorReparent _editorReparent;
     bool _projectStep = false;
     bool _simulationHotkeysEnabled = false;
     std::function<void()> _playbackToggle;

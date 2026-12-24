@@ -163,6 +163,7 @@ class ScenePanel : public Panel {
   private:
     App* _app;
     SceneTree _tree;
+    std::string _moveError;
 
   public:
     ScenePanel(App* app);

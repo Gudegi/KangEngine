@@ -3,6 +3,7 @@
 #include <imgui.h>
 #include <functional>
 #include <string>
+#include <utility>
 
 namespace KE {
 
@@ -21,6 +22,7 @@ class SceneTree {
         bool external;
         bool unusedResource;
         unsigned batchInstanceCount = 0;
+        bool movable = false;
     };
 
     struct Action {
@@ -39,10 +41,17 @@ class SceneTree {
         return !filtering() || path.find(_filter) != std::string::npos;
     }
 
-    bool begin(const char* notice = nullptr) {
-        ImGui::SetNextItemWidth(-1);
-        ImGui::InputTextWithHint("##filter", "Filter paths", _filter,
-                                 sizeof(_filter));
+    bool begin(const char* notice = nullptr, bool allowMove = false) {
+        const auto* payload = ImGui::GetDragDropPayload();
+        if (allowMove && payload && payload->IsDataType("KE_SCENE_PRIM")) {
+            // Reuse the filter row so the objects under the pointer stay put.
+            ImGui::Button("Drop here for Root (/)", ImVec2(-1, 0));
+            dropTarget("/");
+        } else {
+            ImGui::SetNextItemWidth(-1);
+            ImGui::InputTextWithHint("##filter", "Filter paths", _filter,
+                                     sizeof(_filter));
+        }
         if (notice)
             ImGui::TextWrapped("%s", notice);
         if (!ImGui::BeginTable("ScenePrimTree", 2,
@@ -56,6 +65,32 @@ class SceneTree {
                                 0.35f);
         ImGui::TableHeadersRow();
         return true;
+    }
+
+    void dragDrop(const std::string& path) {
+        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_PayloadAutoExpire)) {
+            ImGui::SetDragDropPayload("KE_SCENE_PRIM", path.c_str(), path.size() + 1);
+            ImGui::Text("Move %s", path.c_str());
+            ImGui::EndDragDropSource();
+        }
+        dropTarget(path);
+    }
+
+    std::pair<std::string, std::string> takeMove() {
+        return std::exchange(_move, {});
+    }
+
+    void revealParent(const std::string& path) {
+        clearFilter();
+        _reveal = path == "/" ? "" : path;
+    }
+
+    void expandForMove(const std::string& path) {
+        if (_reveal == path || (!_reveal.empty() && _reveal.rfind(path + "/", 0) == 0)) {
+            ImGui::SetNextItemOpen(true);
+            if (_reveal == path)
+                _reveal.clear();
+        }
     }
 
     void requestDelete(const std::string& path) {
@@ -97,6 +132,28 @@ class SceneTree {
     }
 
   private:
+    void dropTarget(const std::string& parent) {
+        if (!ImGui::BeginDragDropTarget())
+            return;
+        if (const auto* payload = ImGui::AcceptDragDropPayload(
+                "KE_SCENE_PRIM", ImGuiDragDropFlags_AcceptBeforeDelivery |
+                                     ImGuiDragDropFlags_AcceptNoPreviewTooltip)) {
+            const std::string path = static_cast<const char*>(payload->Data);
+            const auto slash = path.rfind('/');
+            if (parent == (slash ? path.substr(0, slash) : "/"))
+                ImGui::SetTooltip("Already under %s", parent.c_str());
+            else if (parent == path || parent.rfind(path + "/", 0) == 0)
+                ImGui::SetTooltip("Cannot move into this subtree.");
+            else if (payload->IsDelivery())
+                _move = {path, parent};
+            else
+                ImGui::SetTooltip("Move %s under %s", path.c_str(), parent.c_str());
+        }
+        ImGui::EndDragDropTarget();
+    }
+
+    std::pair<std::string, std::string> _move;
+    std::string _reveal;
     char _filter[128] = {};
     std::string _pendingDelete;
     size_t _descendants = 0;

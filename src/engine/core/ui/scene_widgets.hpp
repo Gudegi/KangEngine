@@ -639,6 +639,8 @@ SceneTree::Action drawRow(SceneTree& tree, const SceneTree::Row& item,
         flags |= ImGuiTreeNodeFlags_Leaf;
     const char* label = item.path.c_str() + (item.path.rfind('/') + 1);
     const char* prefix = item.external ? ICON_FA_LOCK "  " : "";
+    if (branch)
+        tree.expandForMove(item.path);
     const bool open =
         item.batchInstanceCount
             ? ImGui::TreeNodeEx("##Prim", flags, "%s%s × %u", prefix, label,
@@ -647,10 +649,14 @@ SceneTree::Action drawRow(SceneTree& tree, const SceneTree::Row& item,
     const bool select = ImGui::IsItemClicked(ImGuiMouseButton_Left);
     if (muted || item.external)
         ImGui::PopStyleColor();
+    if (item.movable)
+        tree.dragDrop(item.path);
 
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
         ImGui::BeginTooltip();
         ImGui::TextUnformatted(item.path.c_str());
+        if (item.movable)
+            ImGui::TextUnformatted("Drag onto a parent or drop at Root.");
         if (item.external)
             ImGui::TextUnformatted("External Buffer (read-only transform)");
         if (item.unusedResource)

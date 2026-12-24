@@ -2476,7 +2476,9 @@ void ScenePanel::buildPanel() {
     }
     auto* root = _app->getScene()->getRootPrim();
     const bool preview = _app->_physicsPreview.active();
-    if (root && _tree.begin()) {
+    const bool allowMove = _app->_sceneAuthoring && _app->_editorReparent &&
+                           !preview && !_app->hasLinkedStage();
+    if (root && _tree.begin(nullptr, allowMove)) {
         auto draw = [&](auto& self, Scene::Prim* prim, bool inBatch) -> void {
             const auto& path = prim->getPath();
             const auto selection = prim->getSelectionComponent();
@@ -2504,7 +2506,9 @@ void ScenePanel::buildPanel() {
                          prim->isVisibleInHierarchy(),
                      !inBatch && !preview &&
                          (transient || _app->canEditScenePrim(prim->getPath(), false)),
-                     external, unused, count},
+                     external, unused, count,
+                     allowMove && !transient && !external && !isEngineOwnedPrim(prim) &&
+                         !isResourceNamespacePrim(prim) && prim->hasTransformComponent()},
                     [&]() -> const char* {
                         if (preview)
                             return "Stop physics before editing the scene.";
@@ -2538,6 +2542,19 @@ void ScenePanel::buildPanel() {
         for (auto* child : root->getChildren())
             draw(draw, child, false);
         ImGui::EndTable();
+    }
+    // A drop can change the children and paths of rows already being drawn.
+    const auto [source, parent] = _tree.takeMove();
+    if (allowMove && !source.empty()) {
+        _moveError = _app->_editorReparent(source, parent);
+        if (_moveError.empty())
+            _tree.revealParent(parent);
+        else
+            ImGui::OpenPopup("Cannot move object");
+    }
+    if (ImGui::BeginPopup("Cannot move object")) {
+        ImGui::TextUnformatted(_moveError.c_str());
+        ImGui::EndPopup();
     }
     const auto path = _tree.confirmDelete([&](const std::string& target) {
         // Include inactive descendants in the confirmation count.

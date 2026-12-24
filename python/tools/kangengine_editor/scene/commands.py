@@ -34,6 +34,18 @@ class _TreeChange:
     generation: int
 
 
+@dataclass(frozen=True)
+class _Move:
+    source: str
+    destination: str
+    index: int | None
+    value: object
+    generation: int
+
+    def remap(self, path):
+        return self.destination + path[len(self.source):] if _within(path, self.source) else path
+
+
 class SceneHistory(EditHistory):
     """Keep the current scene index in memory and store only changed paths per entry."""
 
@@ -53,6 +65,8 @@ class SceneHistory(EditHistory):
 
     @staticmethod
     def _patch_size(patch):
+        if isinstance(patch, _Move):
+            return getsizeof(patch) + getsizeof(patch.value)
         if isinstance(patch, _TreeChange):
             return getsizeof(patch) + getsizeof(patch.branch.native)
         # Both sides of a patch own a path index.
@@ -76,7 +90,27 @@ class SceneHistory(EditHistory):
         after = _TreeChange(branch, present, self.revision + 1)
         return self._push(before, after, label, "ui")
 
+    def commit_move(self, source, destination, old_index, value, label):
+        before = _Move(destination, source, old_index, self.current(source), self._generation)
+        after = _Move(source, destination, None, value, self.revision + 1)
+        return self._push(before, after, label, "ui")
+
     def _advance(self, patch):
+        if isinstance(patch, _Move):
+            # Older entries still use their original paths when Undo reaches them.
+            for mapping in (self.original, self.state):
+                for path in list(mapping):
+                    destination = patch.remap(path)
+                    if destination != path:
+                        mapping[destination] = mapping.pop(path)
+            if patch.value == self.original[patch.destination]:
+                self.state.pop(patch.destination, None)
+            else:
+                self.state[patch.destination] = patch.value
+            self._generation = patch.generation
+            self.revision += 1
+            self._compare_saved()
+            return
         if isinstance(patch, _TreeChange):
             branch = patch.branch
             if patch.present:
@@ -127,16 +161,19 @@ class SceneHistory(EditHistory):
 
     def remove(self, root):
         # A direct API removal bypasses the editor and destroys the native prim.
-        self._invalidate(lambda path: _within(path, root), root)
+        self._invalidate(set(), {root})
 
     def external_change(self, paths):
         """Keep unrelated undo entries when native edits replace tracked values."""
         if paths.isdisjoint(self.original):
             self.structural_change()
             return
-        self._invalidate(paths.__contains__)
+        self._invalidate(paths)
 
-    def _invalidate(self, affected, root=None):
+    def _invalidate(self, paths, roots=frozenset()):
+        def affected(path):
+            return path in paths or any(_within(path, root) for root in roots)
+
         removed = {path for path in self.original if affected(path)}
         for path in removed:
             self.original.pop(path)
@@ -146,20 +183,32 @@ class SceneHistory(EditHistory):
         self.structural_change()
         if self.past:
             kept = deque()
-            for entry in self.past:
+            for entry in reversed(self.past):
+                if isinstance(entry.before, _Move):
+                    move = entry.before
+                    # A replaced branch or missing parent prevents this move.
+                    # Prune dependent entries on both sides, keeping unrelated edits.
+                    if affected(move.source) or affected(move.destination):
+                        roots = roots | {move.source, move.destination}
+                        continue
+                    # Older entries address descendants at their previous paths.
+                    paths = {move.remap(path) for path in paths}
+                    roots = {move.remap(root) for root in roots}
+                    kept.appendleft(entry)
+                    continue
                 if isinstance(entry.before, _TreeChange):
                     path = entry.before.branch.path
-                    if root is None or not (_within(path, root) or _within(root, path)):
-                        kept.append(entry)
+                    if not any(_within(path, root) or _within(root, path) for root in roots):
+                        kept.appendleft(entry)
                     continue
                 # A prior object with the same path may now be in a detached branch.
                 before = {path: value for path, value in entry.before.items() if not affected(path)}
                 if len(before) == len(entry.before):
-                    kept.append(entry)
+                    kept.appendleft(entry)
                     continue
                 if before:
                     after = {path: entry.after[path] for path in before}
-                    kept.append(replace(entry, before=before, after=after, size=self._patch_size(before)))
+                    kept.appendleft(replace(entry, before=before, after=after, size=self._patch_size(before)))
             self.past = kept
             self._size = sum(entry.size + getsizeof(entry) for entry in self.past)
 
@@ -228,6 +277,20 @@ class SceneEdits:
         self.doc.session.record(
             self.doc, "scene.add" if created else "scene.remove", "applied",
             path=path, label=label, transaction_id=entry.transaction_id,
+        )
+
+    def reparent(self, path, parent):
+        self.editor.files.check_idle()
+        self.collect()
+        self._read(path)
+        destination, old_index = self.editor._reparent_prim(path, parent)
+        label = f"Move {path} to {parent}"
+        entry = self.history.commit_move(
+            path, destination, old_index, self.editor._editor_prim(destination), label
+        )
+        self.doc.session.record(
+            self.doc, "scene.reparent", "applied", path=path, parent=parent,
+            label=label, transaction_id=entry.transaction_id,
         )
 
     def collect(self, *, added=None):
@@ -303,6 +366,9 @@ class SceneEdits:
                 for path, value in islice(state.items(), offset, offset + limit)}
 
     def _describe(self, before, patch):
+        if isinstance(patch, _Move):
+            yield dict(path=patch.source, destination=patch.destination)
+            return
         if isinstance(patch, _TreeChange):
             yield dict(path=patch.branch.path, present=patch.present)
             return
@@ -310,6 +376,10 @@ class SceneEdits:
             yield dict(path=path, before=self._values(self.history.current(path)), after=self._values(value))
 
     def _install(self, patch):
+        if isinstance(patch, _Move):
+            parent = patch.destination.rpartition("/")[0] or "/"
+            self.editor._reparent_prim(patch.source, parent, patch.index, patch.value)
+            return
         if isinstance(patch, _TreeChange):
             self.editor._set_subtree_present(patch.branch.native, patch.present)
             return
