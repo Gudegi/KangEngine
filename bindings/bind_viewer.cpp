@@ -1610,6 +1610,8 @@ void bind_viewer(py::module& m) {
              "Open an editable scene between frames.")
         .def("save_scene", &App::saveScene, py::arg("path"),
              "Save the authored scene.")
+        .def("_capture_scene", &App::captureScene, py::arg("directory"))
+        .def_property_readonly("_scene_path", &App::scenePath)
         .def("_bake_motion", &App::bakeMotion, py::arg("path"),
              py::arg("motion"), py::arg("parts"), py::arg("config"),
              py::arg("duration"), py::arg("loop"))

@@ -487,6 +487,8 @@ def check_scene_commands(app, directory):
         matrix[0, 3] = x
         child.set_world_matrix(matrix.T.copy())
     assert app.execute(doc.id, "history.undo")["code"] == "BUSY"
+    with np.testing.assert_raises_regex(RuntimeError, "Finish the current scene edit"):
+        app._capture_scene(str(directory))
     app.scene_edits.finish()
     assert doc.history.revision == 1 and child.get_local_translation().x == 4
     doc.ui("history.undo")
@@ -504,10 +506,23 @@ def check_scene_commands(app, directory):
     doc.ui("history.undo")
     assert child.is_active() and child.is_visible()
     saved = directory / "local.kscene"
+    # A project writer can prepare the scene and still abandon the entire save.
+    before = app.commands.changes()["latest"]
+    revision = doc.history.revision
+    text = app._capture_scene(str(directory))
+    assert not app._scene_path and not saved.exists()
+    assert doc.history.dirty and doc.history.revision == revision
+    assert app.commands.changes()["latest"] == before
     app.save_scene(saved)
-    assert not doc.history.dirty
+    assert not doc.history.dirty and saved.read_text() == text
     doc.ui("history.undo")
     assert doc.history.dirty
+    candidate = directory / "other"
+    assert app._capture_scene(str(candidate)) != text
+    with np.testing.assert_raises_regex(RuntimeError, "Cannot create"):
+        app.save_scene(candidate / "failed.kscene")
+    assert not candidate.exists() and Path(app._scene_path) == saved
+    assert saved.read_text() == text and doc.history.dirty and doc.history.future
     app.load_scene(saved)
     assert app.execute(doc.id, "history.undo")["code"] == "STALE_DOCUMENT"
     assert not app.scene_edits.doc.history.past
@@ -641,6 +656,8 @@ def check_workspaces(app, directory):
     switch(app, "Layout")
     assert app.timeline_frame() is None
     assert app._physics_preview_active and ball.get_world_translation().z < 3
+    with np.testing.assert_raises_regex(RuntimeError, "Stop scene physics"):
+        app._capture_scene(str(directory))
     click(app, 541, 10)
     assert not app._physics_preview_active and ball.get_world_translation().z == 3
 

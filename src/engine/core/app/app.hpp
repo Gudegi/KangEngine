@@ -69,6 +69,7 @@ class ViewportPanel;
 class Preferences;
 namespace Scene {
 struct SceneDocument;
+struct SceneViewport;
 }
 namespace Backend {
 class OpenGLImagePresenter;
@@ -199,6 +200,7 @@ class App {
     std::function<bool(glm::vec3, glm::vec3, float)> _physicsInspectorPick;
     std::string _activeSceneCameraPath;
 
+    Scene::SceneViewport prepareSceneSave();
     void releaseSceneDocumentTextures();
     virtual bool isTextureBorrowed(const Backend::Texture*) const {
         return false;
@@ -538,6 +540,9 @@ class App {
                                      int mods);
 
     Scene::SceneBackend* getScene() { return _scene.get(); }
+    const std::string& scenePath() const { return _scenePath; }
+    // Capture YAML for the destination directory without committing a save.
+    std::string captureScene(const std::string& directory);
     void loadScene(const std::string& path);
     void saveScene(const std::string& path);
     void bakeMotion(

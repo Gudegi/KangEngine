@@ -13,7 +13,9 @@ import torch
 from kangengine.animation import SkeletonMotion, SkeletonTree
 from kangengine.animation.IK import IKChain, solve_ik_motion, solve_full_body_ik
 from kangengine.animation._editing.motion_document import (
+    AxisKey,
     Edits,
+    FBXSkin,
     Hinge,
     MotionDocument,
     PoseKey,
@@ -517,29 +519,78 @@ def test_unrelated_npz_reports_a_project_error(tmp_path: Path) -> None:
         MotionDocument.load(path)
 
 
-@pytest.mark.parametrize("version", [1, 2, 3])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
 def test_old_project_keeps_position_only_ik(tmp_path: Path, version: int) -> None:
+    # Build the file independently of the current writer to catch schema drift.
     path = tmp_path / "old.npz"
-    goal = Target(0, 2, (0.6, 1.1, 0.0), 0, 1)
-    edits = Edits(keys=(PoseKey(0, -1, (0, 0, 0)),), targets=(goal,))
-    MotionDocument(_arm_motion(), edits).save(path)
-    with np.load(path, allow_pickle=False) as data:
-        arrays = dict(data)
+    key = dict(frame=0, channel=-1, value=[0, 0, 0])
+    goal = dict(frame=0, joint=2, position=[0.6, 1.1, 0.0], start=0, end=1)
+    edits = dict(keys=[key], targets=[goal], lock_root=True)
+    if version >= 2:
+        edits.update(hinges=[], smoothing=0.5)
+        goal.update(bend_direction=None, rotation_wxyz=None)
+    if version >= 4:
+        goal.update(falloff_frames=2)
+    if version >= 5:
+        key.update(in_slope=[None, 0.5, None])
+    meta = dict(version=version, name="arm", fps=30, names=["base", "arm", "hand"],
+                parents=[-1, 0, 1], edits=edits)
+    bind = np.array([[1, 0, 0, 0]] * 3, dtype=np.float64)
+    np.savez(path, metadata=json.dumps(meta), offsets=[[0, 0, 0], [0, 1, 0], [0.6, 0, 0]],
+             bind_wxyz=bind, roots=np.zeros((1, 3), np.float32), local_wxyz=bind[None].astype(np.float32))
+    restored = MotionDocument.load(path)
+    assert restored.edits == Edits(
+        keys=(PoseKey(0, -1, (0, 0, 0), in_slope=(None, 0.5 if version >= 5 else None, None)),),
+        targets=(Target(0, 2, (0.6, 1.1, 0.0), 0, 1, falloff_frames=2 if version >= 4 else None),),
+        smoothing=0.5 if version >= 2 else 0.0,
+    )
+    assert not restored.history.dirty and not restored.history.past
 
-    meta = json.loads(str(arrays["metadata"]))
-    meta["version"] = version
-    for name in ("in_slope", "out_slope"):
-        del meta["edits"]["keys"][0][name]
-    del meta["edits"]["targets"][0]["falloff_frames"]
-    if version == 1:
-        for key in ("smoothing", "hinges"):
-            del meta["edits"][key]
-        for key in ("bend_direction", "rotation_wxyz"):
-            del meta["edits"]["targets"][0][key]
 
-    arrays["metadata"] = json.dumps(meta)
-    np.savez(path, **arrays)
-    assert MotionDocument.load(path).edits == edits
+def test_motion_capture_preserves_edit_history_and_source(tmp_path: Path) -> None:
+    folder = tmp_path / "project"
+    skin = FBXSkin(str(folder / "character.fbx"), 0.01)
+    doc = MotionDocument(_arm_motion(4), skin=skin)
+    key = AxisKey(frame=1, channel=-1, axis=0, value=0.3, interpolation="cubic", out_slope=0.1)
+    pin = Target(1, 2, (0.6, 1.1, 0.0), 1, 3, pinned=True)
+    doc.commit(Edits(keys=(key,), targets=(pin,)))
+    doc.commit(replace(doc.edits, lock_root=False))
+    doc.undo()
+    revision = doc.history.revision
+    saved = doc.history.saved
+    snapshot = doc.capture(folder)
+    assert not folder.exists() and snapshot.metadata["skin"]["path"] == "character.fbx"
+    assert doc.history.dirty and doc.history.saved is saved and doc.history.revision == revision
+    assert snapshot.edits is doc.edits
+    doc.redo()
+    assert doc.edits != snapshot.edits
+
+    metadata = json.loads(json.dumps(snapshot.metadata))
+    restored = MotionDocument.from_snapshot(metadata, snapshot.arrays, folder)
+    assert metadata["skin"]["path"] == "character.fbx"
+    assert restored.skin == skin and restored.edits == snapshot.edits
+    assert restored.matches_rig(doc.source.skeleton_tree)
+    np.testing.assert_array_equal(restored.source.global_matrices(), doc.source.global_matrices())
+    np.testing.assert_allclose(evaluate(restored.source, restored.edits).matrices,
+                               evaluate(doc.source, snapshot.edits).matrices)
+
+
+def test_failed_motion_write_keeps_file_and_save_marker(tmp_path: Path, monkeypatch) -> None:
+    path = tmp_path / "motion.npz"
+    doc = MotionDocument(_arm_motion())
+    doc.save(path)
+    original = path.read_bytes()
+    saved = doc.history.saved
+    doc.commit(replace(doc.edits, lock_root=False))
+
+    def fail_replace(self, destination):
+        raise OSError("Cannot publish project")
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    with pytest.raises(OSError, match="Cannot publish"):
+        doc.save(path)
+    assert doc.history.dirty and doc.history.saved is saved
+    assert path.read_bytes() == original and list(tmp_path.iterdir()) == [path]
 
 
 def test_preview_reuses_only_the_unedited_cursor_sample() -> None:

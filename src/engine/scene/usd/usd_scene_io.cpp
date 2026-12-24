@@ -585,7 +585,8 @@ std::unique_ptr<SceneDocument> read(const fs::path& file) {
 
 void write(const fs::path& file, const SceneResourceManager& resources,
            UpAxis upAxis, double metersPerUnit,
-           const SceneEditorState& editor) {
+           const SceneEditorState& editor,
+           const std::optional<SceneViewport>& viewport) {
     if (!resources.scene() || !resources.scene()->getRootPrim())
         throw std::invalid_argument("Expected a scene with a root prim");
 
@@ -600,7 +601,7 @@ void write(const fs::path& file, const SceneResourceManager& resources,
     const auto world = UsdGeomXform::Define(stage, SdfPath("/World")).GetPrim();
     stage->SetDefaultPrim(world);
     custom(world, "KE:sceneVersion", SdfValueTypeNames->Int, version);
-    if (const auto& view = editor.viewport) {
+    if (const auto& view = viewport ? viewport : editor.viewport) {
         SceneValidation::checkViewport(*view);
         custom(world, "KE:view:position", SdfValueTypeNames->Float3,
                vector(view->position));

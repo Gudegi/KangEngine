@@ -387,6 +387,15 @@ def _bind_pose(tree):
     return translations, rotations
 
 
+@dataclass(frozen=True)
+class MotionSnapshot:
+    """Owned file data and the exact edit state to mark saved after publication."""
+
+    metadata: dict
+    arrays: dict[str, np.ndarray]
+    edits: Edits
+
+
 class MotionDocument:
     """Keep the immutable input clip out of the undo stack."""
 
@@ -421,57 +430,61 @@ class MotionDocument:
     def redo(self) -> None:
         self.history.redo()
 
-    def save(self, path: Path) -> None:
-        """Atomically store JSON edits and the original rig and clip in one NPZ."""
-        if path.suffix.lower() != ".npz":
-            raise ValueError("Use a .npz project filename")
+    def capture(self, folder: Path) -> MotionSnapshot:
+        """Capture the rig, original motion and edits relative to the destination folder."""
         motion = self.source
         tree = motion.skeleton_tree
         translations, rotations = _bind_pose(tree)
 
-        snapshot = self.edits
+        edits = self.edits
         metadata = dict(
             version=5,
             name=motion.motion_name(),
             fps=motion.fps(),
             names=tree.node_names(),
             parents=tree.parent_indices(),
-            edits=asdict(snapshot),
+            edits=asdict(edits),
         )
         if self.skin:
             metadata["skin"] = asdict(self.skin)
             source = Path(self.skin.path)
-            folder = path.resolve().parent
             if source.is_relative_to(folder):
                 metadata["skin"]["path"] = str(source.relative_to(folder))
 
+        arrays = dict(
+            offsets=np.asarray(translations),
+            bind_wxyz=np.asarray(rotations),
+            roots=motion.root_translations(),
+            local_wxyz=motion.local_rotations_wxyz(),
+        )
+        return MotionSnapshot(metadata, arrays, edits)
+
+    def save(self, path: Path) -> None:
+        """Atomically store JSON edits and the original rig and clip in one NPZ."""
+        if path.suffix.lower() != ".npz":
+            raise ValueError("Use a .npz project filename")
+        snapshot = self.capture(path.resolve().parent)
         path.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(dir=path.parent, delete_on_close=False) as file:
-            np.savez_compressed(
-                file,
-                metadata=json.dumps(metadata),
-                offsets=translations,
-                bind_wxyz=rotations,
-                roots=motion.root_translations(),
-                local_wxyz=motion.local_rotations_wxyz(),
-            )
+            np.savez_compressed(file, metadata=json.dumps(snapshot.metadata), **snapshot.arrays)
             file.close()
             Path(file.name).replace(path)
-        self.history.saved = snapshot
+        self.history.saved = snapshot.edits
 
     @classmethod
     def load(cls, path: Path) -> MotionDocument:
         with np.load(path, allow_pickle=False) as data:
             try:
-                return cls._from_archive(data, path.resolve().parent)
+                metadata = json.loads(str(data["metadata"]))
+                return cls.from_snapshot(metadata, data, path.resolve().parent)
             except KeyError as error:
                 raise ValueError(
                     f"{path.name} is missing required motion project data."
                 ) from error
 
     @classmethod
-    def _from_archive(cls, data, folder: Path) -> MotionDocument:
-        meta = json.loads(str(data["metadata"]))
+    def from_snapshot(cls, meta: dict, data, folder: Path) -> MotionDocument:
+        """Restore a clean document without retaining references to the file."""
         if meta["version"] not in (1, 2, 3, 4, 5):
             raise ValueError("Unsupported motion project version")
         tree = _ke.animation.SkeletonTree(
@@ -482,32 +495,32 @@ class MotionDocument:
         )
 
         # Restore tuple-valued fields used as immutable keys and control points.
-        raw = meta["edits"]
-        for key in raw["keys"]:
-            if "axis" in key:
-                continue
-            key["value"] = tuple(key["value"])
-            for side in ("in_slope", "out_slope"):
-                if side in key:
-                    key[side] = tuple(key[side])
-        for target in raw["targets"]:
-            for field in ("position", "offset", "rotation_wxyz", "bend_direction"):
-                if target.get(field) is not None:
-                    target[field] = tuple(target[field])
-        for hinge in raw.get("hinges", ()):
-            hinge["axis"] = tuple(hinge["axis"])
+        def restore(record, *fields):
+            values = record.copy()
+            for field in fields:
+                if values.get(field) is not None:
+                    values[field] = tuple(values[field])
+            return values
 
         # Version 1 projects retain their original independent-frame solution.
+        raw = meta["edits"]
         edits = Edits(
-            keys=tuple(AxisKey(**key) if "axis" in key else PoseKey(**key) for key in raw["keys"]),
-            targets=tuple(Target(**target) for target in raw["targets"]),
+            keys=tuple(
+                AxisKey(**key) if "axis" in key
+                else PoseKey(**restore(key, "value", "in_slope", "out_slope"))
+                for key in raw["keys"]
+            ),
+            targets=tuple(
+                Target(**restore(target, "position", "offset", "rotation_wxyz", "bend_direction"))
+                for target in raw["targets"]
+            ),
             lock_root=raw["lock_root"],
-            hinges=tuple(Hinge(**hinge) for hinge in raw.get("hinges", ())),
+            hinges=tuple(Hinge(**restore(hinge, "axis")) for hinge in raw.get("hinges", ())),
             smoothing=raw.get("smoothing", 0.0),
         )
         skin = None
         if "skin" in meta:
-            settings = meta["skin"]
+            settings = meta["skin"].copy()
             settings["path"] = str(folder / settings["path"])
             skin = FBXSkin(**settings)
         return cls(source, edits, skin=skin)

@@ -1436,9 +1436,9 @@ void readEditor(const Node& root, SceneDocument& doc) {
     }
 }
 
-void writeEditor(Node root, const SceneEditorState& editor,
-                 SceneBackend& scene) {
-    if (const auto& view = editor.viewport) {
+void writeEditor(Node root, const std::optional<SceneViewport>& view,
+                 const std::optional<SceneTimeline>& tracks, SceneBackend& scene) {
+    if (view) {
         checkViewport(*view);
         auto node = root["viewport"];
         node["position"] = writeVector(view->position);
@@ -1448,9 +1448,9 @@ void writeEditor(Node root, const SceneEditorState& editor,
         node["nearPlane"] = finiteValue(view->nearPlane);
         node["farPlane"] = finiteValue(view->farPlane);
     }
-    if (!editor.timeline)
+    if (!tracks)
         return;
-    const auto& timeline = *editor.timeline;
+    const auto& timeline = *tracks;
     checkTimeline(timeline);
     auto node = root["timeline"];
     node["frame"] = timeline.frame;
@@ -1537,7 +1537,8 @@ std::unique_ptr<SceneDocument> read(std::string_view text,
 
 std::string write(const SceneResourceManager& resources, UpAxis upAxis,
                   double metersPerUnit, const fs::path& directory,
-                  const SceneEditorState& editor) {
+                  const SceneEditorState& editor,
+                  const std::optional<SceneViewport>& viewport) {
     if (!resources.scene() || !resources.scene()->getRootPrim())
         throw std::invalid_argument("Expected a scene with a root prim");
     if (upAxis != UpAxis::Y && upAxis != UpAxis::Z)
@@ -1567,7 +1568,8 @@ std::string write(const SceneResourceManager& resources, UpAxis upAxis,
     if (state.size())
         root["root"] = state;
     root["scene"] = scene;
-    writeEditor(root, editor, *resources.scene());
+    writeEditor(root, viewport ? viewport : editor.viewport, editor.timeline,
+                *resources.scene());
     writeSkeletons(root, editor);
     return YAML::Dump(root) + "\n";
 }

@@ -245,7 +245,7 @@ void App::bakeMotion(
             std::max(editor.timeline->endFrame, endFrame);
 }
 
-void App::saveScene(const std::string& path) {
+Scene::SceneViewport App::prepareSceneSave() {
     requireOwnerThread();
     if (_physicsPreview.active())
         throw std::runtime_error("Stop scene physics before saving");
@@ -254,24 +254,31 @@ void App::saveScene(const std::string& path) {
 
     if (_editorAction && !_editorAction("saving", ""))
         throw std::runtime_error("Finish the current scene edit before saving");
-    const auto file = sceneFile(path);
-    auto& editor = _sceneDocument->editor;
-    _sceneRenderSystem.validateSceneRegistrations(editor);
+    _sceneRenderSystem.validateSceneRegistrations(_sceneDocument->editor);
     const float scale = _camera.getFarPlane() / 100.f;
-    editor.viewport = Scene::SceneViewport{
-        _camera.getCameraPos(), _camera.getTargetPos(), scale,
-        _camera.getFoV(),       _camera.getNearPlane(), _camera.getFarPlane()};
-    const double units = _sceneDocument->metersPerUnit;
+    return {_camera.getCameraPos(), _camera.getTargetPos(), scale,
+            _camera.getFoV(), _camera.getNearPlane(), _camera.getFarPlane()};
+}
+
+std::string App::captureScene(const std::string& directory) {
+    const auto view = prepareSceneSave();
+    return Scene::SceneArchive::write(
+        _sceneResourceManager, _upAxis, _sceneDocument->metersPerUnit,
+        directory, _sceneDocument->editor, view);
+}
+
+void App::saveScene(const std::string& path) {
+    const auto file = sceneFile(path);
 #ifdef KANGENGINE_USE_USD
     if (file.extension() != ".kscene") {
-        Scene::USDSceneIO::write(file, _sceneResourceManager, _upAxis, units,
-                                 editor);
+        const auto view = prepareSceneSave();
+        Scene::USDSceneIO::write(file, _sceneResourceManager, _upAxis,
+                                 _sceneDocument->metersPerUnit,
+                                 _sceneDocument->editor, view);
     } else
 #endif
     {
-        const auto text = Scene::SceneArchive::write(
-            _sceneResourceManager, _upAxis, units, file.parent_path(), editor);
-        replaceFile(file, text);
+        replaceFile(file, captureScene(file.parent_path().string()));
     }
     _scenePath = file.string();
     if (_editorAction)

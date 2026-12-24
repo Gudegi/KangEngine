@@ -197,6 +197,14 @@ void checkEditor() {
                 copy->editor.viewport.value().scale == 2,
             "lost editor state");
 
+    const SceneViewport live{{4, 3, 6}, {0, 0, 0}, 3};
+    const auto capture = SceneArchive::read(
+        SceneArchive::write(doc.resources, UpAxis::Y, 1, {}, doc.editor, live));
+    require(capture->editor.viewport->position == live.position &&
+                capture->editor.timeline->frame == saved.frame &&
+                doc.editor.viewport->scale == 2,
+            "capturing the live view changed the stored viewport or timeline");
+
     auto broken = text;
     broken.replace(broken.find("/spot:"), 6, "/missing:");
     reject(broken);

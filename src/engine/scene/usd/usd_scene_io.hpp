@@ -10,7 +10,8 @@ namespace KE::Scene::USDSceneIO {
 std::unique_ptr<SceneDocument> read(const std::filesystem::path& file);
 void write(const std::filesystem::path& file,
            const SceneResourceManager& resources, UpAxis upAxis,
-           double metersPerUnit, const SceneEditorState& editor);
+           double metersPerUnit, const SceneEditorState& editor,
+           const std::optional<SceneViewport>& viewport = std::nullopt);
 
 } // namespace KE::Scene::USDSceneIO
 #endif

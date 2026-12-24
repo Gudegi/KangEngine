@@ -18,7 +18,10 @@ def make_scene(app, path):
     for name, x in (("A", -1), ("B", 1)):
         view = app.scene.add_mesh(f"/World/{name}", mesh, material)
         view.prim.set_local_translation(ke.Vec3(x, 0, 0))
+    text = app._capture_scene(str(path.parent))
+    assert not app._scene_path and not path.exists()
     app.save_scene(path)
+    assert path.read_text() == text and Path(app._scene_path) == path
 
 
 def capture(app, path):
@@ -83,7 +86,7 @@ def check_scene(app, path, before):
         pass
     else:
         raise AssertionError("Missing light texture silently saved")
-    assert path.read_text() == original
+    assert path.read_text() == original and Path(app._scene_path) == edited
 
 
 def check_resource_reuse(app, path):
