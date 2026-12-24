@@ -116,7 +116,7 @@ class Editor(MotionTools, SceneEditor):
             elif self.active == "Edit":
                 self.tools["Edit"].gizmo_changed = True
             return True
-        if action in ("transform", "state", "tint"):
+        if action in ("transform", "state", "tint", "lens", "light"):
             try:
                 return scene.begin(action, path)
             except (ValueError, RuntimeError) as error:

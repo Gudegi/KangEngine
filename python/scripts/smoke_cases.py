@@ -292,6 +292,7 @@ NATIVE_CASES = (
          ("--webgpu",), variant="webgpu", timeout=30),
     Case(CPP + "scene/scene_mesh_source_smoke.cpp", ("core",)),
     Case(CPP + "scene/transform_component_smoke.cpp", ("core",)),
+    Case(CPP + "scene/usd_layer_smoke.cpp", ("core",), ("usd",)),
     Case(PY + "rendering/shared_material_updates_smoke.py", ("render",), ("opengl",),
          ("--scene-renderer",), variant="scene-renderer"),
     Case(CPP + "rendering/render_backend_smoke.cpp", ("render",), ("opengl",),

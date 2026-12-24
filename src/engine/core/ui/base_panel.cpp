@@ -24,6 +24,7 @@
 #include "engine/scene/component/transform_component.hpp"
 #include "engine/scene/native/xform_token.hpp"
 #include "engine/scene/prim_path.hpp"
+#include "engine/scene/usd/usd_scene_io.hpp"
 #include <IconsFontAwesome7.h>
 #include <algorithm>
 #include <array>
@@ -1226,6 +1227,10 @@ void RendererDebugPanel::buildPanel() {
                                      ? defaultLight->getDirectionalLight()
                                      : _app->getRenderer().light();
 
+        if (_app->hasLinkedStage()) {
+            EditorWidgets::hint("Select an authored light or use View > Lighting.");
+            return;
+        }
         if (ImGui::DragFloat3("Sun local ray direction", &light.direction.x,
                               0.02f))
             _app->setLightDirection(light.direction);
@@ -1274,7 +1279,9 @@ void InspectorPanel::buildPanel() {
             EditorWidgets::section("Selection");
             ImGui::TextWrapped("Select an object in the viewport or Scene to edit its properties.");
             ImGui::Spacing();
-            EditorWidgets::hint("Use Add to create an object.");
+            EditorWidgets::hint(_app && _app->hasLinkedStage()
+                ? "Select a USD prim to edit its layout, lens or light in the project layer."
+                : "Use Add to create geometry, a camera or a light.");
         } else {
             EditorWidgets::hint("No selection");
         }
@@ -1316,9 +1323,11 @@ void InspectorPanel::buildPanel() {
     const bool resourceMirror = isResourceNamespacePrim(prim);
     const bool preview = _app->_physicsPreview.active();
     const bool transient = _app->isPreviewPrim(prim);
-    const bool stateLocked = external || resourceMirror || preview;
-    const bool locked = stateLocked || transient;
-    const bool authoring = _app->_sceneAuthoring && !transient;
+    const bool linked = _app->hasLinkedStage() && !transient;
+    const bool stateLocked = external || resourceMirror || preview ||
+        (linked && !_app->canEditScenePrim(prim->getPath(), false));
+    const bool locked = stateLocked || transient || linked;
+    const bool authoring = _app->_sceneAuthoring && !transient && !linked;
 
     const auto transform = prim->getTransformComponent();
     const auto drawWorldTransform = [&] {
@@ -1352,7 +1361,11 @@ void InspectorPanel::buildPanel() {
     if (drawPreviewInspector) {
         EditorWidgets::heading(prim->getName().c_str());
         EditorWidgets::propertyRow("Type", primTypeLabel(prim->getType()));
-        if (!locked && authoring && transform && _app->_editorAction) {
+        if (linked)
+            EditorWidgets::hint(stateLocked ? "Read-only USD prim" :
+                "USD layer editing is limited to static layout, lens and light settings.");
+        if (!stateLocked && !transient && _app->_sceneAuthoring && transform &&
+            _app->_editorAction && _app->canEditScenePrim(prim->getPath(), true)) {
             EditorWidgets::section("Local transform");
             glm::vec3 position, rotation, scale;
             if (SceneWidgets::decomposeTransform(transform->computeLocalMatrix(),
@@ -1408,8 +1421,10 @@ void InspectorPanel::buildPanel() {
             ImGui::Text("Instance: %d", selection.instanceIndex);
     } else {
         if (prim->hasRigidBodyComponent()) {
+            ImGui::BeginDisabled(linked);
             SceneWidgets::inspectSceneBody(_app->_colliders, *prim,
                                            _app->_physicsPreview.world());
+            ImGui::EndDisabled();
         } else if (_app->_inspectSelection) {
             auto [body, motion] = _app->_inspectSelection();
             if (!_app->hasSelection()) {
@@ -1666,13 +1681,38 @@ void InspectorPanel::buildPanel() {
         ImGui::EndDisabled();
     }
 
+#ifdef KANGENGINE_USE_USD
+    if (linked && (prim->hasLightComponent() || prim->hasCameraComponent())) {
+        const auto& path = prim->getPath();
+        const bool editable = !stateLocked && _app->_editorAction &&
+            Scene::USDSceneIO::canEditSettings(_app->linkedStage(), path);
+        if (!editable)
+            EditorWidgets::hint("USD settings require a static, unconnected camera or light.");
+        ImGui::BeginDisabled(!editable);
+        if (const auto light = prim->getLightComponent()) {
+            ImGui::SeparatorText("Light");
+            auto value = light->colorIntensity();
+            if (SceneWidgets::light(&value.x, value.w) && _app->_editorAction("light", path))
+                light->setColorIntensity(value);
+        } else if (const auto camera = prim->getCameraComponent()) {
+            ImGui::SeparatorText("Camera");
+            float fov = camera->verticalFovDegrees();
+            float nearPlane = camera->nearPlane();
+            float farPlane = camera->farPlane();
+            bool changed = ImGui::SliderFloat("Vertical FOV", &fov, 1.f, 179.f, "%.1f deg");
+            changed |= ImGui::DragFloat("Near Plane", &nearPlane, 0.01f, 0.001f, FLT_MAX);
+            changed |= ImGui::DragFloat("Far Plane", &farPlane, 0.1f, 0.001f, FLT_MAX);
+            if (changed && _app->_editorAction("lens", path))
+                camera->setPerspective(fov, nearPlane, farPlane);
+        }
+        ImGui::EndDisabled();
+    } else
+#endif
     if (prim->getType() == Scene::PrimType::Light) {
         ImGui::SeparatorText("Light");
         drawLightComponentEditor(
             *prim, !locked && (authoring || prim->hasLightComponent()));
-    }
-
-    if (prim->getType() == Scene::PrimType::Camera) {
+    } else if (prim->getType() == Scene::PrimType::Camera) {
         ImGui::SeparatorText("Camera");
         drawCameraComponentEditor(
             _app, *prim, !locked && (authoring || prim->hasCameraComponent()));
@@ -1682,7 +1722,9 @@ void InspectorPanel::buildPanel() {
 
     if (prim->getType() == Scene::PrimType::Resource) {
         ImGui::SeparatorText("Resource");
+        ImGui::BeginDisabled(linked);
         drawResourceComponentEditor(_app, *prim);
+        ImGui::EndDisabled();
     }
 
     ImGui::SeparatorText("Attributes");
@@ -1747,6 +1789,8 @@ MenuBarPanel::MenuBarPanel(App* app) : Panel("Menu Bar"), _app(app) {}
 MenuBarPanel::~MenuBarPanel() {}
 
 std::string MenuBarPanel::addScenePrim(App& app, const std::string& kind) {
+    if (app.hasLinkedStage())
+        throw std::invalid_argument("Cannot add prims to a linked USD scene");
     Scene::Prim* prim = nullptr;
     if (kind == "Camera")
         prim = addCameraPrim(&app);
@@ -2010,7 +2054,8 @@ void MenuBarPanel::buildPanel() {
             }
         }
         if (authoring) {
-            if (const auto* kind = SceneWidgets::addMenu(editable))
+            if (const auto* kind = SceneWidgets::addMenu(
+                    editable && !_app->hasLinkedStage()))
                 addScenePrim(*_app, kind);
         }
         if (_app)
@@ -2242,7 +2287,7 @@ RenderImage CameraViewPanel::captureOutput(bool transparent) {
 
 void CameraViewPanel::drawFraming(Scene::Prim*& activeCamera) {
     ImGui::BeginDisabled(!_app->_sceneAuthoring || _app->physicsPreviewActive() ||
-                         _locked.has_value());
+                         _app->hasLinkedStage() || _locked.has_value());
     if (ImGui::Button("New from View")) {
         if (auto* camera = addCameraPrim(_app)) {
             _app->setActiveSceneCamera(camera);
@@ -2440,7 +2485,9 @@ void ScenePanel::buildPanel() {
                      _app->isPrimSelected(prim), prim->isVisible(),
                      prim->isActiveInHierarchy() &&
                          prim->isVisibleInHierarchy(),
-                     !inBatch && !preview, external, unused, count},
+                     !inBatch && !preview &&
+                         (transient || _app->canEditScenePrim(prim->getPath(), false)),
+                     external, unused, count},
                     [&]() -> const char* {
                         if (preview)
                             return "Stop physics before editing the scene.";
@@ -2456,7 +2503,7 @@ void ScenePanel::buildPanel() {
                         if (subtreeHasExternalPrim(_app, prim))
                             return "Subtree contains ExternalBuffer prims.";
                         return nullptr;
-                    }, _app->_sceneAuthoring && !transient);
+                    }, _app->_sceneAuthoring && !transient && !_app->hasLinkedStage());
                 if (action.toggleVisibility &&
                     (transient || !_app->_editorAction || _app->_editorAction("state", prim->getPath())))
                     prim->setVisible(!prim->isVisible());
@@ -2476,7 +2523,7 @@ void ScenePanel::buildPanel() {
         ImGui::EndTable();
     }
     const auto path = _tree.confirmDelete();
-    if (!path.empty() && _app->_sceneAuthoring && !preview)
+    if (!path.empty() && _app->_sceneAuthoring && !preview && !_app->hasLinkedStage())
         _app->removePrim(path);
     ImGui::End();
 }

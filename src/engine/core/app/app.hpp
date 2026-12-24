@@ -574,10 +574,21 @@ class App {
     };
     static PreparedScene prepareScene(const std::string& text,
                                       const std::string& directory);
+    static PreparedScene prepareUsdScene(
+        const std::string& path, const std::optional<std::string>& edits,
+        const std::optional<Scene::SceneViewport>& viewport);
+    bool hasLinkedStage() const;
+    bool canEditScenePrim(const std::string& path, bool transform) const;
+#ifdef KANGENGINE_USE_USD
+    Scene::USDSceneIO::LinkedStage& linkedStage();
+    std::tuple<std::string, std::string, Scene::SceneViewport> captureUsd();
+    void exportUsdLayer(const std::string& path);
+#endif
     void installScene(PreparedScene& candidate);
 
     void loadScene(const std::string& path);
     void saveScene(const std::string& path);
+    void exportScene(const std::string& path);
     void bakeMotion(
         const std::string& path, const Animation::SkeletonMotion& motion,
         const std::vector<std::shared_ptr<Scene::RenderComponent>>& parts,

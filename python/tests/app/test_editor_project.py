@@ -25,6 +25,7 @@ from kangengine.animation._editing.sample_motion import walking_clip
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from kangengine_editor.project_io import (
+    LinkedScene,
     ProjectSnapshot,
     publish_project,
     read_project,
@@ -35,6 +36,17 @@ from kangengine_editor.animation.motion_editor import MotionEditor
 
 SCENE = "version: 1\nupAxis: Y\nmetersPerUnit: 1\nscene: {}\n"
 MANIFEST = {"format": "kangengine.project", "version": 1, "scene": {"kind": "native"}}
+VIEW = dict(
+    position=[3, 2, 5],
+    target=[0, 0, 0],
+    verticalFovDegrees=45,
+    nearPlane=0.1,
+    farPlane=200,
+)
+LINK = dict(kind="usd", source="../Assets/scene.usdc", viewport=VIEW)
+LAYER = {
+    "scene/edits.usda": '#usda 1.0\nover "Root" {\n    token visibility = "invisible"\n}\n'
+}
 
 
 def step_motion():
@@ -93,6 +105,46 @@ def test_scene_only(tmp_path):
         assert set(archive.namelist()) == {"project.json", "scene.kscene"}
         assert json.loads(archive.read("project.json")) == MANIFEST
         assert archive.read("scene.kscene") == SCENE.encode()
+
+
+def test_linked_fixture(tmp_path):
+    """Read a linked archive without requiring USD or opening its source."""
+    manifest = dict(MANIFEST, scene=LINK)
+    data = read_project(project_fixture(manifest, scene=None, extra=LAYER))
+    assert data.scene == LinkedScene(LINK["source"], LAYER["scene/edits.usda"], VIEW)
+    path = tmp_path / "layout.kproj"
+    publish_project(path, ProjectSnapshot(data.scene))
+    with ZipFile(path) as archive:
+        assert set(archive.namelist()) == {"project.json", "scene/edits.usda"}
+        assert json.loads(archive.read("project.json")) == manifest
+        assert archive.read("scene/edits.usda") == data.scene.edits.encode()
+
+
+@pytest.mark.parametrize(
+    "descriptor",
+    [
+        {"kind": "usd"},
+        dict(LINK, source=""),
+        dict(LINK, source="scene.kscene"),
+        dict(LINK, path="extra"),
+        dict(LINK, viewport=None),
+        dict(LINK, viewport=dict(VIEW, position=[1, 2])),
+        dict(LINK, viewport=dict(VIEW, target=["1", 2, 3])),
+        dict(LINK, viewport=dict(VIEW, nearPlane=True)),
+        dict(LINK, viewport=dict(VIEW, farPlane=float("inf"))),
+    ],
+)
+def test_invalid_linked_manifest(descriptor):
+    manifest = dict(MANIFEST, scene=descriptor)
+    with pytest.raises(ValueError):
+        read_project(project_fixture(manifest, scene=None, extra=LAYER))
+
+
+def test_mixed_or_missing_scene_payload():
+    manifest = dict(MANIFEST, scene=LINK)
+    for extra in (None, LAYER):
+        with pytest.raises(ValueError):
+            read_project(project_fixture(manifest, extra=extra))
 
 
 def test_step_without_source_file(tmp_path):

@@ -2095,6 +2095,8 @@ bool App::removePrim(const std::string& path) {
     Scene::Prim* prim = _scene->getPrimAtPath(path);
     if (!prim || prim->containsStagedImport())
         return false;
+    if (hasLinkedStage() && !isPreviewPrim(prim))
+        throw std::invalid_argument("Cannot remove linked USD prims");
 
     if (_sceneDocument && !_sceneDocument->editor.skins.empty()) {
         const auto within = [&](const std::string& name) {
@@ -3147,7 +3149,8 @@ void App::renderSelectionGizmo(Camera& camera, const ImVec2& rectMin,
         return;
 
     auto* target = manipulationTarget(_interaction.selection());
-    if (!target)
+    if (!target || (!isPreviewPrim(target) &&
+                    !canEditScenePrim(target->getPath(), true)))
         return;
     glm::mat4 transform = target->computeModelMatrix();
 

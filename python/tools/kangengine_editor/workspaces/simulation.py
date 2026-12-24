@@ -35,7 +35,7 @@ def draw_physics(app):
     if app._draw_physics_inspector():
         return
     imgui.text_wrapped("Open a scene with rigid bodies using File > Open Scene.")
-    if app.up_axis == ke.UpAxis.Z and not app._physics_preview_active:
+    if app.up_axis == ke.UpAxis.Z and not app._physics_preview_active and not app._has_linked_stage:
         if ui.button("Try Ball Drop", "primary", wide=True):
             if any(
                 p.get_path() not in ("/.Resources", "/lights")

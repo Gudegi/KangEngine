@@ -19,6 +19,24 @@ from .workspaces.folders import ADDON_ID
 
 _FORMAT = "kangengine.project"
 _ARRAYS = ("offsets", "bind_wxyz", "roots", "local_wxyz")
+USD_EXTENSIONS = (".usd", ".usda", ".usdc")
+
+
+def project_extension(path: Path) -> str:
+    """Use the same format selection for queued and synchronous Open."""
+    extension = path.suffix.lower()
+    if extension not in (".kproj", ".kscene", *USD_EXTENSIONS):
+        raise ValueError("Choose a .kproj, .kscene or USD file.")
+    return extension
+
+
+@dataclass(frozen=True)
+class LinkedScene:
+    """Keep a project-relative USD source, its edit layer and navigation view."""
+
+    source: str
+    edits: str
+    viewport: dict
 
 
 @dataclass(frozen=True)
@@ -26,7 +44,7 @@ class ProjectSnapshot:
     """Hold the scene and optional motion captured for one project save."""
 
     # Both captures use the resolved destination folder for relative asset links.
-    scene: str
+    scene: str | LinkedScene
     motion: MotionSnapshot | None = None
     # Preserve the original bytes at addons/<owner>/<key>.json.
     addons: dict[str, bytes] = field(default_factory=dict)
@@ -45,7 +63,7 @@ class ProjectData:
     Translations are in meters and quaternions use WXYZ order.
     """
 
-    scene: str
+    scene: str | LinkedScene
     # Scene-only projects have no motion metadata and an empty array mapping.
     motion_metadata: dict | None
     arrays: dict[str, np.ndarray]
@@ -69,7 +87,16 @@ def write_project(stream: BinaryIO, snapshot: ProjectSnapshot) -> None:
         stream: Empty binary destination for the complete archive.
         snapshot: Captured documents and any add-on entries to preserve.
     """
-    manifest = {"format": _FORMAT, "version": 1, "scene": {"kind": "native"}}
+    scene = snapshot.scene
+    manifest = {"format": _FORMAT, "version": 1}
+    if isinstance(scene, LinkedScene):
+        manifest["scene"] = dict(
+            kind="usd", source=scene.source, viewport=scene.viewport
+        )
+        entry, payload = "scene/edits.usda", scene.edits
+    else:
+        manifest["scene"] = {"kind": "native"}
+        entry, payload = "scene.kscene", scene
     motion = snapshot.motion
     if motion is not None:
         manifest["motion"] = motion.metadata
@@ -77,7 +104,7 @@ def write_project(stream: BinaryIO, snapshot: ProjectSnapshot) -> None:
     with ZipFile(stream, "w", compression=ZIP_STORED, allowZip64=True) as archive:
         text = json.dumps(manifest, allow_nan=False, ensure_ascii=False)
         archive.writestr("project.json", text)
-        archive.writestr("scene.kscene", snapshot.scene)
+        archive.writestr(entry, payload)
 
         # Stream each array directly into its entry to avoid a second clip copy.
         if motion is not None:
@@ -92,18 +119,36 @@ def write_project(stream: BinaryIO, snapshot: ProjectSnapshot) -> None:
 
 def publish_project(path: Path, snapshot: ProjectSnapshot) -> None:
     """Atomically replace a .kproj file without changing document save markers."""
+    publish_staged(stage_project(path, snapshot), path)
+
+
+def stage_project(path: Path, snapshot: ProjectSnapshot) -> Path:
+    """Return a closed archive for the owner to publish or discard."""
     if path.suffix.lower() != ".kproj":
         raise ValueError("Use a .kproj project filename")
 
     # Keep the temporary archive on the same volume for the final rename.
     path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(dir=path.parent, delete_on_close=False) as file:
-        write_project(file, snapshot)
-        file.close()
-        Path(file.name).replace(path)
+    file = NamedTemporaryFile(dir=path.parent, delete=False)
+    temp = Path(file.name)
+    try:
+        with file:
+            write_project(file, snapshot)
+        return temp
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
 
 
-def _finite_number(text):
+def publish_staged(temp: Path, path: Path) -> None:
+    try:
+        temp.replace(path)
+    except OSError:
+        temp.unlink(missing_ok=True)
+        raise
+
+
+def finite_number(text):
     """Reject both nonstandard JSON constants and exponents that overflow float."""
     value = float(text)
     if not math.isfinite(value):
@@ -208,12 +253,47 @@ def _read_motion(archive, meta):
     frames = len(roots)
     _check_edits(meta["edits"], frames, joints)
 
-    return dict(
-        offsets=_read_array(archive, "offsets", "<f8", (joints, 3)),
-        bind_wxyz=_read_array(archive, "bind_wxyz", "<f8", (joints, 4)),
-        roots=roots,
-        local_wxyz=_read_array(archive, "local_wxyz", "<f4", (frames, joints, 4)),
-    )
+    arrays = dict(roots=roots)
+    for name, dtype, shape in (
+        ("offsets", "<f8", (joints, 3)),
+        ("bind_wxyz", "<f8", (joints, 4)),
+        ("local_wxyz", "<f4", (frames, joints, 4)),
+    ):
+        arrays[name] = _read_array(archive, name, dtype, shape)
+    return arrays
+
+
+def _scene_entry(scene):
+    """Validate the manifest layout before native viewport and layer validation."""
+    if scene == {"kind": "native"}:
+        return "scene.kscene"
+    if (
+        not isinstance(scene, dict)
+        or set(scene) != {"kind", "source", "viewport"}
+        or scene["kind"] != "usd"
+        or not isinstance(scene["source"], str)
+        or "\0" in scene["source"]
+        or Path(scene["source"]).suffix.lower() not in USD_EXTENSIONS
+    ):
+        raise ValueError("Invalid project scene or USD source")
+
+    view = scene["viewport"]
+    scalars = {"nearPlane", "farPlane", "verticalFovDegrees"}
+    if (
+        not isinstance(view, dict)
+        or view.keys() != scalars | {"position", "target"}
+        or any(type(view[key]) not in (int, float) for key in scalars)
+    ):
+        raise ValueError("Invalid project viewport")
+    for key in ("position", "target"):
+        point = view[key]
+        if (
+            not isinstance(point, list)
+            or len(point) != 3
+            or any(type(v) not in (int, float) for v in point)
+        ):
+            raise ValueError(f"Invalid viewport {key}")
+    return "scene/edits.usda"
 
 
 def read_project(stream: BinaryIO) -> ProjectData:
@@ -242,26 +322,28 @@ def read_project(stream: BinaryIO) -> ProjectData:
                 raise ValueError(f"Invalid stored size for {name}")
             names.add(name)
 
-        # The manifest determines whether all four motion entries are required.
-        required = {"project.json", "scene.kscene"}
-        if not required <= names:
-            raise ValueError("Project requires project.json and scene.kscene")
+        if "project.json" not in names:
+            raise ValueError("Missing project.json")
 
         manifest = json.loads(
             archive.read("project.json").decode("utf-8"),
-            parse_float=_finite_number,
-            parse_constant=_finite_number,
+            parse_float=finite_number,
+            parse_constant=finite_number,
         )
         if (
             not isinstance(manifest, dict)
             or manifest.get("format") != _FORMAT
             or type(manifest.get("version")) is not int
             or manifest["version"] != 1
-            or manifest.get("scene") != {"kind": "native"}
             or manifest.keys() - {"format", "version", "scene", "motion"}
         ):
             raise ValueError("Invalid or unsupported project manifest")
 
+        descriptor = manifest.get("scene")
+        entry = _scene_entry(descriptor)
+        if entry not in names:
+            raise ValueError(f"Missing project entry: {entry}")
+        required = {"project.json", entry}
         motion = manifest.get("motion")
         if "motion" in manifest:
             required.update(f"motion/{name}.npy" for name in _ARRAYS)
@@ -274,6 +356,8 @@ def read_project(stream: BinaryIO) -> ProjectData:
             _check_addon(name)
 
         arrays = _read_motion(archive, motion) if motion is not None else {}
-        scene = archive.read("scene.kscene").decode("utf-8")
+        scene = archive.read(entry).decode("utf-8")
+        if descriptor["kind"] == "usd":
+            scene = LinkedScene(descriptor["source"], scene, descriptor["viewport"])
         addons = {name: archive.read(name) for name in addon_names}
         return ProjectData(scene, motion, arrays, addons)

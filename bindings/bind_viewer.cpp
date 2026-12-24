@@ -22,8 +22,11 @@
 #include "py_texture_source.hpp"
 #include "engine/graphics/renderer/render_backend/native/native_render_extension.hpp"
 #include "engine/scene/component/render_component.hpp"
+#include "engine/scene/component/camera_component.hpp"
+#include "engine/scene/component/light_component.hpp"
 #include "engine/scene/component/transform_component.hpp"
 #include "engine/scene/io/scene_document.hpp"
+#include "engine/scene/usd/usd_scene_io.hpp"
 #include "utils/coordinate_system.hpp"
 
 #include <pybind11/pybind11.h>
@@ -1261,23 +1264,70 @@ struct EditorPrimState {
     std::optional<glm::vec4> tint;
     bool active;
     bool visible;
+#ifdef KANGENGINE_USE_USD
+    Scene::USDSceneIO::Opinions usd;
+    // Vertical FOV in degrees and clipping distances in stage units.
+    std::optional<glm::vec3> lens;
+    std::optional<glm::vec4> emission;
+#endif
 
-    bool operator==(const EditorPrimState& other) const {
+    bool sameNative(const EditorPrimState& other) const {
+#ifdef KANGENGINE_USE_USD
+        if (lens != other.lens || emission != other.emission)
+            return false;
+#endif
         return active == other.active && visible == other.visible &&
                policy == other.policy && tint == other.tint && ops == other.ops;
     }
+
+    bool operator==(const EditorPrimState& other) const {
+#ifdef KANGENGINE_USE_USD
+        if (usd.visible != other.usd.visible ||
+            usd.translation != other.usd.translation ||
+            usd.transform != other.usd.transform ||
+            usd.focalLength != other.usd.focalLength ||
+            usd.clippingRange != other.usd.clippingRange ||
+            usd.color != other.usd.color || usd.intensity != other.usd.intensity)
+            return false;
+#endif
+        return sameNative(other);
+    }
 };
+
+App::PreparedScene prepareUsdScene(const std::string& path,
+                                   const std::optional<std::string>& edits,
+                                   const std::optional<py::dict>& viewport) {
+    std::optional<Scene::SceneViewport> view;
+    if (viewport) {
+        const auto point = [&](const char* key) {
+            auto v = (*viewport)[key].cast<std::array<float, 3>>();
+            return glm::vec3(v[0], v[1], v[2]);
+        };
+        const auto farPlane = (*viewport)["farPlane"].cast<float>();
+        view = Scene::SceneViewport{
+            point("position"), point("target"), farPlane / 100.f,
+            (*viewport)["verticalFovDegrees"].cast<float>(),
+            (*viewport)["nearPlane"].cast<float>(), farPlane};
+    }
+    py::gil_scoped_release release;
+    return App::prepareUsdScene(path, edits, view);
+}
 
 } // namespace
 
 void bind_viewer(py::module& m) {
     py::class_<EditorPrimState>(m, "_EditorPrimState")
         .def(py::self == py::self)
+        .def("same_native", &EditorPrimState::sameNative)
         .def_readonly("local", &EditorPrimState::local)
         .def_readonly("visible", &EditorPrimState::visible)
         .def_readonly("active", &EditorPrimState::active)
         .def_readonly("policy", &EditorPrimState::policy)
         .def_readonly("tint", &EditorPrimState::tint)
+#ifdef KANGENGINE_USE_USD
+        .def_readonly("lens", &EditorPrimState::lens)
+        .def_readonly("emission", &EditorPrimState::emission)
+#endif
         .def("with_state", [](EditorPrimState state, bool active, bool visible) {
             state.active = active;
             state.visible = visible;
@@ -1617,9 +1667,70 @@ void bind_viewer(py::module& m) {
                     py::arg("directory"),
                     py::call_guard<py::gil_scoped_release>())
         .def("_install_scene", &App::installScene, py::arg("candidate"))
+        .def_static("_prepare_usd_scene", &prepareUsdScene, py::arg("path"),
+                    py::arg("edits") = py::none(), py::arg("viewport") = py::none())
+        .def_property_readonly("_has_linked_stage", &App::hasLinkedStage)
+        .def("_can_edit_scene_prim", &App::canEditScenePrim)
+        .def("_export_scene", &App::exportScene)
         .def("_track_scene_edits", &App::trackSceneEdits)
         .def("_take_scene_edits", &App::takeSceneEdits)
         .def("_accept_scene_edit", &App::acceptSceneEdit)
+#ifdef KANGENGINE_USE_USD
+        .def("_capture_usd", [](App& app) {
+            const auto [path, edits, view] = app.captureUsd();
+            const auto point = [](glm::vec3 v) {
+                return py::make_tuple(v.x, v.y, v.z);
+            };
+            py::dict viewport;
+            viewport["position"] = point(view.position);
+            viewport["target"] = point(view.target);
+            viewport["verticalFovDegrees"] = view.verticalFovDegrees;
+            viewport["nearPlane"] = view.nearPlane;
+            viewport["farPlane"] = view.farPlane;
+            return py::make_tuple(path, edits, viewport);
+        })
+        .def("_export_usd_layer", &App::exportUsdLayer)
+        .def("_prepare_usd_edit", [](App& app, const std::string& path,
+                                      const EditorPrimState& old, EditorPrimState next) {
+            if (old.active != next.active || old.policy != next.policy ||
+                old.tint != next.tint)
+                throw std::invalid_argument("Unsupported linked USD edit");
+            next.usd = old.usd;
+            if (old.lens != next.lens && old.lens && next.lens) {
+                const auto& lens = *next.lens;
+                if (old.lens->x != lens.x) {
+                    const auto camera = app.editablePrim(path).getCameraComponent();
+                    next.usd.focalLength = 0.5f * camera->filmAperture().y /
+                                           std::tan(glm::radians(0.5f * lens.x));
+                }
+                if (old.lens->y != lens.y || old.lens->z != lens.z)
+                    next.usd.clippingRange = glm::vec2(lens.y, lens.z);
+            }
+            if (old.emission != next.emission && old.emission && next.emission) {
+                const auto rgb = glm::vec3(*next.emission);
+                if (glm::vec3(*old.emission) != rgb)
+                    next.usd.color = rgb;
+                if (old.emission->w != next.emission->w)
+                    next.usd.intensity = next.emission->w /
+                        Scene::USDSceneIO::intensityScale(app.linkedStage(), path);
+            }
+            if (old.visible != next.visible)
+                next.usd.visible = next.visible;
+            if (old.local != next.local)
+                next.usd = Scene::USDSceneIO::editTransform(
+                    app.linkedStage(), path, next.local, next.usd);
+            else
+                next.ops = old.ops;
+            return next;
+        })
+        .def("_apply_usd_edits", [](App& app, const std::vector<std::tuple<
+                                      std::string, EditorPrimState, EditorPrimState>>& patch) {
+            std::vector<Scene::USDSceneIO::Change> changes;
+            for (const auto& [path, before, after] : patch)
+                changes.push_back({path, before.usd, after.usd});
+            Scene::USDSceneIO::apply(app.linkedStage(), changes);
+        })
+#endif
         .def_property_readonly("_scene_path", &App::scenePath)
         .def("_bake_motion", &App::bakeMotion, py::arg("path"),
              py::arg("motion"), py::arg("parts"), py::arg("config"),
@@ -1748,9 +1859,20 @@ void bind_viewer(py::module& m) {
         .def("_set_editor_action", &App::setEditorAction)
         .def("_editor_prim", [](App& app, const std::string& path) {
             auto& prim = app.editablePrim(path);
-            return EditorPrimState{prim.getTransformComponent()->localOps(),
-                                   prim.computeLocalMatrix(), prim.getManipulationPolicy(),
-                                   prim.getDisplayColorAlpha(), prim.isActive(), prim.isVisible()};
+            EditorPrimState state{prim.getTransformComponent()->localOps(),
+                                  prim.computeLocalMatrix(), prim.getManipulationPolicy(),
+                                  prim.getDisplayColorAlpha(), prim.isActive(), prim.isVisible()};
+#ifdef KANGENGINE_USE_USD
+            if (app.hasLinkedStage()) {
+                state.usd = Scene::USDSceneIO::opinions(app.linkedStage(), path);
+                if (const auto camera = prim.getCameraComponent())
+                    state.lens = glm::vec3(camera->verticalFovDegrees(),
+                                           camera->nearPlane(), camera->farPlane());
+                if (const auto light = prim.getLightComponent())
+                    state.emission = light->colorIntensity();
+            }
+#endif
+            return state;
         })
         .def("_restore_editor_prim", [](App& app, const std::string& path,
                                         const EditorPrimState& state) {
@@ -1761,6 +1883,23 @@ void bind_viewer(py::module& m) {
             prim.setManipulationPolicy(state.policy);
             prim.setActive(state.active);
             prim.setVisible(state.visible);
+#ifdef KANGENGINE_USE_USD
+            if (state.lens) {
+                const auto camera = prim.getCameraComponent();
+                if (!camera)
+                    throw std::invalid_argument(path + ": missing camera");
+                const auto& lens = *state.lens;
+                if (camera->verticalFovDegrees() != lens.x ||
+                    camera->nearPlane() != lens.y || camera->farPlane() != lens.z)
+                    camera->setPerspective(lens.x, lens.y, lens.z);
+            }
+            if (state.emission) {
+                const auto light = prim.getLightComponent();
+                if (!light)
+                    throw std::invalid_argument(path + ": missing light");
+                light->setColorIntensity(*state.emission);
+            }
+#endif
             if (auto render = prim.getRenderComponent()) {
                 if (state.tint)
                     render->setDisplayColor(*state.tint);

@@ -19,6 +19,16 @@ PXR_NAMESPACE_CLOSE_SCOPE
 
 namespace KE::Scene::USDSceneIO {
 
+// Generated native subset children have no independent USD edit target.
+struct LinkedStage {
+    pxr::UsdStageRefPtr stage;
+    std::map<std::string, pxr::SdfPath> paths;
+    // Include dependencies discovered while inactive subtrees were expanded.
+    std::set<std::filesystem::path> dependencies;
+};
+
+std::set<pxr::SdfPath> restoreLayer(LinkedStage& link, const std::string& text);
+
 glm::mat4 matrix(const pxr::GfMatrix4d& m);
 pxr::GfMatrix4d matrix(const glm::mat4& m);
 void readTimeline(const pxr::UsdPrim& world, SceneDocument& doc);

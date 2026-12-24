@@ -395,6 +395,9 @@ void Importer::readChildren(const UsdPrim& parent, Prim& target,
             reject(child, "unsupported USD type " + type);
         }
         readState(child, *prim, doc.editor, attributes);
+        if (doc.usd && (!doc.editor.timeline ||
+                        !doc.editor.timeline->tracks.count(prim->getPath())))
+            doc.usd->paths.emplace(prim->getPath(), child.GetPath());
         if (!collider)
             readRigidBody(child, *prim);
         readChildren(child, *prim, part);
@@ -541,21 +544,17 @@ static bool readRobotAsset(const UsdStageRefPtr& stage, SceneDocument& doc) {
     return false;
 }
 
-std::unique_ptr<SceneDocument> read(const fs::path& file) {
-    TfErrorMark mark;
-    const auto stage = UsdStage::Open(file.string());
-    checkStage(stage, mark, file);
-    stage->SetEditTarget(stage->GetSessionLayer());
-    auto doc = std::make_unique<SceneDocument>();
+static void importStage(const UsdStageRefPtr& stage, const fs::path& file,
+                        SceneDocument& doc) {
     const auto axis = UsdGeomGetStageUpAxis(stage);
     if (axis != UsdGeomTokens->y && axis != UsdGeomTokens->z)
         throw std::invalid_argument(file.string() + ": expected Y or Z upAxis");
-    doc->upAxis = axis == UsdGeomTokens->y ? UpAxis::Y : UpAxis::Z;
-    doc->metersPerUnit = UsdGeomGetStageMetersPerUnit(stage);
-    SceneValidation::checkUnits(doc->metersPerUnit);
+    doc.upAxis = axis == UsdGeomTokens->y ? UpAxis::Y : UpAxis::Z;
+    doc.metersPerUnit = UsdGeomGetStageMetersPerUnit(stage);
+    SceneValidation::checkUnits(doc.metersPerUnit);
 
-    Importer reader{*doc};
-    auto& root = *doc->scene.getRootPrim();
+    Importer reader{doc};
+    auto& root = *doc.scene.getRootPrim();
     auto world = stage->GetPrimAtPath(SdfPath("/World"));
     if (world && world.HasAttribute(TfToken("KE:sceneVersion"))) {
         if (value(world.GetAttribute(TfToken("KE:sceneVersion")), 0) != version)
@@ -568,18 +567,73 @@ std::unique_ptr<SceneDocument> read(const fs::path& file) {
                 prim.GetPath() != SdfPath("/KangMaterials"))
                 reject(prim, "expected scene objects under /World");
         }
-        readTimeline(world, *doc);
-        readState(world, root, doc->editor, world.GetAuthoredAttributes());
-        readViewport(world, *doc);
+        readTimeline(world, doc);
+        readState(world, root, doc.editor, world.GetAuthoredAttributes());
+        readViewport(world, doc);
         reader.readChildren(world, root);
-    } else if (!readRobotAsset(stage, *doc)) {
+    } else if (!readRobotAsset(stage, doc)) {
         reader.readChildren(stage->GetPseudoRoot(), root);
     }
     reader.resolveSkeletons();
-    if (doc->editor.timeline)
-        SceneValidation::checkTimeline(*doc->editor.timeline);
-    SceneValidation::prepareSkeletons(doc->scene, doc->editor);
+    if (doc.usd)
+        for (const auto& texture : reader.textures)
+            doc.usd->dependencies.emplace(std::get<0>(texture.first));
+    if (doc.editor.timeline)
+        SceneValidation::checkTimeline(*doc.editor.timeline);
+    SceneValidation::prepareSkeletons(doc.scene, doc.editor);
+}
+
+std::unique_ptr<SceneDocument> read(const fs::path& file) {
+    TfErrorMark mark;
+    const auto stage = UsdStage::Open(file.string());
     checkStage(stage, mark, file);
+    stage->SetEditTarget(stage->GetSessionLayer());
+    auto doc = std::make_unique<SceneDocument>();
+    importStage(stage, file, *doc);
+    checkStage(stage, mark, file);
+    return doc;
+}
+
+std::unique_ptr<SceneDocument>
+readLinked(const fs::path& file, const std::optional<std::string>& edits) {
+    if (!fs::is_regular_file(file))
+        throw std::invalid_argument("Missing USD source " + file.string());
+    TfErrorMark mark;
+    const auto root = SdfLayer::FindOrOpen(fs::canonical(file).string());
+    if (!root)
+        checkStage({}, mark, file);
+    const auto session = SdfLayer::CreateAnonymous("edits.usda");
+    const auto stage = UsdStage::Open(root, session);
+    checkStage(stage, mark, file);
+    stage->SetEditTarget(stage->GetEditTargetForLocalLayer(session));
+    auto doc = std::make_unique<SceneDocument>();
+    doc->usd = std::make_shared<LinkedStage>();
+    doc->usd->stage = stage;
+    std::set<SdfPath> targets;
+    if (edits)
+        targets = restoreLayer(*doc->usd, *edits);
+
+    // Temporary activation outranks the source but never enters the saved layer.
+    const auto scratch = SdfLayer::CreateAnonymous("inspection.usda");
+    session->InsertSubLayerPath(scratch->GetIdentifier());
+    stage->SetEditTarget(stage->GetEditTargetForLocalLayer(scratch));
+    importStage(stage, file, *doc);
+    checkStage(stage, mark, file);
+    for (const auto& layer : stage->GetUsedLayers())
+        if (!layer->IsAnonymous())
+            doc->usd->dependencies.emplace(layer->GetRealPath());
+    stage->SetEditTarget(stage->GetEditTargetForLocalLayer(session));
+    session->RemoveSubLayerPath(0);
+    checkStage(stage, mark, file);
+
+    // Exclude generated geometry, embedded emitters and stripped roots.
+    if (!targets.empty()) {
+        for (const auto& item : doc->usd->paths)
+            targets.erase(item.second);
+        if (!targets.empty())
+            throw std::invalid_argument("Unmapped USD edit target " +
+                                        targets.begin()->GetString());
+    }
     return doc;
 }
 

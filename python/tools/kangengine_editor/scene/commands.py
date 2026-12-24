@@ -125,11 +125,14 @@ class SceneHistory(EditHistory):
 
 
 class SceneEdits:
+    """Commit native previews and any linked USD opinions in one scene history."""
+
     def __init__(self, editor):
         self.editor = editor
         self.history = SceneHistory()
         self.gesture = None
         self.cancelled = False
+        self.unlinked_path = None
         editor._track_scene_edits()
         operations = {
             "loading.cancel": Command(
@@ -145,7 +148,8 @@ class SceneEdits:
                 self._state, True,
             ),
         }
-        for kind, label in (("transform", "Transform"), ("state", "Object state"), ("tint", "Tint")):
+        for kind, label in (("transform", "Transform"), ("state", "Object state"), ("tint", "Tint"),
+                            ("lens", "Camera lens"), ("light", "Light emission")):
             operations["scene." + kind] = Command(label, {}, self._replace, kind="internal")
         self.doc = editor.commands.open(
             "Scene", self.history, operations, install=self._install, busy=lambda: self.gesture is not None,
@@ -173,6 +177,8 @@ class SceneEdits:
             paths.discard(self.gesture[1])
         if not paths:
             return
+        if self.editor._has_linked_stage:
+            self.unlinked_path = min(paths)
         self.history.external_change(paths)
         self.doc.session.record(self.doc, "scene.change", "applied", paths=sorted(paths))
 
@@ -183,6 +189,8 @@ class SceneEdits:
 
     def _replace(self, patch, *, path, value):
         previous = self._read(path)
+        if self.editor._has_linked_stage:
+            value = self.editor._prepare_usd_edit(path, previous, value)
         if value == previous:
             patch.pop(path, None)
         else:
@@ -212,6 +220,12 @@ class SceneEdits:
         tint = item.tint
         values = dict(local=np.asarray(item.local).tolist(), active=item.active, visible=item.visible,
                       policy=item.policy.name, tint=[tint.x, tint.y, tint.z, tint.w] if tint else None)
+        if self.editor._has_linked_stage:
+            lens, light = item.lens, item.emission
+            if lens is not None:
+                values["lens"] = dict(vertical_fov_degrees=lens.x, near_plane=lens.y, far_plane=lens.z)
+            if light is not None:
+                values["light"] = dict(color=[light.x, light.y, light.z], intensity=light.w)
         return values
 
     def _inspect(self, state, offset, limit):
@@ -224,21 +238,27 @@ class SceneEdits:
 
     def _install(self, patch):
         writes = []
+        layer = []
         for path, value in patch.items():
             previous = self.history.current(path)
             current = self.editor._editor_prim(path)
+            if self.editor._has_linked_stage:
+                layer.append((path, previous, value))
             # A finished drag may already have its final pose in the native scene.
-            if current == value:
+            if current.same_native(value):
                 continue
             if current != previous:
                 raise ValueError(f"{path} changed outside the editor")
             writes.append((path, previous, value))
 
+        # The layer validates the batch and rolls back any partial authoring.
         restored = []
         try:
             for path, previous, value in writes:
                 restored.append((path, previous))
                 self.editor._restore_editor_prim(path, value)
+            if layer:
+                self.editor._apply_usd_edits(layer)
         except Exception:
             for path, previous in reversed(restored):
                 self.editor._restore_editor_prim(path, previous)
@@ -253,6 +273,11 @@ class SceneEdits:
         if self.gesture is None:
             self.editor._check_document_change()
             self.collect()
+            if self.editor._has_linked_stage and (
+                kind not in ("transform", "state", "lens", "light")
+                or not self.editor._can_edit_scene_prim(path, kind == "transform")
+            ):
+                return False
             self._read(path)
             self.gesture = kind, path
         return self.gesture == (kind, path)
@@ -266,7 +291,10 @@ class SceneEdits:
         self.editor._accept_scene_edit(path)
         self.gesture = None
         try:
-            self.doc.ui("scene." + kind, path=path, value=value)
+            result = self.doc.ui("scene." + kind, path=path, value=value)
+            if self.editor._has_linked_stage and result["status"] == "unchanged":
+                # A drag back to the starting pose can still replace the op stack.
+                self.editor._restore_editor_prim(path, self.history.current(path))
         except ValueError:
             self.editor._restore_editor_prim(path, self.history.current(path))
             raise

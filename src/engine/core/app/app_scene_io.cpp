@@ -14,6 +14,7 @@
 #include "engine/scene/render/scene_render_bridge.hpp"
 #include "engine/scene/usd/usd_scene_io.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -24,9 +25,16 @@ namespace KE {
 namespace {
 namespace fs = std::filesystem;
 
+std::string sceneExtension(const fs::path& file) {
+    auto ext = file.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c) { return std::tolower(c); });
+    return ext;
+}
+
 fs::path sceneFile(const std::string& path) {
     const fs::path file(path);
-    const auto ext = file.extension();
+    const auto ext = sceneExtension(file);
     if (ext == ".usd" || ext == ".usda" || ext == ".usdc") {
 #ifndef KANGENGINE_USE_USD
         throw std::runtime_error("USD scene exchange requires USE_USD=ON");
@@ -156,6 +164,8 @@ void App::bakeMotion(
     requireOwnerThread();
     if (!_initialized || !_sceneDocument || !getRasterizer() || _inFrame)
         throw std::runtime_error("Bake motion between frames in a Native App");
+    if (hasLinkedStage())
+        throw std::runtime_error("Cannot bake motion into a linked USD scene");
     if (path.size() < 2 || path.front() != '/' || path.back() == '/' ||
         path.find("//") != std::string::npos || path == "/.Resources" ||
         path.rfind("/.Resources/", 0) == 0)
@@ -358,10 +368,12 @@ std::string App::captureScene(const std::string& directory) {
         directory, _sceneDocument->editor, view);
 }
 
-void App::saveScene(const std::string& path) {
+void App::exportScene(const std::string& path) {
     const auto file = sceneFile(path);
 #ifdef KANGENGINE_USE_USD
-    if (file.extension() != ".kscene") {
+    if (hasLinkedStage())
+        Scene::USDSceneIO::protectSource(linkedStage(), file);
+    if (sceneExtension(file) != ".kscene") {
         const auto view = prepareSceneSave();
         Scene::USDSceneIO::write(file, _sceneResourceManager, _upAxis,
                                  _sceneDocument->metersPerUnit,
@@ -371,7 +383,14 @@ void App::saveScene(const std::string& path) {
     {
         replaceFile(file, captureScene(file.parent_path().string()));
     }
-    _scenePath = file.string();
+}
+
+void App::saveScene(const std::string& path) {
+    exportScene(path);
+    // A snapshot export cannot mark the linked project as saved.
+    if (hasLinkedStage())
+        return;
+    _scenePath = sceneFile(path).string();
     if (_editorAction)
         _editorAction("saved", "");
     if (_sceneAuthoring && _preferences)
@@ -411,6 +430,64 @@ App::PreparedScene App::prepareScene(const std::string& text,
     return {Scene::SceneArchive::read(text, fs::path(directory))};
 }
 
+App::PreparedScene App::prepareUsdScene(
+    const std::string& path, const std::optional<std::string>& edits,
+    const std::optional<Scene::SceneViewport>& viewport) {
+#ifdef KANGENGINE_USE_USD
+    if (viewport)
+        Scene::SceneValidation::checkViewport(*viewport);
+    auto doc = Scene::USDSceneIO::readLinked(sceneFile(path), edits);
+    if (viewport)
+        doc->editor.viewport = viewport;
+    return {std::move(doc)};
+#else
+    throw std::runtime_error("Linked USD projects require USE_USD=ON");
+#endif
+}
+
+bool App::hasLinkedStage() const {
+#ifdef KANGENGINE_USE_USD
+    return _sceneDocument && _sceneDocument->usd;
+#else
+    return false;
+#endif
+}
+
+bool App::canEditScenePrim(const std::string& path, bool transform) const {
+#ifdef KANGENGINE_USE_USD
+    if (hasLinkedStage())
+        return Scene::USDSceneIO::canEdit(*_sceneDocument->usd, path, transform);
+#endif
+    return true;
+}
+
+#ifdef KANGENGINE_USE_USD
+Scene::USDSceneIO::LinkedStage& App::linkedStage() {
+    requireOwnerThread();
+    if (!hasLinkedStage())
+        throw std::runtime_error("Expected a linked USD scene");
+    return *_sceneDocument->usd;
+}
+
+std::tuple<std::string, std::string, Scene::SceneViewport> App::captureUsd() {
+    const auto view = prepareSceneSave();
+    Scene::SceneValidation::checkViewport(view);
+    const auto& link = linkedStage();
+    const auto source = Scene::USDSceneIO::source(link);
+    if (!fs::is_regular_file(source))
+        throw std::invalid_argument("Missing USD source " + source);
+    return {source, Scene::USDSceneIO::capture(link), view};
+}
+
+void App::exportUsdLayer(const std::string& path) {
+    const auto file = fs::absolute(path).lexically_normal();
+    if (sceneExtension(file) != ".usda")
+        throw std::invalid_argument("Export USD Layer requires a .usda file");
+    prepareSceneSave();
+    replaceFile(file, Scene::USDSceneIO::exportLayer(linkedStage(), file));
+}
+#endif
+
 void App::installScene(PreparedScene& candidate) {
     requireSceneInstall();
     if (!candidate.document)
@@ -425,7 +502,7 @@ void App::loadScene(const std::string& path) {
     const auto file = sceneFile(path);
     std::shared_ptr<Scene::SceneDocument> next;
 #ifdef KANGENGINE_USE_USD
-    if (file.extension() != ".kscene") {
+    if (sceneExtension(file) != ".kscene") {
         next = Scene::USDSceneIO::read(file);
     } else
 #endif
@@ -440,7 +517,7 @@ void App::loadScene(const std::string& path) {
 
     // Save As protects the original USD layer stack after importing a snapshot.
     replaceScene(std::move(next),
-                 file.extension() == ".kscene" ? file.string() : "");
+                 sceneExtension(file) == ".kscene" ? file.string() : "");
     if (_sceneAuthoring && _preferences)
         _preferences->rememberFile(file.string());
 }
@@ -529,6 +606,11 @@ void App::replaceScene(std::shared_ptr<Scene::SceneDocument> next,
     auto oldDocument = std::move(_sceneDocument);
     if (_editObserver && oldDocument)
         oldDocument->scene.getRootPrim()->observeEdits(nullptr);
+#ifdef KANGENGINE_USE_USD
+    // Retired native prim handles can outlive the editor's USD session.
+    if (oldDocument)
+        oldDocument->usd.reset();
+#endif
     next->resources = Scene::SceneResourceManager{};
     _scene = std::shared_ptr<Scene::SceneBackend>(next, &next->scene);
     _sceneDocument = std::move(next);

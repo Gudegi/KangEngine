@@ -12,6 +12,12 @@
 
 namespace KE::Scene {
 
+#ifdef KANGENGINE_USE_USD
+namespace USDSceneIO {
+struct LinkedStage;
+}
+#endif
+
 struct SceneViewport {
     glm::vec3 position, target;
     float scale = 1;
@@ -111,6 +117,10 @@ struct SceneEditorState {
 };
 
 struct SceneDocument {
+#ifdef KANGENGINE_USE_USD
+    // Only linked editor documents retain USD composition after import.
+    std::shared_ptr<USDSceneIO::LinkedStage> usd;
+#endif
     UpAxis upAxis = UpAxis::Y;
     double metersPerUnit = 1.0;
     SceneEditorState editor;
