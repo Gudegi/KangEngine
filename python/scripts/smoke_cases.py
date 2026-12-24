@@ -247,6 +247,8 @@ NATIVE_CASES = (
          ("webgpu",), ("webgpu",), timeout=30),
     Case(PY + "rendering/webgpu/editor_workspace_smoke.py",
          ("webgpu",), ("webgpu", "physx"), timeout=30),
+    Case(PY + "rendering/webgpu/editor_shapes_smoke.py",
+         ("webgpu",), ("webgpu", "physx"), timeout=30),
     Case(PY + "rendering/webgpu/editor_project_smoke.py",
          ("webgpu",), ("webgpu", "physx"), timeout=30),
     Case(PY + "rendering/webgpu/editor_project_actions_smoke.py",

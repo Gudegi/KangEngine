@@ -548,9 +548,12 @@ inline void drawColliders(SceneColliders& state, Scene::Prim& root,
     preview.draw->PopClipRect();
 }
 
-inline const char* addMenu(bool enabled, bool geometry = false) {
+inline const char* addMenu(bool enabled, bool geometry = false,
+                           const std::function<void()>& drawShapes = {}) {
     const char* kind = nullptr;
     if (ImGui::BeginMenu("Add", enabled)) {
+        if (drawShapes)
+            drawShapes();
         if (geometry) {
             if (ImGui::MenuItem("Group"))
                 kind = "Group";

@@ -22,6 +22,7 @@ from .commands import Commands
 from .loading import Loading
 from .project import PreparedProject, Project
 from .project_files import ProjectFiles
+from .scene import shapes
 from .scene.commands import SceneEdits
 from .scene.scene_editor import SceneEditor, parse_scene_args, run_editor
 from .scene.viewport import ViewportStage
@@ -94,6 +95,7 @@ class Editor(MotionTools, SceneEditor):
         self.loading = Loading(self.commands)
         self.project = Project()
         self.files = ProjectFiles(self)
+        self._shape_dialog = None
         self._pending_project = None
         self._installing_project = False
         self.scene_edits = None
@@ -128,6 +130,9 @@ class Editor(MotionTools, SceneEditor):
         return self.commands.documents.get(self.active, self.commands.documents["Scene"])
 
     def _editor_action(self, action, path):
+        if action == "add_menu":
+            self._shape_dialog = shapes.add_menu(self)
+            return True
         if action in ("can_add", "created", "delete"):
             try:
                 if action != "created":
@@ -371,6 +376,7 @@ class Editor(MotionTools, SceneEditor):
     def _on_scene_replaced(self, up_axis) -> None:
         # Clear the viewport overlay without removing prims in the new document.
         self._pending_project = None
+        self._shape_dialog = None
         self._welcome = False
         self.clear_debug_lines(self.GRID_PATH)
         if self.output is not None:
@@ -831,6 +837,8 @@ class Editor(MotionTools, SceneEditor):
         if not self.hide_ui:
             self.loading.draw()
             self.files.draw()
+            if self._shape_dialog and self._shape_dialog.draw(self):
+                self._shape_dialog = None
         if self._welcome:
             action, path = self._editor_welcome()
             self._welcome = not action

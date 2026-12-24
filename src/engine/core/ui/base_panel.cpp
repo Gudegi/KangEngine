@@ -2058,8 +2058,12 @@ void MenuBarPanel::buildPanel() {
             }
         }
         if (authoring) {
+            auto drawShapes = [&] {
+                if (_app->_editorAction && _app->_editorAction("add_menu", ""))
+                    ImGui::Separator();
+            };
             if (const auto* kind = SceneWidgets::addMenu(
-                    editable && !_app->hasLinkedStage()))
+                    editable && !_app->hasLinkedStage(), false, drawShapes))
                 addScenePrim(*_app, kind);
         }
         if (_app)

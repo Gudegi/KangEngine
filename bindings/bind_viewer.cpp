@@ -926,6 +926,28 @@ void bind_imgui(py::module& m) {
             draw->AddText({right, top}, ImGui::GetColorU32(ImGuiCol_Text), " *");
         ImGui::SetItemTooltip("%s", path);
     });
+    imgui.def("_editor_dialog", [](const char* title, const std::function<bool()>& draw) {
+        if (!hasImGuiFrame())
+            return false;
+        if (!ImGui::IsPopupOpen(title))
+            ImGui::OpenPopup(title);
+        const float width = std::min(26.f * ImGui::GetFontSize(), ImGui::GetIO().DisplaySize.x);
+        ImGui::SetNextWindowSize({width, 0.f});
+        if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize |
+                                                    ImGuiWindowFlags_NoSavedSettings))
+            return false;
+        bool close;
+        try {
+            close = draw() || ImGui::IsKeyReleased(ImGuiKey_Escape);
+        } catch (...) {
+            ImGui::EndPopup();
+            throw;
+        }
+        if (close)
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return close;
+    });
     imgui.def("_project_prompt", [](const char* message, const std::vector<std::string>& actions) {
         const char* title = "Project";
         std::string choice;

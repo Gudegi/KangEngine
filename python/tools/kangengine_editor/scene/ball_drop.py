@@ -2,6 +2,8 @@
 
 import kangengine as ke
 
+from .shapes import box_body, sphere_body
+
 
 def create_ball_drop(app):
     # Author the starting poses. Play creates the temporary physics world.
@@ -36,22 +38,5 @@ def create_ball_drop(app):
         material=app.create_pbr_material(base_color=ke.preset_rgba(ke.ColorType.ORANGE)),
     ).prim
     ball.set_local_translation(ke.Vec3(0.4, 0, 2.6))
-    sphere = ke.asset.CollisionGeomDesc(
-        type=ke.asset.CollisionGeomDescType.SPHERE,
-        size=(radius, 0, 0),
-        position=(0, 0, 0),
-        quat_xyzw=(0, 0, 0, 1),
-    )
-    ball.set_rigid_body(ke.asset.RigidDesc(collision_geoms=[sphere]), dynamic=True)
+    ball.set_rigid_body(sphere_body(radius), dynamic=True)
     app.select_prim(ball)
-
-
-def box_body(x: float, y: float, z: float) -> ke.asset.RigidDesc:
-    # Mesh dimensions are full lengths, box colliders use half-extents.
-    box = ke.asset.CollisionGeomDesc(
-        type=ke.asset.CollisionGeomDescType.BOX,
-        size=(x / 2, y / 2, z / 2),
-        position=(0, 0, 0),
-        quat_xyzw=(0, 0, 0, 1),
-    )
-    return ke.asset.RigidDesc(collision_geoms=[box])

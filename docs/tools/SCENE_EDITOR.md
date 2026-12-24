@@ -65,6 +65,30 @@ Rigid bodies and their parent frames require unit scale. To resize only the
 visual, scale a child mesh. This leaves the collider unchanged.
 Expand **Object details** or **Selection details** for scene metadata.
 
+## Build a physics test scene
+
+Start a **New Project** and choose a shape from **Add**. Enter dimensions
+in scene units. New projects use meters with Z up. Each shape gets a unique
+name in **Scene**. Stop physics before adding or editing objects. Linked USD
+scenes keep their original hierarchy and disable **Add**.
+
+1. Choose **Floor** and click **Create**. The top face is at height zero.
+2. Choose **Stairs**. The base center positions the entire flight. Each
+   step rises toward positive X. The default five steps rise 0.16 m each,
+   so the top tread is 0.8 m above the floor.
+3. Choose **Box** and set center X to -1.7 to place an obstacle beside the
+   stairs. Box dimensions are full side lengths.
+4. Choose **Sphere** and set center X to 0.64. Keep the default radius
+   of 0.15 m and **Dynamic**. Click **Create**, then **Play Physics**.
+   The sphere should land on the top tread with its center at Z = 0.95 m.
+5. Use **Stop** to restore the starting poses. Save the layout with
+   **File → Save Project**.
+
+**Static** creates a fixed collider. **Dynamic** lets a box or sphere move
+under gravity. **Visual only** creates geometry without collision. To move
+all steps together, select the **Stairs** parent in **Scene**. Each child
+has its own box geometry.
+
 ## Frame a scene and preview lighting
 
 Opening a scene restores its saved viewport. Without a saved view, the
@@ -103,7 +127,7 @@ Native scene history covers objects created with **Add** or **New from View**,
 deletion from the **Scene** context menu, local transforms,
 visibility, active state, manipulation policy, tint and initial velocities.
 Undoing a deletion restores the entire subtree, including inactive children.
-In **Layout** and **Simulation** the
+A flight of stairs is one creation step. In **Layout** and **Simulation** the
 shortcuts control scene history. When another tool owns the shortcuts, use the
 **Scene** section of **Edit** for scene changes.
 
