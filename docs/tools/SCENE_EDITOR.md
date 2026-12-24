@@ -1157,7 +1157,8 @@ You can also open individual panels from **View**.
    and materials in **Inspector**. Use **View → Renderer Debug** for culling,
    bounding boxes, draw calls, and GPU statistics.
 5. Return to **Render Output** and choose **Save PNG**. The camera image
-   excludes debug drawing unless you enable **Include debug**. If the name is
+   excludes debug drawing, IK handles and motion trails unless you enable
+   **Include debug**. If the name is
    taken, the editor adds a number and shows the saved path.
 
 The editor renders directly at the selected size, even when the viewport

@@ -336,17 +336,18 @@ class MotionEditor:
         if has_skin and not defer_skin:
             self._setup_skin(skin)
 
-        # Keep the scene-owned gizmo separate from the instanced trail points.
+        # Exclude pickable helpers from clean camera passes without hiding the rig.
+        helpers = self.app.control_material()
         self.trail = self.app.debug.geometry.add_spheres(
             f"{self.stage.path}/Trail",
             [[0, 0, 0]],
             radii=0.01,
-            material=materials.debug,
+            material=helpers,
         )
         self.handle = self.app.scene.add_mesh(
             f"{self.stage.path}/Control",
             ke.geometry.create_sphere_data(0.022 * self.size, 12, 8),
-            materials.debug,
+            helpers,
         )
         self.handle.prim.set_manipulation_policy(ke.scene.ManipulationPolicy.ROOT)
         self.handle.set_base_color(ke.preset_rgba(ke.ColorType.ORANGE))

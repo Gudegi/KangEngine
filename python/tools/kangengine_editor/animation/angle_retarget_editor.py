@@ -181,9 +181,7 @@ class EditableSkeleton:
             translation = bind_root if joint == 0 else tree.local_translation(joint)
             prim.set_local_translation(translation)
             prim.set_local_quat_wxyz(ke.Quat(*self.default_local_rotations[joint]))
-            handle = app.scene.add_mesh(
-                f"{path}/handle", sphere, editor.materials.common
-            )
+            handle = app.scene.add_mesh(f"{path}/handle", sphere, app.control_material())
             handle.set_base_color(joint_color)
             handle.set_casts_shadow(False)
             self.joint_prims.append(prim)

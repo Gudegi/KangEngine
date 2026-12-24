@@ -248,6 +248,17 @@ def check_output(app, folder):
     app.set_video_recording_dir(folder)
     assert image("retry").shape == (512, 512, 3)
 
+    # The unedited original has the same pose with its IK handle and trail hidden.
+    clean = image("edited")
+    output.include_debug = True
+    assert np.count_nonzero(image("helpers") != clean) > 100
+    output.include_debug = False
+    edit.review.view = "A Original"
+    settle(app)
+    np.testing.assert_array_equal(image("original"), clean)
+    edit.review.view = "B Edited"
+    settle(app)
+
 
 def check_results(app, folder):
     output = app.output

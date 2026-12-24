@@ -137,6 +137,13 @@ class MotionTools:
     sequencer: ke.MotionSequencerPanel | None = None
     contacts: ui.MotionContacts | None = None
     _rig_material = None
+    _control_material = None
+
+    def control_material(self):
+        if self._control_material is None:
+            self._control_material = self.create_color_material()
+            self._control_material.native._debug_only = True
+        return self._control_material
 
     def rig_material(self):
         # Keep joint markers readable through a skin, independent of scene lights.
@@ -220,6 +227,7 @@ class MotionTools:
 
     def _clear_preview(self):
         self._rig_material = None
+        self._control_material = None
         if self.sequencer is None:
             return
 

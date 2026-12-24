@@ -19,6 +19,7 @@ namespace KE {
 class Material {
   private:
     bool _unlit = false;
+    bool _debugOnly = false;
 
   public:
     // Scene-local source texture handles, resolved by render adapters.
@@ -34,6 +35,9 @@ class Material {
         throw std::runtime_error("This material does not support cloning");
     }
     bool isUnlit() const { return _unlit; }
+    // Editor helper meshes share a dedicated material across transform sources.
+    bool isDebugOnly() const { return _debugOnly; }
+    void setDebugOnly(bool enabled) { _debugOnly = enabled; }
     virtual void setUnlit(bool enabled = true) { _unlit = enabled; }
     virtual bool hasNormalMap() const { return false; }
     // Texture sampled by depth-only passes when AlphaMode::Mask is active.

@@ -1005,7 +1005,8 @@ void Rasterizer::renderOpaquePass(Backend::Texture* shadowTexture,
     drawables.reserve(_instancers.size());
     for (auto& entry : _instancers) {
         MeshInstancer& inst = entry.second;
-        if (inst.hasTransparent() || inst.visibleCount() == 0)
+        if (inst.hasTransparent() || inst.visibleCount() == 0 ||
+            (!_debugOverlayEnabled && inst.material()->isDebugOnly()))
             continue;
         if (_frustumCullingEnabled) {
             ++_cullingTotalBatches;
@@ -1078,7 +1079,8 @@ void Rasterizer::renderTransparentPass(Backend::Texture* shadowTexture,
     drawables.reserve(_instancers.size());
     for (auto& entry : _instancers) {
         MeshInstancer& inst = entry.second;
-        if (inst.hasTransparent() && inst.visibleCount() > 0)
+        if (inst.hasTransparent() && inst.visibleCount() > 0 &&
+            (_debugOverlayEnabled || !inst.material()->isDebugOnly()))
             drawables.push_back(&inst);
     }
     if (drawables.empty())
@@ -1491,7 +1493,8 @@ void Rasterizer::drawShadowCasters(Backend::RenderTarget* target, int mapSize) {
     std::vector<MeshInstancer*> casters;
     casters.reserve(_instancers.size());
     for (auto& [key, inst] : _instancers) {
-        if (inst.visibleCount() > 0 && inst.castsShadow())
+        if (inst.visibleCount() > 0 && inst.castsShadow() &&
+            (_debugOverlayEnabled || !inst.material()->isDebugOnly()))
             casters.push_back(&inst);
     }
     auto prepared = _shadowPass.prepare(casters, _forwardPass.whiteTexture());
