@@ -50,6 +50,8 @@ NATIVE_CASES = (
     Case(PY + "mcp/automation_idle_smoke.py", ("mcp",), ("opengl", "mcp")),
     Case(PY + "mcp/capture_lifecycle_smoke.py", ("mcp",), ("opengl", "mcp")),
     Case(PY + "mcp/control_smoke.py", ("mcp",), ("opengl", "mcp")),
+    Case(PY + "mcp/editor_project_save_smoke.py",
+         ("mcp",), ("webgpu", "physx", "mcp"), timeout=45),
     Case(PY + "mcp/observation_smoke.py", ("mcp",), ("opengl", "mcp")),
     Case(PY + "mcp/scenario_smoke.py", ("mcp",), ("opengl", "mcp")),
     Case(PY + "physics/articulation_builder_smoke.py", ("physics",), ("physx",)),

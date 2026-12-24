@@ -52,7 +52,7 @@ def main():
             app.initialize(width=96, height=64, hide_ui=True, headless=True)
             app.set_vsync(enabled=False)
             app.update_and_draw()
-            app.automation.output_dir = Path(directory)
+            app.automation.output_dir = Path(directory).resolve()
             app.set_video_recording_resolution(width=96, height=64)
             app.start_video_recording(output_path=Path(directory) / "video.mp4", fps=30)
             cancelled = app.capture_frame(output_path="cancelled.png")

@@ -104,7 +104,7 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
 
     @tool(annotations=read_only)
     async def editor_documents() -> CallToolResult:
-        """List open documents, revisions, previews, save status and the active file load."""
+        """List visible documents and aggregate project state, allowed_operations, save_blocker and job_id."""
         return await json_call("editor_documents")
 
     @tool(annotations=read_only)
@@ -117,7 +117,13 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
         app_session_id: str, document_id: str, expected_revision: int,
         request_id: str, command: str, args: dict,
     ) -> CallToolResult:
-        """Run an edit, view, export, batch, solve, load cancellation or history action. Retry with the same ID."""
+        """Run an edit, view, export, batch, solve, load cancellation or history action.
+
+        For project.save use the Scene ID and revision plus args containing
+        project_id and expected_project_revision from editor_documents.project.
+        Local permission covers the current destination only. Never batch saves.
+        Retry an identical request with the same ID. Poll editor_job on started.
+        """
         return await json_call("editor_execute", request=dict(
             app_session_id=app_session_id, document_id=document_id, expected_revision=expected_revision,
             request_id=request_id, command=command, args=args,
@@ -140,7 +146,11 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
 
     @tool(annotations=read_only)
     async def editor_job(job_id: str) -> CallToolResult:
-        """Read a file load or solve status without waiting for completion."""
+        """Poll a load, solve or save until completed, failed or cancelled.
+
+        For saves compare captured_project_revision, project_revision and
+        project_dirty. Completion may leave subsequent edits unsaved.
+        """
         return await json_call("editor_job", job_id=job_id)
 
     @tool(annotations=control)

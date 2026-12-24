@@ -170,9 +170,13 @@ class Commands:
         cursor = events[-1]["event_id"] if len(events) == limit else self._event_id
         return dict(events=deepcopy(events), gap=gap, cursor=cursor, latest=self._event_id)
 
-    def start_file_job(self, command, **fields):
+    def start_file_job(self, command, *, request_id=None, **fields):
+        """Remote requests already emit an event through command dispatch."""
+        if request_id:
+            fields.update(origin="mcp", request_id=request_id)
         job = self.start_job(command, job_id=uuid4().hex, **fields)
-        self.record(self.documents.get("Scene"), **job)
+        if not request_id:
+            self.record(self.documents.get("Scene"), **job)
         return job
 
     def start_job(self, command, *, status="running", **fields):
@@ -340,8 +344,12 @@ class Commands:
                     raise Rejected("UNAVAILABLE", f"Command unavailable: {name}")
                 if operation.kind == "internal" and origin != "ui":
                     raise Rejected("UNAVAILABLE", "Only the owning tool can commit previews")
-                if batch and (operation.kind in _ACTION_STATUS or operation.kind == "job"):
+                if batch and (operation.kind in _ACTION_STATUS or operation.kind in ("job", "file")):
                     raise ValueError("Only edits can run in a batch")
+                if operation.kind == "file":
+                    # ProjectFiles owns the job and emits its terminal event.
+                    fields.update(operation.apply(origin, fields["request_id"], h.revision, item["args"]))
+                    return "started"
                 if operation.kind in _ACTION_STATUS:
                     # These actions leave the authored state and redo stack intact.
                     fields.update(operation.apply(origin, **item["args"]))

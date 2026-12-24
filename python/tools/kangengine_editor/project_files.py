@@ -7,6 +7,7 @@ from kangengine import imgui, scene
 
 from .animation.retarget_editor_common import RetargetFileDialogs
 from .project import MissingSource, PreparedProject
+from .project_automation import ProjectAutomation
 from .project_io import (
     USD_EXTENSIONS,
     ProjectSnapshot,
@@ -44,6 +45,7 @@ class ProjectFiles:
 
     def __init__(self, app):
         self.app = app
+        self.remote = ProjectAutomation(app)
         self.worker = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="editor-files"
         )
@@ -67,7 +69,7 @@ class ProjectFiles:
         ):
             raise RuntimeError("Finish the current edit first.")
 
-    def save(self, path, *, omit=None):
+    def save(self, path, *, omit=None, request_id=None):
         project = self.app.project
         save_as = path is not None
         path = Path(path).expanduser().resolve() if path is not None else project.path
@@ -89,6 +91,7 @@ class ProjectFiles:
             "project.save",
             steps,
             path,
+            request_id=request_id,
             project_id=project.id,
             captured_project_revision=project.revision,
         )
@@ -102,6 +105,7 @@ class ProjectFiles:
             return
         self.app.scene_edits.collect()
         if save_as:
+            self.remote.set_enabled(False)
             project.set_destination(path)
         project.scene.mark_saved(state, structural_revision)
         project.addon_data.mark_saved(snapshot)
@@ -156,7 +160,7 @@ class ProjectFiles:
         if startup:
             return self.app._start_project_tools
 
-    def _start(self, command, steps, path, **fields):
+    def _start(self, command, steps, path, *, request_id=None, **fields):
         self.error = ""
         self.missing = None
         self._steps = steps
@@ -164,7 +168,7 @@ class ProjectFiles:
         self._stage = "Saving project" if command == "project.save" else "Reading scene"
         self._fraction = -1
         self.job = self.app.commands.start_file_job(
-            command, **fields
+            command, request_id=request_id, **fields
         )
         self.app._request_project_step()
         return self.job["job_id"]

@@ -62,6 +62,8 @@ def engine_status(app) -> dict:
             "scene_inspect": scene,
             "scene_authoring": scene and not editor,
             "editor_execute": editor,
+            "editor_project": editor,
+            "project_save": editor and app.files.remote.save_blocker() is None,
             "renderer_profile": True,
             "profile_start": app.run_config.render_enabled if app.run_config else True,
             "camera_get": True,

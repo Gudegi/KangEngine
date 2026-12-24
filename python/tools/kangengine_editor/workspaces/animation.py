@@ -60,6 +60,12 @@ def draw_file_menu(app):
             app.files.request(action)
     if app.project.source and imgui._menu_item("Export USD Layer...", available):
         app.files.request("layer")
+    remote = app.files.remote
+    if remote.enabled:
+        if imgui._menu_item("Revoke MCP Project Save", True):
+            remote.set_enabled(False)
+    elif app.project.path and imgui._menu_item("Allow MCP Project Save", available and remote.has_destination):
+        remote.set_enabled(True)
     imgui.text_wrapped(f"Project: {app.project.path or 'Untitled'}")
     if app.project.source:
         imgui.text_wrapped(f"USD source: {app.project.source}")

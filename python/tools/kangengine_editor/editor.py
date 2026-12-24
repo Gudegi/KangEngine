@@ -110,14 +110,14 @@ class Editor(MotionTools, SceneEditor):
         """Queue a project or scene open and return its job ID. Refuse unsaved work."""
         return self.files.open(Path(path))
 
-    def save_project(self, path=None):
+    def save_project(self, path=None, *, _request_id=None):
         """Capture the current project and return the publication job ID."""
-        return self.files.save(path)
+        return self.files.save(path, request_id=_request_id)
 
     def _editor_request(self, session, command, arguments):
         if command == "editor_execute":
             return self.commands.remote(session, arguments["request"], frame_id=int(self.frame_index))
-        response = self.commands.query(command, **arguments)
+        response = self.files.remote.query(command, arguments)
         if command == "editor_documents" and self.loading.job:
             response["loading"] = self.loading.job.copy()
         return response
