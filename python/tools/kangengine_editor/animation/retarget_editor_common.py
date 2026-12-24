@@ -142,7 +142,7 @@ class PairBrowser:
     def draw(self, source, target):
         ui.section("Joint map")
         ui.property_row(
-            "Coverage", f"{self.mapped} mapped   /   {self.missing} unmapped"
+            "Source joints", f"{self.mapped} mapped   /   {self.missing} unmapped"
         )
         if self.issues:
             ui.status(f"Check {self.issues} conflicting or missing entries.", "warning")

@@ -919,7 +919,8 @@ class IKRetargetConfigEditor:
         self._set_view_mode(RetargetViewMode.PREVIEW_RESULT)
 
     def _save_solved_motion(self) -> None:
-        if self._solution_range() is None:
+        solved = self._solution_range()
+        if solved is None:
             self.status = "Solve an IK motion before saving it."
             return
         try:
@@ -936,7 +937,10 @@ class IKRetargetConfigEditor:
             if self.editing:
                 self.editing.commands.record(self.editing.doc, "file.export", "exported")
             self.motion_output_path_text = str(saved)
-            self.status = f"Saved IK motion: {saved}"
+            if len(solved) == self.source_motion.num_frames():
+                self.status = f"Saved IK motion to {saved}"
+            else:
+                self.status = f"Saved IK excerpt (frames {solved[0]} - {solved[-1]}) to {saved}"
         except Exception as error:
             if self.editing:
                 self.editing.file_failed("file.export", error)
@@ -1129,7 +1133,7 @@ class IKRetargetConfigEditor:
                 if retarget_button("Go to solved frame"):
                     self.sequencer.set_current_frame(self._tracked_solution.start)
             else:
-                ui.property_row("Links", str(len(self.link_mappings)))
+                ui.property_row("Target links", str(len(self.link_mappings)))
                 ui.property_row("Frame rate", f"{self.source_motion.fps():g} fps")
                 ui.hint(
                     "Compare the robot and the source in Overlay or scrub the timeline."
@@ -1357,9 +1361,8 @@ class IKRetargetConfigEditor:
 
     def _render_solve_panel(self, solved):
         total = self.source_motion.num_frames()
-        ui.property_row(
-            "Mapping", f"{len(self.link_mappings)} links   /   {total} frames"
-        )
+        sources = {mapping.source_joint for mapping in self.link_mappings}
+        ui.property_row("Mapping", f"Joints {len(sources)}   /   Links {len(self.link_mappings)}")
         if self._current_config() is None or not self.link_mappings:
             ui.status(
                 self._config_error or "Add a link mapping before solving.", "warning"
@@ -1388,13 +1391,15 @@ class IKRetargetConfigEditor:
             return
         solve = self.solve_result.solve
         full = len(solved) == total
-        span = (
-            f"All {total} frames"
-            if full
-            else f"Frames {solved.start} - {solved.stop - 1}"
+        ui.status(
+            f"{len(solved):,} / {total:,} frames solved",
+            "success" if full else "warning",
         )
-        ui.status(span + " ready", "success" if full else "warning")
         ui.progress(len(solved) / total)
+        if not full:
+            span = f"frames {solved[0]} - {solved[-1]}"
+            if retarget_button(f"Zoom to {span}", wide=True):
+                self.sequencer._frame_range(solved[0], solved[-1])
         ui.hint(
             f"RMSE {solve.initial_position_rmse:.4f} -> {solve.position_rmse:.4f} m"
             f"   /   {solve.iterations} iterations"
@@ -1484,7 +1489,7 @@ class IKRetargetConfigEditor:
             or self._current_config() is None
         ):
             step = 2
-        elif solved is None or len(solved) < self.source_motion.num_frames():
+        elif solved is None:
             step = 3
         else:
             step = 5 if self.saved_motion else 4

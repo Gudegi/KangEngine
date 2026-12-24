@@ -359,6 +359,26 @@ def test_failed_ik_solve_keeps_inputs_and_drops_previous_result(ik):
     assert ik._solution_range() == range(1, 2)
 
 
+def test_ik_excerpt_distinguishes_source_joints_and_frames(ik, monkeypatch):
+    solve_frame(ik, 5)
+    source = ik.source_motion.node_names()[0]
+    ik.link_mappings = [IKEffectorMapping(source, link) for link in ("ankle", "foot")]
+    ik.sequencer = Mock()
+    ik.sequencer.current_frame.return_value = 5
+    controls = Mock()
+    monkeypatch.setattr(ik_retarget_editor, "ui", controls)
+    controls.ButtonRow.return_value.button.return_value = False
+    monkeypatch.setattr(
+        ik_retarget_editor, "retarget_button", lambda label, *args, **kwargs: label.startswith("Zoom")
+    )
+    monkeypatch.setattr(ik.dialogs, "save", Mock(return_value=None))
+    ik._tracked_solution = range(5, 17)
+    ik._render_solve_panel(ik._tracked_solution)
+    controls.property_row.assert_called_once_with("Mapping", "Joints 1   /   Links 2")
+    controls.status.assert_called_with(f"12 / {ik.source_motion.num_frames():,} frames solved", "warning")
+    ik.sequencer._frame_range.assert_called_once_with(5, 16)
+
+
 def test_changed_settings_block_stale_result_and_save(ik, monkeypatch):
     save = Mock()
     monkeypatch.setattr(ke.animation, "save_articulation_motion_npz", save)
@@ -375,6 +395,7 @@ def test_changed_settings_block_stale_result_and_save(ik, monkeypatch):
     ik.detect_contacts = not ik.detect_contacts
     ik._save_solved_motion()
     save.assert_called_once()
+    assert "Saved IK excerpt (frames 0 - 0)" in ik.status
 
 
 @pytest.fixture
