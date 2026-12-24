@@ -7,7 +7,7 @@ import numpy as np
 import kangengine as ke
 from editor_workspace_smoke import finish_project, run_session
 from remote_ui_smoke import capture, click, click_button, isolated_preferences, pointer, press, widget_position
-from kangengine_editor.scene.shapes import AddShape
+from kangengine_editor.scene.shapes import AddShape, EditColliders, box_body, sphere_body
 
 
 def open_shape(app, kind):
@@ -37,6 +37,14 @@ def shortcut(app, key):
     app.update_and_draw()
 
 
+def edit_colliders(app, path):
+    app.select_prim(app.scene.get_prim_at_path(path))
+    app.update_and_draw()
+    click_button(app, "Edit colliders...", colored=True)
+    app.update_and_draw()
+    return app._shape_dialog
+
+
 def check_history(app, project):
     for _ in range(4):
         app.update_and_draw()
@@ -54,7 +62,20 @@ def check_history(app, project):
 
     box = get("/Box")
     original = box.get_mesh_data()
-    click(app, 1040, 164)  # Select the box before opening its context menu.
+    dialog = edit_colliders(app, "/Box")
+    dialog.sizes[0][2] = -1
+    click_button(app, "Apply", colored=True)
+    assert dialog.error and box.get_mesh_data() == original
+    press(app, ke.keys.ESCAPE)
+    assert len(doc.history.past) == 3
+    dialog = edit_colliders(app, "/Box")
+    dialog.sizes[0] = [1.0, 0.5, 1.2]
+    click_button(app, "Apply", colored=True)
+    assert app._shape_dialog is None
+    resized = box.get_mesh_data()
+    assert resized != original and np.isclose(abs(resized.vertices[0].z), 0.6)
+    assert np.isclose(abs(original.vertices[0].z), 0.3)
+
     # Delete the box through the Scene context menu and reuse its path.
     for buttons in (0, 2, 0, 0):
         pointer(app, 1040, 164, buttons)
@@ -65,14 +86,15 @@ def check_history(app, project):
     create(app)
     replacement = get("/Box")
     assert replacement != box
-    for _ in range(2):
+    for _ in range(3):
         doc.ui("history.undo")
     assert get("/Box") == box and box.get_mesh_data() == original
-    for _ in range(2):
+    for _ in range(3):
         doc.ui("history.redo")
     assert get("/Box") == replacement
     for _ in range(2):
         doc.ui("history.undo")
+    assert get("/Box").get_mesh_data() == resized
 
     # Restore all five steps, including inactive children, and their saved edits.
     doc.ui("scene.set_state", path="/Stairs/Step_2", active=False)
@@ -97,6 +119,20 @@ def check_history(app, project):
         doc.ui("history.redo")
         assert get(path) is not None
         doc.ui("history.undo")
+
+    # Compound colliders can be edited together without replacing a visual.
+    shapes = [box_body(1, 2, 3).collision_geoms[0], sphere_body(0.3).collision_geoms[0]]
+    compound = app.scene.define_prim("/Compound", ke.scene.PrimType.XFORM)
+    compound.set_rigid_body(ke.asset.RigidDesc(collision_geoms=shapes), dynamic=False)
+    app.update_and_draw()
+    change = EditColliders(app, "/Compound")
+    assert not change.resize_mesh
+    change.sizes[0][1] = 3
+    change.sizes[1][0] = 0.4
+    change.apply(app)
+    np.testing.assert_allclose(app._editor_prim("/Compound").colliders, [[0.5, 1.5, 1.5], [0.4, 0, 0]])
+    doc.ui("history.undo")
+    np.testing.assert_allclose(app._editor_prim("/Compound").colliders, [[0.5, 1, 1.5], [0.3, 0, 0]])
 
 
 def check_course(app, project, background):
@@ -127,12 +163,27 @@ def check_course(app, project, background):
         expected_revision=doc.history.revision, command="history.batch", args=dict(commands=edits),
     ))
     assert response["status"] == "applied", response
+    box = edit_colliders(app, "/Box")
+    box.sizes[0][2] = 1.0
+    click_button(app, "Apply", colored=True)
+    sphere = edit_colliders(app, "/Sphere")
+    sphere.sizes[0][0] = 0.2
+    click_button(app, "Apply", colored=True)
+    visible = app.scene.get_prim_at_path("/Sphere_2").get_mesh_data()
+    floor_ball = edit_colliders(app, "/Sphere_2")
+    floor_ball.resize_mesh = False
+    floor_ball.sizes[0][0] = 0.24
+    click_button(app, "Apply", colored=True)
+    assert app.scene.get_prim_at_path("/Sphere_2").get_mesh_data() == visible
     app.save_project(project)
     finish_project(app)
     app.open_project(project)
     finish_project(app)
     background.append(capture(app)[200, 230])
     balls = [app.scene.get_prim_at_path(p) for p in ("/Sphere", "/Sphere_1", "/Sphere_2")]
+    # This UV sphere has exact poles on Z, with no vertex on the equator.
+    assert np.isclose(max(v.z for v in balls[0].get_mesh_data().vertices), 0.2)
+    assert np.isclose(max(v.z for v in balls[2].get_mesh_data().vertices), 0.15)
     assert app._editor_action("delete", "/Stairs")
     app.scene_edits.doc.ui("history.undo")
     assert not app.project.dirty
@@ -144,10 +195,10 @@ def check_course(app, project, background):
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         app.update_and_draw()
-        if np.allclose(heights(), [0.75, 0.95, 0.15], atol=0.001):
+        if np.allclose(heights(), [1.0, 0.95, 0.24], atol=0.001):
             break
     assert app._physics_preview_active
-    np.testing.assert_allclose(heights(), [0.75, 0.95, 0.15], atol=0.001)
+    np.testing.assert_allclose(heights(), [1.0, 0.95, 0.24], atol=0.001)
     click(app, 685, 10)  # Stop
     app.update_and_draw()
     assert not app._physics_preview_active and not app.project.dirty
@@ -177,6 +228,13 @@ def check_reopen(app, background):
 
 def check_y_up(app):
     assert app.up_axis == ke.UpAxis.Y
+    capsule = EditColliders(app, "/Post")
+    np.testing.assert_allclose(capsule.sizes[0][:2], [0.1, 0.5])
+    capsule.sizes[0][:2] = [0.15, 1.2]
+    capsule.apply(app)
+    np.testing.assert_allclose(app._editor_prim("/Post").colliders, [[0.15, 0.6, 0]])
+    app.scene_edits.doc.ui("history.undo")
+    np.testing.assert_allclose(app._editor_prim("/Post").colliders, [[0.1, 0.25, 0]])
     stairs = AddShape(app, "Stairs")
     stairs.rise = 0
     with np.testing.assert_raises_regex(ValueError, "positive"):
@@ -201,7 +259,13 @@ if __name__ == "__main__":
         scene.write_text("""version: 1
 upAxis: Y
 metersPerUnit: 1
-scene: {}
+scene:
+  Post:
+    type: Xform
+    rigidBody:
+      dynamic: false
+      colliders:
+        - {type: Capsule, radius: 0.1, halfHeight: 0.25}
 """)
         run_session([str(scene)], check_y_up)
-    print("PASS: object history, project round trip and simulation reset")
+    print("PASS: object history, collider resizing, project round trip and simulation reset")

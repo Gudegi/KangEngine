@@ -165,3 +165,74 @@ class AddShape:
         if self.physics != "Visual only":
             prim.set_rigid_body(box_body(*size), dynamic=self.physics == "Dynamic")
         return prim
+
+
+class EditColliders:
+    """Edit full dimensions together and commit all shapes as one step."""
+
+    def __init__(self, app, path):
+        self.path = path
+        self.before = app._editor_prim(path)
+        self.matching_mesh = app._mesh_matches_collider(path)
+        self.resize_mesh = self.matching_mesh
+        body = app.scene.get_prim_at_path(path).get_rigid_body()
+        self.kinds = [shape.type.name for shape in body.collision_geoms]
+        self.sizes = self.before.colliders
+        for kind, size in zip(self.kinds, self.sizes):
+            if kind == "BOX":
+                size[:] = [2 * v for v in size]
+            elif kind == "CAPSULE":
+                size[1] *= 2
+        self.index = 0
+        self.error = ""
+
+    def draw(self, app):
+        return imgui._editor_dialog("Edit colliders", lambda: self._draw_fields(app))
+
+    def _draw_fields(self, app):
+        units = "m" if app.viewport_stage.units_per_meter == 1 else "scene units"
+        imgui.text_wrapped(self.path)
+        if len(self.kinds) > 1:
+            labels = tuple(f"{i}  {kind.title()}" for i, kind in enumerate(self.kinds))
+            self.index = imgui._combo("Shape", self.index, labels)
+        size = self.sizes[self.index]
+        kind = self.kinds[self.index]
+        if kind == "BOX":
+            _, size[:] = ui.vector3(f"Dimensions ({units})", size)
+        else:
+            _, size[0] = ui.curve_value(f"Radius ({units})", size[0], enter=False)
+            if kind == "CAPSULE":
+                _, size[1] = ui.curve_value(f"Cylinder length ({units})", size[1], enter=False)
+        if self.matching_mesh:
+            _, self.resize_mesh = imgui.checkbox("Resize matching mesh", self.resize_mesh)
+        ui.hint("The center stays fixed." if self.resize_mesh else
+                "Only collision geometry changes. The visual mesh stays the same.")
+        if self.error:
+            ui.status(self.error, "danger")
+        imgui.separator()
+        action = ui.actions("Cancel", "Apply", primary="Apply")
+        if action == "Apply":
+            try:
+                self.apply(app)
+            except (ValueError, RuntimeError) as error:
+                self.error = str(error)
+                return False
+        return action is not None
+
+    def apply(self, app):
+        app.files.check_idle()
+        if app._editor_prim(self.path) != self.before:
+            raise ValueError("Object changed. Reopen the collider editor.")
+        sizes = self.before.colliders
+        for idx, (kind, size) in enumerate(zip(self.kinds, self.sizes)):
+            count = {"BOX": 3, "SPHERE": 1, "CAPSULE": 2}[kind]
+            if not all(math.isfinite(v) and v > 0 for v in size[:count]):
+                raise ValueError(f"Shape {idx} needs positive, finite dimensions.")
+            if kind == "BOX":
+                sizes[idx] = [v / 2 for v in size]
+            else:
+                sizes[idx][0] = size[0]
+                if kind == "CAPSULE":
+                    sizes[idx][1] = size[1] / 2
+        value = app._resize_colliders(self.path, self.before, sizes, self.resize_mesh)
+        app.scene_edits.doc.ui("scene.colliders", path=self.path, value=value)

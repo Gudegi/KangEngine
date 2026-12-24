@@ -196,7 +196,7 @@ class SceneEdits:
         }
         for kind, label in (("transform", "Transform"), ("state", "Object state"), ("tint", "Tint"),
                             ("lens", "Camera lens"), ("light", "Light emission"),
-                            ("velocity", "Initial velocity")):
+                            ("velocity", "Initial velocity"), ("colliders", "Collider dimensions")):
             operations["scene." + kind] = Command(label, {}, self._replace, kind="internal")
         self.doc = editor.commands.open(
             "Scene", self.history, operations, install=self._install, busy=lambda: self.gesture is not None,
@@ -282,6 +282,8 @@ class SceneEdits:
         tint = item.tint
         values = dict(local=np.asarray(item.local).tolist(), active=item.active, visible=item.visible,
                       policy=item.policy.name, tint=[tint.x, tint.y, tint.z, tint.w] if tint else None)
+        if item.colliders:
+            values["collider_sizes"] = item.colliders
         if item.initial_velocity is not None:
             linear, angular = item.initial_velocity
             values["initial_velocity"] = dict(

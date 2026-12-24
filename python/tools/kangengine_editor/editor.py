@@ -18,6 +18,7 @@ from kangengine.app.playback_controller import _motion_frame
 from kangengine.utils._example_args import render_example_parser
 
 from .animation.motion_viewer import Clip, MotionTools, MotionViewer, PreviewVisual, add_motion_arguments
+from . import ui
 from .commands import Commands
 from .loading import Loading
 from .project import PreparedProject, Project
@@ -133,11 +134,15 @@ class Editor(MotionTools, SceneEditor):
         if action == "add_menu":
             self._shape_dialog = shapes.add_menu(self)
             return True
-        if action in ("can_add", "created", "delete"):
+        if action in ("can_add", "created", "delete", "colliders"):
+            if action == "colliders" and not ui.button("Edit colliders..."):
+                return True
             try:
                 if action != "created":
                     self.files.check_idle()
-                if action != "can_add":
+                if action == "colliders":
+                    self._shape_dialog = shapes.EditColliders(self, path)
+                elif action != "can_add":
                     self.scene_edits.change_tree(path, created=action == "created")
                 self._history_error = ""
                 return True

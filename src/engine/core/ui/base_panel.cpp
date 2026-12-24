@@ -1381,7 +1381,9 @@ void InspectorPanel::buildPanel() {
                     if (EditorWidgets::vector3("Scale", &scale.x, SceneWidgets::scaleSpeed, rigid) &&
                         _app->_editorAction("transform", prim->getPath()))
                         prim->setLocalScale(scale);
-                    if (rigid)
+                    if (prim->hasRigidBodyComponent())
+                        EditorWidgets::hint("Use Edit colliders to resize this rigid body.");
+                    else if (rigid)
                         EditorWidgets::hint("Rigid bodies require unit scale. Scale a visual child instead.");
                 } catch (const std::invalid_argument& error) {
                     EditorWidgets::hint(error.what());
@@ -1444,6 +1446,9 @@ void InspectorPanel::buildPanel() {
             *prim, &_app->_colliders.showSelected,
             _app->_colliders.pickedShapeIdx, locked || !authoring, [&] {
                 return !_app->_editorAction || _app->_editorAction("velocity", prim->getPath());
+            }, [&] {
+                if (authoring && _app->_editorAction)
+                    _app->_editorAction("colliders", prim->getPath());
             });
     }
 

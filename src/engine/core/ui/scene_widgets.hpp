@@ -196,12 +196,18 @@ inline void inspectSceneBody(SceneColliders& state, Scene::Prim& prim,
 
 inline void physicsSummary(const Scene::Prim& prim, bool* showColliders,
                            int pickedShapeIdx, bool readOnly,
-                           const std::function<bool()>& beginVelocityEdit = {}) {
+                           const std::function<bool()>& beginVelocityEdit = {},
+                           const std::function<void()>& drawColliderEditor = {}) {
     if (const auto body = prim.getRigidBodyComponent()) {
         EditorWidgets::section("Rigid body");
         EditorWidgets::propertyRow("Type", body->isDynamic() ? "Dynamic" : "Static");
         ImGui::Text("Colliders: %zu", body->data().collisionGeoms.size());
         colliderToggle(showColliders);
+        if (drawColliderEditor) {
+            ImGui::BeginDisabled(readOnly || body->isRegistered());
+            drawColliderEditor();
+            ImGui::EndDisabled();
+        }
         // Authored shape data belongs to the body, even before a world exists.
         const auto& shapes = body->data().collisionGeoms;
         for (size_t idx = 0; idx < shapes.size(); ++idx) {
@@ -215,6 +221,10 @@ inline void physicsSummary(const Scene::Prim& prim, bool* showColliders,
                 row.type = "box";
                 row.size = 2.f * glm::vec3(shape.size[0], shape.size[1],
                                            shape.size[2]);
+            } else if (shape.type == Asset::CollisionGeomDesc::Type::Capsule) {
+                row.type = "capsule";
+                row.size.x = shape.size[0];
+                row.size.y = 2.f * shape.size[1];
             } else {
                 row.type = "sphere";
                 row.size.x = shape.size[0];

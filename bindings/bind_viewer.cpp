@@ -26,6 +26,8 @@
 #include "engine/scene/component/camera_component.hpp"
 #include "engine/scene/component/light_component.hpp"
 #include "engine/scene/component/rigid_body_component.hpp"
+#include "engine/scene/component/mesh_component.hpp"
+#include "geometry/primitive_mesh.hpp"
 #include "engine/scene/component/transform_component.hpp"
 #include "engine/scene/io/scene_document.hpp"
 #include "engine/scene/usd/usd_scene_io.hpp"
@@ -1336,6 +1338,34 @@ static CameraViewPanel* cameraPanel(App& app) {
 
 namespace {
 // History must outlive selection changes without keeping a scene or Prim alive.
+using ColliderSize = std::array<float, 3>;
+
+// Only regenerate a centered primitive that still matches its source arrays.
+// Imported visuals, compound bodies and customized geometry stay independent.
+bool matchesCollider(Scene::Prim& prim) {
+    const auto* body = prim.getRigidBody();
+    const auto mesh = prim.getMeshData();
+    if (!mesh || !body || body->collisionGeoms.size() != 1)
+        return false;
+    const auto& shape = body->collisionGeoms.front();
+    if (!shape.pos.isZero() || !shape.quat.isApprox(Eigen::Quaternionf::Identity()))
+        return false;
+    using Type = Asset::CollisionGeomDesc::Type;
+    const auto& s = shape.size;
+    Scene::MeshData original;
+    if (shape.type == Type::Box && std::holds_alternative<Scene::BoxSource>(mesh->source)) {
+        original = Geometry::createBox(2 * s[0], 2 * s[1], 2 * s[2]);
+    } else if (shape.type == Type::Sphere && std::holds_alternative<Scene::SphereSource>(mesh->source)) {
+        const auto& sphere = std::get<Scene::SphereSource>(mesh->source);
+        original = Geometry::createSphere(s[0], sphere.longitudes, sphere.latitudes);
+    } else {
+        return false;
+    }
+    return mesh->vertices == original.vertices && mesh->indices == original.indices &&
+           mesh->normals == original.normals && mesh->uvs == original.uvs &&
+           mesh->colors == original.colors && mesh->tangents == original.tangents;
+}
+
 struct EditorPrimState {
     Scene::TransformComponent::LocalOps ops;
     glm::mat4 local;
@@ -1344,6 +1374,8 @@ struct EditorPrimState {
     bool active;
     bool visible;
     std::optional<std::pair<glm::vec3, glm::vec3>> initialVelocity;
+    std::vector<ColliderSize> colliders;
+    std::shared_ptr<Scene::MeshData> bodyMesh;
 #ifdef KANGENGINE_USE_USD
     Scene::USDSceneIO::Opinions usd;
     // Vertical FOV in degrees and clipping distances in stage units.
@@ -1356,7 +1388,8 @@ struct EditorPrimState {
         if (lens != other.lens || emission != other.emission)
             return false;
 #endif
-        return initialVelocity == other.initialVelocity &&
+        return colliders == other.colliders && bodyMesh == other.bodyMesh &&
+               initialVelocity == other.initialVelocity &&
                active == other.active && visible == other.visible &&
                policy == other.policy && tint == other.tint && ops == other.ops;
     }
@@ -1407,6 +1440,7 @@ void bind_viewer(py::module& m) {
         .def_readonly("policy", &EditorPrimState::policy)
         .def_readonly("tint", &EditorPrimState::tint)
         .def_readonly("initial_velocity", &EditorPrimState::initialVelocity)
+        .def_readonly("colliders", &EditorPrimState::colliders)
 #ifdef KANGENGINE_USE_USD
         .def_readonly("lens", &EditorPrimState::lens)
         .def_readonly("emission", &EditorPrimState::emission)
@@ -1951,6 +1985,26 @@ void bind_viewer(py::module& m) {
         .def("_editor_subtree", &App::editorSubtree)
         .def("_set_subtree_present", &PyApp::setEditorSubtree,
              py::arg("tree").none(false), py::arg("present"))
+        .def("_mesh_matches_collider", [](App& app, const std::string& path) {
+            return matchesCollider(app.editablePrim(path));
+        })
+        .def("_resize_colliders", [](App& app, const std::string& path, EditorPrimState state,
+                                     const std::vector<ColliderSize>& sizes, bool resizeMesh) {
+            if (state.colliders.empty() || sizes.size() != state.colliders.size())
+                throw std::invalid_argument("Collider count changed");
+            if (resizeMesh && sizes != state.colliders) {
+                auto& prim = app.editablePrim(path);
+                if (prim.getMeshData() != state.bodyMesh || !matchesCollider(prim))
+                    throw std::invalid_argument("Mesh no longer matches the collider");
+                const auto& s = sizes.front();
+                const auto* sphere = std::get_if<Scene::SphereSource>(&state.bodyMesh->source);
+                state.bodyMesh = std::make_shared<Scene::MeshData>(
+                    sphere ? Geometry::createSphere(s[0], sphere->longitudes, sphere->latitudes)
+                           : Geometry::createBox(2 * s[0], 2 * s[1], 2 * s[2]));
+            }
+            state.colliders = sizes;
+            return state;
+        })
         .def("_editor_prim", [](App& app, const std::string& path) {
             auto& prim = app.editablePrim(path);
             EditorPrimState state{prim.getTransformComponent()->localOps(),
@@ -1959,6 +2013,9 @@ void bind_viewer(py::module& m) {
             if (const auto body = prim.getRigidBodyComponent()) {
                 if (body->isDynamic())
                     state.initialVelocity.emplace(body->linearVelocity(), body->angularVelocity());
+                for (const auto& shape : body->data().collisionGeoms)
+                    state.colliders.push_back({shape.size[0], shape.size[1], shape.size[2]});
+                state.bodyMesh = prim.getMeshData();
             }
 #ifdef KANGENGINE_USE_USD
             if (app.hasLinkedStage()) {
@@ -1981,6 +2038,32 @@ void bind_viewer(py::module& m) {
             prim.setManipulationPolicy(state.policy);
             prim.setActive(state.active);
             prim.setVisible(state.visible);
+            if (!state.colliders.empty()) {
+                auto body = prim.getRigidBodyComponent();
+                if (!body || body->data().collisionGeoms.size() != state.colliders.size())
+                    throw std::invalid_argument(path + ": collider count changed");
+                auto desc = body->data();
+                bool changed = false;
+                for (size_t i = 0; i < state.colliders.size(); ++i) {
+                    const auto& size = state.colliders[i];
+                    auto& current = desc.collisionGeoms[i].size;
+                    changed |= !std::equal(size.begin(), size.end(), current);
+                    std::copy(size.begin(), size.end(), current);
+                }
+                if (changed)
+                    body->setData(desc, body->isDynamic());
+                if (state.bodyMesh && prim.getMeshData() != state.bodyMesh) {
+                    auto& resources = app.getSceneResourceManager();
+                    auto mesh = prim.getMeshComponent();
+                    const auto handle = resources.registerMesh(
+                        prim.getName(), state.bodyMesh, "scene://mesh" + path);
+                    mesh->setMeshData(state.bodyMesh);
+                    mesh->setResourceHandle(handle);
+                    resources.invalidateUsageCache();
+                    if (app.isPrimSelected(&prim))
+                        app.selectPrim(&prim);
+                }
+            }
             if (state.initialVelocity) {
                 const auto body = prim.getRigidBodyComponent();
                 if (!body || !body->isDynamic())

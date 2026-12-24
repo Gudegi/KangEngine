@@ -89,6 +89,21 @@ under gravity. **Visual only** creates geometry without collision. To move
 all steps together, select the **Stairs** parent in **Scene**. Each child
 has its own box geometry.
 
+### Resize a collider
+
+1. Stop physics and select the rigid body in **Scene**. For stairs, select
+   an individual step. Choose **Inspector → Rigid body → Edit colliders...**.
+2. If the body has several colliders, choose a **Shape**. Enter full side
+   lengths for a box, a radius for a sphere, or a radius and cylinder
+   length for a capsule. The center stays fixed. Changing the thickness
+   of a floor moves both its top and bottom faces.
+3. A matching box or sphere offers **Resize matching mesh**. Clear it to
+   change only the collider. Imported meshes, separate child visuals and
+   compound bodies keep their geometry.
+4. Click **Apply** to commit all dimensions together, or **Cancel** to
+   discard them. Use the collider display beside **Colliders** to inspect
+   the result. The rigid body keeps its transform and initial velocity.
+
 ## Frame a scene and preview lighting
 
 Opening a scene restores its saved viewport. Without a saved view, the
@@ -124,7 +139,7 @@ including changes made through MCP. One drag creates one entry. Press **Esc**
 to cancel a preview before applying it.
 
 Native scene history covers objects created with **Add** or **New from View**,
-deletion from the **Scene** context menu, local transforms,
+deletion from the **Scene** context menu, collider dimensions, local transforms,
 visibility, active state, manipulation policy, tint and initial velocities.
 Undoing a deletion restores the entire subtree, including inactive children.
 A flight of stairs is one creation step. In **Layout** and **Simulation** the
