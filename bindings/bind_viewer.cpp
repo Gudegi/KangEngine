@@ -1617,6 +1617,9 @@ void bind_viewer(py::module& m) {
                     py::arg("directory"),
                     py::call_guard<py::gil_scoped_release>())
         .def("_install_scene", &App::installScene, py::arg("candidate"))
+        .def("_track_scene_edits", &App::trackSceneEdits)
+        .def("_take_scene_edits", &App::takeSceneEdits)
+        .def("_accept_scene_edit", &App::acceptSceneEdit)
         .def_property_readonly("_scene_path", &App::scenePath)
         .def("_bake_motion", &App::bakeMotion, py::arg("path"),
              py::arg("motion"), py::arg("parts"), py::arg("config"),

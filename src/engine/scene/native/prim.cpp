@@ -117,6 +117,12 @@ void Prim::setStaged(bool staged) {
         _parent->markStructureChanged();
 }
 
+void Prim::observeEdits(const std::function<void(const Prim&)>* observer) {
+    _editObserver = observer;
+    for (auto& child : _children)
+        child->observeEdits(observer);
+}
+
 Prim* Prim::addChild(const std::string& name, PrimType type) {
     if (_childrenMap.count(name))
         throw std::invalid_argument("Child name is occupied or reserved: " + name);
@@ -126,6 +132,8 @@ Prim* Prim::addChild(const std::string& name, PrimType type) {
     _childrenMap[name] = childPtr;
     _children.emplace_back(std::move(child));
     markStructureChanged();
+    childPtr->_editObserver = _editObserver;
+    childPtr->notifyEdit();
 
     return childPtr;
 }
@@ -138,6 +146,7 @@ bool Prim::removeChild(const std::string& name) {
     Prim* target = mapIt->second;
     if (target->containsStagedImport())
         return false;
+    target->notifyEdit();
     _childrenMap.erase(mapIt);
     _children.erase(std::remove_if(_children.begin(), _children.end(),
                                    [target](const auto& child) {
@@ -733,11 +742,17 @@ void Prim::setVisible(bool visible) {
     if (_visible == visible)
         return;
     _visible = visible;
+    notifyEdit();
     if (_renderComponent)
         _renderComponent->markChanged();
 }
 
-void Prim::setActive(bool a) { _active = a; }
+void Prim::setActive(bool active) {
+    if (_active == active)
+        return;
+    _active = active;
+    notifyEdit();
+}
 
 Prim* Prim::resolveManipulationTarget() {
     for (Prim* prim = this; prim; prim = prim->_parent) {
@@ -841,6 +856,7 @@ void Prim::setAttributeValue(const Token& name, AttributeValue value) {
         return;
     }
     _Attributes[name] = std::move(value);
+    notifyEdit();
 }
 
 const AttributeValue* Prim::findAttribute(const Token& name) const {

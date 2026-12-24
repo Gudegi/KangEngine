@@ -760,6 +760,7 @@ class Editor(MotionTools, SceneEditor):
         if self.scene_edits and not dragging:
             try:
                 self.scene_edits.finish()
+                self.scene_edits.collect()
             except (ValueError, RuntimeError) as error:
                 self._history_error = str(error)
         if self.output is not None:

@@ -13,6 +13,9 @@ namespace Scene {
 class LightComponent : public ComponentBase {
   public:
     LightType type() const;
+    // RGB and native intensity, preserving shape, exposure and local pose.
+    glm::vec4 colorIntensity() const;
+    void setColorIntensity(glm::vec4 value);
 
     void setDirectionalLight(const DirectionalLight& light);
     DirectionalLight directionalLight() const;

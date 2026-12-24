@@ -51,6 +51,7 @@ void RigidBodyComponent::setData(const Asset::RigidDesc& data, bool dynamic) {
     if (!dynamic)
         _linearVelocity = _angularVelocity = glm::vec3(0.f);
     markChanged();
+    _owner->notifyEdit();
 }
 
 void RigidBodyComponent::setInitialVelocity(glm::vec3 linear,
@@ -66,6 +67,7 @@ void RigidBodyComponent::setInitialVelocity(glm::vec3 linear,
     _linearVelocity = linear;
     _angularVelocity = angular;
     markChanged();
+    _owner->notifyEdit();
 }
 
 } // namespace KE::Scene

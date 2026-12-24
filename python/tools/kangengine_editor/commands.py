@@ -44,7 +44,7 @@ class Document:
     """Prepare candidates without side effects, then install a successful evaluation."""
 
     def __init__(self, name, history, commands, *, prepare=None, install=None,
-                 busy=None, cancel=None, describe=None, inspect=None):
+                 busy=None, cancel=None, describe=None, inspect=None, sync=None):
         self.name = name
         self.id = uuid4().hex
         self.history = history
@@ -55,6 +55,7 @@ class Document:
         self.cancel = cancel
         self.describe = describe
         self.inspect = inspect
+        self.sync = sync
         self.session = None
 
     @property
@@ -267,6 +268,9 @@ class Commands:
         try:
             if doc is None or (origin == "mcp" and not doc.exposed):
                 raise Rejected("STALE_DOCUMENT", "Document is closed")
+            # Native edits can advance the revision and invalidate redo entries.
+            if doc.sync:
+                doc.sync()
             history = doc.history
             fields["previous_revision"] = history.revision
             if expected_revision is not None and expected_revision != history.revision:

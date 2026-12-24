@@ -6,6 +6,7 @@
 #define _SCENE_PRIM_HPP_
 
 #include <glm/fwd.hpp>
+#include <functional>
 #include <glm/gtc/quaternion.hpp>
 #include <unordered_map>
 #include <string>
@@ -82,6 +83,8 @@ class Prim {
     PrimType _type;
     Prim* _parent; // 부모 (소유하지 않음)
     uint64_t _structureVersion = 1;
+    // The owning App installs one observer for its current scene document.
+    const std::function<void(const Prim&)>* _editObserver = nullptr;
     std::vector<std::unique_ptr<Prim>> _children; // 자식들
     std::map<std::string, Prim*> _childrenMap;    // 빠른 탐색용
 
@@ -151,6 +154,11 @@ class Prim {
     // Changes when descendants are added or removed; poses do not invalidate
     // membership.
     uint64_t structureVersion() const { return _structureVersion; }
+    void observeEdits(const std::function<void(const Prim&)>* observer);
+    void notifyEdit() const {
+        if (_editObserver)
+            (*_editObserver)(*this);
+    }
 
     // Mesh 데이터 (type == Mesh일 때만)
     void setMeshData(std::shared_ptr<MeshData> data);
@@ -363,7 +371,10 @@ class Prim {
         return _manipulationPolicy;
     }
     void setManipulationPolicy(ManipulationPolicy policy) {
+        if (_manipulationPolicy == policy)
+            return;
         _manipulationPolicy = policy;
+        notifyEdit();
     }
     Prim* resolveManipulationTarget();
     const Prim* resolveManipulationTarget() const;

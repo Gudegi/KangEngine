@@ -338,6 +338,8 @@ void App::close() {
     _sceneResourceManager.clear();
     _sceneResourceManager.bindScene(nullptr);
     releaseSceneDocumentTextures();
+    if (_editObserver && _sceneDocument)
+        _sceneDocument->scene.getRootPrim()->observeEdits(nullptr);
     _sceneDocument.reset();
     _scene.reset();
     _interaction = InteractionController{};

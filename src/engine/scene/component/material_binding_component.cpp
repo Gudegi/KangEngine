@@ -37,6 +37,7 @@ void MaterialBindingComponent::setMaterial(Material* material) {
         throw;
     }
     markChanged();
+    _owner->notifyEdit();
 }
 
 void MaterialBindingComponent::clearMaterial() {

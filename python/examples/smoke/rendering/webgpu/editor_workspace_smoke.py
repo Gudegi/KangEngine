@@ -449,6 +449,8 @@ def check_scene_gestures(app):
 
     doc = app.scene_edits.doc
     original = app._editor_prim(path)
+    assert doc.history.dirty
+    doc.saved()
     # Native controls in the fixed FHD Layout preset, in screen pixels.
     gizmo_x = (785, 575)
     inspector_position_x = (1530, 616)
@@ -470,13 +472,18 @@ def check_scene_gestures(app):
     pointer(app, arrow_x + drag_pixels, arrow_y, 0)
     assert not doc.preview and app._editor_prim(path) == original and doc.history.future
 
+    # Adding a prim clears Redo. Rejecting its transform must leave history untouched.
     external = app.scene.define_prim("/External", ke.scene.PrimType.XFORM)
     external.add_render_component().transform_source = ke.render.TransformSource.EXTERNAL_BUFFER
+    app.scene_edits.collect()
+    assert not doc.history.future
+    revision = doc.history.revision
     assert not app._editor_action("transform", "/External")
     moved = app.execute(doc.id, "scene.set_local_transform", {
         "path": "/External", "translation": [1, 2, 3],
     })
-    assert moved["code"] == "UNSUPPORTED" and not doc.preview and doc.history.future
+    assert moved["code"] == "UNSUPPORTED" and not doc.preview
+    assert doc.history.revision == revision
 
 
 def check_scene_commands(app, directory):
@@ -487,6 +494,9 @@ def check_scene_commands(app, directory):
     child.set_local_translation(ke.Vec3(1, 0, 0))
     child.set_local_scale(ke.Vec3(2, 1, 1))
     doc = app.scene_edits.doc
+    app.scene_edits.collect()
+    doc.saved()
+    initial = doc.history.revision
     original = app._editor_prim(path)
     for x in (7, 8, 9):
         assert app._editor_action("transform", path)
@@ -497,7 +507,7 @@ def check_scene_commands(app, directory):
     with np.testing.assert_raises_regex(RuntimeError, "Finish the current scene edit"):
         app._capture_scene(str(directory))
     app.scene_edits.finish()
-    assert doc.history.revision == 1 and child.get_local_translation().x == 4
+    assert doc.history.revision == initial + 1 and child.get_local_translation().x == 4
     doc.ui("history.undo")
     assert app._editor_prim(path) == original and not doc.history.dirty
     assert app._editor_action("transform", path)

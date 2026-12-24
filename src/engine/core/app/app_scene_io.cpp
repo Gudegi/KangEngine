@@ -11,6 +11,7 @@
 #include "engine/scene/io/scene_archive.hpp"
 #include "engine/scene/io/scene_validation.hpp"
 #include "engine/scene/render/material_texture_slots.hpp"
+#include "engine/scene/render/scene_render_bridge.hpp"
 #include "engine/scene/usd/usd_scene_io.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -136,8 +137,16 @@ void App::setSceneFrame(int frame) {
         throw std::out_of_range("Scene frame outside timeline");
     if (!_sceneDocument || frame == sceneFrame())
         return;
-    sampleScene(_sceneDocument->scene, _sceneDocument->editor,
-                _sceneRenderSystem, frame);
+    // Sampling writes evaluated poses without modifying authored tracks.
+    auto pending = std::exchange(_sceneEdits, {});
+    try {
+        sampleScene(_sceneDocument->scene, _sceneDocument->editor,
+                    _sceneRenderSystem, frame);
+    } catch (...) {
+        _sceneEdits = std::move(pending);
+        throw;
+    }
+    _sceneEdits = std::move(pending);
 }
 
 void App::bakeMotion(
@@ -238,11 +247,93 @@ void App::bakeMotion(
     editor.skeletonRoots.merge(staged.skeletonRoots);
     editor.skeletons.merge(staged.skeletons);
     editor.skins.merge(staged.skins);
+    if (_editorAction)
+        _sceneEdits.insert(path);
     if (!editor.timeline)
         editor.timeline.emplace().endFrame = endFrame;
     else
         editor.timeline->endFrame =
             std::max(editor.timeline->endFrame, endFrame);
+}
+
+void App::trackMaterial(const Scene::Prim& prim) {
+    const auto* material = prim.getMaterial();
+    if (!material)
+        return;
+    const auto handle = _sceneResourceManager.materialHandle(material);
+    if (handle == Scene::InvalidResourceHandle)
+        return;
+    auto [it, added] = _editorMaterials.try_emplace(handle);
+    if (!added)
+        return;
+    auto& tracked = it->second;
+    tracked.values = Scene::SceneRenderBridge::materialData(*material);
+    Scene::visitMaterialTextures(*material, [&](auto, auto, auto texture) {
+        tracked.textures.push_back(_sceneResourceManager.textureHandle(texture));
+    });
+}
+
+std::unordered_set<std::string> App::takeSceneEdits() {
+    requireOwnerThread();
+    // Check shared scalar values and texture identities, never mesh or image bytes.
+    const auto fields = [](const Scene::RenderMaterialData& v) {
+        return std::tie(v.shadingModel, v.colorStyle, v.unlit, v.hasNativeTextures,
+                        v.baseColor, v.ambient, v.specular, v.shininess, v.metallic,
+                        v.roughness, v.emissiveColor, v.emissiveStrength);
+    };
+    for (const auto& path : _sceneEdits)
+        if (const auto* prim = _scene->getPrimAtPath(path))
+            trackMaterial(*prim);
+    for (auto& entry : _editorMaterials) {
+        const auto handle = entry.first;
+        auto& tracked = entry.second;
+        const auto* material = _sceneResourceManager.material(handle);
+        if (!material)
+            continue;
+        auto values = Scene::SceneRenderBridge::materialData(*material);
+        bool changed = fields(values) != fields(tracked.values);
+        size_t slot = 0;
+        Scene::visitMaterialTextures(*material, [&](auto, auto, auto texture) {
+            const auto resource = _sceneResourceManager.textureHandle(texture);
+            if (slot < tracked.textures.size())
+                changed |= std::exchange(tracked.textures[slot], resource) != resource;
+            ++slot;
+        });
+        if (!changed)
+            continue;
+        tracked.values = values;
+        for (const auto& path : _sceneResourceManager.usagePaths(handle)) {
+            if (!_sceneDocument->editor.isPreview(path)) {
+                _sceneEdits.insert(path);
+                break;
+            }
+        }
+    }
+    return std::exchange(_sceneEdits, {});
+}
+
+void App::trackSceneEdits() {
+    requireOwnerThread();
+    _sceneEdits.clear();
+    _editorMaterials.clear();
+    if (!_sceneDocument)
+        return;
+    _editObserver = [this](const Scene::Prim& prim) {
+        const auto& path = prim.getPath();
+        if (_physicsPreview.ownsPoses() || isPreviewPrim(&prim) ||
+            path == "/.Resources" || path.rfind("/.Resources/", 0) == 0)
+            return;
+        _sceneEdits.insert(path);
+    };
+    auto* root = _sceneDocument->scene.getRootPrim();
+    root->observeEdits(&_editObserver);
+    const auto visit = [&](auto&& self, const Scene::Prim& prim) -> void {
+        if (isPreviewPrim(&prim) || prim.getPath() == "/.Resources")
+            return;
+        trackMaterial(prim);
+        prim.forEachChild([&](const auto& child) { self(self, child); });
+    };
+    visit(visit, *root);
 }
 
 Scene::SceneViewport App::prepareSceneSave() {
@@ -436,6 +527,8 @@ void App::replaceScene(std::shared_ptr<Scene::SceneDocument> next,
 
     auto oldScene = std::move(_scene);
     auto oldDocument = std::move(_sceneDocument);
+    if (_editObserver && oldDocument)
+        oldDocument->scene.getRootPrim()->observeEdits(nullptr);
     next->resources = Scene::SceneResourceManager{};
     _scene = std::shared_ptr<Scene::SceneBackend>(next, &next->scene);
     _sceneDocument = std::move(next);

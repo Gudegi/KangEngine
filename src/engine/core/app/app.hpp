@@ -25,6 +25,7 @@
 #include <functional>
 #include <vector>
 #include <unordered_set>
+#include <unordered_map>
 
 #include "engine/scene/types/camera.hpp"
 #include "engine/core/tasks/task_types.hpp"
@@ -49,6 +50,7 @@
 #include "engine/graphics/renderer/light.hpp"
 #include "engine/scene/scene_backend.hpp"
 #include "engine/scene/scene_resource_manager.hpp"
+#include "engine/scene/render/render_material_data.hpp"
 #include "engine/scene/component/scene_render_system.hpp"
 #include "engine/scene/io/scene_document.hpp"
 #include "engine/scene/native/prim.hpp"
@@ -168,6 +170,15 @@ class App {
     // Scene output pixels; external Editor output follows the viewport.
     int _renderWidth = 0, _renderHeight = 0;
     std::shared_ptr<Scene::SceneBackend> _scene;
+    std::function<void(const Scene::Prim&)> _editObserver;
+    std::unordered_set<std::string> _sceneEdits;
+    // Materials expose editable values directly and can be shared by many prims.
+    struct EditorMaterial {
+        Scene::RenderMaterialData values;
+        std::vector<Scene::ResourceHandle> textures;
+    };
+    std::unordered_map<Scene::ResourceHandle, EditorMaterial> _editorMaterials;
+    void trackMaterial(const Scene::Prim& prim);
     std::shared_ptr<Scene::SceneDocument> _sceneDocument;
     std::vector<std::unique_ptr<Backend::Texture>> _sceneDocumentTextures;
     std::string _scenePath, _pendingScenePath, _sceneFileError;
@@ -461,6 +472,9 @@ class App {
     // Scene tools opt in independently of the viewport layout.
     using EditorAction = std::function<bool(const std::string&, const std::string&)>;
     void setEditorAction(EditorAction callback) { _editorAction = std::move(callback); }
+    void trackSceneEdits();
+    std::unordered_set<std::string> takeSceneEdits();
+    void acceptSceneEdit(const std::string& path) { _sceneEdits.erase(path); }
     void enableSceneAuthoring(bool defaultLight = true) {
         _sceneAuthoring = true;
         _createDefaultLight = defaultLight;

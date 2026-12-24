@@ -52,6 +52,7 @@ void CameraComponent::setPerspective(float verticalFovDegrees, float nearPlane,
     _projection.nearPlane = sanitizeNear(nearPlane);
     _projection.farPlane = sanitizeFar(_projection.nearPlane, farPlane);
     markChanged();
+    _owner->notifyEdit();
 }
 
 void CameraComponent::setOrthographic(float verticalSize, float nearPlane,
@@ -62,6 +63,7 @@ void CameraComponent::setOrthographic(float verticalSize, float nearPlane,
     _projection.nearPlane = sanitizeNear(nearPlane);
     _projection.farPlane = sanitizeFar(_projection.nearPlane, farPlane);
     markChanged();
+    _owner->notifyEdit();
 }
 
 void CameraComponent::setFilmAperture(glm::vec2 aperture) {
@@ -72,6 +74,7 @@ void CameraComponent::setFilmAperture(glm::vec2 aperture) {
                                     ": invalid camera film aperture");
     _filmAperture = aperture;
     markChanged();
+    _owner->notifyEdit();
 }
 
 glm::vec2 CameraComponent::filmAperture() const {

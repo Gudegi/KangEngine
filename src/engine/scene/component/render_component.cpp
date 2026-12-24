@@ -15,6 +15,7 @@ void RenderComponent::markChanged() {
     ComponentBase::markChanged();
     if (_changeCallback)
         _changeCallback(*this);
+    _owner->notifyEdit();
 }
 
 void RenderComponent::detach() {
@@ -64,6 +65,7 @@ void RenderComponent::setDisplayColor(glm::vec4 color) {
     _displayColor = color;
     // Colors are collected per instance, without changing batch render state.
     ComponentBase::markChanged();
+    _owner->notifyEdit();
 }
 
 void RenderComponent::clearDisplayColor() {
@@ -71,6 +73,7 @@ void RenderComponent::clearDisplayColor() {
     if (_displayColor) {
         _displayColor.reset();
         ComponentBase::markChanged();
+        _owner->notifyEdit();
     }
 }
 

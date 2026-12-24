@@ -14,6 +14,10 @@ from kangengine.app.mcp.inspection import _resolve_prim
 from ..commands import Command, Rejected
 
 
+def _within(path, root):
+    return path == root or path.startswith(root + "/")
+
+
 class SceneHistory(EditHistory):
     """Keep the current scene index in memory and store only changed paths per entry."""
 
@@ -23,6 +27,13 @@ class SceneHistory(EditHistory):
         self.original = {}
         self.modified = set()
         self.deleted = False
+        self._external = 0
+        self._saved_structure = self.structural_revision
+
+    @property
+    def structural_revision(self):
+        # Untracked edits must stay dirty even after navigating the tree history.
+        return self._external
 
     @staticmethod
     def _patch_size(patch):
@@ -58,32 +69,57 @@ class SceneHistory(EditHistory):
 
     @EditHistory.saved.setter
     def saved(self, snapshot):
+        self.mark_saved(snapshot, self.structural_revision)
+
+    def mark_saved(self, snapshot, structural_revision):
+        """Compare against the captured paths even if editing continued during Save."""
         self._saved = snapshot.copy()
-        self.modified.clear()
-        self.deleted = self.dirty = False
+        self._saved_structure = structural_revision
+        self._compare_saved()
+
+    def _compare_saved(self):
+        self.modified = {
+            path for path in self.state.keys() | self.saved.keys()
+            if self.state.get(path) != self.saved.get(path)
+        }
+        self.deleted = self._saved_structure != self.structural_revision
+        self.dirty = self.deleted or bool(self.modified)
 
     def remove(self, root):
-        # Deletion is irreversible. Keep surviving paths in multi-object edits.
-        prefix = root + "/"
-        removed = {path for path in self.original if path == root or path.startswith(prefix)}
+        # A direct API removal bypasses the editor and destroys the native prim.
+        self._invalidate(lambda path: _within(path, root))
+
+    def external_change(self, paths):
+        """Keep unrelated undo entries when native edits replace tracked values."""
+        if paths.isdisjoint(self.original):
+            self.structural_change()
+            return
+        self._invalidate(paths.__contains__)
+
+    def _invalidate(self, affected):
+        removed = {path for path in self.original if affected(path)}
         for path in removed:
             self.original.pop(path)
             self.state.pop(path, None)
             self.saved.pop(path, None)
         self.modified.difference_update(removed)
-        self.future.clear()
-        if removed:
+        self.structural_change()
+        if self.past:
             kept = deque()
             for entry in self.past:
-                if removed.isdisjoint(entry.before):
+                before = {path: value for path, value in entry.before.items() if not affected(path)}
+                if len(before) == len(entry.before):
                     kept.append(entry)
                     continue
-                before = {path: value for path, value in entry.before.items() if path not in removed}
                 if before:
                     after = {path: entry.after[path] for path in before}
                     kept.append(replace(entry, before=before, after=after, size=self._patch_size(before)))
             self.past = kept
-        self._size = sum(entry.size + getsizeof(entry) for entry in self.past)
+            self._size = sum(entry.size + getsizeof(entry) for entry in self.past)
+
+    def structural_change(self):
+        self._clear_redo()
+        self._external += 1
         self.revision += 1
         self.deleted = self.dirty = True
 
@@ -94,6 +130,7 @@ class SceneEdits:
         self.history = SceneHistory()
         self.gesture = None
         self.cancelled = False
+        editor._track_scene_edits()
         operations = {
             "loading.cancel": Command(
                 "Cancel file load", dict(job_id="active load ID"), self._cancel_load, True, "cancel"
@@ -112,7 +149,7 @@ class SceneEdits:
             operations["scene." + kind] = Command(label, {}, self._replace, kind="internal")
         self.doc = editor.commands.open(
             "Scene", self.history, operations, install=self._install, busy=lambda: self.gesture is not None,
-            cancel=self.cancel, describe=self._describe, inspect=self._inspect,
+            cancel=self.cancel, describe=self._describe, inspect=self._inspect, sync=self.collect,
         )
 
     def _cancel_load(self, origin, *, job_id):
@@ -123,10 +160,21 @@ class SceneEdits:
         return dict(job_id=job_id)
 
     def removed(self, path):
+        self.editor._accept_scene_edit(path)
         if self.gesture and (self.gesture[1] == path or self.gesture[1].startswith(path + "/")):
             self.gesture = None
         self.history.remove(path)
         self.doc.session.record(self.doc, "scene.remove", "removed", path=path)
+
+    def collect(self):
+        """Count native changes once, after the active gesture has claimed its path."""
+        paths = self.editor._take_scene_edits()
+        if self.gesture:
+            paths.discard(self.gesture[1])
+        if not paths:
+            return
+        self.history.external_change(paths)
+        self.doc.session.record(self.doc, "scene.change", "applied", paths=sorted(paths))
 
     def _read(self, path):
         if path not in self.history.original:
@@ -134,7 +182,8 @@ class SceneEdits:
         return self.history.current(path)
 
     def _replace(self, patch, *, path, value):
-        if value == self._read(path):
+        previous = self._read(path)
+        if value == previous:
             patch.pop(path, None)
         else:
             patch[path] = value
@@ -159,11 +208,11 @@ class SceneEdits:
         matrix = _update_transform(old.local, translation, rotation_wxyz, scale)
         return self._replace(state, path=path, value=old.with_matrix(matrix))
 
-    @staticmethod
-    def _values(item):
+    def _values(self, item):
         tint = item.tint
-        return dict(local=np.asarray(item.local).tolist(), active=item.active, visible=item.visible,
-                    policy=item.policy.name, tint=[tint.x, tint.y, tint.z, tint.w] if tint else None)
+        values = dict(local=np.asarray(item.local).tolist(), active=item.active, visible=item.visible,
+                      policy=item.policy.name, tint=[tint.x, tint.y, tint.z, tint.w] if tint else None)
+        return values
 
     def _inspect(self, state, offset, limit):
         return {path: self._values(value)
@@ -174,23 +223,36 @@ class SceneEdits:
             yield dict(path=path, before=self._values(self.history.current(path)), after=self._values(value))
 
     def _install(self, patch):
-        # Check all targets before any write. The inspector already applied its preview.
         writes = []
         for path, value in patch.items():
+            previous = self.history.current(path)
             current = self.editor._editor_prim(path)
+            # A finished drag may already have its final pose in the native scene.
             if current == value:
                 continue
-            if current != self.history.current(path):
+            if current != previous:
                 raise ValueError(f"{path} changed outside the editor")
-            writes.append((path, value))
-        for path, value in writes:
-            self.editor._restore_editor_prim(path, value)
+            writes.append((path, previous, value))
+
+        restored = []
+        try:
+            for path, previous, value in writes:
+                restored.append((path, previous))
+                self.editor._restore_editor_prim(path, value)
+        except Exception:
+            for path, previous in reversed(restored):
+                self.editor._restore_editor_prim(path, previous)
+            raise
+        finally:
+            for path, _ in restored:
+                self.editor._accept_scene_edit(path)
 
     def begin(self, kind, path):
         if self.cancelled:
             return False
         if self.gesture is None:
             self.editor._check_document_change()
+            self.collect()
             self._read(path)
             self.gesture = kind, path
         return self.gesture == (kind, path)
@@ -201,15 +263,19 @@ class SceneEdits:
             return
         kind, path = self.gesture
         value = self.editor._editor_prim(path)
+        self.editor._accept_scene_edit(path)
         self.gesture = None
         try:
             self.doc.ui("scene." + kind, path=path, value=value)
         except ValueError:
             self.editor._restore_editor_prim(path, self.history.current(path))
             raise
+        finally:
+            self.editor._accept_scene_edit(path)
 
     def cancel(self):
         _, path = self.gesture
         self.gesture = None
         self.cancelled = True
         self.editor._restore_editor_prim(path, self.history.current(path))
+        self.editor._accept_scene_edit(path)
