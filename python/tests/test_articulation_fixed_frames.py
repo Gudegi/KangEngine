@@ -211,17 +211,27 @@ def test_frame_axes_query_only_while_enabled(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from kangengine.visual.sim.world_visualizer import SimWorldVisualizer
 
+    class Inspector:
+        source = None
+
+        def set_source(self, source):
+            self.source = source
+
     world = ke.sim.KangSimWorld(num_envs=1)
     draws, cleared, queries = [], [], []
+    inspector = Inspector()
     app = SimpleNamespace(
         get_native_scene=lambda: None,
+        physics_inspector=inspector,
+        _physics_inspector=inspector,
         debug=SimpleNamespace(overlay=SimpleNamespace(
             axes=lambda path, p, q, **kw: draws.append((path, p.copy(), q.copy())),
             clear=cleared.append,
         )),
     )
-    visual = SimWorldVisualizer(app, world)
+    visual = None
     try:
+        visual = SimWorldVisualizer(app, world)
         world.add_articulation(chain(tmp_path), env_id=0, obj_id=0,
                                config=ke.physics.ArticulationConfig.fixed_base())
         world.state.refresh()
@@ -244,7 +254,9 @@ def test_frame_axes_query_only_while_enabled(tmp_path, monkeypatch):
         visual.set_frames_visible(0, True, frame_names=["mount"])
         visual.sync()
         visual.release()
+        assert inspector.source is None
         assert cleared[-1] == draws[-1][0]
     finally:
-        visual.release()
+        if visual is not None:
+            visual.release()
         world.release()
