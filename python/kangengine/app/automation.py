@@ -326,9 +326,14 @@ class AutomationService:
             "scene_create_primitive", "scene_set_transform", "scene_set_material",
             "scene_set_visibility", "scene_delete",
         }:
-            raise AutomationError(
-                "UNSUPPORTED", "Use editor_execute with a document ID and revision for editor writes"
-            )
+            replacement = {
+                "scene_set_transform": "scene.set_local_transform (path, translation, rotation_wxyz, scale)",
+                "scene_set_visibility": "scene.set_state (path, visible)",
+            }.get(command)
+            message = f"{command} is unavailable in the integrated editor."
+            if replacement:
+                message += f" Use editor_execute with the Scene document ID, revision and {replacement}."
+            raise AutomationError("UNSUPPORTED", message)
         if command in AUTHORING_COMMANDS:
             if self._scene_authoring is None:
                 from .mcp.authoring import SceneAuthoring

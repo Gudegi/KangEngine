@@ -8,6 +8,7 @@ import pytest
 import kangengine as ke
 from kangengine.app.mcp.authoring import SceneAuthoring
 from kangengine.app.capture import AutomationError
+from kangengine.app.automation import AutomationService
 
 
 @pytest.fixture
@@ -23,6 +24,27 @@ def fixture():
         _existing_resource_handle=lambda material: None,
     )
     return app, root, prim, SceneAuthoring()
+
+
+def test_editor_guidance_names_only_available_commands():
+    class Editor:
+        def _editor_request(self, *args):
+            pytest.fail("Legacy writes must be rejected before reaching the editor")
+
+    app = Editor()
+    service = AutomationService(app)
+    for name, replacement in (
+        ("scene_set_visibility", "scene.set_state"),
+        ("scene_set_transform", "scene.set_local_transform"),
+        ("scene_create_primitive", None),
+        ("scene_delete", None),
+        ("scene_set_material", None),
+    ):
+        with pytest.raises(AutomationError) as error:
+            service._control_command(app, name, {})
+        message = str(error.value)
+        assert name in message
+        assert (replacement in message if replacement else "editor_execute" not in message)
 
 
 def test_complete_local_trs_preserves_parent_and_normalizes_quaternion(fixture):
