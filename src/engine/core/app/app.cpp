@@ -11,6 +11,7 @@
 #include "engine/scene/component/render_component.hpp"
 #include "engine/scene/component/scene_physics_system.hpp"
 #include "engine/scene/component/selection_component.hpp"
+#include "engine/scene/component/transform_component.hpp"
 #include "engine/scene/io/scene_document.hpp"
 #include "engine/scene/native/prim.hpp"
 #include "engine/scene/prim_path.hpp"
@@ -198,6 +199,39 @@ Scene::ResourceHandle registerAppTexture(Scene::SceneResourceManager& resources,
     return resources.registerTexture(name, texture, uri, std::move(source));
 }
 
+struct RotationStart {
+    std::string path;
+    glm::mat4 local;
+    std::optional<Scene::TransformKey> pose;
+    bool sampled = false;
+    float radians = 0;
+
+    void capture(Scene::Prim& prim, const App& app, float pickup) {
+        path = prim.getPath();
+        local = prim.computeLocalMatrix();
+        radians = pickup;
+        pose = app.editableLocalTRS(prim, local, sampled);
+    }
+
+    // Evaluate from pickup, even if the previous world angle was rejected.
+    glm::mat4 rotatedMatrix(const GizmoController::RotationDrag& drag, const glm::mat3& parent) const {
+        if (drag.radians == 0.f)
+            return local;
+        glm::mat3 basis(local);
+        if (drag.localAxis >= 0) {
+            // Keep any existing local shear by turning all columns together.
+            const auto axis = glm::normalize(basis[drag.localAxis]);
+            basis = glm::mat3_cast(glm::angleAxis(drag.radians, axis)) * basis;
+        } else {
+            const auto turn = glm::mat3_cast(glm::angleAxis(drag.radians, drag.worldAxis));
+            basis = glm::inverse(parent) * turn * parent * basis;
+        }
+        glm::mat4 result(basis);
+        result[3] = local[3];
+        return result;
+    }
+};
+
 } // namespace
 
 void App::GLFWCallbackWrapper::framebufferSizeCallbackWrapper(
@@ -253,6 +287,7 @@ void App::registerCallbacks() {
 }
 struct App::IO {
     InputController::Pointer pointer;
+    RotationStart rotationStart;
     glm::vec2 pickNDC{0.0f};
     bool forcePickRequested = false;
     bool isHKeyPressed = false;
@@ -3180,8 +3215,17 @@ void App::renderSelectionGizmo(Camera& camera, const ImVec2& rectMin,
 
     auto* target = manipulationTarget(_interaction.selection());
     if (!target || (!isPreviewPrim(target) &&
-                    !canEditScenePrim(target->getPath(), true)))
+                    !canEditScenePrim(target->getPath(), true))) {
+        _gizmo.hide();
         return;
+    }
+    // setWorldMatrix needs the inverse parent even when a rotated child
+    // obscures the collapsed axis in its rounded world matrix.
+    auto* parent = target->getParent();
+    if (parent && !GizmoController::hasUsableBasis(parent->computeWorldMatrix())) {
+        _gizmo.hide();
+        return;
+    }
     // A scale tool selected before switching objects can still be active.
     if ((_gizmo.operation() == GizmoOperation::Scale ||
          _gizmo.operation() == GizmoOperation::Universal) &&
@@ -3189,15 +3233,72 @@ void App::renderSelectionGizmo(Camera& camera, const ImVec2& rectMin,
         _gizmo.setOperation(GizmoOperation::TranslateRotate);
     glm::mat4 transform = target->computeModelMatrix();
 
-    if (_gizmo.manipulateTransform(camera, transform, rectMin.x, rectMin.y,
-                                   rectSize.x, rectSize.y, drawList)) {
-        if (!_editorAction || _editorAction(isPreviewPrim(target) ? "preview" : "transform",
-                                             target->getPath()))
-            target->setWorldMatrix(transform);
-    }
-    if (_gizmo.isUsing() &&
-        _io->pointer.action != InputController::Action::None)
+    const bool wasUsing = _gizmo.isUsing();
+    const bool changed = _gizmo.manipulateTransform(camera, transform, rectMin.x, rectMin.y,
+                                                   rectSize.x, rectSize.y, drawList);
+    if (_gizmo.isUsing() && _io->pointer.action != InputController::Action::None &&
+        _io->pointer.action != InputController::Action::Pan)
         _io->pointer.begin(InputController::Action::Gizmo);
+    if (!changed && !_gizmo.isUsing())
+        return;
+
+    const bool preview = isPreviewPrim(target);
+    const auto begin = [&] {
+        return !_editorAction || _editorAction(preview ? "preview" : "transform", target->getPath());
+    };
+    GizmoController::RotationDrag drag;
+    if (preview || !_gizmo.rotationDrag(drag) || (drag.localAxis < 0 && !_sceneAutoKey)) {
+        if (changed && begin())
+            target->setWorldMatrix(transform);
+        return;
+    }
+
+    auto& start = _io->rotationStart;
+    if (!wasUsing) {
+        start.capture(*target, *this, drag.radians);
+        return;
+    }
+    if (start.path != target->getPath()) {
+        _gizmo.hide();
+        return;
+    }
+    const auto parentBasis = parent ? glm::mat3(parent->computeWorldMatrix()) : glm::mat3(1);
+    drag.radians -= start.radians;
+    // A reflected parent reverses the local direction of a positive turn.
+    if (drag.localAxis >= 0 && glm::determinant(parentBasis) < 0)
+        drag.radians = -drag.radians;
+    if (drag.localAxis >= 0 && start.pose) {
+        if (!changed || !begin())
+            return;
+        auto next = *start.pose;
+        glm::vec3 axis(0);
+        axis[drag.localAxis] = glm::sign(next.scale[drag.localAxis]);
+        next.rotation = glm::normalize(next.rotation * glm::angleAxis(drag.radians, axis));
+        if (start.sampled)
+            next.writeTRS(*target->getTransformComponent());
+        else
+            target->setLocalRotation(next.rotation);
+        return;
+    }
+
+    const auto local = start.rotatedMatrix(drag, parentBasis);
+    if (local == target->computeLocalMatrix())
+        return;
+    Scene::TransformKey key;
+    if (_sceneAutoKey && !key.decompose(local)) {
+        // Keep the angle readout and ring clear while the pointer moves.
+        ImGui::SetNextWindowPos({rectMin.x + rectSize.x * 0.5f, rectMin.y + ImGui::GetFrameHeight()},
+                                ImGuiCond_Always, {0.5f, 0});
+        if (ImGui::BeginTooltip()) {
+            ImGui::TextUnformatted(drag.localAxis < 0
+                ? "Auto Key cannot store shear. Use a colored ring in Local mode."
+                : "This object already has local shear. Turn off Auto Key to rotate it.");
+            ImGui::EndTooltip();
+        }
+        return;
+    }
+    if (changed && begin())
+        target->setLocalMatrix(local);
 }
 
 } // namespace KE

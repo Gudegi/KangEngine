@@ -3,18 +3,45 @@
 #include <imgui.h>
 #include <ImGuizmo.h>
 #include <glm/gtc/type_ptr.hpp>
+#include <limits>
 
 #include "engine/scene/types/camera.hpp"
 
 namespace KE {
 
-bool GizmoController::isUsing() const { return ImGuizmo::IsUsing(); }
-bool GizmoController::isOver() const { return ImGuizmo::IsOver(); }
+bool GizmoController::isUsing() const { return _visible && ImGuizmo::IsUsing(); }
+bool GizmoController::isOver() const { return _visible && ImGuizmo::IsOver(); }
+
+bool GizmoController::rotationDrag(RotationDrag& drag) const {
+    return ImGuizmo::GetRotationDrag(drag.localAxis, drag.radians, glm::value_ptr(drag.worldAxis));
+}
+
+bool GizmoController::hasUsableBasis(const glm::mat4& transform) {
+    // Compare relative volume so small, uniformly scaled models remain editable.
+    const glm::mat3 axes(transform);
+    const float volume = glm::length(axes[0]) * glm::length(axes[1]) * glm::length(axes[2]);
+    const float det = glm::determinant(axes);
+    return std::isfinite(det) && std::abs(det) > std::numeric_limits<float>::epsilon() * volume;
+}
+
+void GizmoController::hide() {
+    if (isUsing()) {
+        ImGuizmo::Enable(false);
+        ImGuizmo::Enable(true);
+    }
+    _visible = false;
+}
 
 bool GizmoController::manipulateTransform(Camera& camera, glm::mat4& transform,
                                           float x, float y, float width,
                                           float height,
-                                          ImDrawList* drawList) const {
+                                          ImDrawList* drawList) {
+    // ImGuizmo inverts the model on every frame, even before a drag starts.
+    if (!hasUsableBasis(transform)) {
+        hide();
+        return false;
+    }
+    _visible = true;
     ImGuizmo::SetOrthographic(false);
     ImGuizmo::SetGizmoSizeClipSpace(0.1f * scale);
     if (drawList)

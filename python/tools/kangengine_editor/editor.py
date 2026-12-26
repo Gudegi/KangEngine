@@ -133,7 +133,9 @@ class Editor(MotionTools, SceneEditor):
         return response
 
     def _focused_document(self):
-        if self.registry is not None and self._panel_layout.workspace in ("Layout", "Simulation"):
+        if self.scene_edits.timeline.active or (
+            self.registry is not None and self._panel_layout.workspace in ("Layout", "Simulation")
+        ):
             return self.commands.documents["Scene"]
         return self.commands.documents.get(self.active, self.commands.documents["Scene"])
 
@@ -200,6 +202,9 @@ class Editor(MotionTools, SceneEditor):
             return True
         doc = self._focused_document()
         if action == "cancel":
+            if scene.timeline.active and scene.timeline.tracks.dragging:
+                scene.timeline.tracks.cancel()
+                return True
             if self.files.cancel():
                 return True
             if self._pending_project is not None:
@@ -412,6 +417,7 @@ class Editor(MotionTools, SceneEditor):
             self.scene_edits.gesture = None
         self.scene_edits = SceneEdits(self)
         self.viewport_stage.install(self)
+        self.scene_edits.timeline.attach()
 
         # A project must attach its clip and add-on data before observers run.
         if not self._installing_project:
@@ -537,6 +543,12 @@ class Editor(MotionTools, SceneEditor):
         if self.output is not None:
             self.output.reset(self)
         super().cleanup()
+
+    def _arrange(self):
+        # Viewer clips and scene keys have different clocks and frame grids.
+        self.scene_edits.timeline.suspend()
+        super()._arrange()
+        self.scene_edits.timeline.attach()
 
     def _show(self, name, visible):
         if name == "Viewer":
@@ -674,6 +686,7 @@ class Editor(MotionTools, SceneEditor):
             camera = self.get_camera()
             self._motion_views[self.active] = (camera.get_camera_pos(), camera.get_target_pos())
         controller = self.playback_controller
+        self.scene_edits.timeline.suspend()
         if controller.has_targets:
             controller.set_playing(False)
             self._suspended[self.active] = controller.detach_targets()
@@ -692,6 +705,7 @@ class Editor(MotionTools, SceneEditor):
             self.set_camera_view(*view)
         for target in self._suspended.pop(name, ()):
             controller.add_target(target, initial_playing=False)
+        self.scene_edits.timeline.attach()
 
         # Project Open restores the document without changing the saved viewport.
         edit = self.tools.get("Edit")
@@ -867,6 +881,12 @@ class Editor(MotionTools, SceneEditor):
 
     def _evaluate_motion(self):
         if self.active == "Viewer":
+            scene = self.scene_edits.timeline
+            if not self.playback_controller.has_targets:
+                scene.attach()
+            if scene.active and not self._physics_preview_active:
+                scene.advance()
+                return
             super().pre_render()
         elif self.active in self.tools and not self._physics_preview_active:
             tool = self.tools[self.active]
@@ -992,6 +1012,16 @@ class Editor(MotionTools, SceneEditor):
 
     def _draw_timeline(self):
         timeline = self._active_timeline()
+        scene = self.scene_edits.timeline
+        if self.active == "Scene" and self.scene_end_frame:
+            if ui.button("Resume Scene Timeline"):
+                self.activate("Viewer")
+            return
+        if scene.active or (timeline is None and self.active == "Viewer"
+                            and self._panel_layout.workspace != "Retarget"
+                            and (self.sequencer is None or not self.clips)):
+            scene.draw()
+            return
         if timeline is None and self._panel_layout.workspace == "Retarget":
             if self.active == "Angle" and self.tools["Angle"].source_motion is not None:
                 imgui.text_wrapped("Choose Source or preview a mapped motion to start playback.")

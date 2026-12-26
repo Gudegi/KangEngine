@@ -80,7 +80,7 @@ void sampleScene(Scene::NativeScene& scene, Scene::SceneEditorState& editor,
     // Scene readers already applied the initial frame to transform tracks.
     if (editor.timeline && editor.timeline->frame != frame) {
         for (const auto& [path, keys] : editor.timeline->tracks)
-            SceneTimeline::apply(*resolve(path), keys, frame);
+            SceneTimeline::apply(*resolve(path), *keys, frame);
     }
 
     // Evaluate a skeleton once, even when several mesh parts share it.
@@ -262,6 +262,7 @@ void App::bakeMotion(
     editor.skins.merge(staged.skins);
     if (_editorAction)
         _sceneEdits.insert(path);
+    _timelineFromKeys = false;
     if (!editor.timeline)
         editor.timeline.emplace().endFrame = endFrame;
     else
@@ -353,6 +354,15 @@ void App::setSubtreePresent(EditorSubtree& tree, bool present) {
         if (!tree.root)
             throw std::invalid_argument("Object is already attached");
         auto* root = tree.root.get();
+        // Sample while detached so restoring a branch does not report external edits.
+        if (saved.timeline) {
+            for (const auto& [path, keys] : saved.timeline->tracks) {
+                auto* prim = root->getPrimAtPath(path.substr(tree.path.size()));
+                if (!prim)
+                    throw std::invalid_argument(path + ": missing animation target");
+                Scene::SceneTimeline::apply(*prim, *keys, sceneFrame());
+            }
+        }
         parent->restoreChild(tree.root, tree.index);
         try {
             for (const auto& render : tree.renders) {
@@ -378,8 +388,13 @@ void App::setSubtreePresent(EditorSubtree& tree, bool present) {
         editor.skeletonRoots.merge(saved.skeletonRoots);
         editor.skeletons.merge(saved.skeletons);
         editor.skins.merge(saved.skins);
-        if (saved.timeline && editor.timeline)
+        if (saved.timeline && !saved.timeline->tracks.empty()) {
+            if (!editor.timeline) {
+                editor.timeline.emplace();
+                _timelineFromKeys = true;
+            }
             editor.timeline->tracks.merge(saved.timeline->tracks);
+        }
         if (!tree.camera.empty())
             setActiveSceneCamera(_scene->getPrimAtPath(tree.camera));
         if (!tree.selected.empty())
@@ -410,7 +425,7 @@ size_t App::reparentScenePrim(const std::string& path, const std::string& parent
     if (editor.isPreview(destination) || destination == "/lights/default_directional" ||
         parent == "/lights/default_directional")
         throw std::invalid_argument("Reserved scene path.");
-    if (editor.timeline && editor.timeline->tracks.count(path))
+    if (hasSceneTransformKeys(path))
         throw std::invalid_argument("Move the parent of the animated object instead.");
     for (auto* p = prim.getParent(); p; p = p->getParent())
         if (editor.skeletonRoots.count(p->getPath()) || p->hasArticulationComponent())
@@ -676,7 +691,55 @@ bool App::hasLinkedStage() const {
 #endif
 }
 
+const Scene::SceneTimeline* App::sceneTimeline() const {
+    return _sceneDocument && _sceneDocument->editor.timeline
+               ? &*_sceneDocument->editor.timeline : nullptr;
+}
+
+std::optional<Scene::TransformKey> App::editableLocalTRS(
+    const Scene::Prim& prim, const glm::mat4& local, bool& sampled) const {
+    // Preserve signed axes, including a zero scale or an in-progress drag.
+    sampled = false;
+    if (auto pose = Scene::TransformKey::authored(prim))
+        return pose;
+    const auto* timeline = sceneTimeline();
+    if (!timeline)
+        return std::nullopt;
+    auto pose = timeline->currentSample(prim.getPath(), local);
+    sampled = pose.has_value();
+    return pose;
+}
+
+void App::restoreSceneTrack(Scene::Prim& prim, const Scene::SceneTimeline::SharedTrack& keys) {
+    auto& timeline = _sceneDocument->editor.timeline;
+    const auto& path = prim.getPath();
+    if (!keys) {
+        if (timeline) {
+            timeline->tracks.erase(path);
+            // Undoing the first key must also release its playback clock.
+            // Imported timelines and baked motions have their own frame range.
+            if (_timelineFromKeys && timeline->tracks.empty())
+                timeline.reset();
+        }
+        return;
+    }
+    if (!timeline) {
+        timeline.emplace();
+        _timelineFromKeys = true;
+    }
+    timeline->tracks.insert_or_assign(path, keys);
+    // A key edit can change the pose even when the playhead did not move.
+    Scene::SceneTimeline::apply(prim, *keys, timeline->frame);
+}
+
+bool App::hasSceneTransformKeys(const std::string& path) const {
+    const auto* timeline = sceneTimeline();
+    return timeline && timeline->tracks.count(path);
+}
+
 bool App::canEditScenePrim(const std::string& path, bool transform) const {
+    if (transform && !_sceneAutoKey && hasSceneTransformKeys(path))
+        return false;
 #ifdef KANGENGINE_USE_USD
     if (hasLinkedStage())
         return Scene::USDSceneIO::canEdit(*_sceneDocument->usd, path, transform);
@@ -866,6 +929,8 @@ void App::replaceScene(
     next->resources = Scene::SceneResourceManager{};
     _scene = std::shared_ptr<Scene::SceneBackend>(next, &next->scene);
     _sceneDocument = std::move(next);
+    _sceneAutoKey = false;
+    _timelineFromKeys = false;
     std::move(textures.begin(), textures.end(),
               std::back_inserter(_sceneDocumentTextures));
     _scenePath = std::move(scenePath);

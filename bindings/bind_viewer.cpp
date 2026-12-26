@@ -1367,7 +1367,8 @@ bool matchesCollider(Scene::Prim& prim) {
 }
 
 struct EditorPrimState {
-    Scene::TransformComponent::LocalOps ops;
+    // A track owns its sampled local pose. History only restores authored ops.
+    std::optional<Scene::TransformComponent::LocalOps> ops;
     glm::mat4 local;
     Scene::ManipulationPolicy policy;
     std::optional<glm::vec4> tint;
@@ -1376,12 +1377,20 @@ struct EditorPrimState {
     std::optional<std::pair<glm::vec3, glm::vec3>> initialVelocity;
     std::vector<ColliderSize> colliders;
     std::shared_ptr<Scene::MeshData> bodyMesh;
+    using Track = Scene::SceneTimeline::Track;
+    Scene::SceneTimeline::SharedTrack track;
+    // Preserve the Inspector's signed axes until the edit becomes a key.
+    std::optional<Scene::TransformKey> authored;
 #ifdef KANGENGINE_USE_USD
     Scene::USDSceneIO::Opinions usd;
     // Vertical FOV in degrees and clipping distances in stage units.
     std::optional<glm::vec3> lens;
     std::optional<glm::vec4> emission;
 #endif
+
+    glm::mat4 localAt(int frame) const {
+        return track ? Scene::SceneTimeline::sample(*track, frame).matrix() : local;
+    }
 
     bool sameNative(const EditorPrimState& other) const {
 #ifdef KANGENGINE_USE_USD
@@ -1391,7 +1400,8 @@ struct EditorPrimState {
         return colliders == other.colliders && bodyMesh == other.bodyMesh &&
                initialVelocity == other.initialVelocity &&
                active == other.active && visible == other.visible &&
-               policy == other.policy && tint == other.tint && ops == other.ops;
+               policy == other.policy && tint == other.tint && ops == other.ops &&
+               (track == other.track || (track && other.track && *track == *other.track));
     }
 
     bool operator==(const EditorPrimState& other) const {
@@ -1434,6 +1444,91 @@ void bind_viewer(py::module& m) {
     py::class_<EditorPrimState>(m, "_EditorPrimState")
         .def(py::self == py::self)
         .def("same_native", &EditorPrimState::sameNative)
+        .def("local_at", &EditorPrimState::localAt)
+        .def_property_readonly("keyed", [](const EditorPrimState& state) {
+            return bool(state.track);
+        })
+        .def("__sizeof__", [](const EditorPrimState& state) {
+            return sizeof(state);
+        })
+        .def("shares_track", [](const EditorPrimState& state, const EditorPrimState& other) {
+            return state.track == other.track;
+        })
+        .def_property_readonly("track_bytes", [](const EditorPrimState& state) {
+            // Include the map node links and alignment in the history estimate.
+            return state.track ? state.track->size() *
+                (sizeof(EditorPrimState::Track::value_type) + 4 * sizeof(void*)) : 0;
+        })
+        .def("with_key", [](EditorPrimState state, int frame, bool edited) {
+            Scene::TransformKey pose;
+            if (state.track && !edited) {
+                // Split the existing interpolation without changing signed scale.
+                pose = Scene::SceneTimeline::sample(*state.track, frame);
+            } else if (state.authored) {
+                pose = *state.authored;
+                if (glm::any(glm::equal(pose.scale, glm::vec3(0))))
+                    throw std::invalid_argument("Transform keys require nonzero scale and no shear.");
+            } else {
+                if (!pose.decompose(state.local))
+                    throw std::invalid_argument("Transform keys require nonzero scale and no shear.");
+                if (state.track) {
+                    // A reflection has several equivalent TRS representations.
+                    // Keep the sampled signs so a translation cannot flip the
+                    // interpolated rotation or collapse two axes between keys.
+                    const auto ref = Scene::SceneTimeline::sample(*state.track, frame);
+                    const auto signs = glm::sign(ref.scale) * glm::sign(pose.scale);
+                    if (signs.x * signs.y * signs.z == 1 && signs != glm::vec3(1)) {
+                        auto basis = glm::mat3_cast(pose.rotation);
+                        for (int axis = 0; axis < 3; ++axis)
+                            basis[axis] *= signs[axis];
+                        pose.rotation = glm::quat_cast(basis);
+                        pose.scale *= signs;
+                    }
+                }
+                pose.rotation = glm::normalize(pose.rotation);
+            }
+            if (state.track) {
+                const auto it = state.track->find(frame);
+                if (it != state.track->end() && it->second == pose)
+                    return state;
+            }
+            auto keys = std::make_shared<EditorPrimState::Track>();
+            if (state.track)
+                *keys = *state.track;
+            keys->insert_or_assign(frame, pose);
+            state.ops.reset();
+            state.authored.reset();
+            state.track = std::move(keys);
+            return state;
+        })
+        .def("edit_keys", [](EditorPrimState state, const std::vector<int>& frames,
+                              std::optional<int> delta, int currentFrame, int endFrame) {
+            if (!state.track || frames.empty())
+                throw std::invalid_argument("Select transform keys first.");
+            auto keys = std::make_shared<EditorPrimState::Track>(*state.track);
+            for (int frame : frames) {
+                if (!keys->erase(frame))
+                    throw std::invalid_argument("Transform key no longer exists.");
+            }
+            if (delta) {
+                for (int frame : frames) {
+                    if (*delta < -frame || *delta > endFrame - frame)
+                        throw std::invalid_argument("Key outside scene range.");
+                    if (!keys->emplace(frame + *delta, state.track->at(frame)).second)
+                        throw std::invalid_argument("A key already exists at that frame.");
+                }
+            }
+            if (keys->empty()) {
+                // Deleting the last key leaves the displayed pose as a static transform.
+                state.local = state.localAt(currentFrame);
+                state.authored.reset();
+                state.track.reset();
+                Scene::TransformComponent::setMatrixOp(state.ops.emplace(), state.local);
+            } else {
+                state.track = std::move(keys);
+            }
+            return state;
+        })
         .def_readonly("local", &EditorPrimState::local)
         .def_readonly("visible", &EditorPrimState::visible)
         .def_readonly("active", &EditorPrimState::active)
@@ -1458,7 +1553,8 @@ void bind_viewer(py::module& m) {
             std::memcpy(&local[0][0], columns.data(), 16 * sizeof(float));
             if (local != state.local) {
                 state.local = local;
-                Scene::TransformComponent::setMatrixOp(state.ops, local);
+                state.authored.reset();
+                Scene::TransformComponent::setMatrixOp(state.ops.value(), local);
             }
             return state;
         });
@@ -1795,6 +1891,24 @@ void bind_viewer(py::module& m) {
                     py::arg("edits") = py::none(), py::arg("viewport") = py::none())
         .def_property_readonly("_has_linked_stage", &App::hasLinkedStage)
         .def("_can_edit_scene_prim", &App::canEditScenePrim)
+        .def_property("_scene_auto_key", &App::sceneAutoKey, &App::setSceneAutoKey)
+        .def("_scene_timeline", [](const App& app) {
+            const auto* timeline = app.sceneTimeline();
+            return py::make_tuple(Scene::SceneTimeline::fps, timeline ? timeline->loop : true,
+                                  timeline ? timeline->speed : 1.f);
+        })
+        .def("_scene_key_frames", [](const App& app) {
+            std::map<std::string, std::vector<int>> rows;
+            if (const auto* timeline = app.sceneTimeline()) {
+                for (const auto& [path, track] : timeline->tracks) {
+                    auto& frames = rows[path];
+                    frames.reserve(track->size());
+                    for (const auto& key : *track)
+                        frames.push_back(key.first);
+                }
+            }
+            return rows;
+        })
         .def("_export_scene", &App::exportScene)
         .def("_request_project_step", &App::requestProjectStep)
         .def("_track_scene_edits", &App::trackSceneEdits)
@@ -1841,7 +1955,7 @@ void bind_viewer(py::module& m) {
             }
             if (old.visible != next.visible)
                 next.usd.visible = next.visible;
-            if (old.local != next.local)
+            if (old.ops && old.local != next.local)
                 next.usd = Scene::USDSceneIO::editTransform(
                     app.linkedStage(), path, next.local, next.usd);
             else
@@ -1988,8 +2102,8 @@ void bind_viewer(py::module& m) {
                                   std::optional<size_t> index, const EditorPrimState* restore) {
             auto& prim = app.editablePrim(path);
             const auto previous = app.reparentScenePrim(path, parent, index);
-            if (restore)
-                prim.getTransformComponent()->restoreLocalOps(restore->ops);
+            if (restore && restore->ops)
+                prim.getTransformComponent()->restoreLocalOps(*restore->ops);
             app.acceptSceneEdit(prim.getPath());
             return py::make_tuple(prim.getPath(), previous);
         }, py::arg("path"), py::arg("parent"), py::arg("index") = py::none(),
@@ -2019,9 +2133,13 @@ void bind_viewer(py::module& m) {
         })
         .def("_editor_prim", [](App& app, const std::string& path) {
             auto& prim = app.editablePrim(path);
-            EditorPrimState state{prim.getTransformComponent()->localOps(),
-                                  prim.computeLocalMatrix(), prim.getManipulationPolicy(),
+            EditorPrimState state{std::nullopt, prim.computeLocalMatrix(), prim.getManipulationPolicy(),
                                   prim.getDisplayColorAlpha(), prim.isActive(), prim.isVisible()};
+            state.authored = Scene::TransformKey::authored(prim);
+            if (const auto* timeline = app.sceneTimeline())
+                state.track = timeline->findTrack(path);
+            if (!state.track)
+                state.ops = prim.getTransformComponent()->localOps();
             if (const auto body = prim.getRigidBodyComponent()) {
                 if (body->isDynamic())
                     state.initialVelocity.emplace(body->linearVelocity(), body->angularVelocity());
@@ -2041,12 +2159,17 @@ void bind_viewer(py::module& m) {
 #endif
             return state;
         })
+        .def("_apply_scene_key", [](App& app, const std::string& path, const EditorPrimState& state) {
+            app.restoreSceneTrack(app.editablePrim(path), state.track);
+        })
         .def("_restore_editor_prim", [](App& app, const std::string& path,
                                         const EditorPrimState& state) {
             auto& prim = app.editablePrim(path);
             auto transform = prim.getTransformComponent();
-            if (transform->localOps() != state.ops)
-                transform->restoreLocalOps(state.ops);
+            if (!app.hasLinkedStage() && (state.track || app.hasSceneTransformKeys(path)))
+                app.restoreSceneTrack(prim, state.track);
+            if (state.ops && transform->localOps() != *state.ops)
+                transform->restoreLocalOps(*state.ops);
             prim.setManipulationPolicy(state.policy);
             prim.setActive(state.active);
             prim.setVisible(state.visible);

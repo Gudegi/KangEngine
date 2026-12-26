@@ -58,12 +58,17 @@ configurations have their own save actions. When you switch projects or exit,
 resolve each unsaved document separately. **Cancel** keeps the current work open.
 
 Select an object in **Scene** to edit its properties in **Inspector**.
-For editable scene objects, drag the local position, rotation in degrees or scale
-in **Inspector**. Read-only previews show world transforms.
-Use **Edit** in the viewport to move or rotate an editable selection.
+Drag **Translation**, **Rotation (degrees)** or **Scale** to edit the local
+transform. Read-only previews show world transforms.
+In **Edit** mode, choose **World** or **Local** axes for moving and rotating.
+Scaling always uses local axes.
+
 Rigid bodies and their parent frames require unit scale. To resize only the
 visual, scale a child mesh. This leaves the collider unchanged.
 Expand **Object details** or **Selection details** for scene metadata.
+
+A zero scale disables the gizmo for the object and its children. Set the
+affected axis to a nonzero value in **Inspector**.
 
 In a native scene, drag an object name in **Scene** onto its new parent.
 To move it to the top level, drop it on **Root (/)** in the filter bar
@@ -71,6 +76,16 @@ while dragging. The object and its children keep their world transforms
 at the current frame. The new parent controls subsequent motion and inherited
 visibility. Stop physics first. Move rigs as a unit and move the parent
 of an object with transform keys. Rigid bodies cannot be nested.
+
+## Animate a scene object
+
+In a native scene, hide any motion preview and open **View → Timeline**.
+Select an object and click **Insert Key** to record its local transform.
+Move the playhead and enable **Auto Key** to edit a keyed object with the
+gizmo or **Inspector**. Turn it off when you finish.
+
+If a parent's nonuniform scale blocks a rotation, use a colored ring in
+**Local** mode. Linked USD animation is read-only.
 
 ## Build a physics test scene
 

@@ -739,7 +739,7 @@ inline void transform(glm::vec3& translation, glm::vec3& rotationDegrees,
                              ImGui::GetStyle().ItemInnerSpacing.x;
     ImGui::PushItemWidth(
         std::max(available * minControlRatio, available - labelWidth));
-    ImGui::DragFloat3("Position", &translation.x, positionSpeed);
+    ImGui::DragFloat3("Translation", &translation.x, positionSpeed);
     ImGui::DragFloat3("Rotation(deg)", &rotationDegrees.x, rotationSpeed, 0.0f, 0.0f,
                       "%.2f");
     ImGui::DragFloat3("Scale", &scale.x, scaleSpeed);

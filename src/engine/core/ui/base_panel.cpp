@@ -48,6 +48,30 @@ namespace {
 
 using SceneWidgets::primTypeLabel;
 
+struct InspectorTransform : Scene::TransformKey {
+    bool sampled = false;
+    bool hasShear = false;
+};
+
+bool readLocalTransform(Scene::Prim& prim, const App& app, InspectorTransform& local) {
+    const auto matrix = prim.computeLocalMatrix();
+    bool sampled;
+    if (const auto pose = app.editableLocalTRS(prim, matrix, sampled)) {
+        local = {*pose, sampled};
+        return true;
+    }
+
+    glm::vec3 skew;
+    glm::vec4 perspective;
+    if (!glm::decompose(matrix, local.scale, local.rotation,
+                        local.translation, skew, perspective))
+        return false;
+    // Match the affine and shear tolerances in TransformComponent::prepareTRS.
+    local.hasShear = glm::length(skew) > 1e-5f &&
+                     glm::length(perspective - glm::vec4(0, 0, 0, 1)) <= 1e-5f;
+    return true;
+}
+
 const char* lightTypeLabel(Scene::LightType type) {
     switch (type) {
     case Scene::LightType::Directional:
@@ -456,6 +480,7 @@ bool drawCameraComponentEditor(App* app, Scene::Prim& prim, bool editable) {
         changed = true;
     }
 
+    ImGui::BeginDisabled(app && app->hasSceneTransformKeys(prim.getPath()));
     glm::vec3 position = component->position();
     glm::vec3 forward = component->forward();
     glm::vec3 up = component->up();
@@ -469,6 +494,7 @@ bool drawCameraComponentEditor(App* app, Scene::Prim& prim, bool editable) {
     if (ImGui::DragFloat3("Up", &up.x, 0.01f)) {
         changed |= setCameraWorldOrientation(prim, forward, up);
     }
+    ImGui::EndDisabled();
 
     if (!editable)
         ImGui::EndDisabled();
@@ -1345,7 +1371,7 @@ void InspectorPanel::buildPanel() {
                                                  translation, rotationDegrees,
                                                  scale)) {
                 if (drawPreviewInspector) {
-                    EditorWidgets::vector3("Position", &translation.x, 0, true);
+                    EditorWidgets::vector3("Translation", &translation.x, 0, true);
                     EditorWidgets::vector3("Rotation (degrees)", &rotationDegrees.x, 0, true);
                     EditorWidgets::vector3("Scale", &scale.x, 0, true);
                 } else {
@@ -1367,33 +1393,88 @@ void InspectorPanel::buildPanel() {
                 "USD layer editing is limited to static layout, lens and light settings.");
         if (!stateLocked && !transient && _app->_sceneAuthoring && transform &&
             _app->_editorAction && _app->canEditScenePrim(prim->getPath(), true)) {
-            EditorWidgets::section("Local transform");
-            glm::vec3 position, rotation, scale;
-            if (SceneWidgets::decomposeTransform(transform->computeLocalMatrix(),
-                                                 position, rotation, scale)) {
+            EditorWidgets::section(_app->sceneAutoKey() ? "Local transform  /  Auto Key" : "Local transform");
+            InspectorTransform local;
+            const bool rigid = _app->_colliders.requiresRigidTransform(prim);
+            if (readLocalTransform(*prim, *_app, local)) {
+                auto rotation = Animation::rotationDegrees(local.rotation);
+                auto scale = local.scale;
                 try {
-                    if (EditorWidgets::vector3("Position", &position.x, SceneWidgets::positionSpeed, false) &&
-                        _app->_editorAction("transform", prim->getPath()))
-                        prim->setLocalTranslation(position);
-                    if (EditorWidgets::vector3("Rotation (degrees)", &rotation.x, SceneWidgets::rotationSpeed, false) &&
-                        _app->_editorAction("transform", prim->getPath()))
-                        prim->setLocalRotation(glm::quat(glm::radians(rotation)));
-                    const bool rigid = _app->_colliders.requiresRigidTransform(prim);
-                    if (EditorWidgets::vector3("Scale", &scale.x, SceneWidgets::scaleSpeed, rigid) &&
-                        _app->_editorAction("transform", prim->getPath()))
-                        prim->setLocalScale(scale);
+                    const bool moved = EditorWidgets::vector3(
+                        "Translation", &local.translation.x, SceneWidgets::positionSpeed, false);
+                    const bool rotated = EditorWidgets::vector3(
+                        "Rotation (degrees)", &rotation.x, SceneWidgets::rotationSpeed, false);
+                    const bool scaled = EditorWidgets::vector3(
+                        "Scale", &scale.x, SceneWidgets::scaleSpeed, rigid);
+                    const bool collapsed = glm::any(glm::equal(scale, glm::vec3(0)));
+                    if ((moved || rotated || scaled) && !(local.hasShear && collapsed) &&
+                        _app->_editorAction("transform", prim->getPath())) {
+                        if (local.sampled) {
+                            if (rotated)
+                                local.rotation = Animation::rotationFromDegrees(rotation);
+                            local.scale = scale;
+                            local.writeTRS(*transform);
+                        } else if (local.hasShear) {
+                            // Reparenting under nonuniform scale can skew the local basis.
+                            // Rotate the whole basis or resize its columns without losing shear.
+                            auto matrix = prim->computeLocalMatrix();
+                            if (rotated) {
+                                const auto delta = Animation::rotationFromDegrees(rotation) *
+                                                   glm::conjugate(glm::normalize(local.rotation));
+                                matrix = glm::mat4_cast(delta) * matrix;
+                            }
+                            if (scaled)
+                                matrix = glm::scale(matrix, scale / local.scale);
+                            matrix[3] = glm::vec4(local.translation, 1);
+                            prim->setLocalMatrix(matrix);
+                        } else if (moved)
+                            prim->setLocalTranslation(local.translation);
+                        else if (rotated)
+                            prim->setLocalRotation(Animation::rotationFromDegrees(rotation));
+                        else if (scaled)
+                            prim->setLocalScale(scale);
+                    }
                     if (prim->hasRigidBodyComponent())
                         EditorWidgets::hint("Use Edit colliders to resize this rigid body.");
                     else if (rigid)
                         EditorWidgets::hint("Rigid bodies require unit scale. Scale a visual child instead.");
+                    else if (local.hasShear)
+                        EditorWidgets::hint("Local edits preserve shear. Scale must stay nonzero.");
+                    else if (collapsed)
+                        EditorWidgets::hint("Set each scale axis to a nonzero value to enable the gizmo.");
                 } catch (const std::invalid_argument& error) {
                     EditorWidgets::hint(error.what());
                 }
             } else {
-                EditorWidgets::hint("Transform decomposition unavailable");
+                using Ops = Scene::XformTokens;
+                const auto order = prim->getAttribute<std::vector<std::string>>(Ops::opOrder);
+                const auto authored = prim->getAttribute(Ops::scale, glm::vec3(1));
+                const auto zeros = glm::equal(authored, glm::vec3(0));
+                if (!rigid && glm::any(zeros) &&
+                    std::find(order.begin(), order.end(), Ops::scale.str()) != order.end()) {
+                    // Repair the active scale op without rewriting the imported order.
+                    EditorWidgets::hint("A zero scale axis prevents transform editing.");
+                    if (ImGui::Button("Set zero scale axes to 1") &&
+                        _app->_editorAction("transform", prim->getPath()))
+                        prim->setAttribute(Ops::scale, glm::mix(authored, glm::vec3(1), zeros));
+                } else if (!rigid && order.size() == 1 && order.front() == Ops::transform.str() &&
+                           transform->computeLocalMatrix()[3][3] == 1.f) {
+                    // A collapsed matrix alone cannot recover the authored rotation.
+                    EditorWidgets::hint("Cannot separate rotation and scale. Reset keeps the position.");
+                    if (ImGui::Button("Reset rotation and scale") &&
+                        _app->_editorAction("transform", prim->getPath()))
+                        prim->setLocalMatrix(glm::translate(glm::mat4(1), prim->getLocalTranslation()));
+                } else
+                    EditorWidgets::hint("Transform decomposition unavailable");
+            }
+            if (auto* parent = prim->getParent();
+                parent && !GizmoController::hasUsableBasis(parent->computeWorldMatrix())) {
+                EditorWidgets::hint("Restore the parent scale to enable the gizmo.");
             }
         } else {
             EditorWidgets::section("World transform");
+            if (!linked && _app->hasSceneTransformKeys(prim->getPath()))
+                EditorWidgets::hint("Transform keys control this object. Enable Auto Key in Timeline to edit this frame.");
             drawWorldTransform();
         }
     }
@@ -1727,7 +1808,8 @@ void InspectorPanel::buildPanel() {
         ImGui::SeparatorText("Camera");
         drawCameraComponentEditor(
             _app, *prim, !locked && (authoring || prim->hasCameraComponent()));
-        if (authoring && !locked && ImGui::Button("Apply Viewport Camera"))
+        if (authoring && !locked && !_app->hasSceneTransformKeys(prim->getPath()) &&
+            ImGui::Button("Apply Viewport Camera"))
             applyViewportCamera(*prim, _app->getCamera());
     }
 

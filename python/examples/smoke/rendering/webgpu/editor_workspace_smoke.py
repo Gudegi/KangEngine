@@ -52,12 +52,57 @@ def open_from_view(app, name, menu_y):
     assert app._panel_layout.is_panel_open(name)
 
 
+def select_gizmo(app, prim, operation=ke.GizmoOperation.TRANSLATE_ROTATE):
+    app.select_prim(prim)
+    app.set_interaction_mode(ke.InteractionMode.EDIT)
+    app.set_gizmo_operation(operation)
+
+
 def drag(app, x, y, dx, dy):
     pointer(app, x, y, 0)
     pointer(app, x, y, 1)
     pointer(app, x + dx // 2, y + dy // 2, 1)
     pointer(app, x + dx, y + dy, 1)
     pointer(app, x + dx, y + dy, 0)
+
+
+def drag_inspector_scale(app, axis, dx):
+    # The native Inspector uses three equal-width fields in the FHD Layout workspace.
+    drag(app, (1530, 1660, 1810)[axis], 720, dx, 0)
+
+
+def check_gizmo_drag(app, prim, x, y, dx, dy):
+    """Verify one reversible edit without camera motion and return the dragged pose."""
+    doc = app.scene_edits.doc
+    count = len(doc.history.past)
+    dirty = app.project.dirty
+    camera = camera_get(app)
+    local = np.asarray(prim.compute_local_matrix()).copy()
+    world = np.asarray(prim.compute_world_matrix()).copy()
+
+    drag(app, x, y, dx, dy)
+    assert camera_get(app) == camera and len(doc.history.past) == count + 1, (x, y)
+    assert app.project.dirty
+    moved_local = np.asarray(prim.compute_local_matrix()).copy()
+    moved_world = np.asarray(prim.compute_world_matrix()).copy()
+
+    doc.ui("history.undo")
+    assert app.project.dirty == dirty
+    np.testing.assert_array_equal(prim.compute_local_matrix(), local)
+    np.testing.assert_allclose(prim.compute_world_matrix(), world, atol=1e-6)
+    doc.ui("history.redo")
+    np.testing.assert_allclose(prim.compute_world_matrix(), moved_world, atol=1e-6)
+    doc.ui("history.undo")
+    return moved_local, moved_world
+
+
+def check_rotation_delta(before, after, axis, *, atol=1e-6):
+    delta = after[:3, :3] @ np.linalg.inv(before[:3, :3])
+    np.testing.assert_allclose(delta @ axis, axis, atol=atol)
+    np.testing.assert_allclose(delta.T @ delta, np.eye(3), atol=atol)
+    np.testing.assert_allclose(after[:, 3], before[:, 3], atol=1e-6)
+    assert np.linalg.det(delta) > 0 and np.linalg.norm(delta - np.eye(3)) > 0.01
+    return delta
 
 
 def open_and_move(app, name, menu_y):
@@ -167,6 +212,13 @@ def finish_project(app):
         assert time.monotonic() < deadline, app.files.job
         app.update_and_draw()
     assert not app.files.error, app.files.error
+
+
+def save_and_reopen(app, project):
+    app.save_project(project)
+    finish_project(app)
+    app.open_project(project)
+    finish_project(app)
 
 
 def finish_load(app):
@@ -449,11 +501,8 @@ def check_scene_gestures(app, directory):
     )
     mesh.prim.set_local_translation(ke.Vec3(-1, 0, 1))
     app.set_camera_view(position=[0, -4, 1.8], target=[0, 0, 1])
-    app.select_prim(mesh.prim)
-    app.set_interaction_mode(ke.InteractionMode.EDIT)
-    app.set_gizmo_operation(ke.GizmoOperation.TRANSLATE)
-    for _ in range(8):
-        app.update_and_draw()
+    select_gizmo(app, mesh.prim, ke.GizmoOperation.TRANSLATE)
+    draw_frames(app, 8)
 
     doc = app.scene_edits.doc
     assert doc.history.dirty

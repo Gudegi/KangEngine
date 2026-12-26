@@ -154,15 +154,15 @@ void readTrack(const UsdPrim& source, Prim& target, SceneEditorState& editor) {
     if (reset || !xform.GetTimeSamples(&times) || times.empty())
         reject(source, "invalid animated transform stack");
     const bool bake = !isLocalTRS(ops);
-    SceneTimeline::Track track;
+    auto track = std::make_shared<SceneTimeline::Track>();
     sampleTimes(source, editor, times, bake, [&](int frame, UsdTimeCode time) {
         GfMatrix4d local;
         if (!xform.GetLocalTransformation(&local, &reset, ops, time))
             reject(source, "cannot sample local transform");
-        track.emplace_hint(track.end(), frame,
-                           decompose(source, matrix(local)));
+        track->emplace_hint(track->end(), frame,
+                            decompose(source, matrix(local)));
     });
-    SceneTimeline::apply(target, track, editor.timeline->frame);
+    SceneTimeline::apply(target, *track, editor.timeline->frame);
     editor.timeline->tracks.emplace(target.getPath(), std::move(track));
 }
 

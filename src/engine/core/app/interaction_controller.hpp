@@ -148,18 +148,28 @@ class InteractionController {
 
 class GizmoController {
   public:
+    struct RotationDrag {
+        int localAxis; // -1 for world and screen rings.
+        float radians;
+        glm::vec3 worldAxis;
+    };
+
     float scale = 1.0f;
     bool isUsing() const;
     bool isOver() const;
+    bool rotationDrag(RotationDrag& drag) const;
+    static bool hasUsableBasis(const glm::mat4& transform);
+    void hide();
     GizmoOperation operation() const { return _operation; }
     void setOperation(GizmoOperation operation) { _operation = operation; }
     GizmoSpace space() const { return _space; }
     void setSpace(GizmoSpace space) { _space = space; }
     bool manipulateTransform(Camera& camera, glm::mat4& transform,
                              float x, float y, float width,
-                             float height, ImDrawList* drawList = nullptr) const;
+                             float height, ImDrawList* drawList = nullptr);
 
   private:
+    bool _visible = false;
     GizmoOperation _operation = GizmoOperation::TranslateRotate;
     GizmoSpace _space = GizmoSpace::World;
 };

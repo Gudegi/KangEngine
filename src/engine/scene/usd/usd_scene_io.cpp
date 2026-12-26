@@ -282,9 +282,8 @@ void writeState(const Prim& prim, const UsdPrim& target,
         UsdGeomImageable(target).CreateVisibilityAttr().Set(
             UsdGeomTokens->invisible);
     if (editor.timeline) {
-        const auto it = editor.timeline->tracks.find(prim.getPath());
-        if (it != editor.timeline->tracks.end()) {
-            writeTrack(target, it->second, editor.timeline->frame);
+        if (const auto track = editor.timeline->findTrack(prim.getPath())) {
+            writeTrack(target, *track, editor.timeline->frame);
             return;
         }
     }

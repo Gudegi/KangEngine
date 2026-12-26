@@ -558,6 +558,8 @@ class App {
     float _renderHz = 0.0f;
     FixedStepClock _fixedStepClock;
     bool _sceneAuthoring = false;
+    bool _sceneAutoKey = false;
+    bool _timelineFromKeys = false;
     bool _createDefaultLight = true;
     EditorAction _editorAction;
     EditorReparent _editorReparent;
@@ -602,6 +604,13 @@ class App {
         const std::string& path, const std::optional<std::string>& edits,
         const std::optional<Scene::SceneViewport>& viewport);
     bool hasLinkedStage() const;
+    const Scene::SceneTimeline* sceneTimeline() const;
+    std::optional<Scene::TransformKey> editableLocalTRS(
+        const Scene::Prim& prim, const glm::mat4& local, bool& sampled) const;
+    bool sceneAutoKey() const { return _sceneAutoKey; }
+    void setSceneAutoKey(bool enabled) { _sceneAutoKey = enabled; }
+    void restoreSceneTrack(Scene::Prim& prim, const Scene::SceneTimeline::SharedTrack& keys);
+    bool hasSceneTransformKeys(const std::string& path) const;
     bool canEditScenePrim(const std::string& path, bool transform) const;
 #ifdef KANGENGINE_USE_USD
     Scene::USDSceneIO::LinkedStage& linkedStage();

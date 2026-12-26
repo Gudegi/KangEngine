@@ -69,9 +69,12 @@ class EditHistory:
         self._size -= sum(item.size + getsizeof(item) for item in self.future)
         self.future.clear()
 
-    def _push(self, before, state, label, origin):
+    def _entry_size(self, before, after):
         # Adjacent entries share their boundary state. Charge it only once.
-        cost = self._measure(before)
+        return self._measure(before)
+
+    def _push(self, before, state, label, origin):
+        cost = self._entry_size(before, state)
         entry = Entry(before, state, label, origin, uuid4().hex, cost)
         self._clear_redo()
         self.past.append(entry)

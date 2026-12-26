@@ -83,6 +83,9 @@ def check_history(app, directory):
     assert layer(app) == empty and doc.history.revision == 0
     assert not app.scene_edits.begin("transform", "/Contents")
     assert not app.scene_edits.begin("transform", "/Moving")
+    assert not app.scene_edits.begin("state", "/Moving")
+    result = app.execute(doc.id, "scene.set_local_transform", dict(path="/Moving", translation=[1, 2, 3]))
+    assert result["code"] == "UNSUPPORTED" and "transform keys" in result["reason"]
     assert not app.scene_edits.begin("state", "/Off/Child")
     assert not app.scene_edits.begin("tint", "/Shape")
     with np.testing.assert_raises(ValueError):
@@ -242,6 +245,10 @@ def check_project(app, directory):
     part.write_text(PART)
     app._install_project(app._prepare_project(source))
     assert app._has_linked_stage and not app._scene_path and app.project.path is None
+    timeline = app.scene_edits.timeline
+    assert timeline.active
+    timeline.auto_key = True
+    assert not timeline.auto_key and not app._can_edit_scene_prim("/Moving", True)
     check_history(app, directory)
 
     app.project.motion = MotionDocument(walking_clip())

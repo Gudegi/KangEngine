@@ -88,6 +88,13 @@ def draw_file_menu(app):
 
 def draw_playback(app):
     ui.heading("Playback")
+    scene = app.scene_edits.timeline
+    if scene.active:
+        ui.property_row("Source", "Scene")
+        ui.property_row("State", "Playing" if scene.panel.is_playing() else "Paused")
+        ui.property_row("Frame", f"{app.scene_frame} / {app.scene_end_frame}")
+        ui.hint("Select a track or scene object. Use Space to play or pause.")
+        return
     if app.sequencer is None or not app.clips:
         ui.hint("Open a character motion or load a robot in Motion Tools.")
         ui.section("Controls")
@@ -208,7 +215,7 @@ def draw_tools(app):
             project.mirror.draw_pairs()
         else:
             app._draw_motion_tools()
-            if app.clips and not app._panel_layout.is_panel_open("Timeline"):
+            if (app.clips or app.scene_edits.timeline.active) and not app._panel_layout.is_panel_open("Timeline"):
                 if ui.button("Show Timeline"):
                     app._panel_layout.set_panel_open("Timeline", True)
             if not project and "skeletal" not in app.clips:

@@ -12,6 +12,7 @@ from kangengine.app.mcp.authoring import _static_ancestry, _update_transform
 from kangengine.app.mcp.inspection import _resolve_prim
 
 from ..commands import Command, Rejected
+from .timeline import SceneTimeline
 
 
 def _within(path, root):
@@ -46,11 +47,20 @@ class _Move:
         return self.destination + path[len(self.source):] if _within(path, self.source) else path
 
 
+class _KeyRemoval(dict):
+    """Remember the playhead if removing the last track releases the scene clock."""
+
+    def __init__(self, values, frame):
+        super().__init__(values)
+        self.frame = frame
+
+
 class SceneHistory(EditHistory):
     """Keep the current scene index in memory and store only changed paths per entry."""
 
     def __init__(self):
-        super().__init__({}, measure=self._patch_size)
+        super().__init__({})
+        self.track_revision = 0
         self._saved = {}
         self.original = {}
         self.modified = set()
@@ -63,14 +73,18 @@ class SceneHistory(EditHistory):
         # Untracked edits must stay dirty even after navigating the tree history.
         return self._external, self._generation
 
-    @staticmethod
-    def _patch_size(patch):
-        if isinstance(patch, _Move):
-            return getsizeof(patch) + getsizeof(patch.value)
-        if isinstance(patch, _TreeChange):
-            return getsizeof(patch) + getsizeof(patch.branch.native)
-        # Both sides of a patch own a path index.
-        return 2 * getsizeof(patch) + sum(map(getsizeof, patch.values()))
+    def _entry_size(self, before, after):
+        if isinstance(before, _Move):
+            return getsizeof(before) + getsizeof(before.value)
+        if isinstance(before, _TreeChange):
+            return getsizeof(before) + getsizeof(before.branch.native)
+        # Ordinary property edits share the immutable track across both states.
+        size = getsizeof(before) + getsizeof(after)
+        for path, value in before.items():
+            size += getsizeof(value)
+            if not value.shares_track(after[path]):
+                size += value.track_bytes
+        return size
 
     def begin(self):
         return {}
@@ -83,6 +97,8 @@ class SceneHistory(EditHistory):
 
     def commit(self, patch, label, origin):
         before = {path: self.current(path) for path in patch}
+        if isinstance(patch, _KeyRemoval):
+            before = _KeyRemoval(before, patch.frame)
         return self._push(before, patch, label, origin)
 
     def commit_tree(self, branch, present, label):
@@ -130,6 +146,8 @@ class SceneHistory(EditHistory):
             return
         for path, value in patch.items():
             original = self.original[path]
+            if not value.shares_track(self.current(path)):
+                self.track_revision += 1
             if value == original:
                 self.state.pop(path, None)
             else:
@@ -208,7 +226,9 @@ class SceneHistory(EditHistory):
                     continue
                 if before:
                     after = {path: entry.after[path] for path in before}
-                    kept.appendleft(replace(entry, before=before, after=after, size=self._patch_size(before)))
+                    if isinstance(entry.before, _KeyRemoval):
+                        before = _KeyRemoval(before, entry.before.frame)
+                    kept.appendleft(replace(entry, before=before, after=after, size=self._entry_size(before, after)))
             self.past = kept
             self._size = sum(entry.size + getsizeof(entry) for entry in self.past)
 
@@ -226,8 +246,10 @@ class SceneEdits:
         self.editor = editor
         self.history = SceneHistory()
         self.gesture = None
+        self._pending_key = None
         self.cancelled = False
         self.unlinked_path = None
+        self.timeline = SceneTimeline(self)
         editor._track_scene_edits()
         operations = {
             "loading.cancel": Command(
@@ -242,6 +264,13 @@ class SceneEdits:
                 "Object state", dict(path="absolute path", active="bool?", visible="bool?"),
                 self._state, True,
             ),
+            "scene.seek": Command("Seek scene", dict(frame="zero-based int"), self.timeline.seek, True, "view"),
+            "scene.insert_key": Command(
+                "Insert transform key", dict(path="absolute path"), self._insert_key, True,
+            ),
+            "scene.move_keys": Command("Move transform keys", {}, self._edit_keys, kind="internal"),
+            "scene.remove_keys": Command("Delete transform keys", {}, self._edit_keys, kind="internal"),
+            "scene.auto_key": Command("Key transform", {}, self._replace, kind="internal"),
         }
         for kind, label in (("transform", "Transform"), ("state", "Object state"), ("tint", "Tint"),
                             ("lens", "Camera lens"), ("light", "Light emission"),
@@ -338,12 +367,39 @@ class SceneEdits:
         if prim.get_children():
             raise Rejected("UNSUPPORTED", "Remote transforms require a leaf prim")
         old = state.get(path, self._read(path))
+        if old.keyed:
+            raise Rejected("UNSUPPORTED", f"{path} has transform keys. Move an unkeyed parent instead.")
         matrix = _update_transform(prim, old.local, translation, rotation_wxyz, scale)
         return self._replace(state, path=path, value=old.with_matrix(matrix))
 
-    def _values(self, item):
+    def _insert_key(self, patch, *, path):
+        if self.editor._has_linked_stage:
+            raise Rejected("UNSUPPORTED", "Linked USD animation is read-only.")
+        if self.editor.active != "Viewer" or (
+            self.editor.playback_controller.has_targets and not self.timeline.active
+        ):
+            raise Rejected("BUSY", "Return to the scene timeline before inserting a key.")
+        prim = _resolve_prim(self.editor, path)
+        _static_ancestry(prim)
+        old = patch.get(path, self._read(path))
+        value = old.with_key(self.editor.scene_frame, False)
+        return self._replace(patch, path=path, value=value)
+
+    def _edit_keys(self, patch, *, keys, delta=None):
+        if self.editor._has_linked_stage:
+            raise Rejected("UNSUPPORTED", "Linked USD animation is read-only.")
+        frame, end = self.editor.scene_frame, self.editor.scene_end_frame
+        for path, frames in keys.items():
+            old = patch.get(path, self._read(path))
+            value = old.edit_keys(frames, delta, frame, end)
+            self._replace(patch, path=path, value=value)
+        return _KeyRemoval(patch, frame) if delta is None and frame else patch
+
+    def _values(self, item, frame=None):
         tint = item.tint
-        values = dict(local=np.asarray(item.local).tolist(), active=item.active, visible=item.visible,
+        # Both sides of a change are evaluated before the candidate is installed.
+        local = item.local_at(self.editor.scene_frame if frame is None else frame)
+        values = dict(local=np.asarray(local).tolist(), active=item.active, visible=item.visible,
                       policy=item.policy.name, tint=[tint.x, tint.y, tint.z, tint.w] if tint else None)
         if item.colliders:
             values["collider_sizes"] = item.colliders
@@ -372,8 +428,14 @@ class SceneEdits:
         if isinstance(patch, _TreeChange):
             yield dict(path=patch.branch.path, present=patch.present)
             return
+        frame = self._restore_frame(patch)
         for path, value in patch.items():
-            yield dict(path=path, before=self._values(self.history.current(path)), after=self._values(value))
+            yield dict(path=path, before=self._values(self.history.current(path)),
+                       after=self._values(value, frame))
+
+    def _restore_frame(self, patch):
+        if isinstance(patch, _KeyRemoval) and not self.editor.scene_end_frame:
+            return patch.frame
 
     def _install(self, patch):
         if isinstance(patch, _Move):
@@ -383,10 +445,17 @@ class SceneEdits:
         if isinstance(patch, _TreeChange):
             self.editor._set_subtree_present(patch.branch.native, patch.present)
             return
+        frame = self._restore_frame(patch)
         writes = []
         layer = []
         for path, value in patch.items():
             previous = self.history.current(path)
+            # The live drag supplied this key. Only its track still needs installing.
+            if value is self._pending_key:
+                self._pending_key = None
+                self.editor._apply_scene_key(path, value)
+                self.editor._accept_scene_edit(path)
+                continue
             current = self.editor._editor_prim(path)
             if self.editor._has_linked_stage:
                 layer.append((path, previous, value))
@@ -405,6 +474,8 @@ class SceneEdits:
                 self.editor._restore_editor_prim(path, value)
             if layer:
                 self.editor._apply_usd_edits(layer)
+            if frame is not None:
+                self.editor.set_scene_frame(frame)
         except Exception:
             for path, previous in reversed(restored):
                 self.editor._restore_editor_prim(path, previous)
@@ -412,6 +483,8 @@ class SceneEdits:
         finally:
             for path, _ in restored:
                 self.editor._accept_scene_edit(path)
+        if any(previous.keyed != value.keyed for _, previous, value in writes):
+            self.timeline.attach()
 
     def begin(self, kind, path):
         if self.cancelled:
@@ -419,11 +492,15 @@ class SceneEdits:
         if self.gesture is None:
             self.editor._check_document_change()
             self.collect()
-            if self.editor._has_linked_stage and (
-                kind not in ("transform", "state", "lens", "light")
-                or not self.editor._can_edit_scene_prim(path, kind == "transform")
-            ):
+            if self.editor._has_linked_stage and kind not in ("transform", "state", "lens", "light"):
                 return False
+            if not self.editor._can_edit_scene_prim(path, kind == "transform"):
+                return False
+            if self.timeline.active:
+                self.timeline.panel.set_playing(False)
+                if self.timeline.auto_key and kind == "transform":
+                    _static_ancestry(self.editor.scene.get_prim_at_path(path))
+                    self.timeline.error = ""
             self._read(path)
             self.gesture = kind, path
         return self.gesture == (kind, path)
@@ -437,19 +514,28 @@ class SceneEdits:
         self.editor._accept_scene_edit(path)
         self.gesture = None
         try:
+            if kind == "transform" and self.timeline.auto_key:
+                value = value.with_key(self.editor.scene_frame, True)
+                self._pending_key = value
+                kind = "auto_key"
             result = self.doc.ui("scene." + kind, path=path, value=value)
-            if self.editor._has_linked_stage and result["status"] == "unchanged":
+            if result["status"] == "unchanged" and (self.editor._has_linked_stage or kind == "auto_key"):
                 # A drag back to the starting pose can still replace the op stack.
-                self.editor._restore_editor_prim(path, self.history.current(path))
-        except ValueError:
-            self.editor._restore_editor_prim(path, self.history.current(path))
+                self._restore_preview(path)
+        except ValueError as error:
+            if self.timeline.auto_key:
+                self.timeline.error = str(error)
+            self._restore_preview(path)
             raise
         finally:
-            self.editor._accept_scene_edit(path)
+            self._pending_key = None
+
+    def _restore_preview(self, path):
+        self.editor._restore_editor_prim(path, self.history.current(path))
+        self.editor._accept_scene_edit(path)
 
     def cancel(self):
         _, path = self.gesture
         self.gesture = None
         self.cancelled = True
-        self.editor._restore_editor_prim(path, self.history.current(path))
-        self.editor._accept_scene_edit(path)
+        self._restore_preview(path)

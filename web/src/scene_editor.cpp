@@ -76,8 +76,8 @@ SceneEditor::SceneEditor(std::unique_ptr<SceneDocument> document)
         endFrame = state.timeline->endFrame;
         speed = state.timeline->speed;
         loop = state.timeline->loop;
-        for (auto& [path, keys] : state.timeline->tracks)
-            _tracks.emplace(find(path), std::move(keys));
+        for (const auto& [path, keys] : state.timeline->tracks)
+            _tracks.emplace(find(path), *keys);
         state.timeline.reset();
     }
 }
@@ -94,7 +94,7 @@ std::string SceneEditor::save(const Orbit& orbit) const {
     timeline.speed = speed;
     timeline.loop = loop;
     for (const auto& [prim, keys] : _tracks)
-        timeline.tracks.emplace(prim->getPath(), keys);
+        timeline.tracks.emplace(prim->getPath(), std::make_shared<const Track>(keys));
 
     const auto& doc = *assets.document;
     auto text = SceneArchive::write(assets.resources, doc.upAxis,

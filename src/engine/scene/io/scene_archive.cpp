@@ -1469,9 +1469,10 @@ void readEditor(const Node& root, SceneDocument& doc) {
         if (!prim || !prim->getParent() || path != prim->getPath() ||
             path == "/.Resources" || path.rfind("/.Resources/", 0) == 0)
             throw std::invalid_argument(path + ": invalid track target");
-        auto& track = timeline.tracks[path];
-        readTrack(item.second, path, track);
-        SceneTimeline::apply(*prim, track, timeline.frame);
+        auto track = std::make_shared<SceneTimeline::Track>();
+        readTrack(item.second, path, *track);
+        SceneTimeline::apply(*prim, *track, timeline.frame);
+        timeline.tracks.emplace(path, std::move(track));
     }
 }
 
@@ -1499,7 +1500,9 @@ void writeEditor(Node root, const std::optional<SceneViewport>& view,
     for (const auto& [path, track] : timeline.tracks) {
         if (!scene.getPrimAtPath(path))
             throw std::invalid_argument(path + ": missing track target");
-        writeTrack(node["tracks"][path], track);
+        if (!track)
+            throw std::invalid_argument(path + ": missing transform keys");
+        writeTrack(node["tracks"][path], *track);
     }
 }
 

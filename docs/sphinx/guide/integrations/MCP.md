@@ -98,7 +98,9 @@ interactive preview. A closed document ID never targets a newly opened file.
 
 The integrated editor requires revision-checked writes. Use
 `scene.set_local_transform` for static leaves and `scene.set_state` for visibility
-or active state. Legacy scene write tools are unavailable in this App.
+or active state. In native scenes, `scene.insert_key` records the local transform
+of `path` at the playhead. Use `scene.seek` with a zero-based `frame` to move it.
+Legacy scene write tools are unavailable in this App.
 Ordinary App sessions keep their existing scene tools.
 
 ### Save the current editor project
