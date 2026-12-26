@@ -9,7 +9,7 @@ import pytest
 from kangengine import UpAxis, animation, asset, tasks, visual
 
 
-def _write_skin(path, *, inconsistent=False, unit_cm=1, front_sign=1):
+def _write_skin(path, *, inconsistent=False, unit_cm=1, front_sign=1, rotated_root=False):
     def values(matrix):
         return ",".join(str(v) for v in matrix.T.ravel())
 
@@ -19,6 +19,8 @@ def _write_skin(path, *, inconsistent=False, unit_cm=1, front_sign=1):
     for slot in range(2):
         bone_bind = np.eye(4)
         bone_bind[1, 3] = slot + 1
+        if rotated_root and slot == 0:
+            bone_bind[:2, :2] = [[0, -1], [1, 0]]
         relative = np.linalg.inv(bone_bind) @ mesh_bind
         if inconsistent and slot == 1:
             relative[0, 3] += 1
@@ -96,6 +98,102 @@ Connections: {
 }}
 """
     path.write_text(text.replace("Objects:", settings + "Objects:"))
+
+
+def test_recover_parent_local_bind_without_changing_animation(tmp_path):
+    path = tmp_path / "posed.fbx"
+    _write_skin(path, rotated_root=True)
+    loader = asset.FBXLoader
+    options = dict(scale=0.5, up_axis=UpAxis.Z)
+    original = loader.load_skeleton(str(path), **options)
+    character = loader.parse(str(path), **options)
+    skin = character.skinned_meshes[0]
+    tree = loader.load_skeleton(str(path), bind_pose=True, **options)
+    with tasks.BackgroundTasks() as session:
+        request = loader.load_skeleton_async(session, str(path), bind_pose=True, **options)
+        request.wait()
+        async_tree = request.result()
+
+    for bind in (tree, async_tree):
+        rotations = np.stack([np.asarray(bind.local_rotation(i)) for i in range(2)])
+        state = animation.SkeletonState.from_rotation_and_root_translation(
+            bind, rotations, bind.local_translation(0), True
+        )
+        np.testing.assert_allclose(state.compute_global_matrices(), skin.bind_bone_matrices, atol=1e-6)
+        np.testing.assert_allclose(bind.local_translation(1), [0.5, 0, 0], atol=1e-6)
+    np.testing.assert_allclose(original.local_translation(1), [0, 0.5, 0], atol=1e-6)
+    assert not np.allclose(character.motion.frame(0).compute_global_matrices(), skin.bind_bone_matrices)
+
+
+@pytest.mark.parametrize("clip_index,skin", [(-1, True), (-1, False), (None, True)])
+def test_editor_import_keeps_bind_separate_from_the_first_sample(tmp_path, clip_index, skin):
+    path = tmp_path / "posed.fbx"
+    _write_skin(path, rotated_root=True)
+    loader = asset.FBXLoader
+    options = dict(fbx_path=str(path), scale=0.5)
+    reference = loader.parse(**options)
+    bind = loader.load_skeleton(**options, bind_pose=True)
+    options.update(clip_index=clip_index, skin=skin)
+    with tasks.BackgroundTasks() as session:
+        request = loader._parse_clip_async(session, **options)
+        request.wait()
+        background = request.result()
+
+    for result in (loader._parse_clip(**options), background):
+        assert result.bind_tree.node_names() == bind.node_names()
+        for idx in range(bind.num_joints()):
+            np.testing.assert_array_equal(result.bind_tree.local_translation(idx), bind.local_translation(idx))
+            np.testing.assert_array_equal(result.bind_tree.local_rotation(idx), bind.local_rotation(idx))
+        if clip_index is not None:
+            np.testing.assert_array_equal(
+                result.motion.local_rotations_wxyz(), reference.motion.local_rotations_wxyz()
+            )
+        else:
+            assert result.motion is None
+        meshes = result.meshes
+        assert bool(meshes) == skin
+        if skin:
+            np.testing.assert_array_equal(
+                meshes[0].bind_bone_matrices, reference.skinned_meshes[0].bind_bone_matrices
+            )
+
+
+def test_bind_pose_record_and_unweighted_end(tmp_path):
+    path = tmp_path / "pose.fbx"
+    path.write_text("""; FBX 7.4.0 project file
+FBXHeaderExtension: { FBXHeaderVersion: 1003
+ FBXVersion: 7400
+}
+Objects: {
+ Model: 1, "Model::Root", "LimbNode" { }
+ Model: 2, "Model::End", "LimbNode" {
+  Properties70: {
+   P: "Lcl Translation", "Lcl Translation", "", "A",2,0,0
+  }
+ }
+ Pose: 3, "Pose::BindPose", "BindPose" {
+  PoseNode: {
+   Node: 1
+   Matrix: *16 { a: 0,1,0,0,-1,0,0,0,0,0,1,0,0,3,0,1 }
+  }
+ }
+}
+Connections: {
+ C: "OO",1,0
+ C: "OO",2,1
+}
+""")
+    tree = asset.FBXLoader.load_skeleton(str(path), scale=1, up_axis=None, bind_pose=True)
+    rotations = np.stack([np.asarray(tree.local_rotation(i)) for i in range(2)])
+    state = animation.SkeletonState.from_rotation_and_root_translation(
+        tree, rotations, tree.local_translation(0), True
+    )
+    np.testing.assert_allclose(state.compute_global_matrices()[:, :3, 3], [[0, 3, 0], [0, 5, 0]], atol=1e-6)
+
+    # An Angle target may contain only a skeleton, without an animation stack.
+    rig = asset.FBXLoader._parse_clip(str(path), scale=1, clip_index=None)
+    assert rig.motion is None and not rig.meshes
+    assert rig.bind_tree.node_names() == tree.node_names()
 
 
 def test_units_and_target_axes_match_across_geometry_fk_and_bind(tmp_path):

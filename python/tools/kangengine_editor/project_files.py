@@ -325,6 +325,23 @@ class ProjectFiles:
         if action in ("save", "save_as"):
             self._resolve_pose(action)
             return
+        if action == "reimport":
+            edit = app.tools["Edit"]
+            # A fresh import already marks the project dirty, even before the first edit.
+            if edit.document.history.revision:
+                choice = imgui._project_prompt(
+                    "Reload the source and clear motion edits and undo history?", ["Reload"]
+                )
+                if not choice:
+                    return
+                if choice == "Cancel":
+                    self._clear_intent()
+                    return
+            self._clear_intent()
+            self.check_idle()
+            imported = path
+            app._load_motion_async(imported.path, imported, frame=edit.frame)
+            return
         if not self._confirm_unsaved(action):
             return
 

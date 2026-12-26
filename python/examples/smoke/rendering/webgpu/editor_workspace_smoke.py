@@ -228,6 +228,14 @@ def finish_load(app):
         app.update_and_draw()
 
 
+def set_unit(app, button):
+    draw_frames(app, 3)
+    click_button(app, button, colored=True)
+    app.update_and_draw()
+    finish_load(app)
+    assert not app.loading.error and not app.registry.panel_errors, app.loading.error
+
+
 def check_loading(app, directory):
     app.save_scene(directory / "empty.kscene")
     # Keep a request pending for deterministic input and automation checks.
@@ -293,11 +301,21 @@ def check_loading(app, directory):
     assert app.commands.jobs[current]["status"] == "completed", app.loading.error
     edit = app.tools["Edit"]
     assert edit.source.num_frames() == 12
+    edit._seek(5)
+    set_unit(app, "cm##import_unit")
+    edit = app.tools["Edit"]
+    assert edit.frame == 5 and edit.source.num_frames() == 12
+    assert edit.imported.scale == 0.01
+    np.testing.assert_allclose(edit.source.root_translations()[0], clip.root_translations()[0] * 0.01)
     pending = app.open_motion_async(path)
     edit.command_doc.ui("motion.set_solver", lock_root=False)
     app.update_and_draw()
     assert app.commands.jobs[pending]["status"] == "cancelled"
     assert app.tools["Edit"] is edit and edit.has_unsaved_edits()
+    with patch.object(ke.imgui, "_project_prompt", return_value="Cancel") as prompt:
+        set_unit(app, "m##import_unit")
+        assert prompt.called
+    assert app.tools["Edit"] is edit and not edit.edits.lock_root
 
     failed = app.open_motion_async(directory / "missing.bvh")
     finish_load(app)
@@ -1163,24 +1181,39 @@ def check_motion_viewer(app, directory):
     click_button(app, "Close Editing")
     assert app.active == "Viewer"
 
-    path = save_motion_bvh(directory / "walk.bvh", walking_clip())
+    path = save_motion_bvh(directory / "walk.bvh", ke.animation.scale_skeleton_motion(walking_clip(), 100))
     app._opening_motion = "Viewer"
     with patch.object(ke.imgui, "display_file_dialog",
                       side_effect=lambda key: (True, str(path)) if key == "motion" else (False, None)):
         app.update_and_draw()
     finish_load(app)
     assert app.active == "Viewer" and app.clips["skeletal"].source == path
+    height = app.clips["skeletal"].units.height
+    assert height > 100 and app.get_camera().get_far_plane() > height
+    set_unit(app, f"Use cm ({height * 0.01:.3g} m)##fix_unit")
+    np.testing.assert_allclose(app.clips["skeletal"].units.height, height * 0.01, rtol=1e-5)
     assert app.project.motion is edit.document
     app.open_project(project)
     finish_project(app)
     app.activate("Edit")
     reopened = app.tools["Edit"]
+    assert reopened.imported is None
     assert app.project.path == project and reopened.edits == edit.edits
     np.testing.assert_allclose(reopened.result.matrices[20], pose, atol=1e-5)
 
 
 def check_skinned_motion(app, directory):
+    from kangengine_editor.animation.motion_units import bind_height
+
     clip = app.clips["skeletal"]
+    bind = ke.asset.FBXLoader.load_skeleton(str(clip.source), scale=clip.imported.scale, bind_pose=True)
+    height = bind_height(bind, ke.UpAxis.Y)
+    np.testing.assert_allclose(clip.units.height, height, atol=1e-6)
+    set_unit(app, "mm##import_unit")
+    np.testing.assert_allclose(app.clips["skeletal"].units.height, height * 0.1, rtol=1e-5)
+    set_unit(app, "cm##import_unit")
+    clip = app.clips["skeletal"]
+    np.testing.assert_allclose(clip.units.height, height, rtol=1e-5)
     for name in ("Fill", "Rim"):
         assert app.scene.get_prim_at_path(f"{clip.parent.get_path()}/{name}") is None
     app.sequencer.set_current_frame(24)
@@ -1240,6 +1273,8 @@ def check_skinned_motion(app, directory):
     click_button(app, "Edit Motion", colored=True)
     edit = app.tools["Edit"]
     assert edit.frame == 24 and edit.display == "Both"
+    assert edit.imported == clip.imported and edit.document.skin.scale == 0.01
+    np.testing.assert_allclose(edit.units.height, height, atol=1e-6)
     assert edit.contacts.enabled
     foot = edit.names.index("mixamorig:RightFoot")
     edit.select_contact(foot)
@@ -1352,6 +1387,7 @@ def check_skinned_motion(app, directory):
     finish_load(app)
     direct = app.tools["Edit"]
     assert direct.surface is not None and direct.last_frame == 31
+    np.testing.assert_allclose(direct.units.height, height, atol=1e-6)
 
     # Returning to a suspended skeleton must resume its cancelled skin load.
     app.close_motion()

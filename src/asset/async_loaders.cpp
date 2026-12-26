@@ -113,13 +113,12 @@ std::unique_ptr<BackgroundTask<Animation::SkeletonTree>>
 FBXLoader::loadSkeletonAsync(BackgroundTasks& tasks, std::string fbxPath,
                              std::optional<float> scale,
                              std::optional<UpAxis> upAxis,
-                             TaskOptions options) {
-    return detail::submitLoad(tasks, std::move(options),
-                              [fbxPath = std::move(fbxPath), scale,
-                               upAxis](const detail::LoadControl& control) {
-                                  return detail::readFbxSkeleton(
-                                      fbxPath, scale, upAxis, control);
-                              });
+                             TaskOptions options, bool bindPose) {
+    return detail::submitLoad(
+        tasks, std::move(options),
+        [path = std::move(fbxPath), scale, upAxis, bindPose](const LoadControl& control) {
+            return detail::readFbxSkeleton(path, scale, upAxis, bindPose, control);
+        });
 }
 
 std::unique_ptr<BackgroundTask<std::vector<FBXAnimationClipInfo>>>

@@ -33,11 +33,12 @@ from kangengine.utils.batched_rotations import matrix_to_quat_wxyz
 
 from .. import ui
 from ..commands import Commands
-from .clip_loading import LoadedClip, default_scale, load_clip, read_clip
+from .clip_loading import ClipImport, LoadedClip, load_clip, read_clip
 from .motion_channels import MotionChannels
 from .motion_commands import describe_motion, inspect_motion, key_ref, motion_commands
 from .motion_key_tools import motion_key_tools
 from .motion_tracks import MotionTracks, marker, pose_track, track_of
+from .motion_units import MotionUnits
 from .motion_viewer import Clip
 from .preview_stage import (
     SINGLE_VIEW_OFFSET,
@@ -76,20 +77,27 @@ def _open_document(
     path: Path | None = None,
     scale: float | None = None,
     still_frames: int | None = None,
-) -> tuple[MotionDocument, LoadedClip | None]:
-    if path is not None and path.suffix.lower() == ".npz":
-        if still_frames is not None or scale is not None:
-            raise ValueError("Load saved projects without --scale or --still-frames")
-        return MotionDocument.load(path), None
-    if path is not None and scale is None:
-        scale = default_scale(path)
-    clip = LoadedClip(walking_clip()) if path is None else read_clip(path, scale)
-    return _document_from_clip(clip, path, scale, still_frames)
+) -> tuple[MotionDocument, LoadedClip | None, ClipImport | None]:
+    if path is None:
+        return _document_from_clip(LoadedClip(walking_clip()), None, still_frames)
+    imported = ClipImport.for_edit(path, scale, still_frames)
+    if imported is None:
+        return MotionDocument.load(path), None, None
+    return _document_from_clip(imported.read(), imported)
 
 
-def _document_from_clip(clip: LoadedClip, path, scale, still_frames):
+def _document_from_clip(clip: LoadedClip, imported: ClipImport | None, still_frames=None):
     motion = clip.motion
-    skin = FBXSkin(str(path.resolve()), scale) if clip.meshes else None
+    skin = None
+    if imported:
+        imported = imported.measured(clip)
+        still_frames = imported.still_frames
+    if clip.meshes:
+        skin = FBXSkin(str(imported.path), imported.scale, imported.clip_index, imported.coordinates)
+    if imported and imported.coordinates != _EDIT_COORDINATES:
+        motion = ke.animation.convert_motion_coordinates(
+            motion, source=imported.coordinates, target=_EDIT_COORDINATES
+        )
 
     if still_frames is not None:
         if still_frames < 1:
@@ -101,7 +109,7 @@ def _document_from_clip(clip: LoadedClip, path, scale, still_frames):
             motion.fps(),
             motion.motion_name(),
         )
-    return MotionDocument(motion, skin=skin), clip if skin else None
+    return MotionDocument(motion, skin=skin), clip if skin else None, imported
 
 
 def _rotation_wxyz(rotation: np.ndarray) -> tuple[float, float, float, float]:
@@ -119,7 +127,7 @@ class MotionEditor:
         return matrices, result
 
     def __init__(
-        self, app, document: MotionDocument, *, frame: int = 0, commands=None,
+        self, app, document: MotionDocument, *, frame: int = 0, commands=None, imported=None,
         prepared: tuple[np.ndarray, Evaluation] | None = None,
     ) -> None:
         self.app = app
@@ -130,6 +138,9 @@ class MotionEditor:
         self.skin_basis = None
         self.display = "Skeleton"
         self.source = document.source
+        self.imported = imported
+        if imported:
+            self.units = MotionUnits(imported.bind_height_m)
         self.names = self.source.node_names()
         self.joints = ui.SearchPicker(self.names)
         self.parents = np.asarray(self.source.skeleton_tree.parent_indices())
@@ -923,10 +934,15 @@ class MotionEditor:
         if path is None and self.document.skin:
             title = Path(self.document.skin.path).name
         state = "Saved" if path else "Original"
-        detail = (
-            f"Editing paused at frame {self.frame}" if paused
-            else f"Frame {self.frame} / {self.last_frame}   /   {self.source.fps():g} fps"
-        )
+        if paused:
+            detail = f"Editing paused at frame {self.frame}"
+        elif self.imported:
+            detail = (
+                f"Height {self.units.height:.3g} m  /  {self.frame}/{self.last_frame}"
+                f"  /  {self.source.fps():g} fps"
+            )
+        else:
+            detail = f"Frame {self.frame} / {self.last_frame}   /   {self.source.fps():g} fps"
         ui.summary(
             title, detail,
             badge="Unsaved" if dirty else state,
@@ -1494,6 +1510,10 @@ class MotionEditor:
 
     def draw(self, panel: str) -> None:
         try:
+            if panel == "Motion Tools" and self.imported and self.pending is None:
+                scale = self.units.draw(self.imported.scale, compact=True)
+                if scale is not None:
+                    self.app.files.request("reimport", replace(self.imported, scale=scale))
             if panel == "Motion Tools" and self.surface is not None:
                 mode = motion_display(self.display)
                 if mode != self.display:

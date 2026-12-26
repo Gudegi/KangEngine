@@ -12,6 +12,7 @@
 #include <Eigen/Geometry>
 
 #include <array>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -94,6 +95,15 @@ struct FBXImportResult {
     ImportDiagnostics diagnostics;
 };
 
+namespace detail {
+// A target rig can have skin without a clip. IK only needs motion and bind.
+struct FbxClip {
+    std::optional<Animation::SkeletonMotion> motion;
+    std::shared_ptr<Animation::SkeletonTree> bindTree;
+    std::vector<std::shared_ptr<FBXSkinnedMeshInfo>> meshes;
+};
+} // namespace detail
+
 // Imports in meters and right-handed Y-up by default. A numeric scale
 // replaces the file's unit conversion. A null upAxis keeps the source axes.
 class FBXLoader {
@@ -104,7 +114,7 @@ class FBXLoader {
     loadSkeletonAsync(BackgroundTasks& tasks, std::string fbxPath,
                       std::optional<float> scale = std::nullopt,
                       std::optional<UpAxis> upAxis = UpAxis::Y,
-                      TaskOptions options = {});
+                      TaskOptions options = {}, bool bindPose = false);
 
     static std::unique_ptr<BackgroundTask<std::vector<FBXAnimationClipInfo>>>
     loadAnimationClipInfosAsync(BackgroundTasks& tasks, std::string fbxPath,
@@ -131,10 +141,11 @@ class FBXLoader {
                                std::optional<UpAxis> upAxis = UpAxis::Y,
                                TaskOptions options = {});
 
+    // Opt in to skin/pose bind transforms instead of authored node defaults.
     static Animation::SkeletonTree
     loadSkeleton(const std::string& fbxPath,
                  std::optional<float> scale = std::nullopt,
-                 std::optional<UpAxis> upAxis = UpAxis::Y);
+                 std::optional<UpAxis> upAxis = UpAxis::Y, bool bindPose = false);
 
     static std::vector<FBXAnimationClipInfo>
     loadAnimationClipInfos(const std::string& fbxPath);

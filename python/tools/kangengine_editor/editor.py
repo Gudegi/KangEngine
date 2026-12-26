@@ -737,37 +737,40 @@ class Editor(MotionTools, SceneEditor):
 
         self.loading.cancel()
         path = Path(path) if path else None
-        document, skin = _open_document(path, scale, still_frames)
-        return self._install_document(path, document, skin)
+        return self._install_document(path, *_open_document(path, scale, still_frames))
 
     def open_motion_async(self, path, *, scale=None, still_frames=None):
         """Read a saved motion, BVH or skinned FBX while the preview keeps running."""
-        from .animation.clip_loading import default_scale, load_clip
+        from .animation.clip_loading import ClipImport
+
+        path = Path(path).expanduser()
+        return self._load_motion_async(path, ClipImport.for_edit(path, scale, still_frames))
+
+    def _load_motion_async(self, path, imported, *, frame=0):
         from .animation.motion_editor import (
             LinkedSkin, MotionEditor, _document_from_clip, _open_document,
         )
 
         self._check_document_change()
-        path = Path(path).expanduser()
 
         def load():
-            if path.suffix.lower() == ".npz":
-                document, skin = yield self.files.worker.submit(
-                    _open_document, path, scale, still_frames
-                )
+            if imported is None:
+                document, skin, settings = yield self.files.worker.submit(_open_document, path)
                 if document.skin is not None:
                     skin = yield from LinkedSkin.load(self, document.skin)
             else:
-                factor = default_scale(path) if scale is None else scale
-                clip = yield from load_clip(self, path, factor)
-                document, skin = _document_from_clip(clip, path, factor, still_frames)
+                clip = yield from imported.load(self)
+                document, skin, settings = _document_from_clip(clip, imported)
             prepared = yield self.files.worker.submit(MotionEditor.prepare_motion, document)
-            self._install_document(path, document, skin, prepared=prepared)
+            self._install_document(path, document, skin, settings, frame=frame, prepared=prepared)
 
         return self.loading.start(path.name, load(), document=self.commands.documents.get("Edit"))
 
-    def _install_document(self, path, document, skin, *, prepared=None):
-        editor = self._edit_document(document, skin=skin, prepared=prepared)
+    def _install_document(self, path, document, skin, imported, *, frame=0, prepared=None):
+        editor = self._edit_document(
+            document, skin=skin, prepared=prepared, imported=imported,
+            frame=min(frame, document.source.num_frames() - 1),
+        )
         if path and not self.hide_ui:
             self._remember_editor_file(str(path))
         return editor
@@ -788,7 +791,7 @@ class Editor(MotionTools, SceneEditor):
         )
         skin = clip if isinstance(clip.visual, ke.visual.SkinnedSurface) else None
         editor = self._edit_document(
-            MotionDocument(motion, skin=clip.skin), frame=frame, skin=skin
+            MotionDocument(motion, skin=clip.skin), frame=frame, skin=skin, imported=clip.imported
         )
         if self.contacts.enabled:
             editor.command_doc.ui("motion.set_contacts", enabled=True,
@@ -797,12 +800,12 @@ class Editor(MotionTools, SceneEditor):
                 editor.select_contact(self.contacts.selected_joint)
         return editor
 
-    def _edit_document(self, document, *, frame=0, skin=None, prepared=None):
+    def _edit_document(self, document, *, frame=0, skin=None, prepared=None, imported=None):
         from .animation.motion_editor import MotionEditor
 
         # Keep the outgoing preview and command bindings until setup succeeds.
         self._check_document_change()
-        editor = MotionEditor(self, document, frame=frame, prepared=prepared)
+        editor = MotionEditor(self, document, frame=frame, prepared=prepared, imported=imported)
         old = self.tools.get("Edit")
         previous = self.active
         if previous == "Edit":

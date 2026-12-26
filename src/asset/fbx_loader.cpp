@@ -176,10 +176,63 @@ Eigen::Quaternionf rotationFromFbx(const ufbx_quat& q) {
     return Eigen::Quaternionf(q.w, q.x, q.y, q.z).normalized();
 }
 
+std::vector<ufbx_transform> bindTransforms(const ufbx_scene& scene,
+                                           const SkeletonNodes& joints) {
+    // Match the matrices used by skinning, even when the default take is posed.
+    std::vector<const ufbx_matrix*> clusters(scene.nodes.count, nullptr);
+    for (const auto* cluster : scene.skin_clusters) {
+        const auto* node = cluster->bone_node;
+        const auto& matrix = cluster->bind_to_world;
+        // ufbx leaves missing TransformLink data zeroed.
+        if (!node || std::all_of(std::begin(matrix.v), std::end(matrix.v),
+                                 [](double v) { return v == 0.0; }))
+            continue;
+        auto& bind = clusters[node->typed_id];
+        if (bind) {
+            for (size_t i = 0; i < 12; ++i) {
+                const double a = bind->v[i], b = matrix.v[i];
+                if (std::abs(a - b) > 1e-5 * std::max(1.0, std::abs(a)))
+                    throw std::runtime_error(fmt::format(
+                        "Conflicting FBX bind matrices for '{}'", nodeName(*node)));
+            }
+        }
+        bind = &matrix;
+    }
+
+    std::vector<ufbx_matrix> world(joints.nodes.size());
+    std::vector<ufbx_transform> local(joints.nodes.size());
+    for (size_t i = 0; i < joints.nodes.size(); ++i) {
+        const auto* node = joints.nodes[i];
+        const int parent = joints.parents[i];
+        const auto& parentWorld = parent < 0 ? ufbx_identity_matrix : world[parent];
+        const auto* bind = clusters[node->typed_id];
+        if (!bind && node->bind_pose) {
+            if (const auto* pose = ufbx_get_bone_pose(node->bind_pose, node))
+                bind = &pose->bone_to_world;
+        }
+        // Unweighted ends and helpers inherit their recovered parent.
+        world[i] = bind ? *bind : ufbx_matrix_mul(&parentWorld, &node->node_to_parent);
+        const double determinant = ufbx_matrix_determinant(&world[i]);
+        if (!std::isfinite(determinant) || determinant == 0.0 ||
+            !std::isfinite(world[i].m03) || !std::isfinite(world[i].m13) ||
+            !std::isfinite(world[i].m23))
+            throw std::runtime_error(fmt::format(
+                "Invalid FBX bind transform for '{}'", nodeName(*node)));
+        if (!bind) {
+            local[i] = node->local_transform;
+            continue;
+        }
+        const auto inverse = ufbx_matrix_invert(&parentWorld);
+        const auto relative = ufbx_matrix_mul(&inverse, bind);
+        local[i] = ufbx_matrix_to_transform(&relative);
+    }
+    return local;
+}
+
+template <typename LocalTransform>
 SkeletonTree skeletonFromNodes(SkeletonNodes& joints,
                                const std::string& fbxPath, float scale,
-                               const ufbx_anim* anim = nullptr,
-                               double time = 0.0) {
+                               LocalTransform localTransform) {
     if (joints.nodes.empty()) {
         throw std::runtime_error(fmt::format(
             "FBX file '{}' has no importable transform nodes", fbxPath));
@@ -190,10 +243,9 @@ SkeletonTree skeletonFromNodes(SkeletonNodes& joints,
     std::vector<Eigen::Quaternionf> rotations;
     translations.reserve(joints.nodes.size());
     rotations.reserve(joints.nodes.size());
-    for (const ufbx_node* node : joints.nodes) {
-        const auto transform = anim ? ufbx_evaluate_transform(anim, node, time)
-                                    : node->local_transform;
-        names.push_back(nodeName(*node));
+    for (size_t i = 0; i < joints.nodes.size(); ++i) {
+        const auto transform = localTransform(i);
+        names.push_back(nodeName(*joints.nodes[i]));
         translations.push_back(
             translationFromFbx(transform.translation, scale));
         rotations.push_back(rotationFromFbx(transform.rotation));
@@ -201,6 +253,12 @@ SkeletonTree skeletonFromNodes(SkeletonNodes& joints,
     return SkeletonTree(std::move(names), std::move(joints.parents),
                         std::move(translations), std::move(rotations),
                         std::vector<int>(joints.nodes.size(), 0));
+}
+
+SkeletonTree bindSkeletonFromNodes(const ufbx_scene& scene, SkeletonNodes joints,
+                                   const std::string& path, float scale) {
+    const auto bind = bindTransforms(scene, joints);
+    return skeletonFromNodes(joints, path, scale, [&](size_t i) { return bind[i]; });
 }
 
 struct AnimationClips {
@@ -807,7 +865,8 @@ SkeletonMotion loadMotionFromScene(const std::string& fbxPath,
                                    const ufbx_scene& scene,
                                    const AnimationClips& clips, int clipIndex,
                                    float fps, float scale,
-                                   const detail::LoadControl& control = {}) {
+                                   const detail::LoadControl& control,
+                                   std::shared_ptr<SkeletonTree>* bindSkeleton = nullptr) {
     clipIndex = resolveClipIndex(clips, clipIndex);
 
     const FBXAnimationClipInfo& clip = clips.infos[clipIndex];
@@ -832,8 +891,13 @@ SkeletonMotion loadMotionFromScene(const std::string& fbxPath,
     // rotations.
     const ufbx_anim* anim = clips.stacks[clipIndex]->anim;
     auto joints = orderedImportNodes(scene);
-    auto tree = std::make_shared<SkeletonTree>(
-        skeletonFromNodes(joints, fbxPath, scale, anim, start));
+    if (bindSkeleton)
+        *bindSkeleton = std::make_shared<SkeletonTree>(
+            bindSkeletonFromNodes(scene, joints, fbxPath, scale));
+    auto tree = std::make_shared<SkeletonTree>(skeletonFromNodes(
+        joints, fbxPath, scale, [&](size_t i) {
+            return ufbx_evaluate_transform(anim, joints.nodes[i], start);
+        }));
 
     // The first sample already contains all static joints. Only the root
     // needs a full transform after that, including animated pivot offsets.
@@ -1099,18 +1163,24 @@ std::vector<FBXSkinnedMeshInfo> loadSkinnedMeshesFromScene(
 
 SkeletonTree FBXLoader::loadSkeleton(const std::string& fbxPath,
                                      std::optional<float> scale,
-                                     std::optional<UpAxis> upAxis) {
-    return detail::readFbxSkeleton(fbxPath, scale, upAxis, {});
+                                     std::optional<UpAxis> upAxis, bool bindPose) {
+    return detail::readFbxSkeleton(fbxPath, scale, upAxis, bindPose, {});
 }
 
 SkeletonTree detail::readFbxSkeleton(const std::string& fbxPath,
                                      std::optional<float> scale,
                                      std::optional<UpAxis> upAxis,
+                                     bool bindPose,
                                      const LoadControl& control) {
     auto scene = loadSceneOrThrow(fbxPath, LoadContent::Skeleton, upAxis,
                                   nullptr, control);
     auto joints = orderedImportNodes(*scene);
-    return skeletonFromNodes(joints, fbxPath, importScale(*scene, scale));
+    const float unitScale = importScale(*scene, scale);
+    if (bindPose)
+        return bindSkeletonFromNodes(*scene, std::move(joints), fbxPath, unitScale);
+    return skeletonFromNodes(joints, fbxPath, unitScale, [&](size_t i) {
+        return joints.nodes[i]->local_transform;
+    });
 }
 
 std::vector<FBXAnimationClipInfo>
@@ -1228,6 +1298,36 @@ FBXImportResult FBXLoader::parseWithBind(const std::string& motionFbxPath,
                                          std::optional<UpAxis> upAxis) {
     return detail::readFbx(motionFbxPath, bindFbxPath, clipIndex, fps, scale,
                            upAxis, {});
+}
+
+detail::FbxClip detail::readFbxClip(const std::string& path, float scale,
+                                    std::optional<int> clipIndex, bool skin,
+                                    const LoadControl& control) {
+    FbxClip result;
+    ImportDiagnostics diagnostics;
+    control.progress("reading");
+    const auto content = !clipIndex ? LoadContent::Meshes
+                                    : skin ? LoadContent::Character : LoadContent::Motion;
+    auto scene = loadSceneOrThrow(path, content, UpAxis::Y, &diagnostics, control);
+    const float unitScale = importScale(*scene, scale);
+    if (clipIndex) {
+        result.motion = loadMotionFromScene(path, *scene, clipsFromScene(*scene),
+                                            *clipIndex, -1.f, unitScale, control,
+                                            &result.bindTree);
+    } else {
+        result.bindTree = std::make_shared<SkeletonTree>(bindSkeletonFromNodes(
+            *scene, orderedImportNodes(*scene), path, unitScale));
+    }
+
+    if (skin) {
+        auto meshes = loadSkinnedMeshesFromScene(path, *scene, unitScale, &diagnostics, control);
+        result.meshes.reserve(meshes.size());
+        for (auto& mesh : meshes)
+            result.meshes.push_back(std::make_shared<FBXSkinnedMeshInfo>(std::move(mesh)));
+    }
+    control.check();
+    diagnostics.printWarnings("FBXLoader " + path);
+    return result;
 }
 
 FBXImportResult detail::readFbx(const std::string& motionFbxPath,

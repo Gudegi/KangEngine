@@ -534,6 +534,10 @@ legacy motion NPZ versions 1 through 5. BVH export contains the evaluated motion
 In **Motion Tools**, choose **Edit Motion** to start editing the loaded
 skeletal clip at the current frame. You can also choose **Open for Editing...**
 for a BVH, FBX, or saved NPZ project, or **Edit a Walk** to try a walking clip.
+
+Save motion edits before changing the BVH or FBX unit (**m**, **cm** or **mm**).
+Changing units reloads the clip and clears undo history.
+
 Skinned characters start in **Both**. You can switch views during a drag
 preview without changing the pose. In **Mesh**, use the **Joint** list to
 select a different joint. In **Skeleton** or **Both**, you can also click a

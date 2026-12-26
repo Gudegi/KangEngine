@@ -15,8 +15,10 @@
 #include "asset/bvh_loader.hpp"
 #include "asset/fbx_loader.hpp"
 #include "asset/heightmap_loader.hpp"
+#include "asset/loader_readers.hpp"
 #include "asset/mesh_loader.hpp"
 #include "asset/mjcf_loader.hpp"
+#include "asset/submit_load.hpp"
 #include "asset/urdf_loader.hpp"
 #include "asset/usd_loader.hpp"
 #include "animation/skeleton_math.hpp"
@@ -908,15 +910,46 @@ void bind_asset(py::module& m) {
         asset, "FBXSkinLoadTask", "Pending list[FBXSkinnedMeshInfo] result.");
     Bindings::bindTaskResult<FBXCharacterData>(
         asset, "FBXCharacterLoadTask", "Pending FBXCharacterData result.");
+    using Asset::detail::FbxClip;
+    py::class_<FbxClip>(asset, "_FbxClip")
+        .def_property_readonly("motion", [](const FbxClip& clip) { return clip.motion; })
+        .def_readonly("bind_tree", &FbxClip::bindTree)
+        .def_readonly("meshes", &FbxClip::meshes);
+    Bindings::bindTaskResult<FbxClip>(asset, "_FbxClipTask", "Pending editor FBX import.");
     py::class_<FBXLoader>(asset, "FBXLoader",
                           "Loader for FBX skeletons, motions, and meshes.")
         .def_static(
+            "_parse_clip",
+            [](std::string path, float scale, std::optional<int> clipIndex, bool skin) {
+                return Asset::detail::readFbxClip(path, scale, clipIndex, skin, {});
+            },
+            py::arg("fbx_path"), py::arg("scale"), py::kw_only(),
+            py::arg("clip_index") = -1, py::arg("skin") = true,
+            py::call_guard<py::gil_scoped_release>())
+        .def_static(
+            "_parse_clip_async",
+            [](BackgroundTasks& tasks, std::string path, float scale,
+               std::optional<int> clipIndex, bool skin) {
+                return Asset::detail::submitLoad(
+                    tasks, {}, [path = std::move(path), scale, clipIndex, skin](
+                                   const Asset::detail::LoadControl& control) {
+                        return Asset::detail::readFbxClip(path, scale, clipIndex, skin, control);
+                    });
+            },
+            py::arg("tasks"), py::arg("fbx_path"), py::arg("scale"),
+            py::kw_only(), py::arg("clip_index") = -1, py::arg("skin") = true)
+        .def_static(
             "load_skeleton_async",
-            loaderTask<std::string, std::optional<float>,
-                       std::optional<UpAxis>>(&FBXLoader::loadSkeletonAsync),
+            [](BackgroundTasks& tasks, std::string path,
+               std::optional<float> scale, std::optional<UpAxis> upAxis,
+               bool bindPose, TaskPriority priority, const py::sequence& after) {
+                return FBXLoader::loadSkeletonAsync(
+                    tasks, std::move(path), scale, upAxis,
+                    Bindings::taskOptions(priority, after), bindPose);
+            },
             py::arg("tasks"), py::arg("fbx_path"),
             py::arg("scale") = py::none(), py::kw_only(),
-            py::arg("up_axis") = UpAxis::Y,
+            py::arg("up_axis") = UpAxis::Y, py::arg("bind_pose") = false,
             py::arg("priority") = TaskPriority::Normal,
             py::arg("after") = py::tuple(),
             "Run load_skeleton on the task queue.")
@@ -962,7 +995,8 @@ void bind_asset(py::module& m) {
         .def_static("load_skeleton", &FBXLoader::loadSkeleton,
                     py::arg("fbx_path"), py::arg("scale") = py::none(),
                     py::kw_only(), py::arg("up_axis") = UpAxis::Y,
-                    "Load only the skeleton hierarchy from an FBX file.")
+                    py::arg("bind_pose") = false,
+                    "Load the FBX hierarchy with node defaults or the skin bind pose.")
         .def_static("load_animation_clip_infos",
                     &FBXLoader::loadAnimationClipInfos, py::arg("fbx_path"),
                     "List animation clips available in an FBX file.")

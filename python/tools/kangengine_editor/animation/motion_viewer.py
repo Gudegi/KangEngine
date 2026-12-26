@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 import weakref
@@ -19,7 +19,8 @@ from kangengine.utils.batched_rotations import matrix_to_quat_wxyz
 from .. import ui
 from ..commands import Commands
 from ..loading import Loading
-from .clip_loading import default_scale, load_clip, read_clip
+from .clip_loading import ClipImport, default_scale
+from .motion_units import MotionUnits
 from .preview_stage import (
     SINGLE_VIEW_OFFSET,
     frame_preview,
@@ -69,12 +70,16 @@ class Clip:
     display: str = "Mesh"
     overlay: visual.SkeletalVisual | None = None
     rotation: torch.Tensor | None = None
+    imported: ClipImport | None = None
+    units: MotionUnits | None = field(init=False, default=None)
     displayed: animation.SkeletonMotion = field(init=False)
     translation: np.ndarray = field(init=False)
     lower: np.ndarray = field(init=False)
     upper: np.ndarray = field(init=False)
 
     def __post_init__(self) -> None:
+        if self.imported:
+            self.units = MotionUnits(self.imported.bind_height_m)
         self.set_displayed(self.motion)
         self.translation = np.zeros(3, dtype=np.float32)
 
@@ -250,38 +255,43 @@ class MotionTools:
         stage = f"{self._motion_preview_root()}/Studio"
         self.floor = studio_floor(self, f"{stage}/Floor", ke.UpAxis.Y)
 
-    def _open_skeletal(self, *, background):
-        source = _file(self.skeletal_path, "BVH or FBX motion")
-        suffix = source.suffix.lower()
-        scale = _scale(self.skeletal_scale, default_scale(source))
-        clip_idx = int(self.fbx_clip) if suffix == ".fbx" else -1
-        coordinates = self.skeletal_coordinates
-        armature = self.bvh_armature
+    def _open_skeletal(self, *, background, imported=None):
+        if imported is None:
+            source = _file(self.skeletal_path, "BVH or FBX motion")
+            current = self.clips.get("skeletal")
+            scale = (
+                current.imported.scale if current and current.imported and current.source == source
+                else _scale(self.skeletal_scale, default_scale(source))
+            )
+            imported = ClipImport(
+                source, scale, self.skeletal_coordinates,
+                clip_index=int(self.fbx_clip) if source.suffix.lower() == ".fbx" else -1,
+                armature=self.bvh_armature,
+            )
 
         def install(result):
-            self._install_clip(
-                "skeletal", self._skeletal_clip, source, scale, clip_idx, coordinates, result
-            )
+            self._install_clip("skeletal", self._skeletal_clip, imported, result)
 
         def load():
-            result = yield from load_clip(
-                self, source, scale, clip_index=clip_idx, armature=armature
-            )
+            result = yield from imported.load(self)
             install(result)
 
         if background:
-            return self.loading.start(source.name, load(), document=self.commands.documents.get("Viewer"))
-        install(read_clip(source, scale, clip_index=clip_idx, armature=armature))
+            return self.loading.start(imported.path.name, load(), document=self.commands.documents.get("Viewer"))
+        install(imported.read())
 
-    def _skeletal_clip(self, path, source, scale, clip_idx, coordinates, result):
+    def _skeletal_clip(self, path, imported, result):
+        imported = imported.measured(result)
+        source, coordinates = imported.path, imported.coordinates
         if not result.meshes:
-            return self._skeleton_clip(path, source, result.motion, coordinates)
+            return self._skeleton_clip(path, source, result.motion, coordinates, imported)
         parent = self.scene.define_prim(path, scene.PrimType.XFORM)
         surface = result.create_surface(self, f"{path}/Skin")
         basis = coordinate_conversion_matrix(coordinates, self.stage_coordinates)
         clip = Clip(
             source, result.motion, surface, basis, parent, coordinates,
-            skin=FBXSkin(str(source), scale, clip_idx, coordinates),
+            skin=FBXSkin(str(source), imported.scale, imported.clip_index, coordinates),
+            imported=imported,
         )
         return clip, ""
 
@@ -291,12 +301,12 @@ class MotionTools:
         motion = walking_clip()
         return self._skeleton_clip(path, Path(motion.motion_name()), motion, _STAGE_COORDINATES)
 
-    def _skeleton_clip(self, path, source, motion, coordinates):
+    def _skeleton_clip(self, path, source, motion, coordinates, imported=None):
         # Keep the file axes for BVH output. Only the displayed pose belongs to the stage.
         skeleton = self._create_skeleton(path, motion, self.create_standard_materials().common)
         basis = coordinate_conversion_matrix(coordinates, self.stage_coordinates)
         rotation = matrix_to_quat_wxyz(torch.from_numpy(basis))
-        return Clip(source, motion, skeleton, basis, coordinates=coordinates, rotation=rotation), ""
+        return Clip(source, motion, skeleton, basis, coordinates=coordinates, rotation=rotation, imported=imported), ""
 
     def _create_skeleton(self, path, motion, material):
         points = np.asarray(motion.frame(0).compute_global_matrices())[:, :3, 3]
@@ -564,10 +574,10 @@ class MotionTools:
         selected = self.dialogs.selected(field_name)
         setattr(self, field_name, value if selected is None else selected)
 
-    def _try_load(self, slot):
+    def _try_load(self, slot, *, imported=None):
         try:
-            if slot == "skeletal" and self.render_backend == "native":
-                return self._open_skeletal(background=True)
+            if slot == "skeletal":
+                return self._open_skeletal(background=self.render_backend == "native", imported=imported)
             self._replace(slot)
         except Exception as error:
             if slot == "skeletal":
@@ -638,6 +648,11 @@ class MotionTools:
                 self._install_clip("skeletal", self._walk)
             ui.hint("BVH or FBX   /   Space to play or pause")
         self._slot_controls("skeletal")
+        clip = self.clips.get("skeletal")
+        if clip and clip.imported:
+            scale = clip.units.draw(clip.imported.scale)
+            if scale is not None:
+                self._try_load("skeletal", imported=replace(clip.imported, scale=scale))
         if imgui.collapsing_header("Import settings##character"):
             self._character_settings()
 
@@ -717,7 +732,6 @@ class MotionTools:
 
         self.skeletal_path = ui.text_input("Motion file", self.skeletal_path)
         self.skeletal_coordinates = coordinates("Motion axes", self.skeletal_coordinates)
-        self.skeletal_scale = ui.text_input("Scale (blank = auto)", self.skeletal_scale)
         if Path(self.skeletal_path).suffix.lower() == ".fbx":
             self.fbx_clip = ui.text_input("FBX clip (-1 = auto)", self.fbx_clip)
         else:
