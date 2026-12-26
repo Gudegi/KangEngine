@@ -40,6 +40,7 @@ from kangengine import imgui
 
 from .. import ui
 from .preview_stage import PreviewStage, joint_bounds
+from .motion_units import MotionUnits, bind_height, joint_height
 from .retarget_editor_common import (
     JOINT_RADIUS,
     PREVIEW_FRAMES,
@@ -214,7 +215,7 @@ class IKRetargetConfigEditor:
         self.stage.set_camera([2.5, -4.5, 1.8], [0.0, 0.0, 1.0])
         self.app.create_standard_materials()
         if self.config_path_text:
-            self._try_load_config(background=background)
+            self.open_config(self.config_path_text, background=background)
         elif self.source_path_text:
             if background:
                 self._request_source()
@@ -343,6 +344,7 @@ class IKRetargetConfigEditor:
                 app=self.app, path=path, material=self.app.standard_materials.pbr
             )
             state = self._show_target_pose(target, mapper, rest_q, x)
+            height = joint_height(state, ke.UpAxis.Z)
             if pair is None and self.view_mode is RetargetViewMode.PREVIEW_SOURCE:
                 target.set_visible(False)
             if self.pyroki_model is not None:
@@ -371,6 +373,7 @@ class IKRetargetConfigEditor:
         self.rest_q = rest_q
         self.target_visual = target
         self._target_state = state
+        self._target_height = height
         self._target_points = self._link_points = None
         self._robot_origin = np.zeros(3, dtype=np.float32)
         self._rest_origin = None
@@ -392,28 +395,41 @@ class IKRetargetConfigEditor:
 
     def _load_source_motion(self, path: str | Path) -> None:
         source_path = Path(path).expanduser().resolve()
-        loader = self._source_loader(source_path, self.config, self.source_settings)
+        settings = self._source_import_settings(source_path)
+        loader = self._source_loader(source_path, self.config, settings)
         self._replace_source(source_path, loader.load(source_path))
+        self.source_panel.settings = settings
 
-    def _request_source(self):
-        source = Path(self.source_path_text).expanduser().resolve()
+    def _source_import_settings(self, source, unit_scale=None):
+        if unit_scale is None and self.config is not None and source != self.source_path:
+            unit_scale = self.config.source_profile.translation_unit_scale
+        return self.source_settings.for_file(source, unit_scale=unit_scale, keep_scale=source == self.source_path)
+
+    def _request_source(self, source=None, unit_scale=None):
+        if source is None:
+            source = Path(self.source_path_text).expanduser().resolve()
+        settings = self._source_import_settings(source, unit_scale)
 
         def load():
-            loader = self._source_loader(source, self.config, self.source_settings)
-            motion, _ = yield from loader.load_async(self.app.loading.tasks, source)
-            self._replace_source(source, motion)
+            loader = self._source_loader(source, self.config, settings)
+            clip = yield from loader.load_async(self.app.loading.tasks, source)
+            self._replace_source(source, clip)
+            self.source_panel.settings = settings
 
         return self.app.loading.start(source.name, load(), document=self.editing and self.editing.doc)
 
-    def _replace_source(self, source_path, motion):
+    def _replace_source(self, source_path, clip):
         if self.source_motion is not None:
-            validate_same_skeleton(self.source_motion, motion)
-        preview = self._stage_source(motion, self._source_multiplier)
-        self._install_source(source_path, motion, preview)
+            validate_same_skeleton(self.source_motion, clip.motion)
+        preview = self._stage_source(clip.motion, self._source_multiplier)
+        self._install_source(source_path, clip, preview)
         if self.editing:
             self.editing.reopen()
 
-    def _install_source(self, source_path, motion, preview):
+    def _install_source(self, source_path, clip, preview):
+        motion = clip.motion
+        # The IK loader already applied the pair scale. Show the uncalibrated input size.
+        self.units = MotionUnits(bind_height(clip.rest_tree, ke.UpAxis.Z) / self.default_source_scale)
         if self.source_motion is not None:
             self._release_source()
             self._clear_solution()
@@ -492,7 +508,7 @@ class IKRetargetConfigEditor:
         config = ke.animation.IKRetargetConfig.load(config_path)
         settings = RetargetSourceSettings()
         settings.apply_profile(config.source_profile)
-        source = source_path = None
+        clip = source_path = None
         if self.source_path or self.source_path_text:
             source_path = (
                 self.source_path or Path(self.source_path_text).expanduser().resolve()
@@ -500,20 +516,20 @@ class IKRetargetConfigEditor:
             loader = self._source_loader(source_path, config, settings)
             if background:
                 def load():
-                    motion, _ = yield from loader.load_async(self.app.loading.tasks, source_path)
-                    self._install_config(config_path, config, settings, source_path, motion)
+                    loaded = yield from loader.load_async(self.app.loading.tasks, source_path)
+                    self._install_config(config_path, config, settings, source_path, loaded)
 
                 self.app.loading.start(config_path.name, load(), document=self.editing and self.editing.doc)
                 return
-            source = loader.load(source_path)
-        self._install_config(config_path, config, settings, source_path, source)
+            clip = loader.load(source_path)
+        self._install_config(config_path, config, settings, source_path, clip)
 
-    def _install_config(self, config_path, config, settings, source_path, source):
+    def _install_config(self, config_path, config, settings, source_path, clip):
         preview = self._create_target(
             config.target_profile,
             config.target_profile_path,
             pair=config,
-            source=source,
+            source=clip.motion if clip is not None else None,
         )
         self._saved_config = config
         self.config_path_text = str(config_path)
@@ -524,22 +540,22 @@ class IKRetargetConfigEditor:
         self.default_root_scale = config.root_position_scale
         self._reset_all()
         self.selected_auxiliary = -1
-        if source is not None:
-            self._install_source(source_path, source, preview)
+        if clip is not None:
+            self._install_source(source_path, clip, preview)
         else:
             self.status = ""
         if self.editing:
             self.editing.reopen()
 
-    def _try_load_config(self, *, background=False) -> None:
+    def open_config(self, path: str | Path, *, background=False) -> None:
         try:
-            self._load_config(self.config_path_text, background=background)
+            self._load_config(path, background=background)
         except Exception as error:
             self.status = f"Config load failed: {error}"
 
-    def _try_save(self) -> None:
+    def save_config(self, path: str | Path) -> None:
         try:
-            self._save()
+            self._save(path)
         except Exception as error:
             if self.editing:
                 self.editing.file_failed("file.save", error)
@@ -566,19 +582,14 @@ class IKRetargetConfigEditor:
         )
         self._displayed_target = key
 
-    def _save(self) -> None:
+    def _save(self, path: str | Path) -> None:
         if self.config is None:
             self.status = "Load an IK retarget config before saving."
-            return
-        if not self.output_path_text.strip():
-            self.status = "Choose an output config path before saving."
             return
         if self.editing:
             self.editing.before_save()
         config = self._working_config()
-        output_path = config_output_path(
-            Path(self.output_path_text).expanduser().resolve(), "ik"
-        )
+        output_path = config_output_path(Path(path).expanduser().resolve(), "ik")
         config.save(output_path)
         self._saved_config = config
         if self.editing:
@@ -1100,7 +1111,7 @@ class IKRetargetConfigEditor:
         )
         if changed:
             self.sequencer.set_current_frame(round(frame))
-        ui.hint("Source scale multiplier")
+        ui.hint("Retarget scale multiplier")
         imgui.set_next_item_width(-1)
         changed, scale_multiplier = imgui.slider_float(
             "##source_multiplier", self._source_multiplier, 0.01, 100.0
@@ -1426,14 +1437,15 @@ class IKRetargetConfigEditor:
 
     def _render_inputs(self):
         row = ui.ButtonRow(("Open source...", "Open pair..."))
-        if self.source_panel.choose(
+        profile_scale = self.config.source_profile.translation_unit_scale if self.config else None
+        chosen = self.source_panel.choose(
             self.dialogs,
             row=row,
             loaded=self.source_motion is not None,
             filters="Motion files{.bvh,.fbx}",
-            use_defaults=self.config is None,
-        ):
-            self._request_source()
+        )
+        if chosen:
+            self._request_source(chosen, profile_scale)
         path = self.dialogs.choose(
             "pair_config",
             "Open pair",
@@ -1443,15 +1455,22 @@ class IKRetargetConfigEditor:
             row=row,
         )
         if path:
-            self.config_path_text = path
-            self._try_load_config(background=True)
+            self.app.files.request("IK", path)
         ui.property_row(
             "Source", self.source_path.name if self.source_path else "BVH / FBX"
         )
+        if self.source_motion is not None:
+            scale = self.units.draw(self.source_settings.translation_unit_scale)
+            if scale is not None:
+                self._request_source(self.source_path, scale)
+            if profile_scale is not None and self.source_settings.translation_unit_scale != profile_scale:
+                ui.hint(f"Clip override only. The pair profile uses {profile_scale:g}.")
         ui.property_row(
             "Robot",
             self.target_profile.name if self.target_profile else "From pair config",
         )
+        if self.target_visual is not None:
+            ui.property_row("Robot height", f"{self._target_height:.3g} m")
         if self.config is None:
             ui.hint("A pair JSON loads the robot and link mappings together.")
         else:
@@ -1461,7 +1480,7 @@ class IKRetargetConfigEditor:
         if self.source_panel.render_options():
             self._request_source()
         if self.source_motion is not None:
-            factor = quick_scale("Source", self._source_multiplier)
+            factor = quick_scale("Retarget", self._source_multiplier)
             if factor is not None:
                 self._multiply_source_scale(factor)
         self.target_profile_path_text = ui.text_input(
@@ -1645,8 +1664,7 @@ class IKRetargetConfigEditor:
                 row=row,
             )
             if path:
-                self.output_path_text = path
-                self._try_save()
+                self.save_config(path)
             if row.button("Reset edits", "warning"):
                 self._reset_all()
             if self.has_unsaved_edits():

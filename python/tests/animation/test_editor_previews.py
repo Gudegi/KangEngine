@@ -1,6 +1,7 @@
 """Check editor playback with the native clock and no graphics context."""
 
 from dataclasses import replace
+import json
 from pathlib import Path
 import sys
 from threading import Event
@@ -23,15 +24,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from animation.dataset_motion_viewer import DatasetMotionViewer
 from animation.view_articulation_motion import ArticulationMotionViewer
 from kangengine_editor.animation import ik_retarget_editor
-from kangengine_editor.animation.angle_retarget_editor import RetargetEditor
+from kangengine_editor.animation.angle_retarget_editor import EditableSkeleton, RetargetEditor
+from kangengine_editor.animation.clip_loading import LoadedClip
 from kangengine_editor.animation.ik_retarget_editor import IKRetargetConfigEditor
 from kangengine_editor.animation.motion_editor import MotionDocument, MotionEditor
 from kangengine_editor.animation.motion_viewer import Clip, MotionTools
 from kangengine_editor.animation.preview_stage import PreviewStage
+from kangengine_editor.animation.retarget_commands import AngleEdits, Calibration, RobotEdits
 from kangengine_editor.animation.retarget_editor_common import (
     PairBrowser, RetargetMotionPreview, RetargetViewMode,
 )
+from kangengine_editor.animation.retarget_joints import auto_map_joints
+from kangengine_editor.animation.retarget_pose import align_arms
+from kangengine_editor.commands import Commands
 from kangengine_editor.editor import Editor
+from kangengine_editor.loading import Loading
 from kangengine_editor.project_files import ProjectFiles
 
 
@@ -167,10 +174,11 @@ def ik(monkeypatch):
     app.scene.native.get_prim_at_path.return_value = None
     monkeypatch.setattr(ke.visual.SkeletalVisual, "define", Mock(side_effect=Mock))
     editor._source_loader = Mock(
-        return_value=SimpleNamespace(load=lambda path: walking_clip())
+        return_value=SimpleNamespace(load=lambda path: LoadedClip(walking_clip()))
     )
     editor._load_source_motion("a.bvh")
     editor.config = SimpleNamespace(
+        source_profile=ke.animation.MotionSourceProfile("walk"),
         translation_scale=1.0,
         link_mappings=[],
         auxiliary_points=[],
@@ -490,6 +498,113 @@ def g1_editor(monkeypatch):
     return editor
 
 
+@pytest.mark.parametrize("pair", [
+    "mixamo_to_kw5", "soma_to_kw5", "smpl_to_kw4", "smpl_to_kw5", "smpl_to_g1",
+])
+def test_angle_auto_mapping_matches_reference_pairs_in_both_directions(pair):
+    directory = Path(__file__).resolve().parents[3] / "assets/retarget/angle/pairs"
+    # Only the names go into the matcher. The saved pair is the expected result.
+    data = json.loads((directory / f"{pair}_angle_retarget.json").read_text())
+    sources = list(data["source_bind_local_wxyz"])
+    targets = list(data["target_bind_local_wxyz"])
+    expected = data["joint_map"]
+    assert auto_map_joints(sources, targets, {}) == expected
+    assert auto_map_joints(targets, sources, {}) == {v: k for k, v in expected.items()}
+    assert auto_map_joints(sources, sources, {}) == {name: name for name in sources}
+
+
+def test_angle_auto_mapping_keeps_manual_pairs_and_skips_ambiguous_names():
+    sources = ["rig:LeftShoulder", "rig:LeftArm", "rig:LeftForeArm", "rig:LeftHand",
+               "a:Neck", "b:Neck", "Root", "L_Toe", "Face|Jaw"]
+    targets = ["LeftShoulder", "LeftElbow", "LeftWrist", "Neck", "Hips",
+               "first:LeftToe", "second:LeftToe", "face/jaw"]
+    existing = {"rig:LeftArm": "LeftElbow"}
+    result = auto_map_joints(sources, targets, existing)
+    assert existing == {"rig:LeftArm": "LeftElbow"}
+    assert result == existing | {"rig:LeftHand": "LeftWrist", "Root": "Hips", "Face|Jaw": "face/jaw"}
+    assert auto_map_joints(sources[::-1], targets[::-1], result) == result
+
+
+def test_angle_auto_mapping_prefers_exact_paths_when_leaf_names_repeat():
+    sources = ["Bone", "a:Tip", "b:Tip"]
+    targets = ["Bone", "b:Tip", "c:Tip"]
+    assert auto_map_joints(sources, targets, {}) == {"Bone": "Bone", "a:Tip": "c:Tip", "b:Tip": "b:Tip"}
+
+
+def test_angle_pose_keeps_local_edit_when_bind_axes_change():
+    # Old bind X90, local edit Y90, new bind Z90. The multiplication order
+    # matters for all three rotations.
+    h = np.sqrt(0.5)
+    old_bind = {"arm": (h, h, 0, 0)}
+    pose = {"arm": (0.5, 0.5, 0.5, 0.5)}
+    rig = Mock(bind_local_wxyz={"arm": (h, 0, 0, h)})
+    assert EditableSkeleton.load_retarget_pose(rig, old_bind, pose)
+    (adjusted,) = rig.set_local_rotations.call_args.args
+    np.testing.assert_allclose(adjusted["arm"], [0.5, -0.5, 0.5, 0.5], atol=1e-7)
+    assert rig.bind_local_wxyz["arm"] == (h, 0, 0, h)
+
+
+@pytest.mark.parametrize("pose, drop", [("T", 0), ("A", 0.5)])
+def test_angle_aligns_bent_arms_in_a_rotated_frame(pose, drop):
+    tree = walking_clip().skeleton_tree
+    names = tree.node_names()
+    bind = dict.fromkeys(names, (1, 0, 0, 0))
+    rig = SimpleNamespace(tree=tree, names=names, bind_local_wxyz=bind, label="A")
+    # Turn the character 90 degrees. Both elbows bend out of the shoulder plane.
+    half = np.sqrt(0.5)
+    current = bind | {
+        "Pelvis": (half, 0, half, 0), "Chest": (0.8, 0.6, 0, 0),
+        "LeftElbow": (half, half, 0, 0), "RightElbow": (half, -half, 0, 0),
+        "LeftHand": (0.8, 0, 0.6, 0), "LeftKnee": (0.8, 0.6, 0, 0),
+    }
+    result = align_arms(rig, current, {}, pose)
+    assert align_arms(rig, result, {}, pose) == result
+    assert {k for k in names if result[k] != current[k]} == {
+        "LeftShoulder", "LeftElbow", "RightShoulder", "RightElbow"
+    }
+    state = ke.animation.SkeletonState.from_rotation_and_root_translation(
+        tree, [result[n] for n in names], (0, 0, 0)
+    )
+    points = state.compute_global_matrices()[:, :3, 3]
+    for side, sign in (("Left", -1), ("Right", 1)):
+        ids = [tree.index(side + part) for part in ("Shoulder", "Elbow", "Hand")]
+        direction = [0, -drop, sign * np.sqrt(1 - drop**2)]
+        np.testing.assert_allclose(np.diff(points[ids], axis=0),
+                                   np.outer([0.30, 0.27], direction), atol=1e-6)
+
+
+def test_angle_alignment_uses_pair_names_and_rejects_incomplete_chains_atomically():
+    tree = walking_clip().skeleton_tree
+    names = tree.node_names()
+    bind = dict.fromkeys(names, (1, 0, 0, 0))
+    source = SimpleNamespace(tree=tree, names=names, bind_local_wxyz=bind, label="A")
+    # The target's arms end at the elbows and only the pair identifies them.
+    aliases = ["root", "a", "b", "c", "d"]
+    target_tree = ke.animation.SkeletonTree(
+        aliases, [-1, 0, 1, 0, 3], [[0, 0, 0], [1, 1, 0], [0, -1, 0], [-1, 1, 0], [0, -1, 0]],
+        np.tile([1., 0., 0., 0.], (5, 1)),
+    )
+    target_bind = dict.fromkeys(aliases, (1, 0, 0, 0))
+    target = SimpleNamespace(tree=target_tree, names=aliases, bind_local_wxyz=target_bind, label="B")
+    config = ke.animation.AngleRetargetConfig(
+        {"LeftShoulder": "a", "LeftElbow": "b", "RightShoulder": "c"},
+        source_bind_local_wxyz=bind, target_bind_local_wxyz=target_bind,
+        source_retarget_local_wxyz=bind, target_retarget_local_wxyz=target_bind,
+    )
+    state = Calibration(config, bind["Pelvis"], target_bind["root"], 1., 1.)
+    tool = SimpleNamespace(config=None, source_edit=source, target_edit=target)
+    edits = AngleEdits(Commands(), tool)
+    with pytest.raises(ValueError, match="Rig B.*right"):
+        edits._align_pose(state, pose="T")
+    assert config.source_retarget_local_wxyz == bind
+    assert config.target_retarget_local_wxyz == target_bind
+
+    mapped = edits._map(state, source_joint="RightElbow", target_joint="d")
+    aligned = edits._align_pose(mapped, pose="T", side="target").config
+    assert aligned.source_retarget_local_wxyz == bind
+    assert {k for k in aliases if aligned.target_retarget_local_wxyz[k] != target_bind[k]} == {"a", "c"}
+
+
 def test_scene_open_warns_for_unsaved_retarget_edits(tmp_path, g1_editor):
     angle = RetargetEditor(Mock(), tmp_path / "source.bvh", tmp_path / "target.bvh")
     angle._set_edit_mode = Mock()
@@ -499,6 +614,7 @@ def test_scene_open_warns_for_unsaved_retarget_edits(tmp_path, g1_editor):
     angle.source_path_text = str(tmp_path / "cancelled.bvh")
     for side in (angle.source_edit, angle.target_edit):
         side.tree.node_names.return_value = ["root"]
+        side.bind_local_wxyz = {"root": (1, 0, 0, 0)}
         side.local_rotations.side_effect = lambda: np.array([[1, 0, 0, 0]], np.float32)
         side.root_prim.get_local_quat.return_value = SimpleNamespace(w=1, x=0, y=0, z=0)
         side.uniform_root_scale.return_value = 1.0
@@ -512,10 +628,9 @@ def test_scene_open_warns_for_unsaved_retarget_edits(tmp_path, g1_editor):
     angle.config.joint_map["root"] = "root"
     assert "Angle" in Editor._scene_open_warning(app)
     g1_editor._reset_all()
-    angle.config_path_text = str(tmp_path / "pair_angle_retarget.json")
     for side in (angle.source_edit, angle.target_edit):
         side.local_rotations.reset_mock()
-    angle._export_config()
+    angle.save_config(tmp_path / "pair_angle_retarget.json")
     for side in (angle.source_edit, angle.target_edit):
         side.local_rotations.assert_called_once_with()
     assert not Editor._scene_open_warning(app), angle.status
@@ -526,6 +641,81 @@ def test_scene_open_warns_for_unsaved_retarget_edits(tmp_path, g1_editor):
     assert "Angle" in Editor._scene_open_warning(app)
     angle.target_edit.uniform_root_scale.return_value = 1.0
     assert not Editor._scene_open_warning(app)
+
+
+def test_open_pair_protects_unsaved_weights(monkeypatch, g1_editor, tmp_path):
+    tool = g1_editor
+    app = tool.app
+    app.commands = Commands()
+    app.loading = Loading(app.commands)
+    app.files = ProjectFiles(app)
+    app.tools = {"IK": tool}
+    app.unsaved_documents.return_value = ["Scene", "Angle", "IK"]
+    app._pending_project = app._installing_project = False
+    app._tool_owns_input.return_value = False
+    app.project.addon_data.bound = {}
+    tool.editing = RobotEdits(app.commands, tool)
+    doc = tool.editing.doc
+    pair = tool.config_path_text
+    output = tool.output_path_text
+    doc.ui("retarget.ik.set_weight", source_joint="mixamorig:Hips", target_link="pelvis",
+           position_weight=2.631)
+    revision = doc.history.revision
+
+    monkeypatch.setattr(ik_retarget_editor, "ui", Mock())
+    monkeypatch.setattr(tool.source_panel, "choose", Mock(return_value=False))
+    monkeypatch.setattr(ke.imgui, "open_save_dialog", Mock())
+    prompt = Mock()
+    monkeypatch.setattr(ke.imgui, "_project_prompt", prompt)
+
+    def choose(path, decision):
+        monkeypatch.setattr(tool.dialogs, "choose", Mock(return_value=str(path)))
+        prompt.reset_mock()
+        prompt.return_value = decision
+        tool._render_inputs()
+        app.files.draw()
+        prompt.assert_called_once_with("Save unsaved IK changes?", ["Save", "Discard"])
+
+    def check_draft():
+        assert tool.editing.doc is doc and doc.history.revision == revision
+        assert doc.history.dirty and tool.has_unsaved_edits()
+        assert tool._working_config().link_mappings[0].position_weight == 2.631
+        assert tool.config_path_text == pair and tool.output_path_text == output
+
+    choose(pair, "Cancel")
+    assert not app.files.intent
+    check_draft()
+    choose(tmp_path / "missing.json", "Discard")
+    app.files.draw()
+    assert "failed" in tool.status
+    check_draft()
+
+    choose(pair, "Save")
+    dialog = Mock(return_value=(True, ""))
+    monkeypatch.setattr(ke.imgui, "display_file_dialog", dialog)
+    app.files.draw()
+    assert not app.files.intent
+    check_draft()
+
+    choose(pair, "Save")
+    saved = tmp_path / "copy_ik_retarget.json"
+    dialog.return_value = (True, str(saved))
+    with monkeypatch.context() as patch:
+        patch.setattr(IKRetargetConfig, "save", Mock(side_effect=OSError("read-only")))
+        app.files.draw()
+    assert "read-only" in app.files.error
+    check_draft()
+
+    # Dismiss the error and retry the same pending open.
+    prompt.return_value = "Cancel"
+    app.files.draw()
+    prompt.return_value = "Save"
+    app.files.draw()
+    app.files.draw()
+    assert IKRetargetConfig.load(saved).link_mappings[0].position_weight == 2.631
+    app.files.draw()
+    assert tool.editing.doc is not doc and not tool.has_unsaved_edits()
+    assert tool._working_config().link_mappings[0].position_weight == 1.0
 
 
 def test_project_exit_resolves_independent_drafts(monkeypatch, g1_editor, tmp_path):
@@ -548,10 +738,12 @@ def test_project_exit_resolves_independent_drafts(monkeypatch, g1_editor, tmp_pa
     files.draw()
     files.draw()
     assert files.dialog == "IK"
+    output = g1_editor.output_path_text
     with monkeypatch.context() as patch:
         patch.setattr(g1_editor, "_save", Mock(side_effect=OSError("read-only")))
         files.draw()
     assert "read-only" in files.error and g1_editor.has_unsaved_edits()
+    assert g1_editor.output_path_text == output
     files.draw()
     assert files.intent
     files.draw()
@@ -575,8 +767,7 @@ def test_target_profile_replacement_round_trips_and_rejects_mismatch(tmp_path, g
     path = profile.save(tmp_path / "alternate_ik_target.json")
     editor._load_target_profile(path)
     assert editor.has_unsaved_edits()
-    editor.output_path_text = str(tmp_path / "new_ik_retarget.json")
-    editor._save()
+    editor.save_config(tmp_path / "new_ik_retarget.json")
     assert not editor.has_unsaved_edits()
     saved = IKRetargetConfig.load(editor.output_path_text)
     assert saved.target_profile.name == editor.target_profile.name == "alternate"
@@ -633,8 +824,16 @@ def test_clear_restores_import_defaults_for_a_typed_bvh_path(g1_editor, tmp_path
     g1_editor._clear_all()
     g1_editor.source_path_text = str(path)
     assert g1_editor.source_settings == fresh.source_settings
-    motion = g1_editor._source_loader(path, None, g1_editor.source_settings).load(path)
-    np.testing.assert_allclose(motion.root_translations()[0], [-0.87, 0, 0.882], atol=1e-6)
+    clip = g1_editor._source_loader(path, None, g1_editor.source_settings).load(path)
+    np.testing.assert_allclose(clip.motion.root_translations()[0], [-0.87, 0, 0.882], atol=1e-6)
+
+
+def test_replacing_ik_clip_restores_profile_units(ik):
+    ik.source_settings.translation_unit_scale = 0.01
+    ik._load_source_motion("a.bvh")
+    assert ik.source_settings.translation_unit_scale == 0.01
+    ik._load_source_motion("b.bvh")
+    assert ik.source_settings.translation_unit_scale == 1
 
 
 def test_source_replacement_enters_mapping_once(ik):
@@ -659,7 +858,7 @@ def test_clear_then_load_source_stages_preview_at_unit_scale(g1_editor, monkeypa
     assert editor.source_scale == editor.default_source_scale == 1
     assert not editor.has_unsaved_edits()
     source = walking_clip()
-    monkeypatch.setattr(ik_retarget_editor.RetargetSourceLoader, "load", lambda *_: source)
+    monkeypatch.setattr(ik_retarget_editor.RetargetSourceLoader, "load", lambda *_: LoadedClip(source))
     define = Mock(side_effect=[RuntimeError("source preview"), Mock()])
     monkeypatch.setattr(ke.visual.SkeletalVisual, "define", define)
     spec = editor.sequencer._frame_spec()
@@ -678,7 +877,7 @@ def test_clear_then_load_source_stages_preview_at_unit_scale(g1_editor, monkeypa
 def test_pair_stages_source_and_target_before_replacing_either(g1_editor, monkeypatch):
     editor = g1_editor
     editor.source_path_text = "source.bvh"
-    monkeypatch.setattr(ik_retarget_editor.RetargetSourceLoader, "load", lambda *_: walking_clip())
+    monkeypatch.setattr(ik_retarget_editor.RetargetSourceLoader, "load", lambda *_: LoadedClip(walking_clip()))
     define = Mock(side_effect=[Mock(), RuntimeError("source preview"), Mock()])
     monkeypatch.setattr(ke.visual.SkeletalVisual, "define", define)
     editor._load_config(editor.config_path_text)
@@ -921,7 +1120,7 @@ def test_partial_solve_stays_on_source_frame(ik):
 def test_retarget_seeks_exact_frames_and_stops(ik, fps):
     panel = ik.sequencer
     ik.config = None
-    ik._source_loader.return_value.load = lambda _: frame_number_motion(125, fps)
+    ik._source_loader.return_value.load = lambda _: LoadedClip(frame_number_motion(125, fps))
     ik._load_source_motion("long.bvh")
     panel.set_current_frame(123)
     ik.pre_render()
@@ -1023,13 +1222,10 @@ def test_preview_samples_once_in_local_space_before_world_conversion(
     index = 123 % clip.num_frames()
     motion.frame.assert_called_once_with(index)
     expected = clip.frame(index).root_translation().x + 1.5
-    if child == "skin":
-        root, frame = attachment.apply_pose.call_args.args
-        assert root[0] == pytest.approx(expected)
-        assert (frame == clip.local_rotations_wxyz()[index]).all()
-    else:
-        assert local == pytest.approx([expected])
-        motion.local_rotations_wxyz.assert_not_called()
+    assert local == pytest.approx([expected])
+    motion.local_rotations_wxyz.assert_not_called()
+    (sample,) = attachment.apply_state.call_args.args
+    np.testing.assert_allclose(sample.get_joint_quat(1), clip.local_rotations_wxyz()[index, 1])
     (world,) = preview.visual.apply_state.call_args.args
     assert world.root_translation().x == 5.0
     preview.offset = (0.0, 0.0, 0.0)

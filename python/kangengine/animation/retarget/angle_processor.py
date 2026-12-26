@@ -25,7 +25,7 @@ def _load_skeleton(path: Path, *, scale: float, has_armature_joint: bool = False
             has_armature_joint=has_armature_joint,
         )
     if path.suffix.lower() == ".fbx":
-        return asset.FBXLoader.load_skeleton(fbx_path=str(path), scale=scale)
+        return asset.FBXLoader.load_skeleton(fbx_path=str(path), scale=scale, bind_pose=True)
     if path.suffix.lower() == ".xml":
         return asset.MJCFLoader.load(
             str(path), scale=_default_scale(path), order="DFS"

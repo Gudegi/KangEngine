@@ -7,7 +7,7 @@ Both workflows use three configuration levels:
   reference skeleton/motion shared by one motion family.
 - Target profile: target skeleton or articulation structure and target-wide
   properties.
-- Pair config: the concrete source-to-target mapping, bind calibration,
+- Pair config: the concrete source-to-target mapping, retarget poses,
   scale/offset, weights, and constraints.
 
 ```text
@@ -29,9 +29,7 @@ assets/retarget/
 
 ## Create a config
 
-> TODO: Add a detailed visual guide for the angle and IK editor workflows.
-
-Open the **Retarget** workspace and choose **Angle** or **IK**. To select
+Open the **Retarget** workspace and choose **Angle** or **Robot IK**. To select
 the mode at launch, use either command below.
 
 ```bash
@@ -39,8 +37,8 @@ python python/tools/kangengine_editor --retarget angle
 python python/tools/kangengine_editor --retarget ik
 ```
 
-Use `--motion` for the source clip. For Angle, pass the target skeleton with
-`--model`. For IK, pass the pair configuration with `--config`.
+Use `--motion` for the source clip and `--config` for an existing pair.
+For a new Angle pair, use `--model` for the target skeleton.
 Use `--output` to preset the motion export path in Angle or the pair configuration
 path in IK. Save from the editor when ready.
 
@@ -48,17 +46,24 @@ The IK editor expects a Z-up, X-forward target profile (`z_up_x_forward`).
 Set the source axes to match the input file. The editor converts the source
 motion to the target axes on import.
 
+If **Source height** looks wrong, change **Source unit** before calibrating.
+Reimporting clears the result and undo history. Angle saves the unit with
+the source profile. In Robot IK, the change applies only to the current clip.
+
 A source clip can be replaced without changing its motion-family profile or
 pair config. Loading another clip clears the previous IK result. When you solve
 a range, the timeline marks it at its original frame numbers and jumps to the
 first solved frame. The loop range stays unchanged.
 
-For angle retargeting, load source and target references, adjust
-their bind poses, map joints, preview the result, and export the config.
+For Angle, open the source and target, choose **Auto-map joints**, and check
+the pairs. Under **Pose**, use **T-Pose** or **A-Pose (30°)** to align the
+arms. This edits the retarget pose and preserves the original bind pose.
+The presets do not enforce robot joint limits. Choose **Preview full motion**
+before **Save config**.
 
-The reference source contains a skeleton and a reference pose used to calibrate
-the source and target bind poses. Motions processed later may be different
-clips from the same family, but must use the same joint names and hierarchy.
+If the source reference is missing, open a compatible clip and save the
+updated config. For headless conversion, keep the referenced files available
+and use clips with the same joint names and hierarchy.
 
 Enable **Source has armature joint** when a BVH has a top-level container above
 the actual skeleton root. KangEngine removes that container and promotes its

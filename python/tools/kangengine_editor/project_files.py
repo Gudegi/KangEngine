@@ -17,6 +17,7 @@ from .project_io import (
 )
 
 _PROJECTS = "Project{.kproj}"
+_RETARGET = ("Angle", "IK")
 _USD = "USD{" + ",".join(USD_EXTENSIONS) + "}"
 
 
@@ -306,14 +307,9 @@ class ProjectFiles:
             self.app._export_usd_layer(str(path))
         elif action == "relink":
             self.intent = ("project", self.missing, path)
-        elif action in ("IK", "Angle"):
+        elif action in _RETARGET:
             tool = self.app.tools[action]
-            if action == "Angle":
-                tool.config_path_text = str(path)
-                tool._export_config()
-            else:
-                tool.output_path_text = str(path)
-                tool._try_save()
+            tool.save_config(path)
             if tool.has_unsaved_edits():
                 self.error = tool.status
         else:
@@ -349,6 +345,9 @@ class ProjectFiles:
         self._clear_intent()
         if action == "exit":
             app.request_close()
+        elif action in _RETARGET:
+            self.check_idle()
+            app.tools[action].open_config(path, background=True)
         elif action == "remove":
             app.remove_motion()
         elif action == "import":
@@ -386,7 +385,9 @@ class ProjectFiles:
         """Prompt for one document per frame and expire decisions after edits."""
         app = self.app
         motion = action in ("import", "remove")
-        if motion:
+        if action in _RETARGET:
+            dirty = [action] if app.tools[action].has_unsaved_edits() else []
+        elif motion:
             dirty = (
                 ["Edit"]
                 if app.project.motion is not None and app.project.motion_dirty
@@ -411,7 +412,7 @@ class ProjectFiles:
             if self.discard.get(name) == token:
                 continue
 
-            if project or name in ("Angle", "IK"):
+            if project or name in _RETARGET:
                 label = "project" if project else name
                 if motion:
                     label = "motion"

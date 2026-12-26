@@ -89,7 +89,7 @@ async def exercise(app, directory, client):
     # Independent retarget work must neither block nor be saved by project.save.
     motion = save_motion_bvh(directory / "walk.bvh", walking_clip())
     angle = app.open_retarget("Angle", source_path=motion, target_path=motion)
-    angle._auto_map_names()
+    angle._auto_map_joints()
     assert angle.has_unsaved_edits()
     app.activate("Edit")
     info = await call("editor_documents")

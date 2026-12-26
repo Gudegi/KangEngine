@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from functools import cache
 from pathlib import Path
@@ -12,12 +12,11 @@ import numpy as np
 
 import kangengine as ke
 from kangengine import imgui
-from kangengine.animation.retarget import load_retarget_motion
 from kangengine.animation.retarget.io import _source_coordinates, _source_options
 from kangengine.app.playback_controller import _motion_frame
 
 from .. import ui
-from .clip_loading import default_scale
+from .clip_loading import LoadedClip, default_scale
 from .preview_stage import frame_preview
 from ..ui import button as retarget_button, same_line_if_fits
 
@@ -141,9 +140,15 @@ class PairBrowser:
 
     def draw(self, source, target):
         ui.section("Joint map")
-        ui.property_row(
-            "Source joints", f"{self.mapped} mapped   /   {self.missing} unmapped"
-        )
+        if isinstance(self._mapping, dict):
+            ui.property_row(
+                "Mapped joints",
+                f"A  {self.mapped} / {len(self.rows)}     B  {len(self.owners)} / {len(self.targets)}",
+            )
+        else:
+            ui.property_row(
+                "Source joints", f"{self.mapped} mapped   /   {self.missing} unmapped"
+            )
         if self.issues:
             ui.status(f"Check {self.issues} conflicting or missing entries.", "warning")
         selected = next(
@@ -316,7 +321,6 @@ class RetargetMotionPreview:
         self.path = path
         self.skin = None
         self.surface = None
-        self._rotations = None
         self.motion = motion
         self.offset = tuple(float(value) for value in offset)
         self.origin = (0.0, 0.0, 0.0)
@@ -358,12 +362,9 @@ class RetargetMotionPreview:
 
         # Scene children inherit the stage basis. Only the external skeleton
         # buffer needs the world-space conversion, which mutates this state.
-        if self.skin is not None:
-            if self._rotations is None:
-                self._rotations = self.motion.local_rotations_wxyz()
-            self.skin.apply_pose(translation, self._rotations[frame])
-        if self.surface is not None:
-            self.surface.apply_state(state)
+        for child in (self.skin, self.surface):
+            if child is not None:
+                child.apply_state(state)
         self.display_state = self.stage.display_state(state)
         self._points = None
         return self.display_state
@@ -390,7 +391,6 @@ class RetargetMotionPreview:
 
     def set_motion(self, motion, *, frame: int = 0) -> None:
         self.motion = motion
-        self._rotations = None
         self._displayed_state = None
         self.apply_frame(frame)
 
@@ -430,27 +430,34 @@ class RetargetSourceLoader:
     pair_scale: float = 1.0
     required_joints: tuple[str, ...] = ()
 
-    def load(self, path: str | Path):
-        motion = load_retarget_motion(
-            path,
-            self.profile,
-            target_coordinate_system=self.target_coordinates,
-            pair_scale=self.pair_scale,
-        )
-        self.validate(motion)
-        return motion
+    def load(self, path: str | Path, *, skin=False) -> LoadedClip:
+        loader, options = _source_options(path, self.profile, self.pair_scale)
+        if loader is ke.asset.FBXLoader:
+            clip = LoadedClip.from_fbx(loader._parse_clip(**options, skin=skin))
+        else:
+            clip = LoadedClip(loader.load_motion(**options))
+        return self._prepare(clip)
 
     def load_async(self, tasks, path, *, skin=False):
         loader, options = _source_options(path, self.profile, self.pair_scale)
-        meshes = None
-        if skin and loader is ke.asset.FBXLoader:
-            result = yield loader.parse_async(tasks, **options)
-            motion, meshes = result.motion, result.skinned_meshes
+        if loader is ke.asset.FBXLoader:
+            result = yield loader._parse_clip_async(tasks, **options, skin=skin)
+            clip = LoadedClip.from_fbx(result)
         else:
             motion = yield loader.load_motion_async(tasks, **options)
-        motion = _source_coordinates(motion, self.profile, self.target_coordinates)
-        self.validate(motion)
-        return motion, meshes
+            clip = LoadedClip(motion)
+        return self._prepare(clip)
+
+    def _prepare(self, clip: LoadedClip) -> LoadedClip:
+        self.validate(clip.motion)
+        clip.motion = _source_coordinates(clip.motion, self.profile, self.target_coordinates)
+        if clip.bind_tree is not None:
+            # Match the offline processor's quaternion normalization even for Y-up input.
+            clip.bind_tree = ke.animation.convert_skeleton_coordinates(
+                clip.bind_tree, source=ke.animation.CoordinateSystem(self.profile.coordinate_system),
+                target=self.target_coordinates,
+            )
+        return clip
 
     def validate(self, motion) -> None:
         available = set(motion.node_names())
@@ -472,8 +479,12 @@ class RetargetSourceSettings:
     translation_unit_scale: float = 1.0
     has_armature_joint: bool = False
 
-    def use_file_defaults(self, path: str | Path) -> None:
-        self.translation_unit_scale = default_scale(path)
+    def for_file(self, path, *, unit_scale=None, keep_scale=False):
+        # Stage settings until loading succeeds. Typed paths and file dialogs
+        # use the same units unless a pair or an explicit reimport supplies them.
+        if unit_scale is None:
+            unit_scale = self.translation_unit_scale if keep_scale else default_scale(path)
+        return replace(self, translation_unit_scale=unit_scale)
 
     def apply_profile(self, profile: ke.animation.MotionSourceProfile) -> None:
         self.coordinate_system = ke.animation.CoordinateSystem(
@@ -494,14 +505,6 @@ class RetargetSourceSettings:
 
     def render(self, label: str = "Source input") -> None:
         self.coordinate_system = coordinates(label, self.coordinate_system)
-        changed, scale = imgui.slider_float(
-            f"Import scale##{label}",
-            self.translation_unit_scale,
-            0.0001,
-            100.0,
-        )
-        if changed:
-            self.translation_unit_scale = scale
         _, self.has_armature_joint = imgui.checkbox(
             f"Source has armature joint##{label}", self.has_armature_joint
         )
@@ -520,7 +523,7 @@ class RetargetSourcePanel:
         if self.settings is None:
             self.settings = RetargetSourceSettings()
             if self.path_text:
-                self.settings.use_file_defaults(self.path_text)
+                self.settings = self.settings.for_file(self.path_text)
 
     def clear(self) -> None:
         self.path_text = ""
@@ -531,7 +534,6 @@ class RetargetSourcePanel:
         dialogs,
         *,
         loaded,
-        use_defaults,
         row=None,
         filters="Motion files{.bvh,.fbx,.npz,.npy,.pkl}",
     ):
@@ -539,11 +541,8 @@ class RetargetSourcePanel:
             self.dialog_key, "Open source", filters, self.path_text, primary=not loaded, row=row
         )
         if not path:
-            return False
-        self.path_text = path
-        if use_defaults:
-            self.settings.use_file_defaults(path)
-        return True
+            return None
+        return Path(path).expanduser().resolve()
 
     def render_options(self):
         self.path_text = ui.text_input("Source path", self.path_text)

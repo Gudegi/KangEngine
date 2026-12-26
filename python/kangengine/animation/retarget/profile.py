@@ -124,8 +124,12 @@ class MotionSourceProfile:
 
     @classmethod
     def load(cls, path: str | Path) -> MotionSourceProfile:
+        return cls.from_dict(cls._read_data(path), owner_path=Path(path).expanduser())
+
+    @staticmethod
+    def _read_data(path: str | Path) -> dict[str, object]:
         profile_path = _validated_path(path, _MOTION_SUFFIX, "motion source profile")
-        return cls.from_dict(_load_object(profile_path), owner_path=profile_path)
+        return _load_object(profile_path)
 
     def save(self, path: str | Path) -> Path:
         profile_path = _validated_path(path, _MOTION_SUFFIX, "motion source profile")

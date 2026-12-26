@@ -184,7 +184,7 @@ def check_motion_tools(app, motion):
     app.update_and_draw()
     assert controller.get_targets() == [edit.timeline]
     angle = app.open_retarget("Angle", source_path=motion, target_path=motion)
-    angle._auto_map_names()
+    angle._auto_map_joints()
     angle._compute_retarget(5)
     assert angle.showing_result, angle.status
     source = angle.retarget_source_motion
@@ -327,27 +327,47 @@ def check_loading(app, directory):
     assert not app.loading.job and not app.tools
 
 
+def select_retarget_file(app, key, path):
+    def selection(dialog):
+        return dialog == key, str(path) if dialog == key else ""
+
+    with patch.object(ke.imgui, "display_file_dialog", selection):
+        app.update_and_draw()
+    # Confirm the draft and resolve the pending open on separate frames.
+    for _ in range(2):
+        if not app.files.intent:
+            break
+        app.update_and_draw()
+    assert not app.files.intent and not app.files.error, app.files.error
+
+
+def choose_retarget_file(app, key, path):
+    select_retarget_file(app, key, path)
+    finish_load(app)
+    assert not app.registry.panel_errors
+
+
 def check_retarget(app, directory):
-    def choose(key, path):
-        def selection(dialog):
-            return dialog == key, str(path) if dialog == key else ""
-
-        with patch.object(ke.imgui, "display_file_dialog", selection):
-            app.update_and_draw()
-        finish_load(app)
-        assert not app.registry.panel_errors
-
     motion = save_motion_bvh(directory / "Walk.bvh", walking_clip())
     pair = directory / "walk_angle_retarget.json"
-    result = directory / "result.bvh"
-    for _ in range(3):
-        app.update_and_draw()
+    draw_frames(app, 3)
+    # Two playback tracks should leave most of the FHD workspace for mapping.
+    assert timeline_rect(app)[3] <= app.get_height() / 4
     click_button(app, "Angle##method", colored=True)
     angle = app.tools["Angle"]
-    choose("angle_source_motion", motion)
-    choose("target_skeleton", motion)
+    choose_retarget_file(app, "angle_source_motion", motion)
+    choose_retarget_file(app, "target_skeleton", motion)
     assert angle.config is not None, angle.status
-    click_button(app, "Auto-map matching names", colored=True)
+    check_angle_mapping(app, angle, pair)
+    check_angle_preview(app, angle, directory)
+    check_angle_replacement(app, angle, pair)
+    height = check_angle_units(app, angle, pair)
+    check_ik_units(app, motion, height)
+    assert angle.config.joint_map and not app.registry.panel_errors
+
+
+def check_angle_mapping(app, angle, pair):
+    click_button(app, "Auto-map joints", colored=True)
     assert len(angle.config.joint_map) == angle.source_edit.tree.num_joints()
     doc = angle.editing.doc
     assert doc.history.dirty
@@ -357,6 +377,7 @@ def check_retarget(app, directory):
     assert not angle.config.joint_map and not doc.history.dirty
     doc.ui("history.redo")
     assert len(angle.config.joint_map) == angle.source_edit.tree.num_joints()
+
     # Equal rigs should line up in both depth and height, regardless of bind origin.
     def positions(rig):
         return np.asarray([np.asarray(j.get_world_translation()) for j in rig.joint_prims])
@@ -387,7 +408,7 @@ def check_retarget(app, directory):
     np.testing.assert_allclose(positions(angle.source_edit), positions(angle.target_edit), atol=1e-5)
     click_button(app, "Side by side##compare", colored=True)
     np.testing.assert_allclose(positions(angle.target_edit), right, atol=1e-5)
-    choose("save_retarget_config", pair)
+    choose_retarget_file(app, "save_retarget_config", pair)
     assert pair.is_file(), angle.status
     assert not doc.history.dirty
     angle._rotate_target_facing_y(90)
@@ -404,24 +425,28 @@ def check_retarget(app, directory):
     angle.editing.sync()
     doc.ui("history.undo")
     assert not doc.history.dirty and not angle.has_unsaved_edits()
+
+
+def check_angle_preview(app, angle, directory):
+    result = directory / "result.bvh"
     click_button(app, "Preview full motion", colored=True)
     click_button(app, "Overlay##compare", colored=True)
     np.testing.assert_allclose(angle.source_preview.points(), angle.target_preview.points(), atol=1e-5)
     click_button(app, "Side by side##compare", colored=True)
-    choose("save_retarget_motion", result)
+    choose_retarget_file(app, "save_retarget_motion", result)
     saved = ke.asset.BVHLoader.load_motion(bvh_path=str(result), scale=1.0)
     assert saved.num_frames() == angle.source_motion.num_frames()
 
     # Failed replacements leave the previous preview usable.
     preview = angle.result_motion
-    choose("angle_source_motion", directory / "missing.bvh")
+    choose_retarget_file(app, "angle_source_motion", directory / "missing.bvh")
     assert angle.result_motion is preview and angle.showing_result
-    choose("retarget_config", directory / "missing_angle_retarget.json")
+    choose_retarget_file(app, "retarget_config", directory / "missing_angle_retarget.json")
     assert angle.result_motion is preview and angle.showing_result
 
     # A new clip retains the mapping, but requires a fresh result.
     replacement = save_motion_bvh(directory / "Other.bvh", walking_clip())
-    choose("angle_source_motion", replacement)
+    choose_retarget_file(app, "angle_source_motion", replacement)
     assert angle.source_edit.asset_path == replacement, angle.status
     assert angle.config.joint_map and angle.result_motion is None
     click_button(app, "Preview full motion", colored=True)
@@ -434,8 +459,38 @@ def check_retarget(app, directory):
     angle._save_motion()
     assert not stale.exists()
 
+
+def check_angle_replacement(app, angle, pair):
+    # Keep the old document live until the requested pair is ready to install.
+    directory = pair.parent
+    doc = angle.editing.doc
+    current_path = angle.config_path_text
+    draft = angle._working_config()
+    with patch.object(ke.imgui, "_project_prompt", return_value="Cancel") as prompt:
+        choose_retarget_file(app, "retarget_config", pair)
+        prompt.assert_called_once_with("Save unsaved Angle changes?", ["Save", "Discard"])
+    assert angle.editing.doc is doc and doc.history.dirty
+    assert angle._working_config() == draft
+    with patch.object(ke.imgui, "_project_prompt", return_value="Discard"):
+        choose_retarget_file(app, "retarget_config", directory / "missing_angle_retarget.json")
+        assert angle.config_path_text == current_path and "failed" in angle.status, angle.status
+        assert angle.editing.doc is doc and angle._working_config() == draft
+        select_retarget_file(app, "retarget_config", pair)
+    job = app.loading.job["job_id"]
+    doc.ui("retarget.angle.set_scale", side="target", scale=1.5)
+    finish_load(app)
+    assert app.commands.jobs[job]["status"] == "cancelled"
+    assert angle.editing.doc is doc and doc.history.dirty
+    doc.ui("history.undo")
+    assert angle._working_config() == draft
+
+    with patch.object(ke.imgui, "_project_prompt", return_value="Discard"):
+        choose_retarget_file(app, "retarget_config", pair)
+    assert angle.editing.doc is not doc and not angle.has_unsaved_edits()
+    assert len(angle.config.joint_map) == len(draft.joint_map) + 1
+
     angle._clear_all()
-    choose("retarget_config", pair)
+    choose_retarget_file(app, "retarget_config", pair)
     assert angle.config.joint_map and not angle.has_unsaved_edits(), angle.status
     angle._compute_retarget(5)
     assert angle.result_motion.num_frames() == 5
@@ -446,15 +501,234 @@ def check_retarget(app, directory):
     angle._compute_retarget(5)
     assert angle.result_motion is not None
     angle.target_edit.multiply_root_scale(2)
+    stale = directory / "stale.bvh"
     angle.motion_path_text = str(stale)
     angle._save_motion()
     assert not stale.exists() and angle.result_motion is None
 
+
+def check_angle_units(app, angle, pair):
+    # Unit changes reimport the open file without baking in the retarget calibration.
+    original = ke.animation.AngleRetargetConfig.load(pair)
+    height = angle.source_edit.units.height
+    before = angle._working_config()
+    target = angle.target_edit
+    set_unit(app, "cm##import_unit")
+    scaled = angle._working_config()
+    assert scaled.source_profile.translation_unit_scale == 0.01
+    assert scaled.joint_map == before.joint_map and scaled.translation_scale == before.translation_scale
+    assert scaled.source_bind_local_wxyz == before.source_bind_local_wxyz
+    assert angle.target_edit is target and angle.has_unsaved_edits()
+    np.testing.assert_allclose(scaled.source_bind_root, np.asarray(before.source_bind_root) * 0.01)
+    np.testing.assert_allclose(angle.source_edit.units.height, height * 0.01, rtol=1e-5)
+    converted = pair.with_name("centimeters_angle_retarget.json")
+    angle.save_config(converted)
+    assert ke.animation.AngleRetargetConfig.load(pair) == original
+    assert ke.animation.AngleRetargetConfig.load(converted).source_profile.translation_unit_scale == 0.01
+    set_unit(app, f"Use m ({height:.3g} m)##fix_unit")
+    np.testing.assert_allclose(angle.source_edit.units.height, height)
+    return height
+
+
+def check_ik_units(app, motion, height):
+    directory = motion.parent
     click_button(app, "Robot IK##method", colored=True)
-    choose("ik_source_motion", motion)
-    assert app.tools["IK"].source_path == motion
+    choose_retarget_file(app, "ik_source_motion", motion)
+    ik = app.tools["IK"]
+    assert ik.source_path == motion
+    centimeters = save_motion_bvh(
+        directory / "Centimeters.bvh", ke.animation.scale_skeleton_motion(walking_clip(), 100)
+    )
+    choose_retarget_file(app, "ik_source_motion", centimeters)
+    np.testing.assert_allclose(ik.units.height, height * 100, rtol=1e-5)
+    ik._multiply_source_scale(1.5)
+    set_unit(app, f"Use cm ({height:.3g} m)##fix_unit")
+    assert ik.source_settings.translation_unit_scale == 0.01 and ik.source_scale == 1.5
+    np.testing.assert_allclose(ik.units.height, height, rtol=1e-5)
+    ik._select_pair(ik.source_motion.node_names()[4])
+    press(app, ke.keys.F)
+    np.testing.assert_allclose(camera_get(app)["target"], ik.source_visual.points()[4], atol=1e-5)
+    np.testing.assert_allclose(ik.source_motion.root_translations()[:, 2],
+                               walking_clip().root_translations()[:, 1], atol=1e-5)
+    displayed = ik.source_visual
+    choose_retarget_file(app, "ik_source_motion", directory / "missing.bvh")
+    assert ik.source_visual is displayed and ik.source_path == centimeters
+    assert ik.source_settings.translation_unit_scale == 0.01
     click_button(app, "Angle##method", colored=True)
-    assert angle.config.joint_map and not app.registry.panel_errors
+
+
+def check_angle_auto_map(app, pair):
+    finish_load(app)
+    draw_frames(app, 3)
+    angle = app.tools["Angle"]
+    doc = angle.editing.doc
+    initial = angle._working_config()
+    assert not initial.joint_map
+    expected = ke.animation.AngleRetargetConfig._load_for_clip(pair, default_fbx_file()).joint_map
+    arm = "mixamorig:LeftArm"
+    angle._select_source(angle.source_edit.names.index(arm))
+    click_button(app, "Auto-map joints", colored=True)
+    mapped = angle._working_config()
+    assert mapped.joint_map == expected
+    mapped.joint_map = {}
+    assert mapped == initial
+    assert angle._selection() == (arm, "LeftShoulder")
+    receipt = app.commands.execute(doc.id, "retarget.angle.auto_map", {}, origin="mcp")
+    assert receipt["status"] == "unchanged", receipt
+    doc.ui("history.undo")
+    assert angle._working_config() == initial and angle._selection() == (arm, None)
+    doc.ui("history.redo")
+    assert angle._selection() == (arm, "LeftShoulder")
+    click_button(app, "Preview full motion", colored=True)
+    result = angle.result_motion
+    assert result is not None, angle.status
+    knee = result.node_names().index("LeftKnee")
+    assert np.ptp(result.local_rotations_wxyz()[:, knee, 0]) > 0.05
+    assert not app.registry.panel_errors
+
+
+def check_angle_arm_alignment(app, angle):
+    doc = angle.editing.doc
+    before = angle._working_config()
+    click_button(app, "A-Pose (30°)", colored=True)
+    aligned = angle._working_config()
+    assert aligned.source_bind_local_wxyz == before.source_bind_local_wxyz
+    assert aligned.target_bind_local_wxyz == before.target_bind_local_wxyz
+    assert aligned.joint_map == before.joint_map
+    assert aligned.source_retarget_local_wxyz["mixamorig:LeftShoulder"] == (
+        before.source_retarget_local_wxyz["mixamorig:LeftShoulder"]
+    )
+    for rig, parts in ((angle.source_edit, ("Arm", "ForeArm", "Hand")),
+                       (angle.target_edit, ("Shoulder", "Elbow", "Wrist"))):
+        points = rig.world_points()
+        for side, sign in (("Left", 1), ("Right", -1)):
+            prefix = "mixamorig:" if rig is angle.source_edit else ""
+            ids = [rig.names.index(prefix + side + part) for part in parts]
+            offsets = np.diff(points[ids], axis=0)
+            directions = offsets / np.linalg.norm(offsets, axis=1, keepdims=True)
+            expected = [sign * np.sqrt(0.75), -0.5, 0]
+            np.testing.assert_allclose(directions, [expected, expected], atol=1e-5)
+
+    # A repeat is a no-op and one Undo restores both rigs, including manual edits.
+    receipt = app.commands.execute(doc.id, "retarget.angle.align_pose", {"pose": "A"}, origin="mcp")
+    assert receipt["status"] == "unchanged", receipt
+    doc.ui("history.undo")
+    assert angle._working_config() == before
+    doc.ui("history.redo")
+    assert angle._working_config() == aligned
+    click_button(app, "Target B##pose_rig", colored=True)
+    click_button(app, "T-Pose", colored=True)
+    target_only = angle._working_config()
+    assert target_only.source_retarget_local_wxyz == aligned.source_retarget_local_wxyz
+    assert target_only.target_retarget_local_wxyz == before.target_bind_local_wxyz
+
+
+def check_angle_bind_pose(app, directory):
+    angle = app.tools["Angle"]
+    finish_load(app)
+    draw_frames(app, 3)
+    assert angle.config is not None, angle.status
+    pair = Path(angle.config_path_text)
+    doc = angle.editing.doc
+    source = angle.source_motion
+    samples = source.local_rotations_wxyz().copy()
+    name = "mixamorig:LeftUpLeg"
+    joint = source.node_names().index(name)
+    initial = angle._working_config()
+    bind = initial.source_bind_local_wxyz[name]
+    assert bind == initial.source_retarget_local_wxyz[name]
+    assert abs(np.dot(bind, samples[0, joint])) < 0.999
+    assert initial.source_profile.reference_skeleton == default_fbx_file().resolve()
+
+    # The BVH-based Mixamo pair used to put the left knee above the hip.
+    angle._select_source(joint)
+    click_button(app, "Pose##calibration", colored=True)
+    click_button(app, "Preview full motion", colored=True)
+    assert app.get_selection().prim is None
+    assert app.get_interaction_mode() == ke.InteractionMode.INSPECT
+    result = angle.result_motion
+    hip, knee = (result.node_names().index(n) for n in ("LeftHip", "LeftKnee"))
+    points = result.global_positions()[0]
+    assert points[knee, 1] - points[hip, 1] < -0.44
+    click_button(app, "Mapping", colored=True)
+    click_button(app, "Pose##calibration", colored=True)
+
+    doc.ui("retarget.angle.set_retarget_pose", side="source", joint=name, rotation_wxyz=[1, 0, 0, 0])
+    assert angle._working_config().source_bind_local_wxyz[name] == bind
+    click_button(app, "Reset joint to bind", colored=True)
+    assert not doc.history.dirty and not angle.has_unsaved_edits()
+    doc.ui("history.undo")
+    assert angle._working_config().source_retarget_local_wxyz[name] == (1, 0, 0, 0)
+    doc.ui("history.redo")
+    assert angle._working_config() == initial
+
+    doc.ui("retarget.angle.set_retarget_pose", side="target", joint="LeftShoulder",
+           rotation_wxyz=[0.965925826, 0, 0, 0.258819045])
+    edited = angle._working_config()
+    assert edited.target_bind_local_wxyz == initial.target_bind_local_wxyz
+    assert edited.target_retarget_local_wxyz != initial.target_retarget_local_wxyz
+    click_button(app, "Reset B to bind", colored=True)
+    assert angle._working_config() == initial
+    doc.ui("history.undo")
+    check_angle_arm_alignment(app, angle)
+    np.testing.assert_array_equal(source.local_rotations_wxyz(), samples)
+
+    path = directory / "mixamo_angle_retarget.json"
+    angle.save_config(path)
+    angle._compute_retarget(None)
+    expected = angle.result_motion.global_positions()
+    processor = ke.animation.AngleRetargetProcessor(path)
+    np.testing.assert_allclose(processor.process_motion(source).global_positions(), expected, atol=1e-6)
+    angle._clear_all()
+    angle.open_config(path, background=True)
+    finish_load(app)
+    assert not angle.has_unsaved_edits(), angle.status
+    angle._compute_retarget(None)
+    np.testing.assert_allclose(angle.result_motion.global_positions(), expected, atol=1e-6)
+    assert not app.registry.panel_errors
+
+    check_angle_config_first(app, angle, pair, initial, result, directory)
+    height = angle.source_edit.units.height
+    click_button(app, "Robot IK##method", colored=True)
+    choose_retarget_file(app, "ik_source_motion", default_fbx_file())
+    ik = app.tools["IK"]
+    assert ik.source_path == default_fbx_file().resolve(), ik.status
+    np.testing.assert_allclose(ik.units.height, height, atol=1e-6)
+
+    # A path entered after Clear should use the same units as the file picker.
+    ik._clear_all()
+    ik.source_path_text = str(default_fbx_file())
+    ik._request_source()
+    finish_load(app)
+    assert ik.source_settings.translation_unit_scale == 0.01
+    np.testing.assert_allclose(ik.units.height, height, atol=1e-6)
+    click_button(app, "Angle##method", colored=True)
+    angle._clear_all()
+    angle.source_path_text = str(default_fbx_file())
+    angle._load_source()
+    assert angle.source_translation_unit_scale == 0.01
+    np.testing.assert_allclose(angle.source_edit.units.height, height, atol=1e-6)
+
+
+def check_angle_config_first(app, angle, pair, initial, result, directory):
+    # Config first must give the same calibration and full preview without
+    # installing the external BVH dataset, even after an incompatible clip.
+    angle._clear_all()
+    with patch.dict("os.environ", {"KE_MOTION_DATASETS_DIR": str(directory / "missing")}):
+        choose_retarget_file(app, "retarget_config", pair)
+        assert angle.config is None and angle.editing.doc is None and not app.loading.error
+        click_button(app, "Cancel config", colored=True)
+        assert not angle.config_path_text
+        choose_retarget_file(app, "retarget_config", pair)
+        wrong = save_motion_bvh(directory / "other.bvh", walking_clip())
+        choose_retarget_file(app, "angle_source_motion", wrong)
+        assert "Missing source joints" in app.loading.error
+        assert angle.source_edit is None and angle.target_edit is None
+        choose_retarget_file(app, "angle_source_motion", default_fbx_file())
+        assert not app.loading.error and not angle.editing.doc.history.dirty
+        assert angle._working_config() == initial
+        click_button(app, "Preview full motion", colored=True)
+        np.testing.assert_array_equal(angle.result_motion.global_positions(), result.global_positions())
 
 
 def check_retarget_y_up(app):
@@ -466,6 +740,35 @@ def check_retarget_y_up(app):
         assert abs(points[0].z) < 1e-5
         assert 0 < min(p.y for p in points) < 0.03
     assert not angle.has_unsaved_edits()
+    app.select_prim(angle.target_edit.handles[4].prim)
+    press(app, ke.keys.F)
+    np.testing.assert_allclose(camera_get(app)["target"], angle.target_edit.world_points()[4], atol=1e-5)
+
+
+def check_retarget_mjcf(app, directory):
+    angle = app.tools["Angle"]
+
+    def check_floor():
+        # Rendering applies the bind pose to the mesh on the first frame.
+        app.update_and_draw()
+        root = app.scene.native.get_prim_at_path(f"{angle.target_edit.root_path}/surface")
+        assert abs(ke.imgui._editor_mesh_floor(root, app.up_axis)) < 1e-5
+
+    bind_root = (0.0, 1.0, 0.0)
+    doc = angle.editing.doc
+    doc.ui("retarget.angle.set_calibration", target_bind_root=bind_root)
+    check_floor()
+    doc.ui("history.undo")
+    check_floor()
+    doc.ui("history.redo")
+    check_floor()
+
+    pair = directory / "robot_angle_retarget.json"
+    angle.save_config(pair)
+    angle.open_config(pair)
+    assert angle.editing.doc is not doc, angle.status
+    check_floor()
+    assert angle.target_edit.bind_root == bind_root and not angle.has_unsaved_edits()
 
 
 def check_welcome(app):
@@ -815,8 +1118,7 @@ def check_workspaces(app, directory):
     angle = app.open_retarget("Angle", source_path=motion, target_path=motion)
     assert angle.config is not None, angle.status
     angle.source_translation_unit_scale = 0.01
-    angle.config_path_text = str(directory / "test_angle_retarget.json")
-    angle._export_config()
+    angle.save_config(directory / "test_angle_retarget.json")
     app.update_and_draw()
     assert not app._scene_open_warning(), angle.status
     angle.target_edit.multiply_root_scale(2)
@@ -827,7 +1129,7 @@ def check_workspaces(app, directory):
     assert not app.project.dirty and angle.has_unsaved_edits()
     app.scene.define_prim("/Extra", ke.scene.PrimType.XFORM)
     app.update_and_draw()
-    angle._export_config()
+    angle.save_config(angle.config_path_text)
     assert not angle.has_unsaved_edits() and app.project.dirty
 
 
@@ -1542,6 +1844,14 @@ def main():
         with isolated_preferences() as directory:
             run_session(["--motion", str(default_fbx_file())], check_skinned_motion,
                         directory, width=1920, height=1080)
+        with isolated_preferences() as directory:
+            pair = Path(ke.__file__).resolve().parent / "assets/retarget/angle/pairs/mixamo_to_kw5_angle_retarget.json"
+            run_session(["--retarget", "angle", "--motion", str(default_fbx_file()), "--config", str(pair)],
+                        check_angle_bind_pose, directory, width=1920, height=1080)
+        with isolated_preferences():
+            kw5 = Path(ke.__file__).resolve().parent / "assets/characters/kw/kw5.xml"
+            run_session(["--retarget", "angle", "--motion", str(default_fbx_file()), "--model", str(kw5)],
+                        check_angle_auto_map, pair, width=1920, height=1080)
 
     with isolated_preferences() as directory:
         run_session(["--workspace", "Animation"], check_motion_viewer, directory, width=1920, height=1080)
@@ -1574,6 +1884,9 @@ def main():
         clip = str(directory / "Walk.bvh")
         run_session(["--retarget", "angle", "--motion", clip, "--model", clip],
                     check_retarget_y_up, width=1920, height=1080)
+        robot = Path(ke.__file__).resolve().parent / "assets/characters/kw/kw5.xml"
+        run_session(["--retarget", "angle", "--motion", clip, "--model", str(robot)],
+                    check_retarget_mjcf, directory, width=1920, height=1080)
 
     with isolated_preferences(font_size=14) as directory, patch.object(registry, "entry_points", return_value=[]):
         rects = {}

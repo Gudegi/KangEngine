@@ -21,6 +21,9 @@ constexpr float MaxTimelineHeightRatio = 0.40f;
 constexpr float BottomPanelHeightEm = 20.0f;
 constexpr float TimelineHeightEm = 25.0f;
 constexpr float ToolAreaHeightEm = 41.0f;
+constexpr float RetargetToolAreaHeightEm = 50.0f;
+constexpr float MinRetargetTimelineHeightEm = 10.0f;
+constexpr float MaxRetargetTimelineHeightEm = 17.0f;
 
 bool isViewportPanel(const Panel& panel) {
     return panel.name() == PanelLayout::PANEL_VIEWPORT ||
@@ -511,14 +514,22 @@ void PanelLayout::initLayout(ImVec2 viewportSize, float sidebarWidth) {
         // Motion timelines span the tools and viewport. The camera column
         // needs its full height, so its timeline only spans the viewport.
         const auto timeline = [&]() {
-            // Leave room for contacts and the curve without crowding the tool column.
             const float em = ImGui::GetFontSize();
-            const float height = workspace->bottom == "Timeline"
-                ? std::clamp(viewportSize.y - ToolAreaHeightEm * em,
-                             BottomPanelHeightEm * em, TimelineHeightEm * em)
-                : BottomPanelHeightEm * em;
-            const float ratio = cameraSidebar ? TimelineHeightRatio :
-                std::clamp(height / viewportSize.y, TimelineHeightRatio, MaxTimelineHeightRatio);
+            float ratio = TimelineHeightRatio;
+            if (workspace->name == "Retarget") {
+                // Only source and result tracks share space with the joint map.
+                const float height = std::clamp(viewportSize.y - RetargetToolAreaHeightEm * em,
+                                                MinRetargetTimelineHeightEm * em,
+                                                MaxRetargetTimelineHeightEm * em);
+                ratio = std::min(height / viewportSize.y, MaxTimelineHeightRatio);
+            } else if (!cameraSidebar) {
+                // Leave room for contacts and the curve without crowding the tool column.
+                const float height = workspace->bottom == "Timeline"
+                    ? std::clamp(viewportSize.y - ToolAreaHeightEm * em,
+                                 BottomPanelHeightEm * em, TimelineHeightEm * em)
+                    : BottomPanelHeightEm * em;
+                ratio = std::clamp(height / viewportSize.y, TimelineHeightRatio, MaxTimelineHeightRatio);
+            }
             const auto bottom = ImGui::DockBuilderSplitNode(
                 mainDock, ImGuiDir_Down, ratio, nullptr, &mainDock);
             place(workspace->bottom.c_str(), bottom);
