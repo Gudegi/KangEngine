@@ -52,6 +52,8 @@ void Window::init(int width, int height, bool headless,
 #endif
     if (!_window) {
         // Avoid asynchronous resizing from a temporary default window size.
+        if (_startMaximized && !headless)
+            glfwWindowHint(GLFW_MAXIMIZED, GLFW_TRUE);
         _window = glfwCreateWindow(windowWidth, windowHeight, "KangEngine",
                                    nullptr, nullptr);
         if (!_window) {

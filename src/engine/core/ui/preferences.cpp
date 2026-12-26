@@ -137,8 +137,10 @@ void Preferences::apply(bool reset) {
     if (reset || !_app._inputSet) {
         const InputController defaults;
         if (reset ||
-            (!_app._moveSpeedSet && input.moveSpeed == defaults.moveSpeed))
-            input.moveSpeed = moveSpeed.read(values, defaults.moveSpeed);
+            (!_app._moveSpeedSet && input.moveSpeed == defaults.moveSpeed)) {
+            const float factor = _app.editorNavigation() ? 1.5f : 1.f;
+            input.moveSpeed = moveSpeed.read(values, defaults.moveSpeed * factor);
+        }
         if (reset || input.orbitSensitivity == defaults.orbitSensitivity)
             input.orbitSensitivity =
                 orbit.read(values, defaults.orbitSensitivity);
@@ -318,7 +320,7 @@ void Preferences::drawPage() {
         auto& input = _app.inputController();
         if (group("Camera")) {
             if (RendererWidgets::cameraMoveSpeed(input.moveSpeed,
-                                                 row("##Move speed")))
+                                                 row("##Move speed"), _app.editorNavigation()))
                 store(moveSpeed.key, input.moveSpeed);
             slider("##Orbit sensitivity", input.orbitSensitivity, orbit,
                    "%.3f deg/px");

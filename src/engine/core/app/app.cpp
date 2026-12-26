@@ -1801,7 +1801,7 @@ Geometry::AABB App::sceneBounds(bool selection) const {
     std::unordered_map<const Scene::MeshData*, Geometry::AABB> boxes;
     root->traverse([&](Scene::Prim* prim) {
         if (isPreviewPrim(prim) || SceneTree::isResource(prim->getPath()) ||
-            !prim->isVisibleInHierarchy())
+            !prim->isActiveInHierarchy() || !prim->isVisibleInHierarchy())
             return;
         const auto interaction = prim->getSelectionComponent();
         if (interaction &&
@@ -1957,7 +1957,7 @@ void App::renderShortcutHelp() {
         _showShortcutHelp, getCameraKeyboardEnabled(),
         mode == PlaybackMode::Motion,
         mode == PlaybackMode::Simulation || mode == PlaybackMode::Preview,
-        true, true);
+        true, true, editorNavigation());
 }
 
 float App::getDeltaTime() const { return _renderVariable->deltaTime; }
@@ -2649,7 +2649,9 @@ void App::cursorPositionCallback(GLFWwindow*, double xpos, double ypos) {
 
 void App::mouseButtonCallback(GLFWwindow*, int button, int action, int mods) {
     using Action = InputController::Action;
-    if (button != GLFW_MOUSE_BUTTON_LEFT && button != GLFW_MOUSE_BUTTON_RIGHT)
+    const bool middle = button == GLFW_MOUSE_BUTTON_MIDDLE && editorNavigation();
+    if (button != GLFW_MOUSE_BUTTON_LEFT && button != GLFW_MOUSE_BUTTON_RIGHT &&
+        !middle)
         return;
     auto& pointer = _io->pointer;
     const bool right = button == GLFW_MOUSE_BUTTON_RIGHT;
@@ -2658,6 +2660,17 @@ void App::mouseButtonCallback(GLFWwindow*, int button, int action, int mods) {
     if (action == GLFW_PRESS) {
         if (pointer.action != Action::None)
             return;
+        if (middle) {
+            if (shouldBlockMouseInput() || _gizmo.isUsing() || hasActiveSceneCamera())
+                return;
+            const bool docked = !_hideUI && getUILayoutMode() == UILayoutMode::Editor;
+            if (docked && !isEditorViewportInputActive())
+                return;
+            pointer.panHeight = docked ? _editorViewportPanel->imageSize().y
+                                       : float(_logicalHeight);
+            pointer.begin(Action::Pan);
+            return;
+        }
         if (shouldBlockMouseInput()) {
             pointer.begin(Action::Panel, right);
             return;
@@ -2681,10 +2694,11 @@ void App::mouseButtonCallback(GLFWwindow*, int button, int action, int mods) {
         return;
     }
 
-    if (action != GLFW_RELEASE || right != pointer.rightButton)
+    if (action != GLFW_RELEASE || right != pointer.rightButton ||
+        middle != (pointer.action == Action::Pan))
         return;
     if (_input->release(_camera, pointer, right, mods & GLFW_MOD_SHIFT,
-                        shouldBlockMouseInput() || gizmo)) {
+                        shouldBlockMouseInput() || (!middle && gizmo))) {
         _io->pickNDC = getMouseNDC();
         _mousePickRequested = true;
     }
@@ -2829,9 +2843,13 @@ void App::processInput() {
 
     const bool modified = !_hideUI &&
         (ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyAlt || ImGui::GetIO().KeySuper);
-    const auto axes = keyboardCaptured || modified ? glm::vec2(0) : _input->movement(keyDown);
+    const bool relative = editorNavigation();
+    const bool blockKeys = keyboardCaptured || modified ||
+                           (relative && hasActiveSceneCamera());
+    const auto axes = blockKeys ? glm::vec2(0) : _input->movement(keyDown);
     _input->navigate(_camera, _io->pointer, axes, float(_eventDeltaTime),
-                     shiftPressed, shouldBlockMouseInput() || _gizmo.isUsing());
+                     shiftPressed, shouldBlockMouseInput() || _gizmo.isUsing(),
+                     relative);
 }
 
 bool App::isEditorViewportInputActive() const {

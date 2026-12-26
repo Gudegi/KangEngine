@@ -1865,6 +1865,7 @@ void bind_viewer(py::module& m) {
         .def("set_scene_frame", &App::setSceneFrame, py::arg("frame"),
              "Sample local transforms and skinning at 60 fps.")
         .def("_add_scene_prim", &MenuBarPanel::addScenePrim, py::arg("kind"))
+        .def("_maximize_on_start", [](App& app) { app._window.maximizeOnStart(); })
         .def(
             "initialize",
             [](App& self, int width, int height, bool hideUI, UpAxis upAxis,

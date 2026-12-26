@@ -28,7 +28,7 @@ void viewMenu(ImVec2 origin, ImVec2 size, bool editor, SceneColliders* colliders
 bool viewGizmo(Camera& camera, ImVec2 imageMin, ImVec2 imageSize,
                float scale = 1.f);
 void shortcutHelp(bool& open, bool keyboard, bool playback, bool simulation,
-                  bool force, bool recording);
+                  bool force, bool recording, bool editor = false);
 
 struct ViewportTools {
     bool inspect;
@@ -52,7 +52,7 @@ void performance(Renderer& renderer, int& statistic, int& window,
 constexpr float maxMoveSpeed = 500.f;
 constexpr float minOutlineRadius = 1.f;
 constexpr float maxOutlineRadius = 8.f;
-bool cameraMoveSpeed(float& speed, const char* label = nullptr);
+bool cameraMoveSpeed(float& speed, const char* label = nullptr, bool relative = false);
 void selectionOutline(SelectionOutlineConfig& config,
                       const char* (*label)(const char*) = nullptr);
 void renderSettings(Renderer& renderer);

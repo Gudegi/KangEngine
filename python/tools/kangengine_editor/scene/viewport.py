@@ -42,7 +42,6 @@ class ViewportStage:
 
         if not saved:
             self._fit(app, radius)
-        self._set_speed(app)
         self.set_lighting(app, self.mode)
 
     def _measure(self, bounds):
@@ -52,31 +51,34 @@ class ViewportStage:
         self.size = max(float(span.max()), 0.01 * self.units_per_meter)
         return max(float(np.linalg.norm(span)) * 0.5, self.size * 0.5)
 
-    def _set_speed(self, app):
-        # Scale movement with the subject, capped at 15 meters per second.
-        speed = min(
-            max(self.size * 0.5, 0.1 * self.units_per_meter), 15 * self.units_per_meter
-        )
-        app.set_camera_move_speed(speed)
-
     def frame(self, app, *, selection=False):
-        bounds = app._scene_bounds(selection=selection)
+        if app.has_active_scene_camera():
+            return
+        bounds = app._selection_bounds() if selection else app._scene_bounds()
         if bounds is None:
             return
+        if selection and np.array_equal(*bounds):
+            camera = app.get_camera()
+            offset = np.asarray(camera.get_camera_pos()) - np.asarray(camera.get_target_pos())
+            center = np.asarray(bounds[0])
+            app.set_camera_view(position=center + offset, target=center)
+            return
         radius = self._measure(bounds)
-        self._fit(app, radius)
-        self._set_speed(app)
+        self._fit(app, radius, keep_direction=selection)
         if self.mode == "Studio":
             self.set_lighting(app, self.mode)
 
-    def _fit(self, app, radius):
+    def _fit(self, app, radius, *, keep_direction=False):
         # Fit a bounding sphere against the narrower viewport dimension.
         camera = app.get_camera()
         fov = camera.get_fov()
         aspect = app.get_render_width() / max(1, app.get_render_height())
         half_angle = math.atan(math.tan(math.radians(fov) * 0.5) * min(1.0, aspect))
         distance = 1.05 * radius / math.sin(half_angle)
-        offset = np.asarray(stage_vector(app.up_axis, 0.45, 0.35, 1.0))
+        offset = (
+            -np.asarray(camera.get_camera_look_dir()) if keep_direction
+            else np.asarray(stage_vector(app.up_axis, 0.45, 0.35, 1.0))
+        )
         position = self.center + offset * (distance / np.linalg.norm(offset))
 
         # Reset an orthographic camera copy before framing in perspective.
@@ -107,7 +109,7 @@ class ViewportStage:
         if not app.has_active_scene_camera():
             if imgui._menu_item("Frame Scene", True):
                 self.frame(app)
-            if imgui._menu_item("Frame Selection", app.has_selection()):
+            if imgui._menu_item("Focus on Selected", app._can_frame_selection(), "F"):
                 self.frame(app, selection=True)
             paths = app._viewport_cameras()
             if paths:

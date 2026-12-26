@@ -1211,7 +1211,8 @@ void RendererDebugPanel::buildPanel() {
             _app->setInteractionMode(
                 static_cast<InteractionMode>(interactionMode));
         }
-        RendererWidgets::cameraMoveSpeed(_app->inputController().moveSpeed);
+        RendererWidgets::cameraMoveSpeed(_app->inputController().moveSpeed,
+                                         nullptr, _app->editorNavigation());
     };
 
     const auto lighting = [this] {
@@ -2048,8 +2049,12 @@ void MenuBarPanel::buildPanel() {
         if (_app && _app->_editorAction) {
             const auto& io = ImGui::GetIO();
             const bool shortcut = io.KeyCtrl || (io.ConfigMacOSXBehaviors && io.KeySuper);
-            if (editable && shortcut && !io.WantTextInput && !ImGui::IsAnyItemActive() &&
-                !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+            const bool available = !io.WantTextInput && !ImGui::IsAnyItemActive() &&
+                                   !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+            if (available && !io.KeyMods && ImGui::IsKeyPressed(ImGuiKey_F, false) &&
+                !ImGui::IsAnyMouseDown() && !_app->_gizmo.isUsing())
+                _app->_editorAction("frame_selection", "");
+            if (editable && shortcut && available) {
                 if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
                     _app->_editorAction(io.KeyShift ? "redo" : "undo", "");
                 else if (ImGui::IsKeyPressed(ImGuiKey_Y, false))

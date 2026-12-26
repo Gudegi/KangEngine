@@ -477,6 +477,7 @@ class App {
         _editorAction = std::move(callback);
         _editorReparent = std::move(reparent);
     }
+    bool editorNavigation() const { return bool(_editorAction); }
     void requestProjectStep() { _projectStep = true; }
     void trackSceneEdits();
     std::unordered_set<std::string> takeSceneEdits();

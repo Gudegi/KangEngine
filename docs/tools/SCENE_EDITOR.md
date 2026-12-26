@@ -114,12 +114,11 @@ has its own box geometry.
 ## Frame a scene and preview lighting
 
 Opening a scene restores its saved viewport. Without a saved view, the
-editor fits the visible geometry and sets the navigation speed using the
-scene's size and units.
+editor fits the visible geometry. Zoom in for finer keyboard movement.
 
 Open **View** (the eye icon inside the viewport). Choose **Frame Scene** to
-fit the whole scene or **Frame Selection** to focus on the selected object
-and its children. For an interior, choose a scene camera under **Camera**
+fit the whole scene or **Focus on Selected** (**F**) to center the selected
+object or joint. For an interior, choose a scene camera under **Camera**
 to copy its view. Navigating from there leaves the scene camera in place.
 
 Use **Lighting** in the same menu to choose a preview.
@@ -598,8 +597,8 @@ authored poses.
 
 ### Preview in a Y-up studio
 
-Use `--studio` to open **Animation** with a Y-up floor, studio lighting, and
-a 1920 × 1080 window. Use `--width` and `--height` to change the size.
+Use `--studio` to open **Animation** with a Y-up floor and studio lighting.
+The editor starts maximized unless you specify `--width` or `--height`.
 
 ```bash
 python python/tools/kangengine_editor --studio

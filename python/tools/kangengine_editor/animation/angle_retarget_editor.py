@@ -23,7 +23,7 @@ from kangengine.utils.batched_rotations import (
 
 from .. import ui
 from .clip_loading import default_scale
-from .preview_stage import PreviewStage
+from .preview_stage import PreviewStage, joint_bounds
 from .retarget_commands import Calibration
 from .retarget_editor_common import (
     JOINT_RADIUS,
@@ -281,11 +281,14 @@ class EditableSkeleton:
         if self.bvh_overlay is not None:
             self.bvh_overlay.apply_state(self._world_position_state())
 
-    def _world_position_state(self) -> animation.SkeletonState:
-        positions = np.asarray(
+    def world_points(self):
+        return np.asarray(
             [_vec3_tuple(prim.get_world_translation()) for prim in self.joint_prims],
             dtype=np.float32,
-        ) / self.app.preview_units_per_meter
+        )
+
+    def _world_position_state(self) -> animation.SkeletonState:
+        positions = self.world_points() / self.app.preview_units_per_meter
         parents = self.tree.parent_indices()
         translations = positions.copy()
         for joint, parent in enumerate(parents):
@@ -1353,6 +1356,31 @@ class RetargetEditor:
                 joint = rig.joint_from_prim(prim)
                 if joint is not None:
                     return rig, joint
+        return None
+
+    def has_joint_selection(self):
+        return self.selected_side is not None and not self.showing_result
+
+    def _selected_joint(self):
+        if self.selected_side == "A":
+            return self.source_edit, self.selected_source_joint
+        return self.target_edit, self.selected_target_joint
+
+    def selection_bounds(self):
+        if self.showing_result:
+            return None
+        if self.edit_mode in (EditMode.SCALE, EditMode.FACING):
+            scale_source = self.edit_mode == EditMode.SCALE and self.scale_side == "A"
+            rig = self.source_edit if scale_source else self.target_edit
+            if rig is not None:
+                points = rig.world_points()
+                return points.min(axis=0), points.max(axis=0)
+        if not self.has_joint_selection():
+            return None
+        rig, idx = self._selected_joint()
+        if idx is not None:
+            points = rig.world_points()
+            return joint_bounds(points, points[idx])
         return None
 
     def hover_label(self, result):

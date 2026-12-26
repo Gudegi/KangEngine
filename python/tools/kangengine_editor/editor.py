@@ -103,6 +103,13 @@ class Editor(MotionTools, SceneEditor):
         self._history_error = ""
         self._suppress_drag = False
 
+        # Register editor navigation before initialize() loads the camera preferences.
+        owner = weakref.ref(self)
+        self._set_editor_action(
+            lambda action, path: owner()._editor_action(action, path),
+            lambda path, parent: owner()._editor_reparent(path, parent),
+        )
+
     def execute(self, document_id, command, args=None, *, expected_revision=None):
         return self.commands.execute(document_id, command, args, expected_revision=expected_revision)
 
@@ -164,6 +171,9 @@ class Editor(MotionTools, SceneEditor):
             return True
         if action == "view":
             self.viewport_stage.draw(self)
+            return True
+        if action == "frame_selection":
+            self.viewport_stage.frame(self, selection=True)
             return True
         scene = self.scene_edits
         if action == "preview":
@@ -257,12 +267,8 @@ class Editor(MotionTools, SceneEditor):
             self.scene_edits = SceneEdits(self)
             self.project.scene = self.scene_edits.history
             self.viewport_stage.install(self)
-        owner = weakref.ref(self)
-        self._set_editor_action(
-            lambda action, path: owner()._editor_action(action, path),
-            lambda path, parent: owner()._editor_reparent(path, parent),
-        )
         if not self.hide_ui:
+            owner = weakref.ref(self)
             self._setup_workspaces()
             self._set_editor_controls(
                 lambda: animation.draw_file_menu(owner()),
@@ -415,6 +421,39 @@ class Editor(MotionTools, SceneEditor):
     def _notify_scene_replaced(self):
         if self.registry is not None:
             self.registry.notify(self, "on_scene_replaced")
+
+    def _can_frame_selection(self):
+        if self.has_selection() or self.active == "Edit":
+            return True
+        if self.active in ("Angle", "IK"):
+            return self.tools[self.active].has_joint_selection()
+        return False
+
+    def _selection_bounds(self):
+        if self._tool_owns_input() or self.loading.job or self.files.job:
+            return None
+        pick = self.get_selection()
+        prim = pick.prim
+        # An active joint can come from the mapping list or a hidden control
+        # during clean playback. A selected scene object still takes priority.
+        if self.active in ("Edit", "Angle", "IK"):
+            tool = self.tools[self.active]
+            if prim is None or prim.get_path().startswith(tool.stage.path + "/"):
+                return tool.selection_bounds()
+        if self.active == "Viewer" and self.sequencer is not None:
+            bounds = self._viewer_selection_bounds(pick)
+            if bounds is not None:
+                return bounds
+        if prim is None or not prim.is_active_in_hierarchy() or not prim.is_visible_in_hierarchy():
+            return None
+        bounds = self._scene_bounds(selection=True)
+        if bounds is not None:
+            return bounds
+        # A light, camera or empty group only has a pivot.
+        if prim.get_type() in (ke.scene.PrimType.LIGHT, ke.scene.PrimType.CAMERA, ke.scene.PrimType.XFORM):
+            center = prim.get_world_translation()
+            return center, center
+        return None
 
     def _input_tool(self):
         tool = self.tools.get(self.active)
@@ -1001,7 +1040,7 @@ def parse_args(argv=None):
     tool = parser.add_mutually_exclusive_group()
     tool.add_argument(
         "--studio", action="store_true",
-        help="Start the Y-up motion studio in Animation (1920 x 1080 by default)",
+        help="Start the Y-up motion studio in Animation",
     )
     tool.add_argument(
         "--edit", nargs="?", const="", metavar="MOTION",
@@ -1025,8 +1064,12 @@ def parse_args(argv=None):
     parser.add_argument(
         "--screenshot", type=Path, help="Save the startup frame to a PNG"
     )
-    parser.add_argument("--width", type=int)
-    parser.add_argument("--height", type=int)
+    parser.add_argument(
+        "--width", type=int, help="Framebuffer width in pixels. Disables startup maximization."
+    )
+    parser.add_argument(
+        "--height", type=int, help="Framebuffer height in pixels. Disables startup maximization."
+    )
     parser.add_argument("--frames", type=int, default=0)
     parser.add_argument("--headless", action="store_true")
     args = parse_scene_args(parser, argv)
@@ -1098,6 +1141,10 @@ def main(argv=None) -> None:
     else:
         app = Editor(args)
         app._welcome = args.welcome
+        if args.viewer == "local" and not (
+            args.size_explicit or args.headless or args.frames or args.screenshot
+        ):
+            app._maximize_on_start()
     try:
         run_editor(app, args)
     except WorkspaceError as error:

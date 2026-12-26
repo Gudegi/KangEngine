@@ -39,7 +39,7 @@ from kangengine.animation.retarget.ik import (
 from kangengine import imgui
 
 from .. import ui
-from .preview_stage import PreviewStage
+from .preview_stage import PreviewStage, joint_bounds
 from .retarget_editor_common import (
     JOINT_RADIUS,
     PREVIEW_FRAMES,
@@ -152,6 +152,7 @@ class IKRetargetConfigEditor:
         self.selected_mapping = -1
         self.selected_source_joint_name = None
         self.selected_target_link_name = None
+        self._focus_robot = False
         self.selected_auxiliary = -1
         self.new_pair_first = ""
         self.new_pair_second = ""
@@ -1041,6 +1042,7 @@ class IKRetargetConfigEditor:
 
     def _select_pair(self, source=None, target=None):
         self.browser.search = ""
+        self._focus_robot = target is not None and source is None
         self.selected_mapping = -1
         for idx, mapping in enumerate(self.link_mappings):
             if (
@@ -1062,6 +1064,7 @@ class IKRetargetConfigEditor:
                 self._select_pair(source=name)
             elif self.selected_source_joint_name:
                 self.selected_target_link_name = name
+                self._focus_robot = True
                 self.browser.search = ""
             else:
                 self._select_pair(target=name)
@@ -1160,6 +1163,8 @@ class IKRetargetConfigEditor:
             self.selected_target_link_name,
             previous.target_link if previous else None,
         )
+        if target != self.selected_target_link_name:
+            self._focus_robot = bool(target)
         self.selected_target_link_name = target
         if assign:
             # Preserve calibrated weights and offsets when replacing a link.
@@ -1556,6 +1561,23 @@ class IKRetargetConfigEditor:
                         root + urdf.get_transform(link)[:3, 3]
                     )
         return self._link_points.get(name)
+
+    def has_joint_selection(self):
+        return self.view_mode is RetargetViewMode.EDIT_MAPPING and bool(
+            self.selected_source_joint_name or self.selected_target_link_name
+        )
+
+    def selection_bounds(self):
+        if not self.has_joint_selection():
+            return None
+        if self._focus_robot and self._target_visible and self.selected_target_link_name:
+            point = self._link_point(self.selected_target_link_name)
+            if point is not None:
+                return joint_bounds(self._robot_points(), point)
+        if self.source_visual is not None and self.selected_source_joint_name in self._source_indices:
+            points = self.source_visual.points()
+            return joint_bounds(points, points[self._source_indices[self.selected_source_joint_name]])
+        return None
 
     def draw_viewport_overlay(self):
         has_source = self.source_visual is not None

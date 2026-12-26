@@ -83,6 +83,21 @@ def studio_points(center, size, up_axis):
     return lights
 
 
+def _frame_camera(app, position, target):
+    camera = app.set_camera_view(position=position, target=target)
+    # A centimeter clip opened as meters can push the entire rig past the far plane.
+    if not app.has_active_scene_camera():
+        far = 2.0 * float(np.linalg.norm(position - target))
+        if far > camera.get_far_plane():
+            camera.set_far_plane(far)
+
+
+def joint_bounds(points, center):
+    # Show neighboring bones for context, independent of rig and scene units.
+    extent = float(np.ptp(points, axis=0).max()) * 0.1
+    return center - extent, center + extent
+
+
 def frame_preview(app, points, *, side_offset=0.0):
     """Fit world-space bounds with margin for the viewport labels and controls."""
     lower, upper = points.min(axis=0), points.max(axis=0)
@@ -95,7 +110,7 @@ def frame_preview(app, points, *, side_offset=0.0):
     height = max(span[up], span[0] / max(aspect, 0.5), 0.25 * app.preview_units_per_meter)
     distance = 0.68 * height / np.tan(half_fov) + span[depth] * 0.5
     offset = stage_vector(app.up_axis, side_offset, 0.14, 1)
-    app.set_camera_view(position=center + distance * np.asarray(offset), target=center)
+    _frame_camera(app, center + distance * np.asarray(offset), center)
     return center, height
 
 
@@ -148,6 +163,4 @@ class PreviewStage:
         return state
 
     def set_camera(self, position, target):
-        self.app.set_camera_view(
-            position=self.points(position), target=self.points(target)
-        )
+        _frame_camera(self.app, self.points(position), self.points(target))

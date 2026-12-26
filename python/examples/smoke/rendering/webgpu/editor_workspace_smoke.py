@@ -28,10 +28,14 @@ from simulation.scene_editor_ball_drop import BallDrop
 from view_fbx_character import default_fbx_file
 
 
+def draw_frames(app, count):
+    for _ in range(count):
+        app.update_and_draw()
+
+
 def switch(app, name):
     click(app, 40 if name == "Layout" else 120, 32)
-    for _ in range(3):
-        app.update_and_draw()
+    draw_frames(app, 3)
     assert app._panel_layout.workspace == name
 
 
@@ -111,8 +115,7 @@ def check_motion_tools(app, motion):
     assert edit.edits.target(89, edit.joint_idx) is not None, edit.status
     app.close_motion()
     edit = app.open_motion()
-    for _ in range(3):
-        app.update_and_draw()
+    draw_frames(app, 3)
     app._panel_layout.set_panel_open("Timeline", False)
     click(app, 350, 550)  # Focus the viewport below the interaction tools.
     local = np.asarray(edit.handle.get_local_translation())
@@ -189,8 +192,7 @@ def check_loading(app, directory):
         app.update_and_draw()
         return reply.result(timeout=1)
 
-    for _ in range(3):
-        app.update_and_draw()
+    draw_frames(app, 3)
     job_id = app.loading.start("Add-on preview", addon(task))
     info = remote("editor_documents")["loading"]
     assert info["job_id"] == job_id and info["stage"] == "reading"
@@ -306,6 +308,8 @@ def check_retarget(app, directory):
     x, y = rows["3"]
     click(app, x + 12, y + 8)
     assert angle.selected_source_joint == angle.selected_target_joint == 3
+    press(app, ke.keys.F)
+    np.testing.assert_allclose(camera_get(app)["target"], left[3], atol=1e-5)
     angle.browser.table.query = ""
     with patch.object(angle, "_calibration", wraps=angle._calibration) as snapshot:
         click_button(app, "Overlay##compare", colored=True)
@@ -385,8 +389,7 @@ def check_retarget(app, directory):
 
 def check_retarget_y_up(app):
     angle = app.tools["Angle"]
-    for _ in range(3):
-        app.update_and_draw()
+    draw_frames(app, 3)
     assert app.up_axis == ke.UpAxis.Y
     for rig in (angle.source_edit, angle.target_edit):
         points = [joint.get_world_translation() for joint in rig.joint_prims]
@@ -397,8 +400,7 @@ def check_retarget_y_up(app):
 
 def check_welcome(app):
     app._welcome = app.args.welcome
-    for _ in range(4):
-        app.update_and_draw()
+    draw_frames(app, 4)
     press(app, ke.keys.ESCAPE)
     assert not app._welcome
     # The menu owns its dismissal key. A click in the viewport must regain focus.
@@ -413,11 +415,9 @@ def check_welcome(app):
     click(app, 400, 400)
     assert not app.keyboard_input_captured
     app._welcome = True
-    for _ in range(4):
-        app.update_and_draw()
+    draw_frames(app, 4)
     click(app, 580, 380)  # Edit a Walk at 1000 x 850
-    for _ in range(4):
-        app.update_and_draw()
+    draw_frames(app, 4)
     assert not app._welcome and app.active == "Edit"
     assert app.get_selection().prim == app.tools["Edit"].handle.prim
     assert app._panel_layout.workspace == "Animation"
@@ -428,8 +428,7 @@ def check_welcome(app):
 
 
 def check_studio(app):
-    for _ in range(3):
-        app.update_and_draw()
+    draw_frames(app, 3)
     assert app.up_axis == ke.UpAxis.Y and app._panel_layout.workspace == "Animation"
     stage = f"{app._motion_preview_root()}/Studio"
     assert app.scene.get_prim_at_path(f"{stage}/Floor") is not None
@@ -629,8 +628,7 @@ def check_workspaces(app, directory):
     ball = app.scene.get_prim_at_path("/Ball")
     ball.set_local_translation(ke.Vec3(0.4, 0, 3))
     camera = camera_get(app)
-    for _ in range(5):
-        app.update_and_draw()
+    draw_frames(app, 5)
     assert layout.workspace == "Layout" and app.sequencer is None
     open_and_move(app, "Timeline", 187)
     switch(app, "Animation")
@@ -772,8 +770,7 @@ def toggle_addon(app, name):
 
 
 def open_addons(app):
-    for _ in range(3):
-        app.update_and_draw()
+    draw_frames(app, 3)
     click(app, 147, 10)  # Settings
     click(app, 172, 51)  # Add-ons
     assert app._panel_layout.is_panel_open("Add-ons")
@@ -782,8 +779,7 @@ def open_addons(app):
 def check_enable(app, directory):
     # Layout kept this panel open when we registered the folder, even though
     # the intervening session used only the new add-on's workspace.
-    for _ in range(3):
-        app.update_and_draw()
+    draw_frames(app, 3)
     assert app._panel_layout.is_panel_open("Add-ons")
     assert not app._editor_addons
 
@@ -877,8 +873,7 @@ def check_addon(app, directory, events):
     edit = app.tools["Edit"]
     edit._seek(17)
     edit.timeline.panel.set_loop_range(10, 70)
-    for _ in range(3):
-        app.update_and_draw()
+    draw_frames(app, 3)
     assert layout.workspace == "Training" and app.monitor_frame == 17
     assert layout.has_panel("Camera View") and not layout.is_panel_open("Camera View")
     assert not layout.has_panel("Partial")
@@ -922,8 +917,7 @@ def check_addon(app, directory, events):
 
     calls = app.monitor_calls
     layout.set_panel_open("Failure", True)
-    for _ in range(3):
-        app.update_and_draw()
+    draw_frames(app, 3)
     assert app.fail_calls == 1 and app.registry.panel_errors == {"Failure": "draw failed"}
     assert app.monitor_calls > calls
     click_button(app, "Retry")
@@ -1017,8 +1011,7 @@ def check_theme(app, directory):
         np.testing.assert_allclose(region("builtin"), region("addon"), atol=1)
         return region("addon")
 
-    for _ in range(4):
-        app.update_and_draw()
+    draw_frames(app, 4)
     original = compare()
     presets = {colors["addon"]}
     for index in (1, 2, 0):
@@ -1037,8 +1030,7 @@ def check_theme(app, directory):
 def check_overflow(app):
     layout = app._panel_layout
     assert not layout.has_panel("Training Monitor") and not app._editor_addons
-    for _ in range(3):
-        app.update_and_draw()
+    draw_frames(app, 3)
     click(app, 615, 32)  # More
     click(app, 510, 141)
     assert layout.workspace == "Experiment workspace 5"
@@ -1046,8 +1038,7 @@ def check_overflow(app):
 
 
 def check_motion_viewer(app, directory):
-    for _ in range(4):
-        app.update_and_draw()
+    draw_frames(app, 4)
     click_button(app, "Preview walk", colored=True)
     assert app.active == "Viewer" and "Edit" not in app.tools
     clip = app.clips["skeletal"]
@@ -1075,11 +1066,18 @@ def check_motion_viewer(app, directory):
     x, y = positions[0]
     click(app, x + 10, y + 8)
     app.update_and_draw()
+    before = camera_get(app)
+    press(app, ke.keys.F)
+    assert camera_get(app) == before
     app.send_text_input(text="lEfThAnD")
     app.update_and_draw()
     press(app, ke.keys.ENTER)
     assert edit.names[edit.joint_idx] == "LeftHand"
     assert not edit.has_unsaved_edits() and not app.playback_controller.playing
+    press(app, ke.keys.F)
+    point = edit.stage.points(edit.result.matrices[20, edit.joint_idx, :3, 3])
+    np.testing.assert_allclose(camera_get(app)["target"], point, atol=1e-5)
+    assert not edit.has_unsaved_edits() and edit.frame == 20
     click_button(app, "Root##mode", colored=True)
     assert edit.joint_idx == 0
     click_button(app, "IK##mode", colored=True)
@@ -1137,8 +1135,7 @@ def check_skinned_motion(app, directory):
     for name in ("Fill", "Rim"):
         assert app.scene.get_prim_at_path(f"{clip.parent.get_path()}/{name}") is None
     app.sequencer.set_current_frame(24)
-    for _ in range(4):
-        app.update_and_draw()
+    draw_frames(app, 4)
     assert clip.display == "Mesh" and clip.overlay is None
 
     # Toggle the preview root in the default FHD Scene panel without authoring a scene edit.
@@ -1322,8 +1319,7 @@ def check_skinned_motion(app, directory):
 def check_joint_rotation(app):
     edit = app.tools["Edit"]
     edit._seek(20)
-    for _ in range(4):
-        app.update_and_draw()
+    draw_frames(app, 4)
     # Hover the head while the right hand owns the Inspector and gizmo.
     with patch.object(edit, "hover_label", wraps=edit.hover_label) as describe:
         pointer(app, 1016, 201, 0)
@@ -1407,14 +1403,12 @@ def timeline_rect(app):
         rects.append((*ke.imgui.cursor_screen_pos(), *ke.imgui.content_region_avail()))
 
     with patch.object(app, "_draw_timeline", measure):
-        for _ in range(3):
-            app.update_and_draw()
+        draw_frames(app, 3)
     return rects[-1]
 
 
 def customize_layout(app, rects):
-    for _ in range(3):
-        app.update_and_draw()
+    draw_frames(app, 3)
     open_and_move(app, "Timeline", 187)
     before = timeline_rect(app)
     drag(app, 638, 439, 62, 51)
@@ -1431,15 +1425,13 @@ def customize_layout(app, rects):
     assert rects["Animation"][3] > before[3]
     layout = app._panel_layout
     layout.set_panel_open("Camera View", True)
-    for _ in range(3):
-        app.update_and_draw()
+    draw_frames(app, 3)
     assert layout.is_panel_open("Camera View")
     layout.set_panel_open("Camera View", False)
     assert timeline_rect(app) == rects["Animation"]
     for mode in (ke.UILayoutMode.VIEWER, ke.UILayoutMode.OVERLAY, ke.UILayoutMode.EDITOR):
         app.set_ui_layout_mode(mode)
-        for _ in range(3):
-            app.update_and_draw()
+        draw_frames(app, 3)
         assert app.get_ui_layout_mode() == mode
     assert timeline_rect(app) == rects["Animation"]
 
@@ -1451,8 +1443,7 @@ def check_layout_restore(app, rects, reset):
         assert not layout.is_panel_open("Inspector")
         click(app, 205, 10)
         click(app, 240, tool_row(app, "Reset Dock Layout"))
-    for _ in range(3):
-        app.update_and_draw()
+    draw_frames(app, 3)
     assert not layout.is_panel_open("Timeline") and layout.is_panel_open("Inspector")
     switch(app, "Animation")
     assert timeline_rect(app) == rects["Animation"]

@@ -11,6 +11,7 @@
 #include "camera_view_controls.hpp"
 #include "imgui_rhi_renderer.hpp"
 #include "engine/core/app/interaction_controller.hpp"
+#include "engine/core/app/input_controller.hpp"
 #include <IconsFontAwesome7.h>
 #include "engine/graphics/renderer/renderer.hpp"
 #include "engine/graphics/renderer/rasterizer.hpp"
@@ -391,7 +392,7 @@ void viewMenu(ImVec2 origin, ImVec2 size, bool editor,
 }
 
 void shortcutHelp(bool& open, bool keyboard, bool playback, bool simulation,
-                  bool force, bool recording) {
+                  bool force, bool recording, bool editor) {
     if (!open)
         return;
 
@@ -427,6 +428,10 @@ void shortcutHelp(bool& open, bool keyboard, bool playback, bool simulation,
         section("Camera");
         shortcut("Left drag", "Orbit Camera");
         shortcut("Right drag", "Look Around");
+        if (editor) {
+            shortcut("Middle drag", "Pan Camera");
+            shortcut("F", "Focus on Selected");
+        }
         if (keyboard) {
             shortcut("W / S", "Move Up / Down");
             shortcut("A / D", "Move Left / Right");
@@ -643,7 +648,17 @@ void performance(Renderer& renderer, int& statistic, int& window,
     }
 }
 
-bool cameraMoveSpeed(float& speed, const char* label) {
+bool cameraMoveSpeed(float& speed, const char* label, bool relative) {
+    if (relative) {
+        // Keep the stored setting compatible with fixed-speed application cameras.
+        float factor = speed / InputController::defaultMoveSpeed;
+        if (!ImGui::DragFloat(label ? label : "Camera Move Speed", &factor, .01f,
+                              0.f, maxMoveSpeed / InputController::defaultMoveSpeed,
+                              "%.2fx", ImGuiSliderFlags_AlwaysClamp))
+            return false;
+        speed = factor * InputController::defaultMoveSpeed;
+        return true;
+    }
     return ImGui::DragFloat(label ? label : "Camera Move Speed", &speed, .2f,
                             0.f, maxMoveSpeed, label ? "%.2f units/s" : "%.2f",
                             label ? ImGuiSliderFlags_AlwaysClamp : 0);

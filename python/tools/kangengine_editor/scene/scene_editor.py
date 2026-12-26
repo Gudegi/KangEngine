@@ -14,6 +14,7 @@ def parse_scene_args(parser, argv=None):
 
     if args.studio and args.path is not None:
         parser.error("--studio creates a new scene. Use --workspace Animation with a scene file.")
+    args.size_explicit = args.width is not None or args.height is not None
     if args.width is None:
         args.width = 1920 if args.studio else 1280
     if args.height is None:

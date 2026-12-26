@@ -43,6 +43,7 @@ from .preview_stage import (
     SINGLE_VIEW_OFFSET,
     PreviewStage,
     frame_preview,
+    joint_bounds,
     motion_display,
     motion_to_scene,
     set_motion_display,
@@ -767,6 +768,10 @@ class MotionEditor:
 
     def _view_matrices(self):
         return self.source_matrices if self.review.original else self.display_result.matrices
+
+    def selection_bounds(self):
+        points = self.stage.points(self._view_matrices()[self.frame, :, :3, 3])
+        return joint_bounds(points, points[self.joint_idx])
 
     def _update_pins(self, hidden):
         anchors = [

@@ -5,8 +5,8 @@ import numpy as np
 import kangengine as ke
 from kangengine.app.mcp.control import camera_get
 
-from editor_workspace_smoke import finish_project, run_session, switch
-from remote_ui_smoke import click, isolated_preferences, widget_position
+from editor_workspace_smoke import draw_frames, finish_project, run_session, switch
+from remote_ui_smoke import click, click_button, isolated_preferences, pointer, press, widget_position
 from kangengine_editor.project_io import read_project
 
 
@@ -100,16 +100,74 @@ def check_lighting(app):
     assert app.project.revision == revision + 1
 
 
+def check_navigation(app, scale):
+    camera = app.get_camera()
+    before = camera_get(app)
+    fov = camera.get_fov()
+    speed = app.get_camera_move_speed()
+    direction = np.asarray(camera.get_camera_look_dir())
+    up = np.asarray(camera.get_camera_up_dir())
+    right = np.asarray(camera.get_camera_right_dir())
+
+    def pan(x, y):
+        for buttons, dx, dy in ((0, 0, 0), (4, 0, 0), (4, 40, 20), (0, 40, 20)):
+            pointer(app, x + dx, y + dy, buttons)
+
+    pan(1100, 200)
+    assert camera_get(app) == before
+
+    def move(distance):
+        start = -direction * distance
+        app.set_camera_view(start, [0, 0, 0])
+        pan(640, 400)
+        delta = np.asarray(camera.get_target_pos())
+        assert np.dot(delta, right) < 0 < np.dot(delta, up)
+        np.testing.assert_allclose(camera.get_camera_pos(), start + delta, rtol=1e-5)
+        np.testing.assert_allclose(camera.get_camera_look_dir(), direction, atol=1e-6)
+        return delta
+
+    near = move(0.2 * scale)
+    np.testing.assert_allclose(move(20 * scale), near * 100, rtol=1e-5)
+    camera.set_fov(60)
+    ratio = np.tan(np.radians(30)) / np.tan(np.radians(fov * 0.5))
+    np.testing.assert_allclose(move(0.2 * scale), near * ratio, rtol=1e-5)
+    camera.set_fov(fov)
+
+    # Reuse one event interval across draws so timing jitter cannot affect the ratios.
+    def keyboard(distance):
+        app.set_camera_view(-direction * distance, [0, 0, 0])
+        app.send_key_event(key=ke.keys.D, down=True)
+        app.draw_frame()
+        app.send_key_event(key=ke.keys.D, down=False)
+        app.draw_frame()
+        return np.asarray(camera.get_target_pos())
+
+    step = keyboard(0.2 * scale)
+    assert np.dot(step, right) > 0
+    np.testing.assert_allclose(keyboard(20 * scale), step * 100, rtol=1e-5)
+    app.set_camera_move_speed(15)  # 1.00x
+    np.testing.assert_allclose(step, keyboard(0.2 * scale) * 1.5, rtol=1e-5)
+    app.set_camera_move_speed(speed * 2)
+    np.testing.assert_allclose(keyboard(0.2 * scale), step * 2, rtol=1e-5)
+    app.set_camera_move_speed(0)
+    np.testing.assert_array_equal(keyboard(scale), [0, 0, 0])
+    np.testing.assert_allclose(move(0.2 * scale), near, rtol=1e-5)
+    app.set_camera_move_speed(speed)
+    app.set_camera_view(before["position"], before["target"])
+
+
 def check_document(app, directory, axis, scale):
     history = app.scene_edits.doc.history
     stage = app.viewport_stage
     assert app.up_axis == getattr(ke.UpAxis, axis)
     assert camera_get(app)["target"] == [3 * scale, 0, 0]
-    assert app.get_camera_move_speed() == 1.5 * scale
+    default_speed = app.get_camera_move_speed()
+    assert default_speed == 22.5
     near, far = np.asarray(projection(app)[1:]) / scale
     assert 0 < near < 0.1 and far > 5
     for _ in range(4):
         app.update_and_draw()
+    check_navigation(app, scale)
     check_lighting(app)
     revision = history.revision
 
@@ -129,13 +187,33 @@ def check_document(app, directory, axis, scale):
     click(app, 50, 289)
     widget_position(app, "Lighting", "_combo")
     widget_position(app, "Camera", "_combo")
-    x, y = widget_position(app, "Frame Selection", "_menu_item")
+    x, y = widget_position(app, "Focus on Selected", "_menu_item")
     click(app, x + 12, y + 8)
     assert camera_get(app)["target"] == [2 * scale, 0, 0]
     stage.frame(app)
     assert camera_get(app)["target"] == [3 * scale, 0, 0]
 
+    # F uses the same bounds as the menu, retaining the user's viewing direction and speed.
+    app.set_camera_move_speed(7.5)
+    app.set_camera_view([4 * scale, 2 * scale, 3 * scale], [0, 0, 0])
+    direction = app.get_camera().get_camera_look_dir()
+    press(app, ke.keys.F)
+    assert camera_get(app)["target"] == [2 * scale, 0, 0]
+    np.testing.assert_allclose(app.get_camera().get_camera_look_dir(), direction, atol=1e-6)
+    assert app.get_camera_move_speed() == 7.5
+    app.select_prim(app.scene.get_prim_at_path("/Group"))
+    press(app, ke.keys.F)
+    assert camera_get(app)["target"] == [3 * scale, 0, 0]
+    app.clear_selection()
+    before = camera_get(app)
+    press(app, ke.keys.F)
+    assert camera_get(app) == before
+
     assert app._viewport_cameras() == ["/Group/Shot"]
+    app.select_prim(app.scene.get_prim_at_path("/Group/Shot"))
+    press(app, ke.keys.F)
+    assert camera_get(app)["target"] == [2 * scale, 1, 3]
+    app.clear_selection()
     app._view_scene_camera("/Group/Shot")
     assert camera_get(app)["position"] == [2 * scale, 1, 3]
     np.testing.assert_allclose(projection(app), [32, 0.1, 1000])
@@ -167,6 +245,8 @@ def check_document(app, directory, axis, scale):
     stage.set_lighting(app, "Auto")
     app._install_project(app._prepare_project(path))
     assert camera_get(app) == view and stage.mode == "Auto"
+    assert app.get_camera_move_speed() == 7.5
+    app.set_camera_move_speed(default_speed)
     np.testing.assert_allclose(projection(app), [32, 0.1, 1000])
     app._view_scene_camera("/Group/Shot")
     assert camera_get(app)["position"] == [2 * scale, 1, 3]
@@ -184,6 +264,23 @@ def check_viewport(app, directory):
     assert app.scene.get_prim_at_path("/lights/default_directional") is None
     app.update_and_draw()
     assert not app.get_renderer().point_lights()
+
+    # Pick a joint instance, then move the playhead before framing it.
+    switch(app, "Animation")
+    click_button(app, "Preview walk", colored=True)
+    clip = app.clips["skeletal"]
+    center = app._clip_world_points(clip)[5]
+    app.set_camera_view(position=center + [0.2, -0.6, 0.1], target=center)
+    draw_frames(app, 4)
+    click(app, 639, 275)
+    draw_frames(app, 4)
+    pick = app.get_selection()
+    assert pick.handle == clip.visual.joint_handle() and pick.instance_index == 5
+    app.sequencer.set_current_frame(26)
+    press(app, ke.keys.F)
+    foot = clip.points(clip.displayed.frame(26))[5] + clip.translation
+    assert not np.allclose(foot, center)
+    np.testing.assert_allclose(camera_get(app)["target"], foot, atol=1e-5)
 
 
 if __name__ == "__main__":

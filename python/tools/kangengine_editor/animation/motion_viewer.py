@@ -23,6 +23,7 @@ from .clip_loading import default_scale, load_clip, read_clip
 from .preview_stage import (
     SINGLE_VIEW_OFFSET,
     frame_preview,
+    joint_bounds,
     motion_display,
     place_skeleton,
     set_motion_display,
@@ -491,23 +492,46 @@ class MotionTools:
         if clips or self.floor is not None:
             self.frame_subjects()
 
+    def _clip_world_points(self, clip):
+        state = clip.displayed.sample(time=self.sequencer.current_time(), loop=self.sequencer.loop())
+        return (clip.points(state) + clip.translation) * self.preview_units_per_meter
+
+    def _viewer_selection_bounds(self, pick):
+        if not pick.hit:
+            return None
+        for clip in self.clips.values():
+            if not clip.visible:
+                continue
+            rig = clip.overlay or clip.visual
+            if isinstance(rig, ke.visual.SkeletalVisual) and pick.handle in (rig.joint_handle(), rig.bone_handle()):
+                points = self._clip_world_points(clip)
+                idx = pick.instance_index
+                if idx < 0:
+                    return points.min(axis=0), points.max(axis=0)
+                if pick.handle == rig.joint_handle():
+                    return joint_bounds(points, points[idx])
+                # Bone instances skip roots and follow child joint order.
+                parents = np.asarray(clip.motion.skeleton_tree.parent_indices())
+                child = np.flatnonzero(parents >= 0)[idx]
+                return joint_bounds(points, (points[child] + points[parents[child]]) * 0.5)
+            if clip.parent and pick.prim and pick.prim.get_path().startswith(clip.parent.get_path() + "/"):
+                points = self._clip_world_points(clip)
+                return points.min(axis=0), points.max(axis=0)
+            if isinstance(clip.visual, ke.visual.ArticulatedSurface) and pick.prim in clip.visual.prims:
+                binding = pick.prim.get_articulation_binding_component()
+                points = self._clip_world_points(clip)
+                return joint_bounds(points, points[binding.body_index])
+        return None
+
     def frame_subjects(self) -> None:
-        points = [
-            clip.points(
-                clip.displayed.sample(
-                    time=self.sequencer.current_time(), loop=self.sequencer.loop()
-                )
-            )
-            + clip.translation
-            for clip in self.clips.values()
-            if clip.visible
-        ]
+        points = [self._clip_world_points(clip) for clip in self.clips.values() if clip.visible]
         if not points:
             # An empty studio has a Y-up floor and no subject bounds yet.
-            points.append(np.array([[-0.6, 0.0, -0.25], [0.6, 1.7, 0.25]]))
+            default = np.array([[-0.6, 0.0, -0.25], [0.6, 1.7, 0.25]])
+            points.append(default * self.preview_units_per_meter)
         bounds = points[0] if len(points) == 1 else np.concatenate(points)
         center, size = frame_preview(
-            self, bounds * self.preview_units_per_meter,
+            self, bounds,
             side_offset=SINGLE_VIEW_OFFSET if len(points) == 1 else 0.0,
         )
         if self.floor is not None:
