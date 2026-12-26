@@ -15,7 +15,6 @@
         "opengl3-binding"
       ]
     },
-    "imguizmo",
     "implot",
     "pybind11",
     "stb",

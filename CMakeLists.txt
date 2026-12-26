@@ -177,7 +177,6 @@ find_package(glad CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
 find_package(Stb REQUIRED)
 find_package(imgui CONFIG REQUIRED)
-find_package(imguizmo CONFIG REQUIRED)
 find_package(implot CONFIG REQUIRED)
 find_package(fmt CONFIG REQUIRED)
 find_package(tinyobjloader CONFIG REQUIRED)
@@ -218,6 +217,7 @@ add_library(engine_core STATIC ${SOURCE_FILES})
 target_sources(engine_core PRIVATE
     ${THIRDPARTY_DIR}/ufbx/ufbx.c
     ${THIRDPARTY_DIR}/ImGuiFileDialog/ImGuiFileDialog.cpp
+    ${THIRDPARTY_DIR}/ImGuizmo/ImGuizmo.cpp
 )
 set_target_properties(engine_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(engine_core PUBLIC
@@ -227,6 +227,7 @@ target_include_directories(engine_core PUBLIC
 target_include_directories(engine_core SYSTEM PRIVATE
     ${THIRDPARTY_DIR}/ufbx
     ${THIRDPARTY_DIR}/IconFontCppHeaders
+    ${THIRDPARTY_DIR}/ImGuizmo
     ${THIRDPARTY_DIR}/ImViewGuizmo
     ${THIRDPARTY_DIR}/LBFGSpp/include
     ${THIRDPARTY_DIR}/ImGuiFileDialog
@@ -237,7 +238,6 @@ target_link_libraries(engine_core PUBLIC
     glad::glad
     glm::glm
     imgui::imgui
-    imguizmo::imguizmo
     implot::implot
     fmt::fmt
     tinyobjloader::tinyobjloader
@@ -371,6 +371,9 @@ if(KANGENGINE_BUILD_SMOKES)
         endif()
         add_executable(${SMOKE_TARGET} "${SMOKE_SOURCE}")
         target_link_libraries(${SMOKE_TARGET} PRIVATE engine_core)
+        if(SMOKE_TARGET STREQUAL "mouse_selection_smoke")
+            target_include_directories(${SMOKE_TARGET} SYSTEM PRIVATE ${THIRDPARTY_DIR}/ImGuizmo)
+        endif()
         set_property(TARGET ${SMOKE_TARGET} PROPERTY FOLDER "smokes")
     endforeach()
 endif()

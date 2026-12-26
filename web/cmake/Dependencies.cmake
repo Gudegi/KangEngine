@@ -29,13 +29,6 @@ FetchContent_Declare(imgui
     SOURCE_SUBDIR unused
 )
 
-FetchContent_Declare(imguizmo
-    URL https://github.com/CedricGuillemet/ImGuizmo/archive/ba662b119d64f9ab700bb2cd7b2781f9044f5565.tar.gz
-    URL_HASH SHA512=682d785b582379914d525985de3a0bc04932b4ed715607127b1803ffba4d9b85165255dca1c18d2fd0934bab43de5d6c9c2d9909ac84d0ddaea12dad1871bcf8
-    TIMEOUT 60
-    SOURCE_SUBDIR unused
-)
-
 FetchContent_Declare(tinyobj
     URL https://github.com/syoyo/tinyobjloader/archive/v2.0.0rc13.tar.gz
     URL_HASH SHA512=724f3974e03c0bbb2255da051a42bec26a91e490414c36bd4bd5dd18a511ba821148e996f9fa4eba6c4b3638d331281a248c530389e2a8bf679b7e81bb09a89b
@@ -84,7 +77,7 @@ function(build_web_yaml_cpp)
 endfunction()
 
 FetchContent_MakeAvailable(
-    glm stb mikktspace imgui imguizmo tinyobj tinyxml fmt eigen
+    glm stb mikktspace imgui tinyobj tinyxml fmt eigen
 )
 build_web_yaml_cpp()
 

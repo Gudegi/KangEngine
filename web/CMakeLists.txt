@@ -38,12 +38,12 @@ target_include_directories(scene_viewer PRIVATE
 )
 target_include_directories(scene_viewer SYSTEM PRIVATE
     "${THIRDPARTY_DIR}/IconFontCppHeaders"
+    "${THIRDPARTY_DIR}/ImGuizmo"
     "${THIRDPARTY_DIR}/ImViewGuizmo"
     "${glm_SOURCE_DIR}"
     "${stb_SOURCE_DIR}"
     "${mikktspace_SOURCE_DIR}"
     "${imgui_SOURCE_DIR}"
-    "${imguizmo_SOURCE_DIR}"
     "${tinyobj_SOURCE_DIR}"
     "${tinyxml_SOURCE_DIR}"
     "${THIRDPARTY_DIR}/ufbx"

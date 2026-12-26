@@ -227,6 +227,9 @@ end_header
     assert np.count_nonzero(pose != first[:, 70:470]) > 5000
     gesture(135, 135)
     page.wait("viewer.clip.frame === 0")
+    # Move off Reset so its tooltip cannot overlap the compared viewport pixels.
+    page.call("Input.dispatchMouseEvent", type="mouseMoved", x=600, y=490)
+    settle()
     assert np.array_equal(
         np.asarray(page.screenshot(output / "reset.png"))[150:900, 310:710, :3],
         first[:, 70:470],

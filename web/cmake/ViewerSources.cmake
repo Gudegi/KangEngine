@@ -12,7 +12,7 @@ set(VIEWER_SOURCES
     src/cube_fixture.cpp
     src/viewer_panels.cpp
     "${SRC_DIR}/engine/core/app/interaction_controller.cpp"
-    "${imguizmo_SOURCE_DIR}/ImGuizmo.cpp"
+    "${THIRDPARTY_DIR}/ImGuizmo/ImGuizmo.cpp"
 
     # Asset import and animation
     "${SRC_DIR}/asset/mesh_loader.cpp"
