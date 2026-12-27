@@ -2036,6 +2036,13 @@ void bind_viewer(py::module& m) {
         .def("has_panel", [](const PanelLayout& layout, const char* name) {
             return layout.findPanel(name) != nullptr;
         })
+        .def("_set_retarget_review", [](PanelLayout& layout, const std::string& target) {
+            layout.setRetargetReview(!target.empty());
+            if (!target.empty()) {
+                if (auto* tree = dynamic_cast<ScenePanel*>(layout.findPanel(PanelLayout::PANEL_SCENE)))
+                    tree->revealGroup(target);
+            }
+        })
         .def("is_panel_open", &PanelLayout::isPanelOpen)
         .def("set_panel_open", &PanelLayout::setPanelOpen);
 

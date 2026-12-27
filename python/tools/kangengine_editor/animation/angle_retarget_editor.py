@@ -34,8 +34,15 @@ from .retarget_editor_common import (
     JOINT_RADIUS,
     PREVIEW_FRAMES,
     PREVIEW_OFFSET,
+    SOURCE_BONE,
+    SOURCE_JOINT,
+    TARGET_BONE,
+    TARGET_COLOR_INDEX,
+    TARGET_JOINT,
+    TARGET_SURFACE_ALPHA,
     RetargetFileDialogs,
     RetargetMotionPreview,
+    RetargetReview,
     RetargetSourceLoader,
     RetargetSourcePanel,
     RetargetSourceSettings,
@@ -148,7 +155,8 @@ class EditableSkeleton:
         self.bind_local_wxyz = {
             name: _quat_tuple(tree.local_rotation(idx)) for idx, name in enumerate(self.names)
         }
-        self.units = MotionUnits(bind_height(tree, ke.UpAxis.Y, list(self.bind_local_wxyz.values())))
+        if label == "A":
+            self.units = MotionUnits(bind_height(tree, ke.UpAxis.Y, list(self.bind_local_wxyz.values())))
 
         for joint, name in enumerate(self.names):
             parent = tree.parent_index(joint)
@@ -206,7 +214,7 @@ class EditableSkeleton:
                 config = visual.SkeletalVisualConfig(
                     bone_color=ke.Vec4(*color),
                     joint_color=ke.Vec4(*joint_color),
-                    bone_radius=0.018,
+                    bone_radius=0.008,
                     joint_radius=0.0,
                     segments=8,
                     visible=True,
@@ -496,6 +504,7 @@ class RetargetEditor:
         self.dialogs = RetargetFileDialogs()
         self.browser = PairBrowser()
         self.frame_requested = False
+        self.review = None
         self.preview_overlay = False
         self.saved_motion = None
         self.view_mode = RetargetViewMode.EDIT_MAPPING
@@ -770,8 +779,8 @@ class RetargetEditor:
                     if clip.bind_tree is not None
                     else tuple(float(v) for v in motion.root_translations()[0]),
                     -PREVIEW_OFFSET,
-                    (0.25, 0.65, 1.0, 1.0),
-                    (1.0, 0.82, 0.2, 1.0),
+                    SOURCE_BONE,
+                    SOURCE_JOINT,
                     motion.local_rotations_wxyz()[0]
                     if inputs.settings.has_armature_joint and source.suffix.lower() == ".bvh"
                     else None,
@@ -799,8 +808,8 @@ class RetargetEditor:
                     target,
                     _vec3_tuple(tree.local_translation(0)),
                     PREVIEW_OFFSET,
-                    (1.0, 0.55, 0.2, 1.0),
-                    (1.0, 0.85, 0.3, 1.0),
+                    TARGET_BONE,
+                    TARGET_JOINT,
                     meshes=inputs.target_meshes,
                 )
                 pending.callback(target_rig.remove)
@@ -854,7 +863,13 @@ class RetargetEditor:
         self.config = self._working_config()
         self._saved_config = self._copy_config(self.config)
 
+    def _end_review(self):
+        if self.review:
+            self.review.close()
+            self.review = None
+
     def _show_calibration(self) -> None:
+        self._end_review()
         if self.showing_result:
             self.frame_requested = True
         self.sequencer.set_playing(False)
@@ -1263,6 +1278,7 @@ class RetargetEditor:
             label = "Retarget" if paired else "Source"
             self.status = f"{label} preview reset to its first frame."
             return
+        self._end_review()
         if force_rebuild or self.preview_needs_rebuild:
             self._remove_preview_visuals()
         # A hidden calibration joint must not keep its gizmo over playback.
@@ -1299,7 +1315,12 @@ class RetargetEditor:
                 [source.num_frames(), self.result_motion.num_frames()],
                 [source.fps(), self.result_motion.fps()],
             )
-            self.status = "Previewing source and retargeted result."
+            self.sequencer._set_motion_color_index(1, TARGET_COLOR_INDEX)
+            self.review = RetargetReview(
+                self.stage, self.source_preview, self.target_preview.path,
+                self.target_preview.set_opacity, self.target_preview.points,
+            )
+            self.status = ""
         else:
             self.sequencer.set_motion("Source", source.num_frames(), source.fps())
             self.status = f"Previewing source motion: {source.num_frames()} frames."
@@ -1324,16 +1345,18 @@ class RetargetEditor:
 
         target = rig is self.target_edit
         side = "B" if target else "A"
-        color = (1.0, 0.55, 0.2) if target else (0.25, 0.65, 1.0)
+        color = TARGET_BONE if target else SOURCE_BONE
         preview = RetargetMotionPreview(
             self.stage,
-            self.materials.common,
+            self.app.rig_material(),
             f"{self.stage.path}/Preview/{side}",
             motion,
             offset=offset,
             config=visual.SkeletalVisualConfig(
-                bone_color=ke.Vec4(*color, 1.0),
-                joint_radius=JOINT_RADIUS,
+                bone_color=color,
+                joint_color=TARGET_JOINT if target else SOURCE_JOINT,
+                bone_radius=0.007,
+                joint_radius=0.013,
                 show_joints=True,
             ),
         )
@@ -1354,7 +1377,7 @@ class RetargetEditor:
                 path=f"{preview.path}/surface",
                 mjcf_path=asset_path,
                 material=self.materials.common,
-                color=(*color, 0.35),
+                color=(*color[:3], TARGET_SURFACE_ALPHA),
                 scale=default_scale(asset_path),
                 order="DFS",
                 target_coordinate_system=ke.utils.CoordinateSystem.Y_UP_Z_FORWARD,
@@ -1365,8 +1388,11 @@ class RetargetEditor:
 
     def _apply_preview_time(self, time: float) -> None:
         loop = self.sequencer.loop()
-        self.source_preview.apply_time(time, loop=loop)
-        if self.view_mode is RetargetViewMode.PREVIEW_RESULT:
+        if self.review:
+            self.review.refresh_visibility()
+        if not self.review or self.review.show_source:
+            self.source_preview.apply_time(time, loop=loop)
+        if self.view_mode is RetargetViewMode.PREVIEW_RESULT and self.review.show_target:
             self.target_preview.apply_time(time, loop=loop)
 
     def _save_motion(self) -> None:
@@ -1486,6 +1512,8 @@ class RetargetEditor:
             self.status = f"Selected {rig.label}: {rig.tree.node_name(joint)}"
 
     def clear_debug(self):
+        if self.review:
+            self.review.clear_paths()
         for rig in (self.source_edit, self.target_edit):
             if rig is not None:
                 rig.clear_debug()
@@ -1494,13 +1522,12 @@ class RetargetEditor:
         if self.showing_result:
             self.sequencer._advance(self.app.get_delta_time())
             self._apply_preview_time(self.sequencer.current_time())
-            if self.frame_requested:
-                target = (
-                    self.target_preview.points()
-                    if self.view_mode is RetargetViewMode.PREVIEW_RESULT
-                    else None
-                )
-                frame_subjects(self.stage, self.source_preview.points(), target)
+            if self.review:
+                self.review.update_paths(self.source_preview, self.target_preview)
+                if self.frame_requested:
+                    self.frame_requested = not self.review.frame_visible()
+            elif self.frame_requested:
+                frame_subjects(self.stage, self.source_preview.points())
                 self.frame_requested = False
             return
 
@@ -1541,8 +1568,21 @@ class RetargetEditor:
                 self.status = ""
             return
 
-        row = ui.ButtonRow(("Open source...", "Open target..."))
-        chosen = self.source_panel.choose(self.dialogs, row=row, loaded=self.source_motion is not None)
+        brand = imgui._editor_brand()
+        source, target = self.source_edit, self.target_edit
+        row = None if brand or self.review else ui.ButtonRow(("Open source...", "Open target..."))
+        source_asset = target_asset = None
+        if brand or self.review:
+            source_asset = (source.asset_path.name, "Source A") if source else (
+                "Open source", "Motion   ·   BVH, FBX or dataset"
+            )
+            target_asset = (target.asset_path.name, "Target B") if target else (
+                "Open target", "Skeleton   ·   BVH, FBX or MJCF"
+            )
+        chosen = self.source_panel.choose(
+            self.dialogs, row=row, loaded=self.source_motion is not None, asset=source_asset,
+            layer=self.review.source if self.review else None,
+        )
         if chosen:
             self._replace_inputs(source=chosen, background=True)
         target = self.dialogs.choose(
@@ -1552,19 +1592,24 @@ class RetargetEditor:
             self.target_path_text,
             primary=self.source_edit is not None and self.target_edit is None,
             row=row,
+            asset=target_asset,
+            layer=self.review.target if self.review else None,
         )
         if target:
             self.target_path_text = target
             self._replace_inputs(target=self._path(target), background=True)
+        if self.review:
+            self.review.draw_display()
+            return
         source, target = self.source_edit, self.target_edit
-        ui.property_row("Source A", source.asset_path.name if source else "BVH / FBX / dataset")
+        if not brand:
+            ui.property_row("Source A", source.asset_path.name if source else "BVH / FBX / dataset")
         if source and source.asset_path.suffix.lower() in (".bvh", ".fbx"):
-            scale = source.units.draw(source.import_scale)
+            scale = source.units.draw(source.import_scale, compact=brand)
             if scale is not None:
                 self._replace_inputs(source=source.asset_path, unit_scale=scale, background=True)
-        ui.property_row("Target B", target.asset_path.name if target else "BVH / FBX / MJCF")
-        if target:
-            ui.property_row("Target height", f"{target.units.height:.3g} m")
+        if not brand:
+            ui.property_row("Target B", target.asset_path.name if target else "BVH / FBX / MJCF")
 
     def _select_source(self, idx):
         self.selected_source_joint = idx
@@ -1602,14 +1647,15 @@ class RetargetEditor:
             ui.property_row("Frame rate", f"{self.source_motion.fps():g} fps")
             ui.property_row("Joint pairs", str(len(self.config.joint_map)))
             ui.hint("Switch to Mapping to edit the retarget pose or joint pairs.")
-            if _button("Clear preview"):
+            if _button("Clear preview", wide=imgui._editor_brand()):
                 self._clear_preview()
             return
 
         self._render_calibration()
         if self.edit_mode != EditMode.MAPPING:
             return
-        ui.section("Joint assignment")
+        if not imgui._editor_brand():
+            ui.section("Joint assignment")
         self.browser.update(
             self.source_motion, self.target_edit.names, self.config.joint_map
         )
@@ -1723,15 +1769,29 @@ class RetargetEditor:
             self._calibration_changed()
 
     def draw_output(self):
-        ui.section("BVH motion")
+        brand = imgui._editor_brand()
+        if not brand and not self.review:
+            ui.section("BVH motion")
         if self.config is None:
-            if self._pending_config is None:
+            if brand:
+                ui.heading("BVH motion")
+                if self.source_motion is None or self._pending_config is not None:
+                    ui.hint("Open a source motion in Retarget to continue.")
+                else:
+                    ui.hint("Open a target skeleton or an Angle config.")
+            elif self._pending_config is None:
                 ui.hint("Load both rigs to preview the motion.")
             show_status(self.status)
             return
         count = len(self.config.joint_map)
         total = self.source_motion.num_frames()
-        ui.property_row("Mapping", f"{count} joint pairs   /   {total} frames")
+        if self.review:
+            ui.section("Retarget result")
+            ui.property_row("Joint pairs", str(count))
+        elif brand:
+            imgui._motion_header("Skeleton motion", f"{count} joint pairs   ·   {total} frames", "BVH")
+        else:
+            ui.property_row("Mapping", f"{count} joint pairs   /   {total} frames")
         if not count:
             ui.hint("Map at least one joint to enable preview.")
         else:
@@ -1739,7 +1799,7 @@ class RetargetEditor:
             if frames:
                 ui.status(
                     f"{frames} of {total} frames ready",
-                    "success" if frames == total else "warning",
+                    "success" if frames == total else "preview",
                 )
                 ui.progress(frames / total)
             if frames < total:
@@ -1751,6 +1811,9 @@ class RetargetEditor:
                 elif excerpt and row.button(label):
                     self._compute_retarget(PREVIEW_FRAMES)
             if frames:
+                if self.review:
+                    ui.section("Export")
+                    self._render_coordinate_selector("BVH output", "output_coordinates")
                 path = self.dialogs.save(
                     "save_retarget_motion",
                     "Save motion" if frames == total else "Save excerpt",
@@ -1808,6 +1871,9 @@ class RetargetEditor:
             self.frame_requested = True
 
     def draw_viewport_overlay(self):
+        if self.review:
+            self.review.draw_labels("Target", self.preview_overlay)
+            return
         source = "Source" if self.source_edit else ""
         target = (
             "Target"
@@ -1815,9 +1881,7 @@ class RetargetEditor:
             and self.view_mode is not RetargetViewMode.PREVIEW_SOURCE
             else ""
         )
-        if target and (
-            self.preview_overlay if self.showing_result else self.overlapped
-        ):
+        if source and target and self.overlapped:
             source, target = "Source  +  Target", ""
         a, b = self.selected_source_joint, self.selected_target_joint
         if self.showing_result:
@@ -1836,8 +1900,14 @@ class RetargetEditor:
             )
 
     def draw(self) -> None:
-        ui.section("Character inputs")
+        brand = imgui._editor_brand()
+        if self.review:
+            ui.section("Motion review")
+        elif not brand:
+            ui.section("Character inputs")
         self._render_inputs()
+        if self.review:
+            self.draw_output()
         if self.config is not None:
             reference = self.config.source_profile.reference_skeleton
             if self.source_edit.asset_path.suffix.lower() in (".bvh", ".fbx") and (
@@ -1846,7 +1916,8 @@ class RetargetEditor:
                 ui.hint(
                     f"Bind pose uses {reference.name}. Check joint axes before exporting."
                 )
-        ui.section("Angle config")
+        if not brand and not self.review:
+            ui.section("Angle config")
         row = ui.ButtonRow(("Open config...", "Save config...") if self.config else ("Open config...",))
         path = self.dialogs.choose(
             "retarget_config",
@@ -1884,7 +1955,11 @@ class RetargetEditor:
             EditMode.RETARGET_POSE,
         ):
             ui.hint("Save config to keep changes to the calibration.")
-        if imgui.collapsing_header("Import and output settings"):
+        if self.review:
+            if _button("Clear preview", "quiet", wide=True):
+                self._clear_preview()
+            return
+        if imgui._editor_disclosure("Import and output settings", secondary=True):
             if self.source_panel.render_options():
                 self._replace_inputs(source=self._path(self.source_path_text), background=True)
             self.target_path_text = ui.text_input("Target path", self.target_path_text)
@@ -1913,7 +1988,7 @@ class RetargetEditor:
                 )
                 if self.edit_mode == EditMode.RETARGET_POSE:
                     self.app.select_prim(self.source_edit.joint_prims[self.selected_source_joint])
-        elif self.showing_result:
+        elif self.showing_result and not imgui._editor_brand():
             ui.hint(
                 "Use the timeline to play or scrub. Return to Mapping to adjust the fit."
             )

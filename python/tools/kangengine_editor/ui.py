@@ -221,45 +221,76 @@ class KeyTransformEditor:
             self._reset()
 
 
+def clipped_rows(items, reveal, draw):
+    """Draw visible rows and include a newly selected item for scroll-to-selection."""
+    clicked = None
+    focus = items.index(reveal) if reveal is not None and reveal in items else -1
+
+    def draw_range(first, end):
+        nonlocal clicked
+        for idx in range(first, end):
+            item = items[idx]
+            if draw(item):
+                clicked = item
+            if idx == focus:
+                imgui._reveal_item()
+
+    imgui._clip_rows(len(items), focus, draw_range)
+    return clicked
+
+
 class MappingList:
     """Search source/target pairs without changing their original row indices."""
 
     def __init__(self):
         self.query = ""
         self.filter = "All"
+        self._last_selection = None
+        self._rows = None
+
+    def _matching_ids(self, rows):
+        query = self.query.strip().casefold()
+        if not query and self.filter == "All":
+            return range(len(rows))
+
+        # Built-in rows are immutable. Add-ons can edit their lists in place.
+        if rows is self._rows and self._query == query and self._filter == self.filter:
+            return self._filtered
+        self._rows = rows if isinstance(rows, tuple) else None
+        self._query, self._filter = query, self.filter
+        self._filtered = []
+        for idx, (source, target, issue) in enumerate(rows):
+            if self.filter == "Mapped" and not target:
+                continue
+            if self.filter == "Unmapped" and target:
+                continue
+            if self.filter == "Issues" and not issue:
+                continue
+            if query and query not in source.casefold() and query not in target.casefold():
+                continue
+            self._filtered.append(idx)
+        return self._filtered
 
     def draw(self, key, rows, selected, *, height=0.0):
         """Return the clicked row index, or None. Rows are (source, target, conflict)."""
-        self.query = text_input(f"Search {key}", self.query)
+        brand = imgui._editor_brand()
+        search = imgui._editor_search if brand else text_input
+        self.query = search(f"Search {key}", self.query)
         self.filter = choice(key, ("All", "Mapped", "Unmapped", "Issues"), self.filter, stretch=True)
-        query = self.query.strip().casefold()
         clicked = None
-        visible = imgui.begin_child(key, height=height, border=True)
-        if visible:
-            found = False
-            for idx, (source, target, conflict) in enumerate(rows):
-                if self.filter == "Mapped" and not target:
-                    continue
-                if self.filter == "Unmapped" and target:
-                    continue
-                if self.filter == "Issues" and not conflict:
-                    continue
-                if (
-                    query
-                    and query not in source.casefold()
-                    and query not in target.casefold()
-                ):
-                    continue
-                found = True
-                if mapping_row(
-                    str(idx),
-                    source,
-                    target,
-                    selected=idx == selected,
-                    conflict=conflict,
-                ):
-                    clicked = idx
-            if not found:
+        if brand and not height:
+            # A short dock can scroll the parent to reach at least three rows.
+            height = max(3 * row_height(), imgui.content_region_avail()[1])
+        if imgui.begin_child(key, height=height, border=not brand):
+            def draw_row(idx):
+                source, target, conflict = rows[idx]
+                return mapping_row(str(idx), source, target, selected=idx == selected, conflict=conflict)
+
+            matches = self._matching_ids(rows)
+            reveal = selected if brand and selected != self._last_selection else None
+            clicked = clipped_rows(matches, reveal, draw_row)
+            self._last_selection = selected
+            if not matches:
                 hint("No matching rows. Try another filter or search.")
         imgui.end_child()
         return clicked

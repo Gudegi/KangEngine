@@ -418,7 +418,7 @@ class RobotEdits(RetargetEdits):
         else:
             self.tool._validate_profile(state.config)
             self.restore(state)
-        self.tool._sync_solution()
+        self.tool._sync_solution(self.tool._solution_range())
 
     def restore(self, state):
         from .ik_retarget_editor import _CONFIG_FIELDS, _config_values

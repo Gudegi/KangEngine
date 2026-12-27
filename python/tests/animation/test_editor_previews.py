@@ -23,6 +23,7 @@ from kangengine.exports import save_motion_bvh
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from animation.dataset_motion_viewer import DatasetMotionViewer
 from animation.view_articulation_motion import ArticulationMotionViewer
+from kangengine_editor import ui
 from kangengine_editor.animation import ik_retarget_editor
 from kangengine_editor.animation.angle_retarget_editor import EditableSkeleton, RetargetEditor
 from kangengine_editor.animation.clip_loading import LoadedClip
@@ -32,7 +33,7 @@ from kangengine_editor.animation.motion_viewer import Clip, MotionTools
 from kangengine_editor.animation.preview_stage import PreviewStage
 from kangengine_editor.animation.retarget_commands import AngleEdits, Calibration, RobotEdits
 from kangengine_editor.animation.retarget_editor_common import (
-    PairBrowser, RetargetMotionPreview, RetargetViewMode,
+    PairBrowser, RetargetMotionPreview, RetargetReview, RetargetViewMode,
 )
 from kangengine_editor.animation.retarget_joints import auto_map_joints
 from kangengine_editor.animation.retarget_pose import align_arms
@@ -371,6 +372,7 @@ def test_ik_excerpt_distinguishes_source_joints_and_frames(ik, monkeypatch):
     solve_frame(ik, 5)
     source = ik.source_motion.node_names()[0]
     ik.link_mappings = [IKEffectorMapping(source, link) for link in ("ankle", "foot")]
+    ik._cache_config(ik_retarget_editor._config_values(ik), ik.config)
     ik.sequencer = Mock()
     ik.sequencer.current_frame.return_value = 5
     controls = Mock()
@@ -464,16 +466,16 @@ def test_preview_floor_keeps_motion_and_vertical_travel(monkeypatch, up_axis, sc
 
 def test_ik_preview_follows_source_root(mapped_ik):
     editor = mapped_ik
-    editor._update_target_preview()
+    editor.pre_render()
     first = editor._target_preview_positions.copy()
-    editor._update_target_preview()
+    editor.pre_render()
     editor.app.log_debug_points.assert_called_once()
     assert editor.app.log_debug_points.call_args.args[2].shape == (1, 4)
     editor.clear_debug()
-    editor._update_target_preview()
+    editor.pre_render()
     assert editor.app.log_debug_points.call_count == 2
     editor.source_root_joint = editor.source_motion.node_names()[1]
-    editor._update_target_preview()
+    editor.pre_render()
     assert not np.array_equal(first, editor._target_preview_positions)
     config = editor._working_config()
     assert config is editor._working_config()
@@ -922,9 +924,9 @@ def test_preview_only_rebuilds_for_position_changes_and_retries_after_fix(mapped
     editor = mapped_ik
     build = Mock(wraps=ik_retarget_editor.build_ik_target_motion)
     monkeypatch.setattr(ik_retarget_editor, "build_ik_target_motion", build)
-    editor._update_target_preview()
+    editor.pre_render()
     editor.contact_links.append("target")
-    editor._update_target_preview()
+    editor.pre_render()
     build.assert_called_once()
     editor.source_root_joint = "missing"
     for _ in range(10):
@@ -1093,6 +1095,46 @@ def test_replacing_a_solution_updates_the_same_frame_once(ik):
     assert ik.target_visual.apply_state.call_count == 2
 
 
+def test_mapping_filter_tracks_edits_and_preserves_original_indices():
+    table = ui.MappingList()
+    rows = (("Hand", "", False), ("LeftArm", "Elbow", True), ("RightArm", "Wrist", False))
+    table.query = " ARM "
+    matches = table._matching_ids(rows)
+    assert matches == [1, 2]
+    assert table._matching_ids(rows) is matches
+    table.filter = "Issues"
+    assert table._matching_ids(rows) == [1]
+    table.filter = "Mapped"
+    mutable = list(rows)
+    assert table._matching_ids(mutable) == [1, 2]
+    mutable[1] = ("LeftArm", "", False)
+    assert table._matching_ids(mutable) == [2]
+
+
+def test_ik_panels_share_pose_inputs_and_follow_live_mapping_edits(mapped_ik, monkeypatch):
+    editor = mapped_ik
+    editor.target_link_names = ("target", "other")
+    editor.pre_render()
+    first = editor._panel_config()
+    current = Mock(wraps=editor._current_config)
+    update = Mock(wraps=editor.browser.update)
+    monkeypatch.setattr(editor, "_current_config", current)
+    monkeypatch.setattr(editor.browser, "update", update)
+    for _ in range(3):
+        editor.pre_render()
+        for _ in range(4):
+            assert editor._panel_config() is first
+    assert current.call_count == 3
+    update.assert_not_called()
+
+    source = editor.link_mappings[0].source_joint
+    editor.link_mappings.append(IKEffectorMapping(source, "other"))
+    editor.pre_render()
+    update.assert_called_once()
+    assert editor._panel_config() is not first
+    assert editor.browser.pairs[1] == (source, "other")
+
+
 def test_viewer_tracks_keep_time_loop_and_pan_on_grid_change():
     panel = ke.MotionSequencerPanel()
     panel.set_motions(["fast", "slow"], [180, 90], [60, 30])
@@ -1168,6 +1210,56 @@ def test_viewer_loop_round_trip_preserves_original_boundaries_until_edited():
     panel.clear_loop_range()
     panel._replace_motion_tracks(["fast"], [120], [30])
     assert panel.loop_range() is None
+
+
+def test_ik_hidden_parent_skips_result_poses_and_labels(ik, monkeypatch):
+    scene = ke.scene.create_backend(ke.scene.BackendType.NATIVE)
+    ik.app.scene.native = scene
+    root = scene.define_prim("/IK", ke.scene.PrimType.XFORM)
+    scene.define_prim(ik.source_visual.path, ke.scene.PrimType.XFORM)
+    target = scene.define_prim("/IK/Robot", ke.scene.PrimType.XFORM)
+    solve_frame(ik, 0)
+    ik.review = RetargetReview(ik.stage, ik.source_visual, target.get_path(), Mock(), Mock())
+    ik.frame_requested = False
+    ik._apply_target_pose = Mock()
+    ik._sync_source_visual = Mock()
+    labels = Mock()
+    monkeypatch.setattr(ik_retarget_editor.ui, "viewport_pair", labels)
+
+    root.set_visible(False)
+    ik.pre_render()
+    ik.draw_viewport_overlay()
+    labels.assert_not_called()
+    ik._sync_source_visual.assert_not_called()
+    ik._apply_target_pose.assert_not_called()
+
+    root.set_visible(True)
+    target.set_active(False)
+    ik.pre_render()
+    ik.draw_viewport_overlay()
+    labels.assert_called_once_with(ik.app, "Source", "")
+    ik._sync_source_visual.assert_called_once()
+    ik._apply_target_pose.assert_not_called()
+    target.set_active(True)
+    ik.pre_render()
+    ik._apply_target_pose.assert_called_once_with(42)
+
+
+def test_result_track_preserves_source_playback():
+    panel = ke.MotionSequencerPanel()
+    panel.set_motion("Source", 104, 30)
+    panel.set_loop_range(20, 80)
+    panel.set_loop(True)
+    panel.set_current_frame(52)
+    panel.set_playing(True)
+    source = panel._motion_id
+    for bounds in ((48, 55), (0, 103), (24, 24), None):
+        panel._set_result_track("IK Result", bounds, 3)
+        assert panel._motion_id == source and panel._frame_spec() == (104, 30)
+        assert panel.current_frame() == 52 and panel.loop_range() == (20, 80)
+        assert panel.is_playing()
+    with pytest.raises(ValueError, match="Result range"):
+        panel._set_result_track("IK Result", (10, 104), 3)
 
 
 def test_partial_solve_stays_on_source_frame(ik):
@@ -1293,11 +1385,13 @@ def test_preview_samples_once_in_local_space_before_world_conversion(
     attachment.apply_state.side_effect = lambda state: local.append(
         state.root_translation().x
     )
+    buffer = preview.display_state
     motion.frame.reset_mock()
     preview.apply_time(123 / 30)
     preview.apply_time(123 / 30)
     index = 123 % clip.num_frames()
-    motion.frame.assert_called_once_with(index)
+    motion.frame.assert_not_called()
+    motion.sample_into.assert_called_once_with(index / clip.fps(), buffer, False)
     expected = clip.frame(index).root_translation().x + 1.5
     assert local == pytest.approx([expected])
     motion.local_rotations_wxyz.assert_not_called()
@@ -1307,11 +1401,20 @@ def test_preview_samples_once_in_local_space_before_world_conversion(
     assert world.root_translation().x == 5.0
     preview.offset = (0.0, 0.0, 0.0)
     preview.apply_frame(index)
-    assert motion.frame.call_count == 2
+    assert motion.sample_into.call_count == 2
+    assert preview.display_state is buffer
+    assert local[-1] == pytest.approx(expected - 1.5)
     preview.set_motion(clip)
     preview.set_motion(ke.animation.scale_skeleton_motion(clip, 2.0))
     preview.apply_frame(0)
     assert preview.visual.apply_state.call_count == 4
+    retimed = ke.animation.SkeletonMotion.from_arrays(
+        clip.skeleton_tree, clip.root_translations(), clip.local_rotations_wxyz(), 23.976
+    )
+    preview.set_motion(retimed)
+    preview.apply_frame(index)
+    assert local[-1] == pytest.approx(expected - 1.5)
+    np.testing.assert_allclose(preview.display_state.get_joint_quat(1), retimed.local_rotations_wxyz()[index, 1])
     preview.set_visible(False)
     attachment.set_visible.assert_called_once_with(False)
     preview.remove()

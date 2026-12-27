@@ -28,7 +28,7 @@ from .scene.commands import SceneEdits
 from .scene.scene_editor import SceneEditor, parse_scene_args, run_editor
 from .scene.viewport import ViewportStage
 from .tool import EditorTool
-from .workspaces import BUILTINS, Registry, WorkspaceError, animation, simulation
+from .workspaces import BUILTINS, Registry, WorkspaceError, animation, retarget, simulation
 
 
 @dataclass(frozen=True)
@@ -89,6 +89,7 @@ class Editor(MotionTools, SceneEditor):
         self._suspended = {}
         self._motion_views = {}
         self._welcome = False
+        self._review_target = ""
         self._opening_motion = None
         self.output = None
         self.registry = None
@@ -467,6 +468,8 @@ class Editor(MotionTools, SceneEditor):
         if self.active in ("Edit", "Angle", "IK"):
             tool = self.tools[self.active]
             if prim is None or prim.get_path().startswith(tool.stage.path + "/"):
+                if self.active != "Edit" and tool.review:
+                    return tool.review.selection_bounds(prim)
                 return tool.selection_bounds()
         if self.active == "Viewer" and self.sequencer is not None:
             bounds = self._viewer_selection_bounds(pick)
@@ -522,6 +525,14 @@ class Editor(MotionTools, SceneEditor):
 
     def _draw_inspector(self, prim):
         if prim is None:
+            if self._review_target and self._panel_layout.workspace == "Retarget":
+                if self.active == "IK":
+                    imgui._motion_header("Inspect a link", "Select a robot link in the viewport or Scene Graph.",
+                                         "", model=True)
+                else:
+                    ui.header("Inspect a motion", "Select a preview object in Scene Graph.",
+                              "", ui.MotionIcon.motion)
+                return True
             if self._panel_layout.workspace in ("Layout", "Simulation", "Rendering") and imgui._editor_brand():
                 shapes.draw_creation_tools(self)
                 return True
@@ -908,6 +919,12 @@ class Editor(MotionTools, SceneEditor):
         if self.output is not None and self.output.prepare_frame(self):
             return
         self._evaluate_motion()
+        if self.registry is not None and self._panel_layout.workspace == "Retarget":
+            review = self.tools[self.active].review if self.active in ("Angle", "IK") else None
+            target = review.target.path if review else ""
+            if target != self._review_target:
+                self._panel_layout._set_retarget_review(target)
+                self._review_target = target
 
     def _evaluate_motion(self):
         if self.active == "Viewer":
@@ -1057,7 +1074,9 @@ class Editor(MotionTools, SceneEditor):
             scene.draw()
             return
         if timeline is None and self._panel_layout.workspace == "Retarget":
-            if self.active == "Angle" and self.tools["Angle"].source_motion is not None:
+            if imgui._editor_brand():
+                retarget.draw_timeline(self)
+            elif self.active == "Angle" and self.tools["Angle"].source_motion is not None:
                 imgui.text_wrapped("Choose Source or preview a mapped motion to start playback.")
             else:
                 imgui.text_wrapped("Open a source motion in Retarget to preview it here.")

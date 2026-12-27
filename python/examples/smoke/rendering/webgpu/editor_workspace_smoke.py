@@ -365,6 +365,11 @@ def check_retarget(app, directory):
     assert timeline_rect(app)[3] <= app.get_height() / 4
     click_button(app, "Angle##method", colored=True)
     angle = app.tools["Angle"]
+    for key in ("angle_source_motion", "target_skeleton"):
+        x, y = widget_position(app, key, "_retarget_input")
+        with patch.object(angle.dialogs, "open_file") as dialog:
+            click(app, x + 12, y + 12)
+        assert dialog.call_count == 1 and dialog.call_args.args[0] == key
     choose_retarget_file(app, "angle_source_motion", motion)
     choose_retarget_file(app, "target_skeleton", motion)
     assert angle.config is not None, angle.status
@@ -412,6 +417,20 @@ def check_angle_mapping(app, angle, pair):
     press(app, ke.keys.F)
     np.testing.assert_allclose(camera_get(app)["target"], left[3], atol=1e-5)
     angle.browser.table.query = ""
+
+    # Choosing a target only stages the replacement, including when it already has an owner.
+    original = dict(angle.config.joint_map)
+    source, target = angle.source_edit.names[3], angle.target_edit.names[4]
+    angle.browser.search = target
+    x, y = widget_position(app, target, "_retarget_target")
+    click(app, x + 12, y + 8)
+    assert angle.selected_target_joint == 4 and angle.config.joint_map == original
+    click_button(app, "Replace pair", colored=True)
+    assert angle.config.joint_map[source] == target and len(angle.config.joint_map) == len(original) - 1
+    doc.ui("history.undo")
+    assert angle.config.joint_map == original
+    angle.browser.search = ""
+
     with patch.object(angle, "_calibration", wraps=angle._calibration) as snapshot:
         click_button(app, "Overlay##compare", colored=True)
         snapshot.assert_not_called()
@@ -535,7 +554,7 @@ def check_angle_units(app, angle, pair):
     angle.save_config(converted)
     assert ke.animation.AngleRetargetConfig.load(pair) == original
     assert ke.animation.AngleRetargetConfig.load(converted).source_profile.translation_unit_scale == 0.01
-    set_unit(app, f"Use m ({height:.3g} m)##fix_unit")
+    set_unit(app, "Use m##fix_unit")
     np.testing.assert_allclose(angle.source_edit.units.height, height)
     return height
 
@@ -552,12 +571,15 @@ def check_ik_units(app, motion, height):
     choose_retarget_file(app, "ik_source_motion", centimeters)
     np.testing.assert_allclose(ik.units.height, height * 100, rtol=1e-5)
     ik._multiply_source_scale(1.5)
-    set_unit(app, f"Use cm ({height:.3g} m)##fix_unit")
+    set_unit(app, "Use cm##fix_unit")
     assert ik.source_settings.translation_unit_scale == 0.01 and ik.source_scale == 1.5
     np.testing.assert_allclose(ik.units.height, height, rtol=1e-5)
     ik._select_pair(ik.source_motion.node_names()[4])
     press(app, ke.keys.F)
     np.testing.assert_allclose(camera_get(app)["target"], ik.source_visual.points()[4], atol=1e-5)
+    click_button(app, "Fit to View", colored=True)
+    draw_frames(app, 2)
+    assert not np.allclose(camera_get(app)["target"], ik.source_visual.points()[4])
     np.testing.assert_allclose(ik.source_motion.root_translations()[:, 2],
                                walking_clip().root_translations()[:, 1], atol=1e-5)
     displayed = ik.source_visual
@@ -753,6 +775,125 @@ def check_retarget_y_up(app):
     app.select_prim(angle.target_edit.handles[4].prim)
     press(app, ke.keys.F)
     np.testing.assert_allclose(camera_get(app)["target"], angle.target_edit.world_points()[4], atol=1e-5)
+
+
+def check_result_review(app):
+    angle = app.tools["Angle"]
+    finish_load(app)
+    draw_frames(app, 4)
+
+    # An offscreen joint must scroll into view without submitting the entire map.
+    pairs = angle.browser.pairs
+    last = str(len(pairs) - 1)
+    with patch.object(ui, "mapping_row", wraps=ui.mapping_row) as row:
+        app.update_and_draw()
+        assert 0 < row.call_count < len(pairs)
+        assert last not in {call.args[0] for call in row.call_args_list}
+        angle._select_source(angle.source_edit.names.index(pairs[-1][0]))
+        draw_frames(app, 2)
+        row.reset_mock()
+        app.update_and_draw()
+        assert last in {call.args[0] for call in row.call_args_list}
+
+    click_button(app, "Preview full motion", colored=True)
+    draw_frames(app, 5)
+    layout = app._panel_layout
+    review = angle.review
+    assert review and layout.is_panel_open("Scene") and layout.is_panel_open("Inspector")
+    assert not layout.is_panel_open("Pair Inspector") and not layout.is_panel_open("Motion Output")
+    result = angle.result_motion
+    original = result.root_translations().copy()
+
+    # The viewport has no window padding. Match the header's left inset in the KE layout.
+    margins = []
+    button = ke.imgui._editor_button
+
+    def measure(label, *args, **kwargs):
+        if label == "Fit to View":
+            width = ui.ButtonRow((label,), stretch=False).width
+            margins.append(ke.imgui.content_region_avail()[0] - width)
+        return button(label, *args, **kwargs)
+
+    with patch.object(ke.imgui, "_editor_button", measure):
+        app.update_and_draw()
+    np.testing.assert_allclose(margins, [12], atol=1)
+    with patch.object(review, "frame_visible", wraps=review.frame_visible) as fit:
+        click_button(app, "Fit to View", colored=True)
+        draw_frames(app, 2)
+        fit.assert_called_once()
+    assert angle.result_motion is result
+
+    # The timeline legend must use the same source and target colors as Motion review.
+    colors = {}
+    draw = app._draw_timeline
+
+    def draw_comparison():
+        for tone in ("primary", "warning"):
+            colors[tone] = np.rint(np.asarray(ui.color(tone))[:3] * 255)
+        draw()
+
+    with patch.object(app, "_draw_timeline", draw_comparison):
+        app.update_and_draw()
+    pixels = capture(app)
+    np.testing.assert_allclose(pixels[840, 27, :3], colors["primary"], atol=1)
+    np.testing.assert_allclose(pixels[862, 27, :3], colors["warning"], atol=1)
+
+    # Check both opacity sliders and the independent eye on the 14 px KE layout.
+    click(app, 165, 212)
+    click(app, 147, 296)
+    assert 0.2 < review.source.opacity < 0.5
+    assert 0.1 < review.target.opacity < 0.4
+    with patch.object(app, "log_debug_lines", wraps=app.log_debug_lines) as lines:
+        click(app, 131, 330)
+        draw_frames(app, 3)
+        assert review.show_paths and lines.call_count == 2
+        angle.sequencer.set_current_frame(8)
+        draw_frames(app, 5)
+        assert lines.call_count == 2
+        click_button(app, "Overlay##compare", colored=True)
+        draw_frames(app, 2)
+        assert lines.call_count == 4
+    click(app, 255, 170)
+    assert not review.source.root.is_visible() and review.target.root.is_visible()
+    # The hidden source skips sampling, then catches up at the current time.
+    with patch.object(angle.source_preview, "apply_time", wraps=angle.source_preview.apply_time) as sample:
+        angle.sequencer.set_current_frame(15)
+        draw_frames(app, 3)
+        sample.assert_not_called()
+    root = review.target.root.get_parent()
+    root.set_visible(False)
+    with patch.object(ui, "viewport_pair", wraps=ui.viewport_pair) as labels:
+        draw_frames(app, 3)
+        labels.assert_not_called()
+    root.set_visible(True)
+    click(app, 255, 170)
+    draw_frames(app, 2)
+    assert angle.source_preview._displayed_state[0] == 15
+    app.select_prim(review.target.root)
+    assert app._selection_bounds() is not None
+    click_button(app, "Mapping", colored=True)
+    draw_frames(app, 4)
+    assert angle.review is None and review.source.root.is_visible()
+    assert layout.is_panel_open("Pair Inspector") and layout.is_panel_open("Motion Output")
+    widget_position(app, "Pose##calibration", "_editor_button")
+    np.testing.assert_array_equal(result.root_translations(), original)
+    assert not app.registry.panel_errors
+
+
+def check_compact_retarget(app):
+    angle = app.tools["Angle"]
+    draw_frames(app, 4)
+    assert not angle.overlapped
+    click_button(app, "Retarget view...###retarget_view", colored=True)
+    draw_frames(app, 2)
+    click_button(app, "Overlay##compare", colored=True)
+    assert angle.overlapped and not app.registry.panel_errors
+    click_button(app, "Fit to View", colored=True)
+    press(app, ke.keys.ESCAPE)
+    draw_frames(app, 2)
+    click_button(app, "Preview source", colored=True)
+    draw_frames(app, 3)
+    assert angle.showing_result and app.playback_controller.get_targets() == [angle.sequencer]
 
 
 def check_compact_rendering(app, directory):
@@ -2475,6 +2616,9 @@ def main():
             pair = Path(ke.__file__).resolve().parent / "assets/retarget/angle/pairs/mixamo_to_kw5_angle_retarget.json"
             run_session(["--retarget", "angle", "--motion", str(default_fbx_file()), "--config", str(pair)],
                         check_angle_bind_pose, directory, width=1920, height=1080)
+        with isolated_preferences(theme=3, font_size=14):
+            run_session(["--retarget", "angle", "--motion", str(default_fbx_file()), "--config", str(pair)],
+                        check_result_review, width=1440, height=900)
         with isolated_preferences():
             kw5 = Path(ke.__file__).resolve().parent / "assets/characters/kw/kw5.xml"
             run_session(["--retarget", "angle", "--motion", str(default_fbx_file()), "--model", str(kw5)],
@@ -2507,7 +2651,8 @@ def main():
             '    editor.register_workspace("Pair", left=("Motion Tools",), preview=("Example",),\n'
             '                              right=("Top",), inspector=("Bottom",))\n'
         )
-        run_session(["--workspace", "Pair", "--enable-addon", "example"], check_theme, directory)
+        # Keep both comparison panels tall enough to avoid a scrollbar changing one field grid.
+        run_session(["--workspace", "Pair", "--enable-addon", "example"], check_theme, directory, height=1080)
 
     with isolated_preferences() as directory, patch.object(registry, "entry_points", return_value=[]):
         run_session(["--workspace", "Retarget"], check_retarget, directory, width=1920, height=1080)
@@ -2518,7 +2663,13 @@ def main():
         run_session(["--retarget", "angle", "--motion", clip, "--model", str(robot)],
                     check_retarget_mjcf, directory, width=1920, height=1080)
 
-    with isolated_preferences(font_size=14) as directory, patch.object(registry, "entry_points", return_value=[]):
+    with isolated_preferences(theme=3, font_size=14) as directory:
+        clip = str(save_motion_bvh(directory / "Walk.bvh", walking_clip()))
+        run_session(["--retarget", "angle", "--motion", clip, "--model", clip],
+                    check_compact_retarget, width=640, height=480)
+        run_session(["--workspace", "Rendering"], check_compact_rendering, directory, width=640, height=480)
+
+    with isolated_preferences(font_size=14, theme=0) as directory, patch.object(registry, "entry_points", return_value=[]):
         rects = {}
         start = ["--workspace", "Layout"]
         run_session(start, customize_layout, rects)
