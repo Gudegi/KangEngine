@@ -23,10 +23,16 @@ root in another terminal. A live Python scene uses its own server on port 8080.
 
 ## Navigate the viewport
 
-Click inside the scene to focus the canvas. Use **View → Layout Mode** to
-choose **Viewer** for a full canvas, **Editor** for a separate viewport tab,
-or **Overlay** for floating panels. Reopen panels from **View** or choose
-**Reset Dock Layout** to restore their positions.
+Click inside the scene to focus the canvas. Open the **KE** logo at the top
+left for the application menu. The available commands depend on the scene
+and whether you have control of a live App.
+
+Use the layout selector at the top right to choose **Viewer** for a full
+canvas, **Editor** for a separate viewport tab, or **Overlay** for floating
+panels. Reopen panels from **KE → View** or choose **Reset Dock Layout**
+to restore their positions. On narrow screens, the **Controls** panel
+starts folded. Use the left panel button next to the layout selector to
+show playback, simulation, or live App controls.
 
 | Input | Action |
 | --- | --- |
@@ -72,14 +78,17 @@ model, or choose **File → New scene**. To skip the recording in the
 standalone demo, append `?editor=1` to its URL.
 
 1. Use **Add** to create a shape, group, light, or camera.
-2. Select an item in **Scene**. Use the eye icon to toggle its visibility.
-3. Choose **Edit Transform** in the viewport toolbar or next to **Help**.
+2. Select an item in **Scene Graph**. Use the eye icon to toggle its visibility.
+3. Choose **Edit** in the viewport or the move icon next to the **KE** logo.
    Drag an arrow to move, a ring to rotate, or choose **Scale** to resize.
    Switch between **World** and **Local** axes with the globe or cube.
-4. For exact values, use **Inspector → Apply TRS**. Values are relative to
-   the parent. Choose a group under **Parent** to move items together.
+   If the App assigned a manipulation group, dragging a member moves the
+   group. The Inspector still shows the selected member.
+4. In **Inspector**, edit **Translation**, **Rotation**, and **Scale** in
+   **Local** coordinates, then click **Apply TRS**. Switch to **World** to
+   inspect the result. Choose a group under **Parent** to move items together.
    Changing the parent keeps the item in place.
-5. Choose **Inspect** to hide the handles. Right-click an item in **Scene**
+5. Choose **Inspect** to hide the handles. Right-click an item in **Scene Graph**
    and choose **Delete...** to remove it and its children.
 
 **Reset local edits** restores property values. It keeps the hierarchy and
@@ -163,8 +172,10 @@ moving cubes and a deforming mesh.
 1. Choose **Controls → Take control**.
 2. In the top bar, click **Step Physics** to advance one step and pause.
    Click **Play Physics** to resume or **Stop Physics** to reset and pause.
-3. Toggle visibility in **Scene**. The App controls the two lower cubes.
+3. Toggle visibility in **Scene Graph**. The App controls the two lower cubes.
    You can hide the pair but cannot move each cube independently.
+   **Inspector → State → Visible** controls the same visibility. **Active**
+   and **Manipulation** show the settings chosen by the App.
 4. Choose **Release control** to let another viewer take over. Up to four
    viewers can connect, with one in control at a time.
 
@@ -275,8 +286,8 @@ make run2_web_physx
 
 ### Control the built-in demo
 
-- **Pull a body** with Shift + left drag. In **Editor**, select the fist
-  icon (**Apply Force**) first. Plain dragging orbits the camera.
+- **Pull a body** with Shift + left drag. In **Editor**, select **Force**
+  first. Plain dragging orbits the camera.
 - **Enter** toggles pause. **Space** pauses or advances one step of 1/60 s.
   **Reset Physics** restores the starting scene. **Stop Physics** also pauses playback.
   Gravity, impulses, and new boxes take effect on the next step.
@@ -290,6 +301,9 @@ make run2_web_physx
   `g1_29dof.xml`. Choose a **DOF**, change its **PD target**, and click
   **Play Physics**. Use radians for revolute joints and meters for prismatic joints.
   **Apply joint pose** sets all targets immediately while paused.
+  Expand **robot** in **Scene Graph** to select a link and see its physical
+  properties in **Inspector**. The eye next to a link hides its subtree
+  while the simulation continues.
 - Changing **Fixed base** resets the robot. A free-base robot can fall.
   Reload to return to the boxes. If you scroll the demo out of view,
   click **Play Physics** when you return.

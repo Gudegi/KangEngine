@@ -6,7 +6,7 @@ the tool's last saved state with an empty undo history.
 
 ## Register a tool's state
 
-Save the following [Scene Editor](SCENE_EDITOR.md) add-on as
+Save the following [editor add-on](EDITOR_ADDONS.md) as
 `python/tools/kangengine_editor/addons/review.py`.
 
 ```python
