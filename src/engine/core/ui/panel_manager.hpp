@@ -16,7 +16,7 @@ class ImGuiRhiRenderer;
 
 class PanelManager : public PanelLayout {
   private:
-    EditorTheme _theme = editorThemes[0];
+    EditorTheme _theme = editorThemes[brandThemeIndex];
     float _fontSize;
     float _fontDensity = 1.0f;
     float _dpiScale = 1.0f;
@@ -53,7 +53,9 @@ class PanelManager : public PanelLayout {
     void applyAppearance(int theme, float scale, float fontSize);
     bool showTooltips = true;
 
-    int defaultFontSize() const { return hasWorkspace() ? 16 : int(panelFontSize); }
+    int defaultFontSize(int theme) const {
+        return hasWorkspace() && !editorThemes[theme].brand ? 16 : int(panelFontSize);
+    }
     float getFontSize() const { return _fontSize; }
 
     void setFontSize(float fontSize) { _fontSize = fontSize; }

@@ -128,7 +128,7 @@ void Preferences::apply(bool reset) {
     auto toggle = [&](const char* key, bool fallback) {
         return values[key].as<bool>(fallback);
     };
-    _theme = theme.read(values, 0);
+    _theme = theme.read(values, brandThemeIndex);
     _scale = uiScale.read(values, 100);
     _app._panelManager.showTooltips = toggle("tooltips", true);
     _appearanceChanged = true;
@@ -238,10 +238,10 @@ void Preferences::beforeFrame() {
     // Changing the atlas is only safe between ImGui frames.
     if (_appearanceChanged) {
         // Workspaces are registered during setup, after preferences load.
-        _fontSize =
-            fontSize.read(_values, _app._panelManager.defaultFontSize());
+        auto& panels = _app._panelManager;
+        _fontSize = fontSize.read(_values, panels.defaultFontSize(_theme));
         _app.getUiScale().setUserScale(_scale / 100.f);
-        _app._panelManager.applyAppearance(_theme, _scale / 100.f, _fontSize);
+        panels.applyAppearance(_theme, _scale / 100.f, _fontSize);
         _appearanceChanged = false;
     }
 }
@@ -421,8 +421,9 @@ void Preferences::drawWindow() {
             ICON_FA_GEAR "  Preferences", &_open,
             ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings |
                 ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse)) {
+        const float footer = editorTheme().brand ? 3 * ImGui::GetStyle().ItemSpacing.y + 1 : em;
         const float height = ImGui::GetContentRegionAvail().y -
-                             ImGui::GetFrameHeightWithSpacing() - em;
+                             ImGui::GetFrameHeightWithSpacing() - footer;
         const float nav =
             std::min(11 * em, ImGui::GetContentRegionAvail().x * .31f);
         ImGui::PushStyleColor(ImGuiCol_ChildBg,

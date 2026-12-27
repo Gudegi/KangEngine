@@ -1,6 +1,7 @@
 #pragma once
 
 #include "editor_widgets.hpp"
+#include "editor_icons.hpp"
 #include <IconsFontAwesome7.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -11,6 +12,245 @@
 #include <vector>
 
 namespace KE::EditorWidgets {
+
+// The column widths stay fixed as the pose changes. Fall back to labeled
+// vectors when three signed angles would no longer fit across the dock.
+inline void poseRow(const char* label, const char* caption, float* values = nullptr) {
+    const auto& style = ImGui::GetStyle();
+    const float em = ImGui::GetFontSize(), gap = style.ItemInnerSpacing.x;
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float left = 6.5f * em;
+    const float cell = (width - left - 2 * gap) / 3;
+    if (!editorTheme().brand || cell < ImGui::CalcTextSize("-180.000").x + gap) {
+        if (values)
+            vector3(label, values, 0, true);
+        return;
+    }
+    const auto start = ImGui::GetCursorScreenPos();
+    const float height = values ? ImGui::GetFrameHeight() : em;
+    ImGui::Dummy({width, height});
+    const float y = start.y + (height - em) * .5f;
+    auto* draw = ImGui::GetWindowDrawList();
+    draw->AddText({start.x, y}, ImGui::GetColorU32(ImGuiCol_TextDisabled), caption);
+    for (int i = 0; i < 3; ++i) {
+        const float x = start.x + left + i * (cell + gap);
+        const char* axis = EditorTheme::axisLabels[i * 2];
+        const auto tint = ImGui::GetColorU32(editorTheme().axes[i]);
+        if (!values) {
+            draw->AddText({x + (cell - ImGui::CalcTextSize(axis).x) * .5f, y}, tint, axis);
+            continue;
+        }
+        const ImVec2 a{x, start.y}, b{x + cell, start.y + height};
+        draw->AddRectFilled(a, b, ImGui::GetColorU32(ImGuiCol_FrameBg), style.FrameRounding);
+        char number[48];
+        ImFormatString(number, sizeof(number), "%.3f", ImAbs(values[i]) < .0005f ? 0.f : values[i]);
+        ImGui::RenderTextClipped(a, b, number, nullptr, nullptr, {.5f, .5f});
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && ImGui::IsMouseHoveringRect(a, b))
+            ImGui::SetTooltip("%s %s   %.6g   (read-only)", label, axis, values[i]);
+    }
+}
+
+inline void keySummary(bool pose, std::string_view axes) {
+    const auto& style = ImGui::GetStyle();
+    const auto& theme = editorTheme();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float height = ImGui::GetFrameHeight(), gap = style.ItemSpacing.x;
+    const float em = ImGui::GetFontSize();
+    if (width < 17.f * em) {
+        propertyRow("Pose key", pose ? "Keyed" : "None");
+        propertyRow("Axis keys", axes.empty() ? "None" : axes.data());
+        return;
+    }
+    const auto pos = ImGui::GetCursorScreenPos();
+    ImGui::Dummy({width, height});
+    const float mid = pos.y + height * .5f, y = mid - em * .5f;
+    const auto text = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    auto* draw = ImGui::GetWindowDrawList();
+    draw->AddText({pos.x, y}, text, "Pose key");
+    const float x = pos.x + ImGui::CalcTextSize("Pose key").x + gap;
+    const auto tint = pose ? ImGui::GetColorU32(theme.primary) : text;
+    drawIcon(Icon::Key, {x, y}, em, tint);
+    draw->AddText({x + em + gap * .5f, y}, tint, pose ? "Keyed" : "None");
+    const float start = pos.x + width - 4.5f * em;
+    draw->AddText({start - gap - ImGui::CalcTextSize("Axis keys").x, y}, text, "Axis keys");
+    for (int i = 0; i < 3; ++i) {
+        const char* axis = EditorTheme::axisLabels[i * 2];
+        const bool keyed = axes.find(*axis) != std::string_view::npos;
+        const float cx = start + (i + .5f) * 1.5f * em;
+        const float radius = .67f * em;
+        draw->AddRectFilled({cx - radius, mid - radius}, {cx + radius, mid + radius},
+            keyed ? ImGui::GetColorU32(theme.axes[i]) : ImGui::GetColorU32(ImGuiCol_FrameBg), style.FrameRounding);
+        draw->AddText({cx - ImGui::CalcTextSize(axis).x * .5f, y},
+                      keyed ? ImGui::GetColorU32(theme.onColor) : text, axis);
+    }
+    itemTooltip("Pose key covers the whole channel. Highlighted axes have individual keys at this frame.");
+}
+
+inline bool actionRow(const char* label, Icon icon, const char* tooltip) {
+    const auto& style = ImGui::GetStyle();
+    const auto pos = ImGui::GetCursorScreenPos();
+    const float side = BrandStyle::icon * panelScale();
+    const float gap = style.ItemSpacing.x;
+    ImGui::PushID(label);
+    const bool pressed = button("##action", "quiet", -1, tooltip);
+    ImGui::PopID();
+    const auto end = ImGui::GetItemRectMax();
+    const float mid = (pos.y + end.y) * .5f;
+    const auto muted = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    drawIcon(icon, {pos.x + gap, mid - side * .5f}, side, muted);
+    const float right = end.x - gap;
+    ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(),
+        {pos.x + 2 * gap + side, mid - ImGui::GetFontSize() * .5f}, {right, end.y}, right, right,
+        label, ImGui::FindRenderedTextEnd(label), nullptr);
+    return pressed;
+}
+
+// Clip and joint headers share the same two-line grid as the scene inspector.
+inline void motionHeader(const char* title, const char* detail, const char* badge, Icon icon, bool dirty) {
+    const auto& style = ImGui::GetStyle();
+    const auto& theme = editorTheme();
+    const auto start = ImGui::GetCursorScreenPos();
+    const float width = ImMax(1.f, ImGui::GetContentRegionAvail().x);
+    const float em = ImGui::GetFontSize(), gap = style.ItemSpacing.x;
+    const float height = ImMax(BrandStyle::detailRowHeight * panelScale(), 2 * em + style.ItemInnerSpacing.y);
+    ImGui::Dummy({width, height});
+    auto* draw = ImGui::GetWindowDrawList();
+    float left = start.x;
+    if (width >= 12 * em) {
+        draw->AddRectFilled(start, {left + height, start.y + height},
+                            ImGui::GetColorU32(BrandStyle::selected), style.FrameRounding);
+        const float inset = height * .21f;
+        drawIcon(icon, {left + inset, start.y + inset},
+                 height - 2 * inset, ImGui::GetColorU32(theme.primary));
+        left += height + gap;
+    }
+    const float end = start.x + width;
+    const float top = start.y + (height - 2 * em - style.ItemInnerSpacing.y) * .5f;
+    const float badgeWidth = ImGui::CalcTextSize(badge).x;
+    const float titleWidth = ImGui::CalcTextSize(title).x;
+    // Prefer a complete caption over a badge when only the caption would fit.
+    const bool showBadge = badgeWidth > 0 && end - left > 4 * em + badgeWidth + 2 * gap &&
+        (titleWidth > end - left || titleWidth + badgeWidth + 2 * gap <= end - left);
+    const auto accent = ImGui::GetColorU32(dirty ? theme.warning : theme.primary);
+    float right = end;
+    if (showBadge) {
+        right -= badgeWidth;
+        draw->AddText({right, top}, accent, badge);
+        right -= gap;
+    }
+    if (dirty) {
+        right -= .55f * em;
+        draw->AddCircleFilled({right + em * .25f, top + em * .5f}, em * .21f, accent);
+        right -= gap * .5f;
+    }
+    ScopedColors colors;
+    colors.push(ImGuiCol_Text, BrandStyle::strong);
+    auto* face = headingFont(title, EditorTheme::sectionScale);
+    if (face)
+        ImGui::PushFont(face);
+    ImGui::RenderTextEllipsis(draw, {left, top}, {right, top + em}, right, right, title, nullptr, nullptr);
+    if (face)
+        ImGui::PopFont();
+    colors.push(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
+    ImGui::RenderTextEllipsis(draw, {left, top + em + style.ItemInnerSpacing.y},
+                              {end, start.y + height}, end, end, detail, nullptr, nullptr);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("%s   %s\n%s", title, badge, detail);
+}
+
+inline bool motionListHeader() {
+    ImGui::AlignTextToFramePadding();
+    heading("Motions", BrandStyle::labelScale);
+    const float side = BrandStyle::icon * panelScale();
+    const float width = side + 2 * ImGui::GetStyle().WindowPadding.x;
+    alignEnd(width);
+    const bool add = button("##add_motion", "quiet", width, "Add motion");
+    const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+    drawIcon(Icon::Plus, {(min.x + max.x - side) * .5f, (min.y + max.y - side) * .5f}, side,
+             ImGui::GetColorU32(ImGuiCol_Text));
+    return add;
+}
+
+inline bool motionAsset(const char* id, const char* name, const char* detail,
+                        Icon subject, Icon action, const ImVec4& color, const char* tooltip,
+                        bool selected = false, bool* toggleVisibility = nullptr) {
+    const auto& style = ImGui::GetStyle();
+    const float em = ImGui::GetFontSize();
+    const bool open = !toggleVisibility;
+    const float pad = open && ImGui::GetContentRegionAvail().x < 12 * em
+        ? style.ItemSpacing.x : style.WindowPadding.x;
+    const float gap = style.ItemInnerSpacing.y;
+    const float padY = style.ItemSpacing.y;
+    const float h = 2 * (em + padY) + gap;
+    const auto pos = ImGui::GetCursorScreenPos();
+    auto* draw = ImGui::GetWindowDrawList();
+    const float side = BrandStyle::icon * panelScale();
+    ImGui::PushID(id);
+    bool pressed;
+    if (open) {
+        ImGui::PushStyleColor(ImGuiCol_Button, style.Colors[ImGuiCol_FrameBg]);
+        pressed = ImGui::Button("##asset", {-1, h});
+        ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+            ImGui::SetTooltip("%s\n%s\n%s", tooltip, name, detail);
+    } else {
+        // Selecting a clip for inspection must not change playback or visibility.
+        const float eye = side + 2 * pad;
+        const float width = ImMax(eye + 1.f, ImGui::GetContentRegionAvail().x);
+        const ImVec2 end(pos.x + width, pos.y + h);
+        const auto fill = selected ? selectionFill() : style.Colors[ImGuiCol_FrameBg];
+        draw->AddRectFilled(pos, end, ImGui::GetColorU32(fill), style.FrameRounding);
+        if (selected && editorTheme().brand) {
+            const float stroke = 2 * panelScale();
+            draw->AddRectFilled({pos.x, pos.y + padY}, {pos.x + stroke, end.y - padY},
+                                ImGui::GetColorU32(color), stroke);
+        }
+        ImGui::BeginGroup();
+        pressed = ImGui::InvisibleButton("##asset", {width - eye, h}, ImGuiButtonFlags_EnableNav);
+        if (ImGui::IsItemHovered())
+            draw->AddRectFilled(pos, end, ImGui::GetColorU32(ImGuiCol_Text, .06f), style.FrameRounding);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+            ImGui::SetTooltip("%s\n%s\n%s", subject == Icon::Link ? "Motion with model" : "Skeletal motion",
+                              tooltip, detail);
+        ImGui::SameLine(0, 0);
+        *toggleVisibility = ImGui::InvisibleButton("##visibility", {eye, h}, ImGuiButtonFlags_EnableNav);
+        if (ImGui::IsItemHovered())
+            draw->AddRectFilled(ImGui::GetItemRectMin(), end, ImGui::GetColorU32(ImGuiCol_Text, .1f),
+                                style.FrameRounding);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+            ImGui::SetTooltip("%s %s", action == Icon::Eye ? "Hide" : "Show", name);
+        ImGui::EndGroup();
+    }
+    ImGui::PopID();
+    if (ImGui::IsItemHovered())
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    const auto end = ImGui::GetItemRectMax();
+    const auto tint = ImGui::GetColorU32(color);
+    const float center = pos.y + h * .5f;
+    float x = pos.x + pad;
+    if (end.x - pos.x > em * 12) {
+        drawIcon(subject, {x, center - side * .65f}, side * 1.3f, tint);
+        x += side * 1.3f + pad;
+    }
+    drawIcon(action, {end.x - pad - side, center - side * .5f}, side,
+             open || action == Icon::Hidden ? ImGui::GetColorU32(ImGuiCol_TextDisabled)
+                                            : ImGui::GetColorU32(ImGuiCol_Text));
+    const float right = end.x - side - 2 * pad;
+    if (right > x) {
+        ScopedColors colors;
+        const auto text = editorTheme().brand ? BrandStyle::strong : style.Colors[ImGuiCol_Text];
+        colors.push(ImGuiCol_Text, action == Icon::Hidden ? style.Colors[ImGuiCol_TextDisabled] : text);
+        auto* face = headingFont(name, BrandStyle::labelScale);
+        if (face)
+            ImGui::PushFont(face);
+        ImGui::RenderTextEllipsis(draw, {x, pos.y + padY}, {right, center}, right, right, name, nullptr, nullptr);
+        if (face)
+            ImGui::PopFont();
+        colors.push(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
+        ImGui::RenderTextEllipsis(draw, {x, center + gap * .5f}, {right, end.y}, right, right, detail, nullptr, nullptr);
+    }
+    return pressed;
+}
 
 inline void checkMark(ImDrawList* draw, ImVec2 center, float em, ImU32 color) {
     const ImVec2 bend(center.x - 0.1f * em, center.y + 0.24f * em);
@@ -30,6 +270,46 @@ inline void steps(const std::vector<std::string>& labels, size_t current) {
     auto* draw = ImGui::GetWindowDrawList();
     const auto muted = ImGui::GetColorU32(ImGuiCol_TextDisabled);
     const auto line = ImGui::GetColorU32(ImGuiCol_Separator);
+    if (theme.brand) {
+        const auto& style = ImGui::GetStyle();
+        const float gap = style.ItemSpacing.x;
+        const float height = em + style.ItemSpacing.y;
+        const float mid = pos.y + height * .5f;
+        const auto tint = ImGui::GetColorU32(theme.primary);
+        ImGui::Dummy({width, height});
+        if (cell < 6 * em) {
+            const size_t index = ImMin(current, labels.size() - 1);
+            const auto* text = labels[index].c_str();
+            draw->AddText({pos.x, mid - em * .5f}, tint, text);
+            const float start = pos.x + ImGui::CalcTextSize(text).x + gap;
+            const float segment = (pos.x + width - start) / labels.size();
+            if (segment > gap)
+                for (size_t i = 0; i < labels.size(); ++i)
+                    draw->AddLine({start + segment * i, mid}, {start + segment * (i + 1) - gap * .5f, mid},
+                                  i <= current ? tint : line, 2 * panelScale());
+        } else {
+            float previous = pos.x;
+            for (size_t i = 0; i < labels.size(); ++i) {
+                const char* text = labels[i].c_str();
+                const float length = ImGui::CalcTextSize(text).x;
+                const float left = pos.x + cell * i + (cell - length - em - gap) * .5f;
+                if (i && left > previous + 2 * gap)
+                    draw->AddLine({previous + gap, mid}, {left - gap, mid}, line);
+                const ImVec2 center(left + em * .5f, mid);
+                if (i < current)
+                    checkMark(draw, center, em, tint);
+                else if (i == current)
+                    draw->AddCircleFilled(center, em * .28f, tint);
+                else
+                    draw->AddCircle(center, em * .25f, muted);
+                draw->AddText({left + em + gap, mid - em * .5f}, i == current ? tint : muted, text);
+                previous = left + em + gap + length;
+            }
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+            ImGui::SetTooltip("%s", current == labels.size() ? "Complete" : labels[current].c_str());
+        return;
+    }
     const float y = pos.y + em * 1.18f;
     ImGui::Dummy({width, em * 2.36f});
     for (size_t i = 0; i < labels.size(); ++i) {
@@ -60,19 +340,30 @@ inline void steps(const std::vector<std::string>& labels, size_t current) {
     }
 }
 
+inline void statusDot(ImDrawList* draw, ImVec2 center, const ImVec4& color) {
+    draw->AddCircleFilled(center, ImGui::GetFontSize() * .21f, ImGui::GetColorU32(color));
+}
+
 inline void status(const char* message, std::string_view tone, bool singleLine = false) {
-    const auto& color = editorTheme().action(tone);
+    const auto& theme = editorTheme();
+    const bool preview = tone == "preview";
     const float em = ImGui::GetFontSize();
     const auto pos = ImGui::GetCursorScreenPos();
     const ImVec2 center(pos.x + em / 2, pos.y + em / 2);
     auto* draw = ImGui::GetWindowDrawList();
-    draw->AddCircleFilled(center, em / 2, ImGui::GetColorU32(color));
-    if (tone == "success")
-        checkMark(draw, center, em, ImGui::GetColorU32(editorTheme().onColor));
-    else {
-        const char* icon = tone == "warning" || tone == "danger" ? "!" : "i";
-        draw->AddText({center.x - ImGui::CalcTextSize(icon).x / 2, pos.y},
-                      ImGui::GetColorU32(editorTheme().onColor), icon);
+    if (preview && theme.brand) {
+        statusDot(draw, center, theme.warning);
+    } else {
+        if (preview)
+            tone = "warning";
+        draw->AddCircleFilled(center, em / 2, ImGui::GetColorU32(theme.action(tone)));
+        if (tone == "success")
+            checkMark(draw, center, em, ImGui::GetColorU32(theme.onColor));
+        else {
+            const char* icon = tone == "warning" || tone == "danger" ? "!" : "i";
+            draw->AddText({center.x - ImGui::CalcTextSize(icon).x / 2, pos.y},
+                          ImGui::GetColorU32(theme.onColor), icon);
+        }
     }
     ImGui::Dummy({em, em});
     ImGui::SameLine();
@@ -187,7 +478,9 @@ private:
 inline void summary(const char* title, const char* detail, const char* badge, std::string_view tone) {
     const auto& style = ImGui::GetStyle();
     const auto& theme = editorTheme();
-    const auto accent = ImGui::GetColorU32(theme.action(tone));
+    const bool preview = theme.brand && tone == "preview";
+    const auto& color = tone == "preview" ? theme.warning : theme.action(tone);
+    const auto accent = ImGui::GetColorU32(color);
     const float em = ImGui::GetFontSize();
     const float pad = style.WindowPadding.x;
     const float width = ImMax(1.f, ImGui::GetContentRegionAvail().x);
@@ -197,16 +490,23 @@ inline void summary(const char* title, const char* detail, const char* badge, st
     ImGui::Dummy({width, height});
     auto* draw = ImGui::GetWindowDrawList();
     draw->AddRectFilled(pos, end, ImGui::GetColorU32(ImGuiCol_FrameBg), style.FrameRounding);
-    draw->AddRectFilled(pos, {pos.x + 0.2f * em, end.y}, accent, style.FrameRounding);
-    const float badgeWidth = ImGui::CalcTextSize(badge).x + 2 * style.FramePadding.x;
+    if (!theme.brand)
+        draw->AddRectFilled(pos, {pos.x + 0.2f * em, end.y}, accent, style.FrameRounding);
+    const float badgeWidth = ImGui::CalcTextSize(badge).x + (preview ? em : 2 * style.FramePadding.x);
     float right = end.x - pad;
     const float top = pos.y + pad;
     const bool showBadge = *badge && width > badgeWidth + 3 * pad + 4 * em;
-    if (showBadge) {
+    if (showBadge && preview) {
+        statusDot(draw, {right - badgeWidth + em * .25f, top + em * .5f}, color);
+        draw->AddText({right - badgeWidth + em, top}, ImGui::GetColorU32(ImGuiCol_Text), badge);
+        right -= badgeWidth + pad;
+    } else if (showBadge) {
+        const auto fill = theme.brand ? ImGui::GetColorU32(
+            ImLerp(style.Colors[ImGuiCol_FrameBg], color, .12f)) : accent;
         draw->AddRectFilled({right - badgeWidth, pos.y + pad * 0.5f},
-                            {right, top + em + pad * 0.5f}, accent, style.FrameRounding);
+                            {right, top + em + pad * 0.5f}, fill, style.FrameRounding);
         draw->AddText({right - badgeWidth + style.FramePadding.x, top},
-                      ImGui::GetColorU32(theme.onColor), badge);
+                      theme.brand ? accent : ImGui::GetColorU32(theme.onColor), badge);
         right -= badgeWidth + pad;
     }
     const auto line = [&](const char* text, float y, float limit) {
@@ -279,32 +579,71 @@ inline const char* channelRow(int index, const char* label, int depth, int count
     return action;
 }
 
+inline bool targetRow(const char* name, const char* owner, bool selected) {
+    const auto& style = ImGui::GetStyle();
+    const float em = ImGui::GetFontSize(), gap = style.ItemSpacing.x;
+    const auto pos = ImGui::GetCursorScreenPos();
+    ImGui::PushID(name);
+    ScopedColors colors;
+    colors.push(ImGuiCol_Header, BrandStyle::selected);
+    const bool clicked = ImGui::Selectable("##target", selected, 0, {0, em + style.ItemInnerSpacing.y});
+    ImGui::PopID();
+    if (!ImGui::IsItemVisible())
+        return clicked;
+    auto* draw = ImGui::GetWindowDrawList();
+    const auto end = ImGui::GetItemRectMax();
+    const float y = pos.y + style.ItemInnerSpacing.y * .5f;
+    const auto accent = ImGui::GetColorU32(editorTheme().primary);
+    float right = end.x - gap;
+    if (owner || selected) {
+        right -= em;
+        if (selected)
+            checkMark(draw, {right + em * .5f, y + em * .5f}, em, accent);
+        else
+            drawIcon(Icon::Link, {right, y}, em, ImGui::GetColorU32(ImGuiCol_TextDisabled));
+        right -= gap;
+    }
+    if (selected)
+        colors.push(ImGuiCol_Text, editorTheme().primary);
+    ImGui::RenderTextEllipsis(draw, {pos.x + gap, y}, {right, end.y}, right, right, name, nullptr, nullptr);
+    if (ImGui::IsItemHovered())
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("%s%s%s", name, owner ? "\nMapped to " : "", owner ? owner : "");
+    return clicked;
+}
+
 inline bool mappingRow(const char* id, const char* source, const char* target,
                        bool selected, bool conflict) {
     const auto& theme = editorTheme();
     const float em = ImGui::GetFontSize();
     const auto pos = ImGui::GetCursorScreenPos();
     const float width = ImGui::GetContentRegionAvail().x;
-    const float height = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.y;
+    const float padding = ImGui::GetStyle().ItemInnerSpacing.y;
+    const float height = ImGui::GetFrameHeight() + (theme.brand ? -padding : padding);
     ImGui::PushID(id);
     const bool clicked = ImGui::InvisibleButton("##row", {ImMax(1.f, width), height});
     ImGui::PopID();
+    if (!ImGui::IsItemVisible())
+        return clicked;
     const bool hovered = ImGui::IsItemHovered();
     auto* draw = ImGui::GetWindowDrawList();
     const ImVec2 end(pos.x + width, pos.y + height);
-    if (selected || hovered)
-        draw->AddRectFilled(pos, end, ImGui::GetColorU32(selected ? ImGuiCol_HeaderActive :
-                                                       ImGuiCol_HeaderHovered), ImGui::GetStyle().FrameRounding);
-    if (selected)
+    if (selected || hovered) {
+        const auto fill = selected && theme.brand ? ImGui::GetColorU32(BrandStyle::selected) :
+            ImGui::GetColorU32(selected ? ImGuiCol_HeaderActive : ImGuiCol_HeaderHovered);
+        draw->AddRectFilled(pos, end, fill, ImGui::GetStyle().FrameRounding);
+    }
+    if (selected && !theme.brand)
         draw->AddRectFilled(pos, {pos.x + em * 0.19f, end.y}, ImGui::GetColorU32(theme.primary));
 
     const float mid = pos.x + width * 0.5f;
     const float y = pos.y + (height - em) / 2;
     const bool mapped = *target != 0;
     const auto muted = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-    const auto text = ImGui::GetColorU32(ImGuiCol_Text);
+    const auto& text = selected && theme.brand ? theme.primary : ImGui::GetStyleColorVec4(ImGuiCol_Text);
     const auto accent = conflict ? ImGui::GetColorU32(theme.warning) :
-        mapped ? ImGui::GetColorU32(theme.success) : muted;
+        mapped ? ImGui::GetColorU32(theme.brand ? theme.primary : theme.success) : muted;
     const float center = y + em / 2;
     if (conflict) {
         draw->AddCircleFilled({mid, center}, em * 0.48f, accent);
@@ -316,12 +655,19 @@ inline bool mappingRow(const char* id, const char* source, const char* target,
     } else {
         draw->AddCircle({mid, center}, em * 0.25f, muted);
     }
-    const auto cell = [&](float left, float right, const char* value, ImU32 color) {
+    const auto cell = [&](float left, float right, const char* value, const ImVec4& color) {
+        if (theme.brand) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color);
+            ImGui::RenderTextEllipsis(draw, {left, y}, {right, end.y}, right, right, value, nullptr, nullptr);
+            ImGui::PopStyleColor();
+            return;
+        }
         const ImVec4 clip(left, pos.y, right, end.y);
-        draw->AddText(nullptr, 0, {left, y}, color, value, nullptr, 0, &clip);
+        draw->AddText(nullptr, 0, {left, y}, ImGui::GetColorU32(color), value, nullptr, 0, &clip);
     };
     cell(pos.x + em * 0.55f, mid - em, source, text);
-    cell(mid + em, end.x, mapped ? target : "Unmapped", mapped ? text : muted);
+    cell(mid + em, end.x, mapped ? target : "Unmapped",
+         mapped ? text : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     if (hovered)
         ImGui::SetItemTooltip("%s  ->  %s", source, mapped ? target : "Unmapped");
     return clicked;
@@ -418,33 +764,102 @@ inline void motionTrace(ImVec2 origin, ImVec2 size, const glm::mat4& viewProject
     draw->PopClipRect();
 }
 
-inline void viewportPair(ImVec2 origin, ImVec2 size, const glm::mat4& viewProjection,
+inline float viewportLabelBottom(ImVec2 origin, ImVec2 size, float toolHeight) {
+    const float gap = toolHeight > 0 ? 2 * ImGui::GetStyle().ItemSpacing.x : ImGui::GetFontSize();
+    return origin.y + size.y - toolHeight - gap;
+}
+
+// A child window keeps clicks on the preview actions out of scene picking.
+inline bool beginMotionPreviewActions(ImVec2 origin, ImVec2 size, float toolHeight, bool header) {
+    const auto& style = ImGui::GetStyle();
+    const float line = ImGui::GetFrameHeight();
+    if (header) {
+        // Keep Compare visible unless the buttons would obscure the pose.
+        if (size.x >= 20 * line && size.y >= 16 * line)
+            return false;
+        size.x -= style.WindowPadding.x;
+    }
+
+    const ImVec2 pad = header ? ImVec2{} : style.ItemInnerSpacing;
+    const float gap = style.ItemSpacing.x;
+    const float width = ImMin(size.x, 5 * line + gap + 2 * pad.x);
+    const float minimum = buttonWidth("Apply") + gap + buttonWidth("Cancel") + 2 * pad.x;
+    const float height = line + 2 * pad.y + (width < minimum ? line + style.ItemSpacing.y : 0);
+    const float y = header ? origin.y : viewportLabelBottom(origin, size, toolHeight) - height;
+    if (width <= 0 || y < origin.y)
+        return false;
+
+    ImGui::SetCursorScreenPos({origin.x + (size.x - width) * .5f, y});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, pad);
+    if (!header)
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, BrandStyle::floating);
+    const bool visible = ImGui::BeginChild("MotionPreviewActions", {width, height},
+        header ? ImGuiChildFlags_None : ImGuiChildFlags_Borders,
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    if (!header)
+        ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    if (!visible)
+        ImGui::EndChild();
+    return visible;
+}
+
+inline void viewportPair(ImVec2 origin, ImVec2 size, ImVec2 bottomTools, const glm::mat4& viewProjection,
                          const char* source, const char* target,
                          const std::optional<glm::vec3>& a, const std::optional<glm::vec3>& b) {
     const auto& theme = editorTheme();
     const float em = ImGui::GetFontSize();
     auto* draw = ImGui::GetWindowDrawList();
     draw->PushClipRect(origin, {origin.x + size.x, origin.y + size.y}, true);
-    const auto tag = [&](const char* label, float center, const ImVec4& tint) {
-        if (!*label)
+    // Only the labels share the bottom edge with the transform controls.
+    // Projected markers must keep the original image coordinates.
+    const auto& style = ImGui::GetStyle();
+    const float margin = style.ItemSpacing.x;
+    // On small images leave the pose visible between the labels.
+    const float inset = style.ItemInnerSpacing.x;
+    const float side = (size.x - bottomTools.x) * .5f - 2 * inset;
+    const bool corners = theme.brand && size.x < 38 * em && side >= 4 * em;
+    const float bottom = corners ? origin.y + size.y - margin :
+                                   viewportLabelBottom(origin, size, bottomTools.y);
+    const bool paired = *source && *target;
+    const float span = corners ? side : (paired ? .44f * size.x : size.x) - 2 * margin;
+    const float padX = corners ? inset : em;
+    const float padY = !theme.brand ? em * .45f : corners ? style.ItemInnerSpacing.y : style.FramePadding.y;
+    const float indicator = theme.brand ? (corners ? em * .8f : em) : 0;
+    const float wrap = span - 2 * padX - indicator;
+    const auto tag = [&](const char* label, bool left, const ImVec4& tint) {
+        if (!*label || wrap < em)
             return;
-        const auto width = ImGui::CalcTextSize(label).x + 2 * em;
-        const auto x = origin.x + size.x * center - width * 0.5f;
-        const auto y = origin.y + size.y - 2.9f * em;
-        draw->AddRectFilled({x, y}, {x + width, y + 1.9f * em}, ImGui::GetColorU32(tint), em);
-        draw->AddText({x + em, y + em * 0.45f}, ImGui::GetColorU32(theme.onColor), label);
+        const auto text = ImGui::CalcTextSize(label, nullptr, false, wrap);
+        const float width = text.x + 2 * padX + indicator;
+        const float height = text.y + 2 * padY;
+        const float center = paired ? (left ? .28f : .72f) : .5f;
+        const float x = origin.x + (corners ? (left ? inset : size.x - inset - width)
+                                             : size.x * center - width * .5f);
+        const float y = bottom - height;
+        if (y < origin.y + margin)
+            return;
+        if (theme.brand) {
+            floatingPanel(draw, {x, y}, {x + width, bottom});
+            statusDot(draw, {x + padX + em * .25f, y + padY + em * .5f}, tint);
+        } else {
+            draw->AddRectFilled({x, y}, {x + width, bottom}, ImGui::GetColorU32(tint),
+                                text.y > em ? ImGui::GetStyle().FrameRounding : em);
+        }
+        const auto color = theme.brand ? ImGui::GetColorU32(ImGuiCol_Text) : ImGui::GetColorU32(theme.onColor);
+        draw->AddText(nullptr, em, {x + padX + indicator, y + padY}, color, label, nullptr, wrap);
     };
-    tag(source, *target ? 0.28f : 0.5f, theme.selected);
-    tag(target, *source ? 0.72f : 0.5f, theme.warning);
+    tag(source, true, theme.selected);
+    tag(target, false, theme.warning);
 
     const auto left = a ? viewportPoint(origin, size, viewProjection, *a) : std::nullopt;
     const auto right = b ? viewportPoint(origin, size, viewProjection, *b) : std::nullopt;
     if (left && right) {
-        draw->AddLine(*left, *right, IM_COL32(0, 0, 0, 125), em * 0.27f);
+        draw->AddLine(*left, *right, EditorTheme::linkShadow, em * 0.27f);
         draw->AddLine(*left, *right, ImGui::GetColorU32(theme.primary), em * 0.13f);
     }
     const auto marker = [&](ImVec2 p, const ImVec4& tint) {
-        draw->AddCircleFilled(p, em * 0.78f, IM_COL32(0, 0, 0, 150));
+        draw->AddCircleFilled(p, em * 0.78f, EditorTheme::markerShadow);
         draw->AddCircle(p, em * 0.69f, ImGui::GetColorU32(tint), 0, em * 0.16f);
         draw->AddCircleFilled(p, em * 0.26f, ImGui::GetColorU32(tint));
     };

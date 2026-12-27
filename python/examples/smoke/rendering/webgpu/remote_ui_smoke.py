@@ -16,7 +16,7 @@ SHORTCUT_MODIFIER = ke.keys.LEFT_SUPER if sys.platform == "darwin" else ke.keys.
 
 
 @contextmanager
-def isolated_preferences(*, font_size=None):
+def isolated_preferences(*, font_size=None, theme=None):
     """Share temporary settings across restarts without loading personal add-ons."""
     with (
         TemporaryDirectory() as folder,
@@ -24,11 +24,12 @@ def isolated_preferences(*, font_size=None):
     ):
         # Match resolved asset paths even when macOS uses /var for /private/var.
         folder = Path(folder).resolve()
-        if font_size is not None:
-            # Coordinate-based probes depend on the original widget metrics.
+        settings = {"font_size": font_size, "theme": theme}
+        saved = "".join(f"{key}: {value}\n" for key, value in settings.items() if value is not None)
+        if saved:
             path = preferences_path(folder)
             path.parent.mkdir(exist_ok=True)
-            path.write_text(f"font_size: {font_size}\n")
+            path.write_text(saved)
         yield folder
 
 

@@ -1,6 +1,7 @@
 """Exercise workspace layouts and motion tools with windowless ImGui input."""
 
 from dataclasses import replace
+import filecmp
 from pathlib import Path
 import sys
 import time
@@ -1836,7 +1837,25 @@ def check_layout_restore(app, rects, reset):
     assert timeline_rect(app) == rects["Animation"]
 
 
+def check_ui_assets():
+    # An incremental Python build must pick up UI changes even without a module relink.
+    source = Path(__file__).resolve().parents[5] / "assets"
+    bundled = Path(ke.__file__).resolve().parent / "assets"
+
+    def files(root):
+        return {path.relative_to(root) for path in root.rglob("*") if path.is_file() and not path.name.startswith(".")}
+
+    for folder in ("shaders", "fonts", "branding"):
+        expected = files(source / folder)
+        actual = files(bundled / folder)
+        assert actual == expected, (folder, actual ^ expected)
+        for path in expected:
+            relative = Path(folder) / path
+            assert filecmp.cmp(source / relative, bundled / relative, shallow=False), relative
+
+
 def main():
+    check_ui_assets()
     with isolated_preferences() as directory:
         run_session(["--workspace", "Animation"], check_loading, directory, width=1920, height=1080)
 

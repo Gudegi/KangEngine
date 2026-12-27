@@ -31,6 +31,7 @@ field_label = imgui._field_label
 toolbar_divider = imgui._toolbar_divider
 row_height = imgui._editor_row_height
 icons = imgui._editor_icons
+MotionIcon = imgui._MotionIcon
 align_end = imgui._align_end
 same_line_if_fits = imgui._same_line_if_fits
 vector3 = imgui._editor_vector3
@@ -40,9 +41,20 @@ steps = imgui._editor_steps
 status = imgui._editor_status
 progress = imgui._editor_progress
 summary = imgui._editor_summary
+header = imgui._editor_header
+option = imgui._editor_option
 SearchPicker = imgui._SearchPicker
 mapping_row = imgui._editor_mapping_row
 viewport_pair = imgui._editor_viewport_pair
+
+
+def input_label(label: str) -> str:
+    """Draw a separate grid label and use a hidden label for the scalar control."""
+    if not imgui._editor_brand():
+        return label
+    field_label(label, 8)
+    imgui.set_next_item_width(-1)
+    return f"##{label}"
 
 
 def menu_item(label: str, enabled: bool = True) -> bool:
@@ -50,10 +62,11 @@ def menu_item(label: str, enabled: bool = True) -> bool:
 
 
 def button(
-    label: str, tone: str = "neutral", *, wide: bool = False, width: float = 0, tooltip: str | None = None
+    label: str, tone: str = "neutral", *, wide: bool = False, width: float = 0,
+    tooltip: str | None = None, symbol: MotionIcon | None = None,
 ) -> bool:
     """Draw an editor action, optionally filling the remaining row width."""
-    return imgui._editor_button(label, tone, wide=wide, width=width, tooltip=tooltip)
+    return imgui._editor_button(label, tone, wide=wide, width=width, tooltip=tooltip, symbol=symbol)
 
 
 def icon_button(label: str, icon: str, *, tooltip: str | None = None) -> bool:
@@ -66,15 +79,16 @@ class ButtonRow:
 
     __slots__ = ("width", "columns", "index")
 
-    def __init__(self, labels, *, caption=None, stretch=True):
-        self.width, self.columns = imgui._editor_row(labels, caption, stretch)
+    def __init__(self, labels, *, caption=None, stretch=True, segmented=False, symbols=False):
+        self.width, self.columns = imgui._editor_row(labels, caption, stretch, segmented, symbols)
         self.index = 0
 
-    def button(self, label, tone="neutral", *, tooltip=None):
+    def button(self, label, tone="neutral", *, tooltip=None, symbol=None):
         if self.index % self.columns:
             imgui.same_line()
         self.index += 1
-        return button(label, tone, width=self.width, tooltip=tooltip)
+        # Ragged rows reserve only each caption's natural width.
+        return button(label, tone, width=self.width, tooltip=tooltip, symbol=symbol if self.width else None)
 
     def toggle(self, label, enabled):
         """Return the new state of an independent option in the row."""
@@ -110,12 +124,16 @@ def text_input(label: str, value: str) -> str:
 
 
 def choice(label: str, options: Iterable[str], selected: str, *,
-           caption: str | None = None, stretch: bool = False) -> str:
+           caption: str | None = None, stretch: bool = False, tools=None) -> str:
     """Draw a segmented choice in a toolbar or a labeled panel row."""
     options = tuple(options)
-    row = ButtonRow(options, caption=caption, stretch=stretch or caption is not None)
+    grouped = imgui._editor_brand()
+    row = ButtonRow(options, caption=caption, stretch=stretch or caption is not None,
+                    segmented=grouped, symbols=bool(tools))
+    idle = "quiet" if grouped and row.width and row.columns == len(options) else "neutral"
     for option in options:
-        if row.button(f"{option}##{label}", "selected" if option == selected else "neutral"):
+        symbol, tip = tools[option] if tools else (None, None)
+        if row.button(f"{option}##{label}", "selected" if option == selected else idle, symbol=symbol, tooltip=tip):
             selected = option
     return selected
 

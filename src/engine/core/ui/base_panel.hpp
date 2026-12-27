@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <string>
 #include <map>
 
@@ -101,6 +102,7 @@ class ViewportPanel : public Panel {
     ImVec2 _contentSize = {0.0f, 0.0f};
     ImVec2 _imageMin = {0.0f, 0.0f};
     ImVec2 _imageSize = {0.0f, 0.0f};
+    ImVec2 _bottomToolSize = {};
     bool _hovered = false;
     bool _focused = false;
     bool _viewGuizmoCapturesMouse = false;
@@ -124,6 +126,8 @@ class ViewportPanel : public Panel {
     ImVec2 contentSize() const { return _contentSize; }
     ImVec2 imageMin() const { return _imageMin; }
     ImVec2 imageSize() const { return _imageSize; }
+    ImVec2 bottomToolSize() const { return _bottomToolSize; }
+    std::pair<ImVec2, ImVec2> toolBounds() const;
     bool isHovered() const { return _hovered; }
     bool isFocused() const { return _focused; }
     bool viewGuizmoCapturesMouse() const { return _viewGuizmoCapturesMouse; }

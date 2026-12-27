@@ -338,47 +338,163 @@ void bind_imgui(py::module& m) {
     imgui.def("collapsing_header", [](const std::string& label) {
         return hasImGuiFrame() && ImGui::CollapsingHeader(label.c_str());
     }, py::arg("label"));
-    imgui.def("_section", [](const std::string& label) {
+    imgui.def("_section", [](const std::string& label, bool align) {
         if (hasImGuiFrame())
-            EditorWidgets::section(label.c_str());
+            EditorWidgets::section(label.c_str(), align);
+    }, py::arg("label"), py::kw_only(), py::arg("align") = false);
+    imgui.def("_editor_brand", []() { return hasImGuiFrame() && editorTheme().brand; });
+    imgui.def("_motion_legend_width", []() {
+        if (!hasImGuiFrame())
+            return 0.f;
+        const float width = ImGui::GetContentRegionAvail().x / panelScale();
+        return width > 4 * 96.f ? std::min(width * .25f, BrandStyle::toolWidth - BrandStyle::padding) : 0.f;
+    });
+    imgui.def("_editor_disclosure", [](const char* label, const char* detail, bool open, bool secondary) {
+        return hasImGuiFrame() && EditorWidgets::disclosure(label, detail, open, secondary);
+    }, py::arg("label"), py::arg("detail") = "", py::arg("open") = false, py::arg("secondary") = false);
+    imgui.def("_motion_header", [](const char* title, const char* detail, const char* badge,
+                                  bool joint, bool dirty, bool model) {
+        using Icon = EditorWidgets::Icon;
+        const auto icon = model ? Icon::Link : joint ? Icon::Person : Icon::Motion;
+        if (hasImGuiFrame())
+            EditorWidgets::motionHeader(title, detail, badge, icon, dirty);
+    }, py::arg("title"), py::arg("detail"), py::arg("badge"),
+       py::kw_only(), py::arg("joint") = false, py::arg("dirty") = false, py::arg("model") = false);
+    imgui.def("_motion_list_header", []() {
+        return hasImGuiFrame() && EditorWidgets::motionListHeader();
+    });
+    imgui.def("_motion_asset", [](const char* id, const char* name, const char* detail,
+                                  bool visible, bool selected, const char* path, bool skeletal, int track) {
+        using Icon = EditorWidgets::Icon;
+        const auto icon = skeletal ? Icon::Person : Icon::Link;
+        bool toggle = false;
+        const bool pressed = hasImGuiFrame() && EditorWidgets::motionAsset(id, name, detail, icon,
+            visible ? Icon::Eye : Icon::Hidden,
+            visible && editorTheme().brand ? editorTheme().motionColor(track) :
+                ImGui::GetStyleColorVec4(visible ? ImGuiCol_CheckMark : ImGuiCol_TextDisabled),
+            path, selected, &toggle);
+        return std::make_pair(pressed, toggle);
+    });
+    imgui.def("_review_opacity", [](const char* id, float opacity, bool visible) {
+        if (!hasImGuiFrame())
+            return opacity;
+        ImGui::PushID(id);
+        ImGui::BeginDisabled(!visible);
+        EditorWidgets::fieldLabel("Opacity", 5.f * ImGui::GetFontSize());
+        ImGui::SetNextItemWidth(-1.f);
+        float percent = 100.f * opacity;
+        if (ImGui::SliderFloat("##opacity", &percent, 1.f, 100.f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
+            opacity = percent * .01f;
+        ImGui::EndDisabled();
+        ImGui::PopID();
+        return opacity;
+    });
+    imgui.def("_retarget_input", [](const char* key, const char* action, const char* name,
+                                    const char* detail, bool target, bool robot) {
+        using Icon = EditorWidgets::Icon;
+        return hasImGuiFrame() && EditorWidgets::motionAsset(key, name, detail,
+            robot ? Icon::Link : Icon::Person, Icon::Folder,
+            target ? editorTheme().warning : editorTheme().primary, action);
+    });
+    imgui.def("_retarget_target", [](const char* name, const char* owner, bool selected) {
+        return hasImGuiFrame() && EditorWidgets::targetRow(name, owner, selected);
+    });
+    imgui.def("_clip_rows", [](int count, int reveal, const py::function& draw) {
+        if (!hasImGuiFrame())
+            return;
+        ImGuiListClipper clipper;
+        clipper.Begin(count);
+        if (reveal >= 0 && reveal < count)
+            clipper.IncludeItemByIndex(reveal);
+        while (clipper.Step())
+            draw(clipper.DisplayStart, clipper.DisplayEnd);
+    });
+    imgui.def("_reveal_item", []() {
+        if (hasImGuiFrame() && !ImGui::IsItemVisible())
+            ImGui::SetScrollHereY();
+    });
+    imgui.def("_editor_search", [](const char* hint, const std::string& value) {
+        if (!hasImGuiFrame())
+            return value;
+        char buffer[4096];
+        ImStrncpy(buffer, value.c_str(), IM_ARRAYSIZE(buffer));
+        ImGui::PushID(hint);
+        ImGui::SetNextItemWidth(-1);
+        const bool changed = ImGui::InputTextWithHint("##search", hint, buffer, IM_ARRAYSIZE(buffer));
+        ImGui::PopID();
+        return changed ? std::string(buffer) : value;
+    });
+    imgui.def("_action_row", [](const char* label, std::string_view icon, const char* tooltip) {
+        using Icon = EditorWidgets::Icon;
+        const auto glyph = icon == "frame" ? Icon::Frame : icon == "camera" ? Icon::Camera :
+                           icon == "folder" ? Icon::Folder : Icon::Edit;
+        return hasImGuiFrame() && EditorWidgets::actionRow(label, glyph, tooltip);
     });
     imgui.attr("_editor_icons") = py::dict(
         py::arg("previous") = ICON_FA_BACKWARD_STEP, py::arg("next") = ICON_FA_FORWARD_STEP,
         py::arg("undo") = ICON_FA_ARROW_ROTATE_LEFT, py::arg("redo") = ICON_FA_ARROW_ROTATE_RIGHT,
         py::arg("copy") = ICON_FA_COPY, py::arg("paste") = ICON_FA_PASTE,
         py::arg("duplicate") = ICON_FA_CLONE);
+    using MotionIcon = EditorWidgets::Icon;
+    py::enum_<MotionIcon>(imgui, "_MotionIcon")
+        .value("camera", MotionIcon::Camera).value("light", MotionIcon::Light)
+        .value("cube", MotionIcon::Cube).value("bolt", MotionIcon::Bolt)
+        .value("sphere", MotionIcon::Sphere).value("stairs", MotionIcon::Stairs)
+        .value("floor", MotionIcon::Floor)
+        .value("retarget", MotionIcon::Retarget).value("motion", MotionIcon::Motion)
+        .value("target", MotionIcon::Target).value("rotate", MotionIcon::Rotate)
+        .value("move", MotionIcon::Axes).value("key", MotionIcon::Key)
+        .value("channels", MotionIcon::Channels).value("curve", MotionIcon::Curve)
+        .value("pin", MotionIcon::Pin).value("add_key", MotionIcon::KeyAdd);
+    imgui.def("_editor_option", [](const char* label, bool value) {
+        if (hasImGuiFrame())
+            EditorWidgets::option(label, &value);
+        return value;
+    });
+    imgui.def("_editor_header", [](const char* title, const char* detail,
+                                   const char* badge, MotionIcon icon) {
+        if (hasImGuiFrame())
+            EditorWidgets::motionHeader(title, detail, badge, icon, false);
+    });
     imgui.def("_editor_button", [](const char* label, const char* tone, bool wide,
-                                   const char* tooltip, float width, const char* icon) {
+                                   const char* tooltip, float width, const char* icon,
+                                   std::optional<MotionIcon> symbol) {
         if (!hasImGuiFrame())
             return false;
-        if (!icon)
-            return EditorWidgets::button(label, tone, wide ? -1.f : width, tooltip);
+        if (symbol || !icon)
+            return EditorWidgets::button(label, tone, wide ? -1.f : width, tooltip, symbol);
         ImGui::PushID(label);
-        const bool clicked = EditorWidgets::button(icon, tone, width, tooltip ? tooltip : label);
+        const bool clicked = editorTheme().brand && !width && std::string_view(tone) == "quiet"
+            ? EditorWidgets::iconButton(icon, tooltip ? tooltip : label, ImGui::GetFrameHeight())
+            : EditorWidgets::button(icon, tone, width, tooltip ? tooltip : label);
         ImGui::PopID();
         return clicked;
     }, py::arg("label"), py::arg("tone") = "neutral", py::kw_only(),
        py::arg("wide") = false, py::arg("tooltip") = nullptr, py::arg("width") = 0.f,
-       py::arg("icon") = nullptr);
+       py::arg("icon") = nullptr, py::arg("symbol") = py::none());
     imgui.def("_editor_row_height", []() {
         return hasImGuiFrame() ? ImGui::GetFrameHeightWithSpacing() : 0.f;
     });
-    imgui.def("_editor_row", [](const std::vector<std::string>& labels, const char* caption, bool stretch) {
-        return hasImGuiFrame() ? EditorWidgets::buttonRow(labels, caption, stretch)
+    imgui.def("_editor_row", [](const std::vector<std::string>& labels, const char* caption,
+                                bool stretch, bool segmented, bool symbols) {
+        return hasImGuiFrame() ? EditorWidgets::buttonRow(labels, caption, stretch, segmented, symbols)
                                : std::make_pair(0.f, 1);
-    });
+    }, py::arg("labels"), py::arg("caption"), py::arg("stretch"), py::arg("segmented") = false,
+       py::arg("symbols") = false);
     imgui.def("_field_label", [](const char* label, float minEm) {
         if (hasImGuiFrame())
             EditorWidgets::fieldLabel(label, minEm * ImGui::GetFontSize());
     }, py::arg("label"), py::arg("min_em") = 6.f);
-    imgui.def("_align_end", [](const std::vector<std::string>& labels) {
+    imgui.def("_align_end", [](const std::vector<std::string>& labels, bool inset) {
         if (!hasImGuiFrame() || labels.empty())
             return;
         float width = ImGui::GetStyle().ItemSpacing.x * (labels.size() - 1);
+        if (inset)
+            width += ImGui::GetStyle().WindowPadding.x;
         for (const auto& label : labels)
             width += EditorWidgets::buttonWidth(label.c_str());
         EditorWidgets::alignEnd(width);
-    });
+    }, py::arg("labels"), py::kw_only(), py::arg("inset") = false);
     imgui.def("_toolbar_divider", []() {
         if (hasImGuiFrame())
             EditorWidgets::toolbarDivider();
@@ -471,20 +587,34 @@ void bind_imgui(py::module& m) {
             app.getProjectionMatrix() * app.getViewMatrix(), points.data, points.count,
             parents ? parents->data() : nullptr, focus, tone, firstFrame);
     });
+    imgui.def("_begin_motion_preview_actions", [](App& app, bool header) {
+        if (!hasImGuiFrame())
+            return false;
+        if (header)
+            return EditorWidgets::beginMotionPreviewActions(ImGui::GetCursorScreenPos(),
+                ImGui::GetContentRegionAvail(), 0, true);
+        auto* viewport = dynamic_cast<ViewportPanel*>(
+            app.panelLayout().findPanel(PanelLayout::PANEL_VIEWPORT));
+        return viewport && EditorWidgets::beginMotionPreviewActions(
+            viewport->imageMin(), viewport->imageSize(), viewport->bottomToolSize().y, false);
+    }, py::arg("app"), py::kw_only(), py::arg("header"));
     imgui.def("_editor_viewport_pair", [](App& app, const char* source, const char* target,
                                          const std::optional<glm::vec3>& a,
                                          const std::optional<glm::vec3>& b) {
         auto* viewport = dynamic_cast<ViewportPanel*>(
             app.panelLayout().findPanel(PanelLayout::PANEL_VIEWPORT));
         if (viewport && hasImGuiFrame())
-            EditorWidgets::viewportPair(viewport->imageMin(), viewport->imageSize(),
+            EditorWidgets::viewportPair(viewport->imageMin(), viewport->imageSize(), viewport->bottomToolSize(),
                 app.getProjectionMatrix() * app.getViewMatrix(), source, target, a, b);
     }, py::arg("app"), py::arg("source"), py::arg("target"),
        py::arg("source_point") = py::none(), py::arg("target_point") = py::none());
-    imgui.def("_editor_hint", [](const char* label) {
-        if (hasImGuiFrame())
-            EditorWidgets::hint(label);
-    });
+    imgui.def("_editor_hint", [](const char* label, bool align) {
+        if (!hasImGuiFrame())
+            return;
+        if (align)
+            ImGui::AlignTextToFramePadding();
+        EditorWidgets::hint(label);
+    }, py::arg("label"), py::arg("align") = false);
     imgui.def("_editor_color", [](std::string_view tone) {
         if (!hasImGuiFrame())
             throw std::runtime_error("Read editor colors inside a draw callback");
@@ -495,23 +625,39 @@ void bind_imgui(py::module& m) {
         if (hasImGuiFrame())
             EditorWidgets::propertyRow(label, value);
     }, py::arg("label"), py::arg("value"));
+    imgui.def("_key_summary", [](bool pose, const std::string& axes) {
+        if (hasImGuiFrame())
+            EditorWidgets::keySummary(pose, axes);
+    });
+    imgui.def("_pose_axes", [](const char* caption) {
+        if (hasImGuiFrame())
+            EditorWidgets::poseRow("", caption);
+    });
     imgui.def("_editor_rotation", [](const char* label, glm::quat rotation,
-                                     const std::optional<glm::quat>& relativeTo) {
+                                     const std::optional<glm::quat>& relativeTo, const char* row) {
         if (!hasImGuiFrame())
             return;
         if (relativeTo)
             rotation = glm::inverse(*relativeTo) * rotation;
         auto degrees = Animation::rotationDegrees(rotation);
-        EditorWidgets::vector3(label, &degrees.x, 0, true);
+        if (row)
+            EditorWidgets::poseRow(label, row, &degrees.x);
+        else
+            EditorWidgets::vector3(label, &degrees.x, 0, true);
     }, py::arg("label"), py::arg("rotation"), py::kw_only(),
-       py::arg("relative_to") = py::none());
+       py::arg("relative_to") = py::none(), py::arg("row") = nullptr);
     imgui.def("_editor_vector3", [](const char* label, std::array<float, 3> values,
-                                    float speed, bool readOnly) {
-        const bool changed = hasImGuiFrame() &&
-            EditorWidgets::vector3(label, values.data(), speed, readOnly);
+                                    float speed, bool readOnly, const char* row) {
+        bool changed = false;
+        if (hasImGuiFrame()) {
+            if (row && readOnly)
+                EditorWidgets::poseRow(label, row, values.data());
+            else
+                changed = EditorWidgets::vector3(label, values.data(), speed, readOnly);
+        }
         return py::make_tuple(changed, values);
     }, py::arg("label"), py::arg("values"), py::kw_only(), py::arg("speed") = 0.01f,
-       py::arg("read_only") = false);
+       py::arg("read_only") = false, py::arg("row") = nullptr);
     imgui.def("_loading_status", [](const char* label, const char* stage,
                                     float fraction, const char* error) {
         return hasImGuiFrame() && EditorWidgets::loadingStatus(label, stage, fraction, error);
@@ -888,13 +1034,26 @@ void bind_imgui(py::module& m) {
     imgui.def("button", [](const std::string& label) {
         return hasImGuiFrame() && ImGui::Button(label.c_str());
     });
-    imgui.def("_begin_key_menu", [](bool open, const char* name) {
+    imgui.def("_begin_key_menu", [](bool open, const char* name, bool anchored) {
         if (!hasImGuiFrame())
             return false;
         if (open)
             ImGui::OpenPopup(name);
+        if (anchored && ImGui::IsPopupOpen(name)) {
+            // Leave room for the whole tool row even if its first frame has
+            // only a short label. Grow upward from a footer button.
+            const auto* viewport = ImGui::GetWindowViewport();
+            const auto start = ImGui::GetItemRectMin();
+            const float gap = ImGui::GetStyle().ItemSpacing.y;
+            const float width = std::min(BrandStyle::toolWidth * panelScale(), viewport->WorkSize.x);
+            const float x = std::min(start.x, viewport->WorkPos.x + viewport->WorkSize.x - width);
+            const bool above = start.y > viewport->WorkPos.y + viewport->WorkSize.y * .5f;
+            const float y = above ? start.y - gap : ImGui::GetItemRectMax().y + gap;
+            ImGui::SetNextWindowPos({x, y}, ImGuiCond_Always, {0, above ? 1.f : 0.f});
+            ImGui::SetNextWindowSize({width, 0});
+        }
         return ImGui::BeginPopup(name);
-    });
+    }, py::arg("open"), py::arg("name"), py::arg("anchored") = false);
     imgui.def("_end_key_menu", [] {
         if (hasImGuiFrame() && (ImGui::GetCurrentWindow()->Flags & ImGuiWindowFlags_Popup))
             ImGui::EndPopup();
@@ -905,11 +1064,14 @@ void bind_imgui(py::module& m) {
     imgui.def("_project_title", [](const char* name, const char* path, bool dirty) {
         if (!hasImGuiFrame())
             return;
-        // Keep the four transport controls centered even with a long file name.
+        // Reserve space for the transport controls even with a long file name.
         const auto start = ImGui::GetCursorScreenPos();
         const float spacing = ImGui::GetStyle().ItemSpacing.x;
         const float height = ImGui::GetFrameHeight();
-        const float limit = ImGui::GetWindowWidth() * 0.5f - 2 * height - 3 * spacing;
+        const float widthLimit = ImGui::GetWindowWidth() * 0.5f - 2 * height - 3 * spacing;
+        // KE also needs space for the compact workspace selector.
+        const float limit = editorTheme().brand
+            ? std::min(widthLimit, ImGui::GetWindowWidth() * .25f) : widthLimit;
         const float marker = dirty ? ImGui::CalcTextSize(" *").x : 0.f;
         const float width = std::clamp(limit - ImGui::GetCursorPosX() - marker,
                                        0.f, ImGui::CalcTextSize(name).x);
@@ -1077,7 +1239,7 @@ void bind_imgui(py::module& m) {
         "checkbox",
         [](const std::string& label, bool value) {
             const bool changed =
-                hasImGuiFrame() && ImGui::Checkbox(label.c_str(), &value);
+                hasImGuiFrame() && EditorWidgets::checkbox(label.c_str(), &value);
             return py::make_tuple(changed, value);
         },
         py::arg("label"), py::arg("value"));
