@@ -16,6 +16,7 @@
 #include "engine/core/ui/preferences.hpp"
 #include "engine/core/ui/collider_lines.hpp"
 #include "engine/core/ui/renderer_widgets.hpp"
+#include "engine/core/ui/scene_widgets.hpp"
 #include "engine/core/ui/imgui_rhi_renderer.hpp"
 #include "py_array_view.hpp"
 #include "py_render_image.hpp"
@@ -1606,6 +1607,7 @@ App::PreparedScene prepareUsdScene(const std::string& path,
 } // namespace
 
 void bind_viewer(py::module& m) {
+    m.def("_scene_role", &SceneWidgets::sceneRole);
     py::class_<App::EditorSubtree, std::shared_ptr<App::EditorSubtree>>(m, "_EditorSubtree");
     py::class_<EditorPrimState>(m, "_EditorPrimState")
         .def(py::self == py::self)

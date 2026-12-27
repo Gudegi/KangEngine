@@ -57,6 +57,12 @@ def main():
         owner, observer = Mock(state=State.OPEN), Mock(state=State.OPEN)
         controls._clients.update((owner, observer))
         controls._execute(app, owner, {"command": "claim"})
+        app.scene.define_prim("/rig/skeleton_tree/hip", ke.scene.PrimType.XFORM)
+        state = controls._state(app, owner)
+        roles = {node["path"]: node["role"] for node in state["prims"]}
+        assert roles["/rig"] == roles["/rig/skeleton_tree"] == "Skeleton"
+        assert roles["/parent/child"] == "Mesh"
+        assert state["target"] == "/parent"
         controls._execute(app, owner, {"command": "resume"})
         controls._execute(app, owner, {"command": "restart"})
         assert not app.is_simulation_paused()

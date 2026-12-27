@@ -56,34 +56,37 @@ def validate(page, output, url):
 
     # Force mode reserves Shift + left drag for pulling. A plain click still selects.
     camera = page.camera()
-    click(1178, 52)
+    page.layout("Editor")
+    click(1182, 17)  # Fold Controls for a wide viewport.
     # The demo's bodies are owned by PhysX, not by an editable scene.
     # Ignore the open popup at the left edge of the viewport.
     plain = shot("editor")[:, 90:]
-    click(30, 432)  # View
-    click(92, 448)  # Physics Inspector
-    click(233, 474)  # Dynamic Colliders
+    def open_physics_inspector():
+        click(40, 275)  # View
+        click(92, 294)  # Physics Inspector
+
+    open_physics_inspector()
+    click(232, 335)  # Dynamic Colliders
     outlines = shot("editor-colliders")[:, 90:]
     green = (outlines[..., 0] < 120) & (outlines[..., 1] > 200)
     assert np.count_nonzero(green & (plain[..., 1] < 180)) > 200
-    click(233, 474)
-    click(233, 522)  # Dynamic Colliders (Simple)
+    click(232, 335)
+    click(232, 403)  # Dynamic Colliders (Simple)
     simple = shot("editor-simple")[:, 90:]
     assert np.count_nonzero(simple != plain) > 200
     assert np.count_nonzero(simple != outlines) > 200
-    click(233, 522)
-    click(233, 550)  # Contacts
+    click(232, 403)
+    click(232, 444)  # Contacts
     click(850, 665)
-    click(655, 52)  # Reset while running so the inspector observes the landing.
+    click(668, 17)  # Reset while running so the inspector observes the landing.
     page.wait("viewer.physics.steps > 145 && viewer.physics.contacts === 0", timeout=8)
     sleeping = shot("editor-sleeping")[:, 90:]
     blue = (sleeping[..., 2] > 190) & (sleeping[..., 0] < 100)
     assert np.count_nonzero(blue & (plain[..., 0] > 110)) > 100
-    click(30, 432)
-    click(92, 448)
-    click(233, 550)
+    open_physics_inspector()
+    click(232, 444)
     click(850, 665)
-    click(37, 388)
+    click(43, 231)
     assert page.evaluate("Module._viewer_force_mode() && !viewer.pickCompleted")
     click(472, 482)
     page.wait("viewer.selectionVisible")
@@ -108,9 +111,9 @@ def validate(page, output, url):
         clickCount=1,
     )
     page.wait("!viewer.physics.dragging")
-    click(37, 324)
+    click(44, 163)
     assert not page.evaluate("Module._viewer_force_mode()")
-    click(1150, 52)
+    page.layout("Viewer")
 
     # Shift + drag a picked surface while keeping the orbit camera still.
     page.call("Input.dispatchMouseEvent", type="mouseMoved", x=630, y=490)
@@ -147,13 +150,13 @@ def validate(page, output, url):
         clickCount=1,
     )
     page.wait("!viewer.physics.dragging")
-    play, step, reset, stop = 596, 625, 655, 684
-    click(play, 52)
+    play, step, reset, stop = 588, 628, 668, 708
+    click(play, 17)
     assert page.evaluate("viewer.physics.paused")
     paused = page.evaluate("viewer.physics.steps")
     settle()
     assert page.evaluate("viewer.physics.steps") == paused
-    click(step, 52)
+    click(step, 17)
     assert page.evaluate("viewer.physics.steps") == paused + 1
     for code, symbol in (("Space", " "), ("Enter", "Enter"), ("Space", " ")):
         for event in ("keyDown", "keyUp"):
@@ -164,10 +167,10 @@ def validate(page, output, url):
         else:
             assert page.evaluate("viewer.physics.paused")
             assert page.evaluate("viewer.physics.steps") >= paused + 2
-    click(reset, 52)
+    click(reset, 17)
     assert page.evaluate("viewer.physics.steps === 0 && viewer.physics.paused")
     assert np.count_nonzero(shot("reset") != settled) > 2000
-    click(1040, 168)
+    click(1040, 150)
     page.wait("viewer.selectionVisible", timeout=4)
     page.call(
         "Emulation.setDeviceMetricsOverride",
@@ -180,14 +183,15 @@ def validate(page, output, url):
 
     # Only the edited box touches the floor. Moving it away while paused
     # must invalidate the last step's contacts without advancing the clock.
-    page.gesture(1080, 786, dx=-180)
-    click(1018, 906)
+    shot("box-inspector")
+    page.gesture(1150, 620, dx=-180)
+    click(1018, 905)
     assert page.evaluate("viewer.physics.steps === 0 && viewer.physics.y < 0.26")
-    click(step, 52)
+    click(step, 17)
     assert page.evaluate("viewer.physics.steps === 1 && viewer.physics.contacts > 0")
-    page.gesture(1080, 786, dx=150)
-    page.gesture(1080, 786, dx=90)
-    click(1018, 906)
+    for _ in range(3):
+        page.gesture(1150, 620, dx=80)
+    click(1018, 905)
     assert page.evaluate("viewer.physics.steps === 1 && viewer.physics.contacts === 0")
     assert page.evaluate("viewer.physics.y > 2.3")
     page.call(
@@ -198,32 +202,32 @@ def validate(page, output, url):
         mobile=False,
     )
     settle()
-    click(125, 243)
-    click(44, 204)
+    click(136, 252)  # +Y impulse
+    click(44, 198)  # Add box
     assert page.evaluate("viewer.physics.boxes === 10 && viewer.physics.steps === 1")
-    click(step, 52)
+    click(step, 17)
     assert page.evaluate("viewer.physics.boxes === 11 && viewer.physics.y > 2")
-    click(191, 178)
-    click(play, 52)
+    click(264, 164)
+    click(play, 17)
     page.wait(
         "viewer.physics.steps > 35 && viewer.physics.gravity > 0 && viewer.physics.y > 3",
         timeout=5,
     )
-    click(stop, 52)
+    click(stop, 17)
     assert page.evaluate("viewer.physics.boxes === 10 && viewer.physics.actors === 10")
     resources = page.evaluate("viewer.physics.resources")
     assert resources > 0
     for _ in range(3):
         click(121, 203)
-        click(step, 52)
+        click(step, 17)
         assert page.evaluate(
             "viewer.physics.boxes === 100 && viewer.physics.actors === 100"
         )
-        click(stop, 52)
+        click(stop, 17)
         assert page.evaluate("viewer.physics.actors === 10 && viewer.objects === 11")
         assert page.evaluate("viewer.physics.resources") == resources
     click(110, 203)
-    click(play, 52)
+    click(play, 17)
     page.wait("viewer.physics.steps > 90 && viewer.physics.boxes === 100")
     shot("hundred")
     start = time.monotonic()
@@ -281,11 +285,11 @@ def validate(page, output, url):
     drop(cart / "cartpole.urdf", cart / "box.obj")
     cart_rest = shot("cartpole")
     assert page.evaluate("viewer.physics.dofs === 2 && viewer.physics.paused")
-    click(160, 286)
-    click(84, 310)  # Apply joint pose without advancing simulation time.
+    click(245, 305)
+    click(84, 339)  # Apply joint pose without advancing simulation time.
     assert page.evaluate("viewer.physics.paused && viewer.physics.steps === 0")
     assert np.count_nonzero(shot("joint-pose") != cart_rest) > 1000
-    click(play, 52)
+    click(play, 17)
     page.wait("viewer.physics.steps >= 75")
     assert np.count_nonzero(shot("cartpole-running") != cart_rest) > 1000
     # Preserve the relative mesh directory during a real folder import.
@@ -300,24 +304,84 @@ def validate(page, output, url):
     )
     settle()
     shot("models")
-    click(535, 354)
+    click(535, 358)
     page.wait("viewer.asset === 'g1/g1_29dof.xml'", timeout=10)
     settle()
     assert page.evaluate("viewer.physics.dofs === 29 && viewer.physics.paused")
     g1 = shot("g1")
-    click(155, 287)
-    click(play, 52)
+    click(1242, 122)  # Publish the changed lighting even while paused.
+    assert np.count_nonzero(shot("sun-hidden") != g1) > 1000
+    click(1242, 122)
+    assert np.array_equal(shot("sun-restored"), g1)
+    # The live robot exposes the body hierarchy as well as its visual meshes.
+    click(982, 207)  # robot
+    click(1040, 235)  # pelvis
+    pelvis = shot("pelvis")
+    click(1242, 235)
+    hidden = shot("pelvis-hidden")
+    assert np.count_nonzero(hidden != pelvis) > 1000
+    click(1242, 235)
+    assert np.array_equal(shot("pelvis-restored"), pelvis)
+
+    # The Controls dock must not grow into the viewport on a
+    # round trip between normal and Retina displays.
+    for scale in (2, 1):
+        page.call(
+            "Emulation.setDeviceMetricsOverride",
+            width=1280,
+            height=790,
+            deviceScaleFactor=scale,
+            mobile=False,
+        )
+        page.wait(f"canvas.width === {1280 * scale}")
+        settle()
+    np.testing.assert_array_equal(shot("controls-restored")[:220, :180], pelvis[:220, :180])
+    click(243, 305)
+    click(play, 17)
     page.wait("viewer.physics.steps >= 60", timeout=6)
     assert np.count_nonzero(shot("g1-moving") != g1) > 1000
-    click(30, 203)
+    click(252, 198)
     assert page.evaluate(
         "viewer.physics.steps === 0 && viewer.physics.paused && !viewer.physics.fixedBase"
     )
     root_y = page.evaluate("viewer.physics.y")
-    click(play, 52)
+    click(play, 17)
     page.wait("viewer.physics.steps >= 120", timeout=6)
     shot("g1-free")
     assert abs(page.evaluate("viewer.physics.y") - root_y) > 0.01
+    click(stop, 17)
+    page.evaluate("viewer.setOrbit(0.46, 0.16, 5.15)")
+    settle()
+
+    def rows(name):
+        return np.asarray(page.screenshot(output / (name + ".png")))[108:310, 966:]
+
+    before = rows("unfiltered")
+    click(1050, 88)
+    page.type_text("ankle")
+    filtered = rows("ankle")
+    assert not np.array_equal(before, filtered)
+    click(646, 260)  # Picking a different link must preserve the search.
+    page.wait("viewer.selectionVisible")
+    np.testing.assert_array_equal(rows("filtered-pick"), filtered)
+
+    def left_dock(width):
+        page.call(
+            "Emulation.setDeviceMetricsOverride",
+            width=width, height=540, deviceScaleFactor=1, mobile=False,
+        )
+        page.wait(f"canvas.width === {width}")
+        settle()
+        return np.asarray(page.screenshot(output / f"dock-{width}.png"))[75:145, :175]
+
+    # A narrow canvas folds Controls. Opening the dock still works, and
+    # shrinking again must leave space for the viewport.
+    folded = left_dock(800)
+    click(702, 17)
+    expanded = left_dock(800)
+    assert np.count_nonzero(folded != expanded) > 1000
+    np.testing.assert_array_equal(left_dock(620), folded)
+    np.testing.assert_array_equal(left_dock(1280), expanded)
     print(
         page.evaluate("viewer.physics"), page.evaluate("faults.slice(0,3)"), flush=True
     )
@@ -349,6 +413,7 @@ def validate(page, output, url):
             "PD",
             "paused body edit",
             "paused joint pose",
+            "robot hierarchy and inherited visibility",
             "free base",
             "stream exclusion",
         ],

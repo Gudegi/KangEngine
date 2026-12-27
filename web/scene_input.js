@@ -36,10 +36,36 @@ window.sceneInput = (() => {
     UnusedResource: 1 << 12,
   };
   const matrixBytes = 16 * Float32Array.BYTES_PER_ELEMENT;
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const defaultMaterial = [1, 1, 1, 1, 0, 0.5, 0, 0, 0];
+  const defaultLight = [1, 1, 1, 1];
+  const defaultCamera = [45, 0.1, 100];
+  // addNode copies the matrices, properties and UTF-8 strings synchronously.
+  const materialOffset = 2 * identity.length;
+  const lightOffset = materialOffset + defaultMaterial.length;
+  const cameraOffset = lightOffset + defaultLight.length;
+  const policyOffset = cameraOffset + defaultCamera.length;
+  const values = new Float32Array(policyOffset + 1);
+  const valueBytes = new Uint8Array(values.buffer);
+  let panelBuffer = 0, panelCapacity = 0;
+
+  function writeMatrix(matrix, offset) {
+    if (!matrix) return values.set(identity, offset);
+    for (let row = 0; row < 4; ++row) values.set(matrix[row], offset + row * 4);
+  }
 
   function panelState(state) {
+    let cursor;
+    function writeText(text) {
+      const pointer = cursor;
+      const heap = Module.HEAPU8;
+      const {written} = encoder.encodeInto(text, heap.subarray(pointer));
+      cursor += written;
+      heap[cursor++] = 0;
+      return pointer;
+    }
+
     Module._viewer_ui_state(state.mode, state.paused, state.reset, state.hotkeys, state.truncated);
-    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
     for (const node of state.prims) {
       const flags =
         (node.visible ? nodeFlag.Visible : 0) |
@@ -61,18 +87,32 @@ window.sceneInput = (() => {
         node.resources.material != null && `Material #${node.resources.material}`,
         ...node.physics,
       ].filter(Boolean).join('\n');
-      // Two row-major matrices followed by material, light and camera values.
-      // addNode copies each group before withBytes releases the WASM buffer.
-      const values = new Float32Array([
-        ...(node.local_matrix?.flat() || identity), ...(node.world_matrix?.flat() || identity),
-        ...(node.material || [1, 1, 1, 1, 0, 0.5, 0, 0, 0]), ...(node.light || [1, 1, 1, 1]),
-        ...(node.camera || [45, 0.1, 100])]);
+      writeMatrix(node.local_matrix, 0);
+      writeMatrix(node.world_matrix, 16);
+      values.set(node.material || defaultMaterial, materialOffset);
+      values.set(node.light || defaultLight, lightOffset);
+      values.set(node.camera || defaultCamera, cameraOffset);
+      values[policyOffset] = node.manipulation ?? -1;
+
       const label = primLabels[node.type] || node.type;
-      withText(node.path, path => withText(label, type => withBytes(values, data =>
-        withText(node.batch_id, batch => withText(node.instance_id, owner =>
-          withText(details, info => Module._viewer_ui_node(
-            path, type, node.depth, flags, data, data + matrixBytes,
-            batch, owner, data + 2 * matrixBytes, info)))))));
+      const role = node.role || label;
+      // UTF-8 uses at most three bytes per UTF-16 code unit, plus one NUL per string.
+      const units = node.path.length + label.length + node.batch_id.length +
+        node.instance_id.length + details.length + role.length;
+      const required = values.byteLength + 3 * units + 6;
+      if (required > panelCapacity) {
+        const capacity = Math.max(required, 2 * panelCapacity);
+        const buffer = Module._malloc(capacity);
+        if (!buffer) throw new Error('Could not allocate panel input.');
+        Module._free(panelBuffer);
+        panelBuffer = buffer;
+        panelCapacity = capacity;
+      }
+      Module.HEAPU8.set(valueBytes, panelBuffer);
+      cursor = panelBuffer + values.byteLength;
+      Module._viewer_ui_node(writeText(node.path), writeText(label), node.depth, flags,
+        panelBuffer, panelBuffer + matrixBytes, writeText(node.batch_id), writeText(node.instance_id),
+        panelBuffer + 2 * matrixBytes, writeText(details), writeText(role));
     }
     withText(state.selected, selected => withText(state.target, target =>
       Module._viewer_ui_end_state(selected, target)));
@@ -336,6 +376,8 @@ window.sceneInput = (() => {
     clearTimeout(poll);
     socket?.close();
     controls?.close();
+    if (panelBuffer) Module._free(panelBuffer);
+    panelBuffer = panelCapacity = 0;
   }
   return {start, apply, close, command, withText, chooseFiles, selectModel, savePNG, saveEditor};
 })();

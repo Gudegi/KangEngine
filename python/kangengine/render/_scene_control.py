@@ -12,7 +12,7 @@ import numpy as np
 from websockets.exceptions import ConnectionClosed
 from websockets.protocol import State
 
-from ..app.mcp.inspection import scene_inspect, _resolve_prim
+from ..app.mcp.inspection import _inspect_prims, _resolve_prim
 from ..app.mcp.control import scene_set_visibility
 from .._core import _ke
 
@@ -349,12 +349,10 @@ class SceneControls:
         )
 
     def _state(self, app, client):
-        # Reuse the existing bounded inspector, not another renderer scene traversal.
-        inspection = scene_inspect(app, max_depth=16, max_prims=200)
         system = app.get_scene_render_system()
         renderer = app.get_renderer()
-        for node in inspection["prims"]:
-            prim = app.scene.get_prim_at_path(node["path"])
+
+        def panel_fields(prim, node):
             component = prim.get_render_component()
             handle = (
                 system._handle(component, required=False)
@@ -367,6 +365,8 @@ class SceneControls:
                 str(renderer._scene_instance_id(prim)) if handle is not None else "0"
             )
             node["removable"] = self._can_delete(prim)
+            node["manipulation"] = int(prim.get_manipulation_policy())
+            node["role"] = _ke._scene_role(prim)
             if node["resource"] is not None:
                 node["resource"]["usage_count"] = app.resources.usage_count(
                     node["resource"]["handle"]
@@ -418,6 +418,10 @@ class SceneControls:
                     prim, f"get_{prim.get_light_type().name.lower()}_light"
                 )()
                 node["light"] = [*np.asarray(light.color).tolist(), light.intensity]
+
+        prims, truncated = _inspect_prims(
+            app, _resolve_prim(app, "/"), max_depth=16, max_prims=200, extend=panel_fields
+        )
         selection = app.get_selection()
         selected = selection.prim.get_path() if selection.prim is not None else ""
         target = _gizmo_target(selection.prim) if selection.prim is not None else None
@@ -438,8 +442,8 @@ class SceneControls:
             "selected": selected,
             "target": target.get_path() if target is not None else "",
             "frame": app.frame_index,
-            "prims": inspection["prims"],
-            "truncated": inspection["truncated"],
+            "prims": prims,
+            "truncated": truncated,
         }
 
     def close(self):

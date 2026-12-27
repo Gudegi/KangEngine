@@ -75,6 +75,54 @@ def read_scene(path):
         app.close()
 
 
+def check_group_gizmo(page, folder, drop, save):
+    path = folder / "group.kscene"
+    app = ke.App()
+    try:
+        app.initialize(width=256, height=192, hide_ui=True, headless=True)
+        app.set_camera_view(position=[0, 0, 5], target=[0, 0, 0])
+        group = app.scene.define_prim("/group", ke.scene.PrimType.XFORM)
+        group.set_manipulation_policy(ke.scene.ManipulationPolicy.ROOT)
+        material = app.create_pbr_material()
+        mesh = ke.geometry.create_cube_data(0.7)
+        first = app.scene.add_mesh("/group/first", mesh, material).prim
+        second = app.scene.add_mesh("/group/second", mesh, material).prim
+        second.set_local_translation(ke.Vec3(1.25, 0, 0))
+        assert first.resolve_manipulation_target() == group
+        app.save_scene(path)
+    finally:
+        app.close()
+
+    page.call(
+        "Emulation.setDeviceMetricsOverride",
+        width=1280, height=790, deviceScaleFactor=1, mobile=False,
+    )
+    drop(path)
+    page.wait("viewer.asset === 'group.kscene'")
+    page.evaluate("Module._viewer_camera(0, 0, 5)")
+    page.settle()
+    page.gesture(640, 395)
+    page.wait("viewer.selectionVisible")
+    page.gesture(115, 17)  # Translate the group via its first member.
+    page.gesture(690, 395, dx=65)
+    edited = save().rename(folder / "moved.kscene")
+
+    app = ke.App()
+    try:
+        app.initialize(width=256, height=192, hide_ui=True, headless=True)
+        app.load_scene(edited)
+        group = app.scene.get_prim_at_path("/group")
+        offset = group.get_world_translation().x
+        assert offset > 0.5
+        for name, x in (("first", 0), ("second", 1.25)):
+            child = app.scene.get_prim_at_path(f"/group/{name}")
+            assert child.resolve_manipulation_target() == group
+            assert child.get_local_translation().x == x
+            np.testing.assert_allclose(child.get_world_translation().x, offset + x, atol=1e-5)
+    finally:
+        app.close()
+
+
 def add_robot(path):
     app = ke.App()
     try:
@@ -262,6 +310,10 @@ def validate(page, output, url):
         if page.evaluate("typeof Module._viewer_physics_start === 'function'"):
             check_preview(page, output)
             checks.append("scene physics preview")
+        page.call("Page.navigate", url=url + "?editor=1")
+        page.wait("window.viewer?.objects === 2 && viewer.frames > 6")
+        check_group_gizmo(page, folder, drop, save)
+        checks.append("native group gizmo")
         assert not page.errors, page.errors
     return {"checks": checks}
 

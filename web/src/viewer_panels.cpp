@@ -1696,7 +1696,8 @@ void ViewerPanels::beginState(int mode, bool paused, bool reset, bool hotkeys,
 void ViewerPanels::addNode(std::string path, std::string type, int depth,
                            unsigned flags, const float* local,
                            const float* world, uint64_t batch, uint64_t owner,
-                           const float* properties, const char* details) {
+                           const float* properties, const char* details,
+                           const char* role) {
     Node node{std::move(path), std::move(type), depth, flags,
               glm::mat4(1),    glm::mat4(1),    batch, owner};
     auto& fields = node.properties;
@@ -1706,7 +1707,9 @@ void ViewerPanels::addNode(std::string path, std::string type, int depth,
     properties += fields.light.size();
     std::copy_n(properties, fields.camera.size(), fields.camera.begin());
 
+    node.manipulation = static_cast<int>(properties[fields.camera.size()]);
     node.details = details;
+    node.role = role;
     // Inspector JSON is row-major. GLM indexes matrices by column first.
     for (int row = 0; row < 4; ++row)
         for (int col = 0; col < 4; ++col) {

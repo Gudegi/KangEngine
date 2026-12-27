@@ -42,7 +42,8 @@ class ViewerPanels : public Panel {
                     bool truncated);
     void addNode(std::string path, std::string type, int depth, unsigned flags,
                  const float* local, const float* world, uint64_t batch,
-                 uint64_t owner, const float* properties, const char* details);
+                 uint64_t owner, const float* properties, const char* details,
+                 const char* role);
     void picked(SceneInput::Selection selection);
     void endState(const char* selected, const char* target);
     void disconnected();
