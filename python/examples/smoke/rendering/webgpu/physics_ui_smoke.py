@@ -8,12 +8,13 @@ from unittest.mock import patch
 
 import kangengine as ke
 import numpy as np
-from remote_ui_smoke import capture, click, pointer, press
+from remote_ui_smoke import capture, click, isolated_preferences, pointer, press
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from sim_world_minimal import MinimalSimWorldApp
 from sim_world_multi_env import MultiEnvSimWorldApp
 from simulation.scene_editor_ball_drop import BallDrop
+from urdf_dof_control import UrdfDofControlApp, default_urdf_path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools"))
 from kangengine_editor.scene.scene_editor import SceneEditor
@@ -50,6 +51,70 @@ def layouts(app):
             pointer(app, 545, 289, 0)
         click(app, 545, 289)
         yield mode
+
+
+def check_articulation_inspector():
+    app = UrdfDofControlApp(default_urdf_path())
+    app.fixed_base = True
+    try:
+        app.initialize(
+            width=1000, height=850, up_axis=ke.UpAxis.Z, headless=True,
+            graphics_backend_type=ke.render.BackendType.WEBGPU,
+        )
+        app.setup()
+        app.set_simulation_paused(True)
+        app.set_ui_layout_mode(ke.UILayoutMode.VIEWER)
+        inspector = app.physics_inspector
+
+        def inspect(prim):
+            app.select_prim(prim)
+            for _ in range(4):
+                app.draw_frame()
+            assert app.get_selection().prim is prim
+            info = inspector._selected_info
+            assert info is not None and info["kind"] == "articulation", prim.get_path()
+            assert inspector._inspection_details()[1] is not None
+            return info["body_id"]
+
+        # Select before the first render, then select the link directly in Scene Graph.
+        mesh = app.scene.get_prim_at_path("/g1/pelvis/visual_0")
+        assert inspect(mesh) == 0
+        first = app.get_selection()
+        assert first.instance_index >= 0
+        initial_instance = first.handle, first.instance_index
+        app.clear_selection()
+        assert inspect(mesh) == 0
+        assert (app.get_selection().handle, app.get_selection().instance_index) == initial_instance
+
+        assert inspect(mesh.get_parent()) == 0
+
+        # Fixed frames share a physical link, shifting subsequent source indices.
+        links = app.articulation_visual_view.body_prims
+        ankle = next(link for link in links if link.get_name() == "left_ankle_roll_link")
+        assert inspect(ankle.get_child("left_foot_link")) == links.index(ankle)
+        hip = next(link for link in links if link.get_name() == "right_hip_pitch_link")
+        assert inspect(hip) == inspect(hip.get_child("visual_0")) == links.index(hip)
+
+        app.select_prim(app.scene.get_prim_at_path("/g1"))
+        app.draw_frame()
+        assert inspector._selected_info is None
+
+        # Reusing a visual path must not transfer the deleted mesh's physics binding.
+        path = mesh.get_path()
+        assert app.scene.remove_prim(path)
+        cube = app.scene.add_mesh(
+            path, ke.geometry.create_cube_data(0.2), app.standard_materials.common
+        ).prim
+        app.select_prim(cube)
+        assert inspector._inspection_details() == (None, None)
+        app.draw_frame()
+        assert app.get_selection().instance_index >= 0
+        assert inspector.source.resolve_selection(app.get_selection()) == (None, {})
+        assert inspector._inspection_details() == (None, None)
+    finally:
+        app.close()
+        # Both the link owner and the visual bridge retain PhysX across GPU sessions.
+        app.robot = app.visual = None
 
 
 def check_runtime_scene(path):
@@ -288,7 +353,8 @@ def check(app, path=None):
         app.close()
 
 
-if __name__ == "__main__":
+def main():
+    check_articulation_inspector()
     check(MinimalSimWorldApp())
     check(MultiEnvSimWorldApp(8, 1.0))
     check(SceneEditor())
@@ -299,3 +365,8 @@ if __name__ == "__main__":
         check(SceneEditor(path, backend="newton"), path)
     check(BallDrop(backend="newton"))
     print("physics_ui_smoke: PASS")
+
+
+if __name__ == "__main__":
+    with isolated_preferences():
+        main()

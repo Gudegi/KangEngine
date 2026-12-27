@@ -1207,15 +1207,20 @@ void App::executeFrame(bool update, bool displayPaced) {
         _renderer.syncFrame(getScene(), _viewMatrix, _projectionMatrix,
                             viewportEditor());
     }
-    // Scene policy changes can move a selected object to another batch.
+    // A selection made before the first sync has no instance yet. A policy
+    // change can also move a selected mesh to another batch.
     const auto& selection = _interaction.selection();
     if (selection.hit && selection.prim &&
         selection.transformSource == TransformSource::SceneGraph &&
         selection.prim->hasRenderComponent() &&
-        selection.handle != InvalidHandle &&
-        _renderer.resolvePick(selection).prim != selection.prim) {
+        (selection.handle == InvalidHandle ||
+         _renderer.resolvePick(selection).prim != selection.prim)) {
+        const auto component = selection.prim->getRenderComponent();
         RayPickResult current;
-        if (_renderer.buildPrimSelection(*selection.prim, current))
+        if (component->transformSource() == TransformSource::SceneGraph &&
+            _sceneRenderSystem.hasBatch(*component) &&
+            selection.prim->isActiveInHierarchy() && selection.prim->isVisibleInHierarchy() &&
+            _renderer.buildPrimSelection(*selection.prim, current))
             _interaction.select(current);
     }
     if (_mousePickRequested && _colliders.picking() && !_physicsInspectorPick &&

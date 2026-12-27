@@ -54,7 +54,7 @@ class _VisualLifetime:
             raise RuntimeError(f"{type(self).__name__} has been released")
 
 
-def _physical_visual_mapping(visual, articulation):
+def _physical_visual_mapping(visual, articulation, *, prim_body_ids=None):
     """Resolve imported visual node indices to compact physics body indices."""
     template = articulation.template
     prims = list(visual.body_prims())
@@ -63,6 +63,12 @@ def _physical_visual_mapping(visual, articulation):
         raise RuntimeError("Articulation visual source topology does not match template")
     if list(visual.skeleton().node_names()) != [frame.name for frame in frames]:
         raise RuntimeError("Articulation visual node order does not match template")
+    if prim_body_ids is not None:
+        # A Scene Graph link can be a fixed frame merged into its parent's physics body.
+        prim_body_ids.update(
+            (prim.get_articulation_binding_component(), frame.body_index)
+            for prim, frame in zip(prims, frames)
+        )
     return (
         [prims[i] for i in template.body_source_indices],
         [frames[i].body_index for i in visual.render_prim_body_indices()],
@@ -979,10 +985,16 @@ class SimWorldVisualizer:
             hierarchical=True,
         )
 
+        prim_body_ids = {}
         body_prims, render_body_ids = _physical_visual_mapping(
-            articulation_visual, articulation
+            articulation_visual, articulation, prim_body_ids=prim_body_ids
         )
         render_prims = list(articulation_visual.render_prims())
+        # A mesh selected before the first scene sync has no render handle yet.
+        prim_body_ids.update(
+            (prim.get_articulation_binding_component(), body_id)
+            for prim, body_id in zip(render_prims, render_body_ids)
+        )
         body_handles, base_colors = self._register_articulation_parts(
             articulation_visual, data, material=material, color=color,
             add_shapes=add_shapes,
@@ -1017,13 +1029,6 @@ class SimWorldVisualizer:
             if add_shapes and shape_material is not None:
                 for prim in collision_prims:
                     self.app.scene.add_renderable(prim, shape_material)
-
-        prim_body_ids = None
-        if not body_handles:
-            prim_body_ids = {
-                prim.get_path(): body_id
-                for prim, body_id in zip(render_prims, render_body_ids)
-            }
 
         record = VisualArticulationSceneGraph(
             key[0],
@@ -1380,7 +1385,7 @@ class SimWorldVisualizer:
         prim_body_ids = None
         if not body_handles:
             prim_body_ids = {
-                prim.get_path(): body_id
+                prim.get_articulation_binding_component(): body_id
                 for prim, body_id in zip(render_prims, render_body_ids)
             }
 
