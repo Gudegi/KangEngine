@@ -355,7 +355,8 @@ def check_results(app, folder):
 
 
 def main():
-    with isolated_preferences(font_size=14) as folder:
+    # The fixed Camera View and Render Result probes use the 14 px Dracula layout.
+    with isolated_preferences(font_size=14, theme=0) as folder:
         app = Editor(parse_args(["--workspace", "Rendering"]))
         try:
             app.initialize(

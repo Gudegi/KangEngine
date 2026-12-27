@@ -513,6 +513,9 @@ class Editor(MotionTools, SceneEditor):
 
     def _draw_inspector(self, prim):
         if prim is None:
+            if self._panel_layout.workspace in ("Layout", "Simulation", "Rendering") and imgui._editor_brand():
+                shapes.draw_creation_tools(self)
+                return True
             if (self.active == "Viewer" and self._panel_layout.workspace == "Animation"
                     and not self._physics_preview_active):
                 animation.draw_playback(self)
@@ -990,6 +993,9 @@ class Editor(MotionTools, SceneEditor):
             if name not in ("Motion Tools", "Solver", "Retarget", "Timeline"):
                 return panel.draw(self)
             if self._physics_preview_active:
+                if name == "Timeline" and imgui._editor_brand() and self._panel_layout.workspace == "Rendering":
+                    ui.header("Live physics", "Use Start recording to capture the viewport.", "", ui.MotionIcon.camera)
+                    return
                 imgui.text_wrapped(
                     "Live physics does not support seeking."
                     if name == "Timeline"
@@ -1045,7 +1051,10 @@ class Editor(MotionTools, SceneEditor):
                 imgui.text_wrapped("Open a source motion in Retarget to preview it here.")
             return
         if timeline is None:
-            imgui.text_wrapped("Load or show a motion to use the timeline.")
+            if imgui._editor_brand() and self._panel_layout.workspace == "Rendering":
+                ui.header("No motion tracks", "Open a clip to render an animation.", "", ui.MotionIcon.motion)
+            else:
+                imgui.text_wrapped("Load or show a motion to use the timeline.")
             if not self._panel_layout.is_panel_open("Motion Tools") and imgui.button(
                 "Open Motion Tools"
             ):

@@ -5,13 +5,13 @@ import time
 import numpy as np
 
 import kangengine as ke
-from editor_workspace_smoke import finish_project, run_session
+from editor_workspace_smoke import draw_frames, finish_project, open_editor_menu, run_session
 from remote_ui_smoke import capture, click, click_button, isolated_preferences, pointer, press, widget_position
 from kangengine_editor.scene.shapes import AddShape, EditColliders, box_body, sphere_body
 
 
 def open_shape(app, kind):
-    click(app, 110, 10)  # Add
+    open_editor_menu(app, "Add")
     x, y = widget_position(app, kind + "...", "_menu_item")
     click(app, x + 14, y + 8)
     app.update_and_draw()
@@ -43,6 +43,65 @@ def edit_colliders(app, path):
     click_button(app, "Edit colliders...", colored=True)
     app.update_and_draw()
     return app._shape_dialog
+
+
+def check_creation_tools(app):
+    draw_frames(app, 5)
+    doc = app.scene_edits.doc
+    get = app.scene.get_prim_at_path
+    for kind in ("Box", "Sphere", "Floor", "Stairs", "Camera", "Point light"):
+        click_button(app, kind, colored=True)
+        draw_frames(app, 3)
+        if kind not in ("Camera", "Point light"):
+            assert app._shape_dialog.kind == kind
+            create(app)
+        draw_frames(app, 3)
+        assert app.has_selection() and app.project.dirty, kind
+        path = app.get_selection().prim.get_path()
+        doc.ui("history.undo")
+        draw_frames(app, 2)
+        assert get(path) is None and not app.project.dirty
+        doc.ui("history.redo")
+        draw_frames(app, 2)
+        assert get(path) is not None
+        doc.ui("history.undo")
+        draw_frames(app, 3)
+
+
+def check_physics_controls(app):
+    draw_frames(app, 5)
+    click_button(app, "Try Ball Drop", colored=True)
+    draw_frames(app, 6)
+
+    # Both overlays can be enabled independently for the same set of bodies.
+    before = capture(app)
+    # Dynamic mesh
+    click(app, 145, 206)
+    pointer(app, 600, 170, 0)
+    draw_frames(app, 3)
+    after = capture(app)
+    assert np.any(before[300:545, 640:810] != after[300:545, 640:810])
+    # Simple outline
+    click(app, 235, 206)
+    pointer(app, 600, 170, 0)
+    draw_frames(app, 3)
+    both = capture(app)
+    assert np.any(after[194:218, 198:268] != both[194:218, 198:268])
+    np.testing.assert_array_equal(after[194:218, 110:182], both[194:218, 110:182])
+    # Contact points
+    click(app, 230, 314)
+
+    # The viewport margin accepts shortcuts, but an open menu owns the keyboard.
+    click(app, 600, 170)
+    click(app, 30, 30)
+    press(app, ke.keys.SPACE)
+    assert not app._physics_preview_active
+    press(app, ke.keys.ESCAPE)
+    click(app, 600, 170)
+    press(app, ke.keys.SPACE)
+    draw_frames(app, 4)
+    assert app._physics_preview_active and not app.registry.panel_errors
+    assert app.scene.get_prim_at_path("/Ball").get_world_translation().z < 2.6
 
 
 def check_history(app, project):
@@ -78,8 +137,8 @@ def check_history(app, project):
 
     # Delete the box through the Scene context menu and reuse its path.
     for buttons in (0, 2, 0, 0):
-        pointer(app, 1040, 164, buttons)
-    click(app, 1063, 177)
+        pointer(app, 1056, 156, buttons)
+    click(app, 1076, 174)
     click(app, 665, 466)
     assert get("/Box") is None and not app.has_selection()
     open_shape(app, "Box")
@@ -191,7 +250,9 @@ def check_course(app, project, background):
     def heights():
         return [ball.get_world_translation().z for ball in balls]
 
-    click(app, 595, 10)  # Play
+    # At this width the five KE workspace tabs share the bar with playback.
+    # Play
+    click(app, 848, 25)
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         app.update_and_draw()
@@ -199,7 +260,8 @@ def check_course(app, project, background):
             break
     assert app._physics_preview_active
     np.testing.assert_allclose(heights(), [1.0, 0.95, 0.24], atol=0.001)
-    click(app, 685, 10)  # Stop
+    # Stop
+    click(app, 968, 25)
     app.update_and_draw()
     assert not app._physics_preview_active and not app.project.dirty
     np.testing.assert_allclose(heights(), [2, 2, 2])
@@ -220,7 +282,7 @@ def check_reopen(app, background):
     for _ in range(3):
         app.update_and_draw()
     assert app._focused_document().name == "Edit"
-    click(app, 65, 10)
+    open_editor_menu(app, "Edit")
     x, y = widget_position(app, "Undo Add /Box_1 (ui)##Scene", "_menu_item")
     click(app, x + 18, y + 8)
     assert app.scene.get_prim_at_path("/Box_1") is None
@@ -249,7 +311,10 @@ def check_y_up(app):
 
 
 if __name__ == "__main__":
-    with isolated_preferences() as directory:
+    with isolated_preferences(theme=3, font_size=14):
+        run_session(["--workspace", "Layout"], check_creation_tools, width=1440, height=900)
+        run_session(["--workspace", "Simulation"], check_physics_controls, width=1440, height=900)
+    with isolated_preferences(theme=3, font_size=14) as directory:
         run_session(["--workspace", "Layout"], check_history, directory / "history.kproj", width=1280)
         path = directory / "course.kproj"
         background = []

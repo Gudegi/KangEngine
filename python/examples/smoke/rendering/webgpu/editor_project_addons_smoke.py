@@ -118,7 +118,7 @@ def remove(app, path):
     app.files.save(None, omit=ENTRY)
     assert app.files.cancel()
     assert ENTRY in app.project.addon_data.unavailable and ENTRY in records(path)
-    open_addons(app)
+    open_addons(app, brand=True)
     click_button(app, f"Remove saved data...##{ENTRY}")
     click_button(app, f"Cancel##{ENTRY}")
     assert ENTRY in records(path)

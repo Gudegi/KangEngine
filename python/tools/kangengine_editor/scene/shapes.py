@@ -37,6 +37,40 @@ _COLORS = {
 }
 
 
+_SHAPE_ICONS = {
+    "Box": ui.MotionIcon.cube,
+    "Floor": ui.MotionIcon.floor,
+    "Sphere": ui.MotionIcon.sphere,
+    "Stairs": ui.MotionIcon.stairs,
+}
+
+
+def draw_creation_tools(app):
+    """Use the same shape dialogs and undo path as the Add menu."""
+    ui.header("Scene objects", "Select an object to edit its properties.", "", ui.MotionIcon.cube)
+    if app._has_linked_stage:
+        ui.hint("Select a USD prim to edit its layout, lens or light in the project layer.")
+        return
+    if app._physics_preview_active:
+        ui.hint("Stop the physics preview to add objects.")
+        return
+
+    imgui.begin_disabled(bool(app._document_busy() or app.files.job or app.loading.job))
+    ui.section("Add geometry")
+    for left, right in (("Box", "Sphere"), ("Floor", "Stairs")):
+        row = ui.ButtonRow((left, right), symbols=True)
+        for kind in (left, right):
+            if row.button(kind, symbol=_SHAPE_ICONS[kind], tooltip=f"Set dimensions and physics for a new {kind.lower()}"):
+                app._shape_dialog = AddShape(app, kind)
+    ui.section("Camera and lighting")
+    row = ui.ButtonRow(("Camera", "Point light"), symbols=True)
+    if row.button("Camera", symbol=ui.MotionIcon.camera, tooltip="Add a camera from the viewport"):
+        app._add_scene_prim("Camera")
+    if row.button("Point light", symbol=ui.MotionIcon.light, tooltip="Add a point light"):
+        app._add_scene_prim("Point")
+    imgui.end_disabled()
+
+
 def add_menu(app):
     enabled = not (app._document_busy() or app.files.job or app.loading.job)
     for kind in _COLORS:
@@ -77,14 +111,14 @@ class AddShape:
         anchor = {"Floor": "Top center", "Stairs": "Base center"}.get(self.kind, "Center")
         _, self.position = ui.vector3(f"{anchor} ({units})", self.position)
         if self.kind == "Stairs":
-            self.steps = imgui._input_int("Steps", self.steps)
-            _, self.run = ui.curve_value("Run per step", self.run, enter=False)
-            _, self.rise = ui.curve_value("Rise per step", self.rise, enter=False)
-            _, self.width = ui.curve_value("Width", self.width, enter=False)
+            self.steps = imgui._input_int(ui.input_label("Steps"), self.steps)
+            _, self.run = ui.curve_value(ui.input_label("Run per step"), self.run, enter=False)
+            _, self.rise = ui.curve_value(ui.input_label("Rise per step"), self.rise, enter=False)
+            _, self.width = ui.curve_value(ui.input_label("Width"), self.width, enter=False)
             ui.hint(f"Climbs along +X. Total run {self.steps * self.run:g} {units}, "
                     f"height {self.steps * self.rise:g} {units}.")
         elif self.kind == "Sphere":
-            _, self.radius = ui.curve_value(f"Radius ({units})", self.radius, enter=False)
+            _, self.radius = ui.curve_value(ui.input_label(f"Radius ({units})"), self.radius, enter=False)
         else:
             _, self.size = ui.vector3(f"Dimensions ({units})", self.size)
 
@@ -194,17 +228,17 @@ class EditColliders:
         imgui.text_wrapped(self.path)
         if len(self.kinds) > 1:
             labels = tuple(f"{i}  {kind.title()}" for i, kind in enumerate(self.kinds))
-            self.index = imgui._combo("Shape", self.index, labels)
+            self.index = imgui._combo(ui.input_label("Shape"), self.index, labels)
         size = self.sizes[self.index]
         kind = self.kinds[self.index]
         if kind == "BOX":
             _, size[:] = ui.vector3(f"Dimensions ({units})", size)
         else:
-            _, size[0] = ui.curve_value(f"Radius ({units})", size[0], enter=False)
+            _, size[0] = ui.curve_value(ui.input_label(f"Radius ({units})"), size[0], enter=False)
             if kind == "CAPSULE":
-                _, size[1] = ui.curve_value(f"Cylinder length ({units})", size[1], enter=False)
+                _, size[1] = ui.curve_value(ui.input_label(f"Cylinder length ({units})"), size[1], enter=False)
         if self.matching_mesh:
-            _, self.resize_mesh = imgui.checkbox("Resize matching mesh", self.resize_mesh)
+            self.resize_mesh = ui.option("Resize matching mesh", self.resize_mesh)
         ui.hint("The center stays fixed." if self.resize_mesh else
                 "Only collision geometry changes. The visual mesh stays the same.")
         if self.error:

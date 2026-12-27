@@ -5,6 +5,8 @@ from pathlib import Path
 
 from kangengine import imgui
 
+from .. import ui
+
 
 def _file_version(path):
     info = path.stat()
@@ -74,6 +76,10 @@ class RenderResults:
 
     def draw(self, app):
         if not self.latest:
+            if imgui._editor_brand():
+                ui.header("No render yet", "Save the same frame twice to compare.", "", ui.MotionIcon.camera)
+                ui.hint("Use Save PNG or Render Animation in Render Output.")
+                return
             imgui._section("No render yet")
             imgui.text_wrapped("Save a PNG or render an animation in Render Output.")
             imgui.text_disabled("Render the same frame twice to compare.")

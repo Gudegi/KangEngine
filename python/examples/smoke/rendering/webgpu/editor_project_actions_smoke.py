@@ -8,14 +8,14 @@ from unittest.mock import patch
 import numpy as np
 
 import kangengine as ke
-from editor_workspace_smoke import drag, finish_project, run_session
+from editor_workspace_smoke import drag, finish_project, open_editor_menu, run_session
 from remote_ui_smoke import click, isolated_preferences, press, widget_position
 from kangengine_editor.project_io import read_project
 from kangengine_editor.workspaces.simulation import start_sample
 
 
 def menu(app, item):
-    click(app, 18, 10)
+    open_editor_menu(app, "File")
     x, y = widget_position(app, item, "_menu_item")
     click(app, x + 16, y + 7)
 
@@ -229,13 +229,16 @@ def check_rigid_scale(app, directory):
     app.set_gizmo_operation(ke.GizmoOperation.SCALE)
     app.update_and_draw()
     assert app.get_gizmo_operation() == ke.GizmoOperation.TRANSLATE_ROTATE
-    drag(app, 1010, 600, 45, 0)  # Inspector Scale X
+    # Inspector Scale X, above the rigid body section.
+    drag(app, 1065, 579, 45, 0)
     np.testing.assert_array_equal(ball.compute_local_matrix(), before)
     assert doc.history.revision == revision and not app.project.dirty
-    click(app, 625, 10)  # Step
+    # Step
+    click(app, 625, 30)
     app.update_and_draw()
     assert app._physics_preview_active and ball.get_world_translation().z < before[2, 3]
-    click(app, 681, 10)  # Stop
+    # Stop
+    click(app, 708, 30)
     assert not app._physics_preview_active
     app.save_project()
     finish_project(app)

@@ -20,23 +20,52 @@ def start_sample(app):
     create_ball_drop(app)
 
 
-def draw_physics(app):
-    ui.section("Viewport shortcuts")
-    if app.playback_controller.has_targets:
-        if imgui.button("Switch to scene physics"):
-            app.activate("Scene")
-    else:
-        imgui.text_disabled("Click the viewport to use shortcuts.")
-        ui.property_row("Enter", "Play or pause")
-        ui.property_row("Space", "Step one frame")
-        ui.property_row("R", "Reset")
+def _shortcuts():
+    ui.hint("Click the viewport to use shortcuts.")
+    ui.property_row("Enter", "Play or pause")
+    ui.property_row("Space", "Pause or step once")
+    ui.property_row("R", "Reset")
 
-    ui.section("Scene physics")
-    if app._draw_physics_inspector():
-        return
-    imgui.text_wrapped("Open a scene with rigid bodies using File > Open Scene.")
+
+def draw_physics(app):
+    brand = imgui._editor_brand()
+    motion = app.playback_controller.has_targets
+    if brand:
+        backend = "PhysX" if app.backend == "physx" else "Newton"
+        state = "Motion playback" if motion else "Preview active" if app._physics_preview_active else "Scene preview"
+        ui.header("Rigid bodies", state, backend, ui.MotionIcon.bolt)
+    else:
+        ui.section("Viewport shortcuts")
+    if motion:
+        if ui.button("Switch to scene physics", wide=brand):
+            app.activate("Scene")
+    elif not brand:
+        _shortcuts()
+
+    if not brand:
+        ui.section("Scene physics")
+    if not app._draw_physics_inspector():
+        _empty_physics(app, brand)
+    if brand and not motion and imgui._editor_disclosure("Viewport shortcuts", secondary=True):
+        _shortcuts()
+
+
+def _empty_physics(app, brand):
+    busy = bool(app._document_busy() or app.files.job or app.loading.job)
+    if brand:
+        ui.section("No rigid bodies")
+        ui.hint("Open a physics scene or add a shape with a static or dynamic body.")
+        imgui.begin_disabled(busy)
+        if ui.button("Open Scene...", wide=True):
+            app.files.request("scene")
+        imgui.end_disabled()
+    else:
+        imgui.text_wrapped("Open a scene with rigid bodies using File > Open Scene.")
     if app.up_axis == ke.UpAxis.Z and not app._physics_preview_active and not app._has_linked_stage:
-        if ui.button("Try Ball Drop", "primary", wide=True):
+        imgui.begin_disabled(busy)
+        sample = ui.button("Try Ball Drop", "primary", wide=True)
+        imgui.end_disabled()
+        if sample:
             if any(
                 p.get_path() not in ("/.Resources", "/lights")
                 for p in app.scene.get_root_prim().get_children()

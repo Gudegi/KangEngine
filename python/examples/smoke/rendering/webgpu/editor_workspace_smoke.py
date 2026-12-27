@@ -753,6 +753,47 @@ def check_retarget_y_up(app):
     np.testing.assert_allclose(camera_get(app)["target"], angle.target_edit.world_points()[4], atol=1e-5)
 
 
+def check_compact_rendering(app, directory):
+    draw_frames(app, 5)
+    # Framing
+    click(app, 80, 363)
+    draw_frames(app, 3)
+    # New from View
+    click(app, 180, 389)
+    draw_frames(app, 3)
+    assert app.active_scene_camera_path()
+    press(app, ke.keys.ESCAPE)
+    draw_frames(app, 3)
+
+    app.set_video_recording_dir(directory)
+    app.set_video_recording_resolution(640, 360)
+    results = app.output.results
+    for color in ([0.3, 0.5, 0.8, 1], [0.8, 0.5, 0.3, 1]):
+        app.set_background_color(color)
+        click_button(app, "Save PNG", colored=True)
+        draw_frames(app, 4)
+    assert results.previous.texture is results.latest.texture is None
+
+    # Changing A/B should swap the exported pixels without changing the viewport.
+    def preview():
+        draw_frames(app, 4)
+        return capture(app)[390:460, 20:150, :3]
+
+    # Result
+    click(app, 110, 293)
+    latest = preview()
+    assert results.latest.texture is not None and results.previous.texture is None
+    # B
+    click(app, 122, 330)
+    previous = preview()
+    assert results.previous.texture is not None
+    assert np.mean(latest != previous) > 0.5
+    # A
+    click(app, 46, 330)
+    np.testing.assert_array_equal(preview(), latest)
+    assert not app.registry.panel_errors
+
+
 def check_retarget_mjcf(app, directory):
     angle = app.tools["Angle"]
 
