@@ -7,7 +7,7 @@ from unittest.mock import patch
 import kangengine as ke
 import numpy as np
 from remote_ui_smoke import (
-    SHORTCUT_MODIFIER, click, click_button, isolated_preferences, pointer, press, widget_position,
+    SHORTCUT_MODIFIER, capture, click, click_button, isolated_preferences, pointer, press, widget_position,
 )
 
 from kangengine.animation._editing.motion_document import MotionDocument, Target, pose_keys
@@ -18,7 +18,7 @@ from kangengine_editor import ui
 from kangengine_editor.editor import Editor, parse_args
 from kangengine_editor.project_io import read_project
 from kangengine_editor.workspaces import registry
-from editor_workspace_smoke import finish_project
+from editor_workspace_smoke import draw_frames, finish_project, run_session
 
 
 def saved_motion(path):
@@ -48,7 +48,16 @@ def shortcut(app, letter):
 def main():
     with isolated_preferences() as folder:
         check_timeline(folder)
-    with isolated_preferences(font_size=14) as folder, patch.object(registry, "ADDON_DIR", folder):
+    with isolated_preferences(theme=3, font_size=14):
+        run_session(["--edit"], check_preview_actions, width=1512, height=949)
+    with isolated_preferences(theme=3, font_size=14):
+        run_session(["--edit"], check_path_playback, width=1512, height=949)
+    with isolated_preferences(theme=3, font_size=14):
+        run_session(["--edit"], check_key_toolbar, width=1512, height=949)
+    with isolated_preferences(theme=3, font_size=14):
+        run_session(["--edit"], check_compact_edit, width=640, height=480)
+    # Preserve the 14 px Dracula add-on panel and contact track baseline.
+    with isolated_preferences(font_size=14, theme=0) as folder, patch.object(registry, "ADDON_DIR", folder):
         (folder / "review.py").write_text(
             'from kangengine_editor import EditorTool\n'
             'def register(editor):\n'
@@ -59,6 +68,173 @@ def main():
         )
         check_addon_tracks()
     print("motion_timeline_smoke: PASS")
+
+
+def start_preview(app):
+    editor = app.tools["Edit"]
+    local = np.asarray(editor.handle.get_local_translation())
+    editor.handle.set_local_translation(ke.Vec3(*(local + [0.02, 0.02, 0])))
+    draw_frames(app, 3)
+    assert editor.pending is not None
+    assert app.get_interaction_mode() == ke.InteractionMode.EDIT
+
+
+def check_preview_actions(app):
+    draw_frames(app, 5)
+    editor = app.tools["Edit"]
+    start_preview(app)
+
+    # Both buttons must sit above the transform toolbar in the default KE docks.
+    assert not editor.preview_in_header
+    x, y = widget_position(app, "Apply##viewport", "_editor_button")
+    right, top = widget_position(app, "Cancel##viewport", "_editor_button")
+    assert x < 725 < right and y == top and 600 < y < 658 - 28
+    before = editor.edits
+    with patch.object(editor, "on_ray_picked", wraps=editor.on_ray_picked) as picked:
+        click_button(app, "Cancel##viewport", colored=True)
+        draw_frames(app, 3)
+        assert editor.pending is None and editor.edits is before
+        picked.assert_not_called()
+
+    start_preview(app)
+    click_button(app, "Apply##viewport", colored=True)
+    draw_frames(app, 3)
+    assert editor.pending is None and editor.edits.target(editor.frame, editor.joint_idx)
+
+    # Refocusing the viewport must preserve the preview and restore its handle.
+    start_preview(app)
+    before = editor.edits
+    pending = editor.pending
+    click(app, 480, 330)
+    draw_frames(app, 3)
+    assert editor.pending is pending and app.get_selection().prim == editor.handle.prim
+    press(app, ke.keys.ENTER)
+    assert editor.pending is None and editor.edits is not before
+
+
+def check_path_playback(app):
+    draw_frames(app, 5)
+    editor = app.tools["Edit"]
+    assert editor.review.clean_playback and editor.trail.component.visible
+    sample = editor._display_sample
+    with patch.object(ke.animation.SkeletonMotion, "frame", side_effect=AssertionError("allocated pose")):
+        for frame in (14, 27, 0):
+            editor._seek(frame)
+            app.update_and_draw()
+            assert editor.frame == frame and editor._display_sample is sample
+            np.testing.assert_allclose(
+                sample.root_translation(), editor._view_motion().root_translations()[frame], atol=1e-6
+            )
+    press(app, ke.keys.SPACE)
+    assert app.playback_controller.playing and not editor.handle.component.visible
+    assert editor.trail.component.visible
+
+    # Each checkbox controls its own geometry without interrupting playback.
+    for label, path, handle in (
+        ("Show path", False, False),
+        ("Clean playback", False, True),
+        ("Show path", True, True),
+        ("Clean playback", True, False),
+    ):
+        x, y = widget_position(app, label, "checkbox")
+        click(app, x + 5, y + 5)
+        app.update_and_draw()
+        assert app.playback_controller.playing
+        assert editor.trail.component.visible == path
+        assert editor.handle.component.visible == handle
+
+    press(app, ke.keys.SPACE)
+    assert not app.playback_controller.playing and editor.handle.component.visible
+    assert editor.trail.component.visible
+
+    # The Trail eye and Show path must both hide the line, dots and pick spheres.
+    editor._seek(0)
+    editor.trail.prim.set_visible(False)
+    draw_frames(app, 3)
+    hidden = capture(app)[405:455, 510:640]
+    editor.trail.prim.set_visible(True)
+    x, y = widget_position(app, "Show path", "checkbox")
+    click(app, x + 5, y + 5)
+    draw_frames(app, 3)
+    np.testing.assert_array_equal(capture(app)[405:455, 510:640], hidden)
+    click(app, x + 5, y + 5)
+    draw_frames(app, 3)
+    assert np.any(capture(app)[405:455, 510:640] != hidden)
+
+    # Smaller dots retain the original frame indices and joint hit areas.
+    x, y = widget_position(app, "Multi-select", "checkbox")
+    click(app, x + 5, y + 5)
+    click(app, 524, 411)
+    click(app, 629, 435)
+    assert editor.selected_frames == {60, 51} and editor.frame == 51
+    editor._seek(0)
+    draw_frames(app, 3)
+    click(app, 858, 236)
+    assert editor.names[editor.joint_idx] == "Head" and not editor.selected_frames
+
+
+def check_key_toolbar(app):
+    draw_frames(app, 5)
+    editor = app.tools["Edit"]
+    frame, joint = editor.frame, editor.joint_idx
+    click_button(app, "Key pose", colored=True)
+    draw_frames(app, 3)
+    editor.key_tracks.select([("Pose", frame)])
+    click_button(app, "Copy", colored=True)
+    assert editor.key_tracks.tools.clipboard
+    click_button(app, "Duplicate", colored=True)
+    assert editor.edits.key(frame + 1, joint)
+    click_button(app, "Undo", colored=True)
+    assert editor.edits.key(frame, joint) and not editor.edits.key(frame + 1, joint)
+
+    # In the narrower curve toolbar, history moves to the overflow menu.
+    click_button(app, "Curves##timeline", colored=True)
+    click_button(app, "Key tools...", colored=True)
+    click_button(app, "Redo", colored=True)
+    assert editor.edits.key(frame + 1, joint)
+
+
+def check_compact_edit(app):
+    draw_frames(app, 5)
+    editor = app.tools["Edit"]
+    frame = editor.frame
+    compare_x, compare_y = widget_position(app, "Compare   /   B Edited###compare", "_editor_button")
+    click(app, compare_x + 8, compare_y + 7)
+    click_button(app, "A Original##review", colored=True)
+    assert editor.review.original and editor.frame == frame
+    click_button(app, "B Edited##review", colored=True)
+    press(app, ke.keys.ESCAPE)
+    assert not editor.review.original
+
+    click_button(app, "Key tools...", colored=True)
+    click_button(app, "Key pose", colored=True)
+    assert editor.edits.key(frame, editor.joint_idx) is not None
+    click_button(app, "Undo", colored=True)
+    assert editor.edits.key(frame, editor.joint_idx) is None
+    press(app, ke.keys.ESCAPE)
+    # Return keyboard focus from Key tools to the viewport.
+    click(app, 210, 200)
+    start_preview(app)
+    assert editor.preview_in_header
+    # Both actions share the Compare row in the 640 x 480 KE layout.
+    x, y = widget_position(app, "Apply##viewport", "_editor_button")
+    right, top = widget_position(app, "Cancel##viewport", "_editor_button")
+    assert 175 < x < right < 425 and y == top == compare_y
+    click_button(app, "Cancel##viewport", colored=True)
+    draw_frames(app, 3)
+    assert editor.pending is None
+    pointer(app, 210, 200, 0)
+    start_preview(app)
+
+    # The past and future labels fit beside the transform toolbar after canceling.
+    press(app, ke.keys.BACKSPACE)
+    assert editor.pending is None
+    editor.timeline.panel.set_current_frame(10)
+    editor.review.ghosts = True
+    draw_frames(app, 3)
+    bottom = capture(app)[242:282, :, :3]
+    assert np.any(np.all(bottom[:, 172:262] == [155, 198, 180], axis=2))
+    assert np.any(np.all(bottom[:, 334:424] == [240, 193, 126], axis=2))
 
 
 def check_addon_tracks():
@@ -329,12 +505,13 @@ def check_timeline(directory):
 
         # Anchor the native ruler and tracks to the docked timeline toolbar.
         _, toolbar_y = widget_position(app, "Undo", "_editor_button")
-        ruler_y = toolbar_y + 64
-        pose_y = ruler_y + 34
-        path_y = pose_y + 26
+        ruler_y = toolbar_y + 79
+        pose_y = ruler_y + 35
+        path_y = pose_y + 23
 
         # Fit clip spans the ruler between the legend and the right dock at FHD.
-        ruler_left, ruler_right = 118, 1516
+        left, _ = widget_position(app, "Keys##timeline", "_editor_button")
+        ruler_left, ruler_right = left + edit.timeline.panel.legend_width(), 1559
         frame_width = (ruler_right - ruler_left) / (edit.last_frame + 1)
 
         def frame_x(frame):
@@ -373,10 +550,9 @@ def check_timeline(directory):
         assert widget_position(app, "Undo", "_editor_button") == undo
         for tab in ("Keys", "Curves"):
             click_button(app, tab + "##timeline", colored=True)
-            with patch.object(ui, "property_row", wraps=ui.property_row) as row:
+            with patch.object(ke.imgui, "_key_summary", wraps=ke.imgui._key_summary) as summary:
                 app.update_and_draw()
-                row.assert_any_call("Pose key", "None")
-                row.assert_any_call("Axis keys", "X")
+                summary.assert_called_once_with(False, "X")
         click_button(app, "Undo", colored=True)
         click_button(app, "Pose##curve_layer", colored=True)
         click_button(app, "Key root", colored=True)
@@ -411,9 +587,13 @@ def check_timeline(directory):
         app.send_key_event(key=SHORTCUT_MODIFIER, down=False)
         selection = {("Pose", 24), ("Path", 40)}
         assert edit.key_tracks.selection == selection
-        # The selection group is anchored to the right of the playback row.
-        play_selected_x = ruler_right - 45
-        click(app, play_selected_x, toolbar_y + 36)
+
+        def focus_action(row):
+            # Frame Range, Fit clip, Frame Selected, Play Selected in the Keys view.
+            click(app, ruler_right - 25, toolbar_y + 48)
+            click(app, ruler_right + 28, toolbar_y + 68 + row * 20)
+
+        focus_action(3)
         assert panel.is_playing() and panel.loop_range() == (24, 40)
         assert (edit.range_start, edit.range_end) == (0, 60)
         press(app, ke.keys.SPACE)
@@ -429,14 +609,14 @@ def check_timeline(directory):
         drag(app, frame_x(40), path_y, round(5 * frame_width))
         assert doc.edits.target(45, joint) and doc.edits.key(29, 0)
         # The frame input owns Delete and Space while typing.
-        click(app, 168, toolbar_y + 36)
+        click(app, 850, toolbar_y + 48)
         press(app, ke.keys.DELETE)
         press(app, ke.keys.SPACE)
         assert not panel.is_playing() and doc.edits.target(45, joint) and doc.edits.key(29, 0)
         press(app, ke.keys.ESCAPE)
         click(app, frame_x(45), path_y)
         assert edit.key_tracks.selection == {("Path", 45)}
-        click(app, play_selected_x, toolbar_y + 36)
+        focus_action(3)
         assert panel.loop_range() == (37, 53)
         press(app, ke.keys.SPACE)
         panel.clear_loop_range()
@@ -480,7 +660,7 @@ def check_timeline(directory):
         pointer(app, x - 100, ruler_y, 4)
         pointer(app, x - 100, ruler_y, 0)
         assert panel._view()[0] > first
-        click(app, ruler_right - 276, toolbar_y + 36)  # Fit clip
+        focus_action(1)
         assert panel._view()[3] and panel._view()[0] == 0
 
         # One drag moves the complete pose in one undo step.
@@ -514,7 +694,8 @@ def check_timeline(directory):
         moved = doc.edits.target(69, joint)
         assert (moved.start, moved.end) == (69, 77)
 
-        click(app, 477, toolbar_y + 36)  # Play
+        # Play
+        click(app, 735, toolbar_y + 48)
         assert not app.is_simulation_paused()
         click(app, frame_x(24), ruler_y)
         assert edit.frame == 24 and app.is_simulation_paused()
@@ -524,6 +705,17 @@ def check_timeline(directory):
         assert doc.edits.target(24, joint) is None
 
         saved = doc.edits
+        # Exercise the same three export commands without opening a file dialog.
+        with patch.object(edit, "_export_bvh") as export, patch.object(edit.mirror, "_open_dialog") as mirror:
+            for label in ("Export BVH", "Export Mirrored", "Export Both"):
+                click_button(app, "Export...", colored=True)
+                x, y = widget_position(app, label + "...", "_menu_item")
+                click(app, x + 10, y + 7)
+            export.assert_called_once_with()
+            assert [call.args for call in mirror.call_args_list] == [
+                ("Export Mirrored", False), ("Export Both", True),
+            ]
+        assert doc.edits is saved
         click_button(app, "Back to Viewer", colored=True)
         assert app.active == "Viewer" and not app.playback_controller.has_targets
         click_button(app, "Resume Editing", colored=True)
@@ -608,11 +800,13 @@ def check_timeline(directory):
         shortcut(app, "S")
         app.send_key_event(key=ke.keys.LEFT_SHIFT, down=False)
         app.update_and_draw()
-        click(app, 805, 716)  # File Name in the centered FHD dialog.
+        # File Name in the centered FHD dialog.
+        click(app, 805, 676)
         shortcut(app, "A")
         app.send_text_input(text=str(copy))
         app.update_and_draw()
-        click(app, 645, 742)  # OK
+        # OK
+        click(app, 694, 710)
         finish_project(app)
         assert app.project.path == copy and saved_motion(copy).edits == saved
     finally:

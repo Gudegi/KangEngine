@@ -41,6 +41,11 @@ from .motion_tracks import MotionTracks, marker, pose_track, track_of
 from .motion_units import MotionUnits
 from .motion_viewer import Clip
 from .preview_stage import (
+    JOINT,
+    PATH_KEY,
+    PATH_LINE,
+    PATH_POINT,
+    PATH_SELECTED,
     SINGLE_VIEW_OFFSET,
     PreviewStage,
     frame_preview,
@@ -48,11 +53,17 @@ from .preview_stage import (
     motion_display,
     motion_to_scene,
     set_motion_display,
+    skeleton_style,
 )
 from .retarget_editor_common import RetargetFileDialogs
 
 _DEFAULT_EDIT_SPAN = 60
 _EDIT_COORDINATES = ke.utils.CoordinateSystem.Y_UP_Z_FORWARD
+_POSE_TOOLS = {
+    "IK": (ui.MotionIcon.target, "Inverse kinematics. Choose a joint and drag an arrow to move it."),
+    "FK": (ui.MotionIcon.rotate, "Forward kinematics. Drag a ring to rotate the selected joint."),
+    "Root": (ui.MotionIcon.move, "Drag an arrow to move the whole character."),
+}
 
 
 @dataclass
@@ -138,6 +149,7 @@ class MotionEditor:
         self.skin_basis = None
         self.display = "Skeleton"
         self.source = document.source
+        self.fps = self.source.fps()
         self.imported = imported
         if imported:
             self.units = MotionUnits(imported.bind_height_m)
@@ -184,9 +196,11 @@ class MotionEditor:
         self._preview_rotation: ke.Quat | None = None
         self._preview_target: Target | None = None
         self.key_tracks = ui.TimelineTracks(self.timeline.panel)
+        self._size_legend = True
         self.key_tracks.tools = motion_key_tools(self)
         self.channels = MotionChannels()
-        self.review = ui.MotionReview(self.parents, self.source.fps())
+        self.review = ui.MotionReview(self.parents, self.fps)
+        self.preview_in_header = False
         self.tracks = MotionTracks(self.names, self.parents)
         self.key_preview: Evaluation | None = None
         self._displayed_targets = None
@@ -328,23 +342,22 @@ class MotionEditor:
             )
 
         self.size = max(float(np.ptp(joints, axis=0).max()), 0.1)
-        materials = self.app.create_standard_materials()
-        config = ke.visual.SkeletalVisualConfig(
-            bone_radius=self.size * 0.012,
-            joint_radius=self.size * 0.022,
-            bone_color=ke.preset_rgba(ke.ColorType.STEEL_BLUE),
-            joint_color=ke.preset_rgba(ke.ColorType.PASTEL_CYAN),
-        )
-        config._display_scale = self.stage.units_per_meter
+        self._display_sample = self.result.motion.frame(self.frame)
         self.skeleton = ke.visual.SkeletalVisual.define(
             app=self.app,
             path=f"{self.stage.path}/Actor",
-            state=self.stage.display_state(self.result.motion.frame(self.frame)),
-            material=self.app.rig_material() if has_skin else materials.common,
-            config=config,
+            state=self.stage.display_state(self._display_sample),
+            material=self.app.rig_material(),
+            config=skeleton_style(self.size, self.stage.units_per_meter, editing=True),
         )
         self.skeleton.set_bone_pickable(False)
         self.skeleton.set_joint_pickable(True)
+        self._joint_path = f"{self.stage.path}/Actor/joints"
+        self._joint_prim = self.app.scene.get_prim_at_path(self._joint_path)
+        self._trail_path = f"{self.stage.path}/path"
+        self._pin_path = f"{self.stage.path}/pins"
+        self._pins_visible = False
+        self._guide_scale = 1.0
         if has_skin and not defer_skin:
             self._setup_skin(skin)
 
@@ -430,9 +443,11 @@ class MotionEditor:
         set_motion_display(surface, self.skeleton, self.display)
 
     def clear_debug(self):
-        self.app.clear_debug_lines(f"{self.stage.path}/path")
-        for name in ("drag", "pins"):
-            self.app.clear_debug_points(f"{self.stage.path}/{name}")
+        self.app.remove_debug(self._trail_path)
+        self.app.remove_debug(self._joint_path)
+        self.app.clear_debug_points(f"{self.stage.path}/drag")
+        self.app.clear_debug_points(self._pin_path)
+        self._pins_visible = False
         self._trail_state = self._displayed_state = None
 
     def resume(self):
@@ -465,7 +480,13 @@ class MotionEditor:
             elif apply:
                 self._apply_preview()
 
+        # The renderer sizes dots and strokes in framebuffer pixels.
+        self._guide_scale = max(1.0, self.app.get_render_height() / 1080)
         self._apply_pose()
+
+        # The Scene Graph eyes also control the screen-space guide layers.
+        for path, prim in ((self._joint_path, self._joint_prim), (self._trail_path, self.trail.prim)):
+            self.app.set_debug_visible(path, prim.is_visible_in_hierarchy() and prim.is_active_in_hierarchy())
 
     def _select_joint(self, joint_idx: int, mode: str, *, frame=None, keep_selection=False) -> None:
         self._seek(self.frame if frame is None else frame)
@@ -513,7 +534,9 @@ class MotionEditor:
 
     def on_ray_picked(self, result: ke.RayPickResult) -> None:
         if self.pending is not None:
-            self.app.select_prim(self.handle.prim)
+            # Selecting the handle synchronously calls on_ray_picked again.
+            if result.prim != self.handle.prim:
+                self.app.select_prim(self.handle.prim)
         elif not result.hit:
             return
         elif result.handle == self.skeleton.joint_handle():
@@ -726,7 +749,7 @@ class MotionEditor:
             self._sync_gizmo()
 
         show_path = (
-            self.show_trail and self.mode == "IK" and not hide_control and not self.review.trajectory
+            self.show_trail and self.mode == "IK" and not self.review.original and not self.review.trajectory
         )
         trail_state = (
             joint_idx,
@@ -736,6 +759,7 @@ class MotionEditor:
             self.offset,
             self.selected_frames,
             show_path,
+            self._guide_scale,
         )
         token = (frame_idx, trail_state, self.review.original, clean)
         if self._displayed_state == token:
@@ -761,18 +785,25 @@ class MotionEditor:
 
     def _display_pose(self, preview=None):
         # A pending drag can switch display modes without running the solver again.
-        if self.surface is not None and (preview is not None or self.display != "Skeleton"):
-            matrices = (
-                preview.compute_global_matrices() if preview is not None
-                else self._view_matrices()[self.frame]
+        matrices = (
+            preview.compute_global_matrices() if preview is not None
+            else self._view_matrices()[self.frame]
+        )
+        if preview is not None or self.display != "Mesh":
+            # Take centers before applying the FBX inverse-bind basis or rotating the root.
+            self.app.log_debug_points(
+                self._joint_path, self.stage.points(matrices[:, :3, 3]), JOINT, 7.5 * self._guide_scale, overlay=True,
             )
+            state = preview
+            if state is None:
+                state = self._display_sample
+                self._view_motion().sample_into(self.frame / self.fps, state, False)
+            self.skeleton.apply_state(state=self.stage.display_state(state))
+        if self.surface is not None and (preview is not None or self.display != "Skeleton"):
             if self.skin_basis is not None:
                 # The inverse binds still map vertices into the original FBX joint axes.
                 matrices = matrices @ self.skin_basis
             self.surface.apply_global_matrices(matrices)
-        if preview is not None or self.display != "Mesh":
-            state = preview if preview is not None else self._view_motion().frame(self.frame)
-            self.skeleton.apply_state(state=self.stage.display_state(state))
 
     def _view_motion(self):
         return self.source if self.review.original else self.display_result.motion
@@ -785,53 +816,51 @@ class MotionEditor:
         return joint_bounds(points, points[self.joint_idx])
 
     def _update_pins(self, hidden):
-        anchors = [
-            target.position
-            for target in self._pins
-            if not hidden and target.start <= self.frame < target.end
-        ]
+        anchors = None
+        if not hidden and self._pins:
+            frame = self.frame
+            anchors = [target.position for target in self._pins if target.start <= frame < target.end]
         if anchors:
             self.app.log_debug_points(
-                f"{self.stage.path}/pins",
+                self._pin_path,
                 self.stage.points(anchors),
                 ke.preset_rgba(ke.ColorType.ORANGE),
                 9.0,
                 overlay=True,
             )
-        else:
-            self.app.clear_debug_points(f"{self.stage.path}/pins")
+        elif self._pins_visible:
+            self.app.clear_debug_points(self._pin_path)
+        self._pins_visible = bool(anchors)
 
     def _update_trail(self, visible) -> None:
         self.trail.set_visible(visible)
-        if not visible or self.range_start == self.range_end:
-            self.app.clear_debug_lines(f"{self.stage.path}/path")
-        if visible:
-            path = self.stage.points(
-                self._control_path()[self.range_start : self.range_end + 1]
+        if not visible:
+            self.app.clear_debug_lines(self._trail_path)
+            self.app.clear_debug_points(self._trail_path)
+            return
+
+        first, last = self.range_start, self.range_end
+        path = self.stage.points(self._control_path()[first : last + 1])
+        if len(path) > 1:
+            self.app.log_debug_lines(
+                self._trail_path, path[:-1], path[1:], PATH_LINE, 1.45 * self._guide_scale, overlay=True,
             )
-            if len(path) > 1:
-                self.app.log_debug_lines(
-                    f"{self.stage.path}/path",
-                    path[:-1],
-                    path[1:],
-                    ke.preset_rgba(ke.ColorType.PASTEL_PURPLE),
-                    2.0,
-                    overlay=True,
-                )
-            keys = {
-                target.frame
-                for target in self.display_result.edits.targets
-                if target.joint == self.joint_idx
-            }
-            colors = []
-            for frame_idx in range(self.range_start, self.range_end + 1):
-                color = ke.ColorType.PASTEL_PURPLE
-                if frame_idx in self.selected_frames:
-                    color = ke.ColorType.PASTEL_GREEN
-                elif frame_idx in keys:
-                    color = ke.ColorType.ORANGE
-                colors.append(ke.preset_rgba(color))
-            self.trail.update_spheres(path, radii=0.009 * self.size * self.stage.units_per_meter, colors=colors)
+        else:
+            self.app.clear_debug_lines(self._trail_path)
+
+        # Mark fifths of a second without dropping any selectable frame.
+        dots = np.full((len(path), 4), PATH_POINT, dtype=np.float32)
+        step = max(1, round(self.fps / 5))
+        halos = dots.copy()
+        halos[:, 3] = 0.016
+        halos[(-first) % step::step, 3] = 0.22
+        for target in self.display_result.edits.targets:
+            if target.joint == self.joint_idx and first <= target.frame <= last:
+                halos[target.frame - first] = dots[target.frame - first] = PATH_KEY
+        for frame in self.selected_frames:
+            halos[frame - first] = dots[frame - first] = PATH_SELECTED
+        self.app.log_debug_points(self._trail_path, path, dots, 4.0 * self._guide_scale, overlay=True)
+        self.trail.update_spheres(path, radii=0.009 * self.size * self.stage.units_per_meter, colors=halos)
 
     def _select_contact_range(self) -> None:
         start, stop = self.contacts.nearest(self.joint_idx, self.frame)
@@ -849,39 +878,49 @@ class MotionEditor:
 
     def draw_inspector(self) -> None:
         joint = self.joint_idx
-        ui.heading(self.names[joint])
         frame = self.frame
-        ui.property_row("Mode", f"{self.mode}    /    Frame {frame}")
+        parent = self.parents[joint]
+        relative = self.names[parent] if parent >= 0 else "Motion space"
+        brand = imgui._editor_brand()
+        if brand:
+            detail = f"Parent  {relative}" if parent >= 0 else relative
+            imgui._motion_header(self.names[joint], detail, self.mode, joint=True)
+        else:
+            ui.heading(self.names[joint])
+            ui.property_row("Mode", f"{self.mode}    /    Frame {frame}")
         preview = self.pending is not None or self.key_preview is not None
         ui.section("Pose preview" if preview else "Joint transform")
+        imgui._pose_axes("Y up")
         if self.pending is not None and self.mode != "FK":
             label = "IK target" if self.mode == "IK" else "Root position"
             start = self.drag_start_matrix[:3, 3]
             current = self.last_handle_matrix[:3, 3]
-            ui.vector3(f"{label} (Y up, m)", current, read_only=True)
-            ui.vector3("Before (m)", start, read_only=True)
-            ui.vector3("Change (m)", current - start, read_only=True)
+            caption = "Target (m)" if self.mode == "IK" else "Root (m)"
+            ui.vector3(f"{label} (Y up, m)", current, read_only=True, row=caption)
+            ui.vector3("Before (m)", start, read_only=True, row="Before (m)")
+            ui.vector3("Change (m)", current - start, read_only=True, row="Change (m)")
         else:
             position = self._view_matrices()[frame, joint, :3, 3]
-            ui.vector3("Position (Y up, m)", position, read_only=True)
+            ui.vector3("Position (Y up, m)", position, read_only=True, row="Position (m)")
 
         original = self._view_motion().local_rotation(frame, joint)
         rotation = self._preview_rotation if self._preview_rotation is not None else original
-        ui.rotation("Local rotation (degrees)", rotation)
-        parent = self.parents[joint]
-        ui.property_row("Relative to", self.names[parent] if parent >= 0 else "Motion space")
+        ui.rotation("Local rotation (degrees)", rotation, row="Local rot. (°)")
+        if not brand:
+            ui.property_row("Relative to", relative)
         if self.review.original:
             ui.hint("Original pose. Switch to B Edited to adjust this joint.")
             return
         if self.review.view == "Overlay" and self.pending is None:
             ui.section("Change from original")
             delta = position - self.source_matrices[frame, joint, :3, 3]
-            ui.vector3("Position change (m)", delta, read_only=True)
-            ui.rotation("Local change (degrees)", rotation, relative_to=self.source.local_rotation(frame, joint))
+            ui.vector3("Position change (m)", delta, read_only=True, row="Position (m)")
+            ui.rotation("Local change (degrees)", rotation, relative_to=self.source.local_rotation(frame, joint),
+                        row="Local rot. (°)")
 
         if self.pending is not None and self.mode == "FK":
-            ui.rotation("Before (degrees)", original)
-            ui.rotation("Change (local axes, degrees)", rotation, relative_to=original)
+            ui.rotation("Before (degrees)", original, row="Before (°)")
+            ui.rotation("Change (local axes, degrees)", rotation, relative_to=original, row="Change (°)")
 
         self._draw_constraint(self.joint_idx)
         if self.pending is None and not self.key_tracks.graph.maximized:
@@ -936,19 +975,18 @@ class MotionEditor:
         state = "Saved" if path else "Original"
         if paused:
             detail = f"Editing paused at frame {self.frame}"
-        elif self.imported:
-            detail = (
-                f"Height {self.units.height:.3g} m  /  {self.frame}/{self.last_frame}"
-                f"  /  {self.source.fps():g} fps"
-            )
+        elif imgui._editor_brand() and self.app._panel_layout.is_panel_open("Timeline"):
+            detail = f"{self.last_frame + 1} frames  ·  {self.fps:g} fps"
         else:
-            detail = f"Frame {self.frame} / {self.last_frame}   /   {self.source.fps():g} fps"
-        ui.summary(
-            title, detail,
-            badge="Unsaved" if dirty else state,
-            tone="warning" if dirty else "selected",
-        )
-        if not paused:
+            detail = f"Frame {self.frame} / {self.last_frame}   /   {self.fps:g} fps"
+        badge = "Unsaved" if dirty else state
+        if imgui._editor_brand():
+            imgui._motion_header(title, detail, badge, dirty=dirty)
+        else:
+            ui.summary(title, detail, badge=badge, tone="warning" if dirty else "selected")
+        # The KE save button already lists both shortcuts. Leave room for
+        # the contact and IK controls above the fixed export footer.
+        if not paused and self.pending is None and (self.status or not imgui._editor_brand()):
             self._status_line()
 
     def _status_line(self):
@@ -958,6 +996,11 @@ class MotionEditor:
             ui.hint(f"{ui.SAVE_SHORTCUT}  Save project     {ui.SAVE_AS_SHORTCUT}  Save as")
 
     def draw_review(self):
+        self.preview_in_header = False
+        if self.pending is not None and imgui._editor_brand():
+            self.preview_in_header = self.draw_viewport_actions(header=True)
+            if self.preview_in_header:
+                return
         imgui.begin_disabled(self.command_doc.preview)
         try:
             self.review.draw_controls()
@@ -965,7 +1008,7 @@ class MotionEditor:
             imgui.end_disabled()
 
     def _contact_controls(self):
-        self.contacts.draw(self.command_doc)
+        self.contacts.draw(self.command_doc, compact=imgui._editor_brand())
         if not self.contacts.enabled or not self.contacts.rows:
             return
         target = self._current_target()
@@ -1015,10 +1058,13 @@ class MotionEditor:
             frame_preview(self.app, points.reshape(-1, 3), side_offset=SINGLE_VIEW_OFFSET)
 
     def _render_tools_panel(self) -> None:
-        self._contact_controls()
+        brand = imgui._editor_brand()
+        if not brand:
+            self._contact_controls()
         joint_idx = self.joint_idx
         ui.section("Pose")
-        mode = ui.choice("mode", ("IK", "FK", "Root"), self.mode, caption="Mode")
+        mode = ui.choice("mode", _POSE_TOOLS, self.mode, tools=_POSE_TOOLS,
+                         caption=None if brand else "Mode", stretch=True)
         if mode != self.mode:
             if self.mode == "Root":
                 joint_idx = self.rotation_joint
@@ -1028,28 +1074,28 @@ class MotionEditor:
         if mode == "Root":
             ui.property_row("Root", self.names[0])
         else:
-            ui.field_label("Joint")
+            ui.field_label("Joint", 10)
             selected_idx = self.joints.draw("Search joints", joint_idx)
             if selected_idx != joint_idx:
                 self._select_joint(selected_idx, mode)
                 return
 
+        if mode == "IK" and not joint_idx and self.edits.lock_root and not any(self.offset):
+            ui.status("Root locked. Choose Root to move it or pick another joint.", "warning")
+        elif not brand:
+            ui.hint(_POSE_TOOLS[mode][1])
+
+        # Pinning a target must not move the contact buttons under the pointer.
+        if brand:
+            self._contact_controls()
         if mode == "IK":
-            if not joint_idx and self.edits.lock_root and not any(self.offset):
-                ui.status("Root locked. Choose Root to move it or pick another joint.", "warning")
-            else:
-                ui.hint(
-                    "Choose a joint above and drag an arrow."
-                    if self.display == "Mesh"
-                    else "Pick a joint and drag an arrow to move it."
-                )
-            ui.section("IK path")
+            ui.section("IK path", align=True)
+            ui.align_end(("Find contact",))
+            if ui.button("Find contact", "quiet", tooltip="Select and frame the nearest stationary interval"):
+                self._select_contact_range()
+                return
             self._render_ik_controls()
         else:
-            ui.hint(
-                "Drag a ring to rotate the selected joint."
-                if mode == "FK" else "Drag an arrow to move the whole character."
-            )
             ui.section("New keys")
             self.interpolation = ui.choice("keys", INTERPOLATIONS, self.interpolation, stretch=True)
             if self.channels.view == "Keys":
@@ -1065,18 +1111,16 @@ class MotionEditor:
         frame_idx = self.frame
         target = self._current_target()
         in_range = self.range_start <= frame_idx <= self.range_end
-        row = ui.ButtonRow(("Find contact", "Pin range", "Add target"))
-        if row.button("Find contact", tooltip="Select the nearest stationary interval"):
-            self._select_contact_range()
-            return
+        row = ui.ButtonRow(("Pin range", "Add target"))
         imgui.begin_disabled(not in_range or (target is not None and not target.pinned))
-        pin_range = row.button("Pin range", tooltip="Hold this position across the edit range")
+        pin_range = row.button("Pin range", symbol=ui.MotionIcon.pin, tooltip="Hold this position across the edit range")
         imgui.end_disabled()
         if pin_range:
             self._put_target(self._new_target(self._control_path()[frame_idx], True))
             return
         imgui.begin_disabled(not in_range or target is not None)
-        add = row.button("Add target", "primary", tooltip="Keep the joint at this position on this frame")
+        add = row.button("Add target", "primary", symbol=ui.MotionIcon.target,
+                         tooltip="Keep the joint at this position on this frame")
         imgui.end_disabled()
         if add:
             self._put_target(self._new_target(self._control_path()[frame_idx]))
@@ -1130,20 +1174,22 @@ class MotionEditor:
                     else None
                 )
                 self._put_target(replace(target, rotation_wxyz=rotation))
-            if imgui.collapsing_header("Bend direction"):
+            if imgui._editor_disclosure("Bend direction", secondary=True):
                 self._render_bend_controls(target)
 
-        if imgui.collapsing_header("Path settings"):
-            _, self.radius = imgui.slider_int(
-                "Falloff", self.radius, -1, self.last_frame
-            )
-            imgui.text_wrapped(
-                "New keys use the full range at -1. Offset is joint-local in meters."
-            )
-            self.offset = tuple(
-                imgui.slider_float(axis, value, -self.size * 0.3, self.size * 0.3)[1]
-                for axis, value in zip("XYZ", self.offset)
-            )
+        falloff = "Full range" if self.radius < 0 else f"Falloff  {self.radius}f"
+        if imgui._editor_disclosure("Path settings", falloff, secondary=True):
+            ui.field_label("Falloff")
+            imgui.set_next_item_width(-1)
+            _, self.radius = imgui.slider_int("##Falloff", self.radius, -1, self.last_frame)
+            ui.hint("Use -1 for the full edit range.")
+            ui.hint("Joint-local offset (m)")
+            offset = []
+            for axis, value in zip("XYZ", self.offset):
+                ui.field_label(axis)
+                imgui.set_next_item_width(-1)
+                offset.append(imgui.slider_float(f"##offset_{axis}", value, -self.size * 0.3, self.size * 0.3)[1])
+            self.offset = tuple(offset)
             if target and not target.pinned and imgui.button("Update falloff"):
                 self._put_target(replace(target, falloff_frames=None if self.radius < 0 else self.radius))
 
@@ -1183,7 +1229,7 @@ class MotionEditor:
         if level != current:
             self.command_doc.ui("motion.set_solver", smoothing=levels[level])
 
-        if self.joint_idx and imgui.collapsing_header("Hinge limits"):
+        if self.joint_idx and imgui._editor_disclosure("Hinge limits", secondary=True):
             hinge = next(
                 (limit for limit in self.edits.hinges if limit.joint == self.joint_idx),
                 None,
@@ -1399,6 +1445,13 @@ class MotionEditor:
             self._select_joint(joint, "IK")
 
     def _render_timeline(self) -> None:
+        # The first dock frame may not have a usable width yet. Once sized,
+        # the sequencer keeps the user's divider position.
+        if self._size_legend and imgui._editor_brand():
+            width = imgui._motion_legend_width()
+            if width:
+                self.timeline.legend_width = width
+                self._size_legend = False
         self._sync_key_tracks()
         self.contacts.sync_timeline(visible=not self.review.original)
         self.key_tracks.set_edit_range(self.range_start, self.range_end)
@@ -1412,18 +1465,34 @@ class MotionEditor:
         if pressed and (track, self.frame) in self.key_tracks.selection:
             self._activate_track(track)
 
-    def _preview_actions(self) -> None:
-        row = ui.ButtonRow(("Apply", "Cancel"))
-        if row.button("Apply", "primary", tooltip="Apply preview (Enter)"):
+    def draw_viewport_actions(self, *, header: bool) -> bool:
+        if not imgui._begin_motion_preview_actions(self.app, header=header):
+            return False
+        try:
+            self._preview_actions(viewport=True)
+        finally:
+            imgui.end_child()
+        return True
+
+    def _preview_actions(self, *, viewport=False) -> None:
+        labels = ("Apply##viewport", "Cancel##viewport") if viewport else ("Apply", "Cancel")
+        row = ui.ButtonRow(labels)
+        if row.button(labels[0], "primary", tooltip="Apply preview (Enter)"):
             self._apply_preview()
-        if row.button("Cancel", tooltip="Cancel preview (Backspace)"):
+        if row.button(labels[1], tooltip="Cancel preview (Backspace)"):
             self.command_doc.cancel_preview()
 
     def _draw_preview(self):
-        ui.summary(
-            self.names[self.joint_idx], f"{self.mode}   /   Frame {self.frame}",
-            badge="Preview", tone="warning",
-        )
+        brand = imgui._editor_brand()
+        if brand:
+            ui.section("Pose preview")
+            ui.property_row("Joint", self.names[self.joint_idx])
+            ui.property_row("Frame", f"{self.frame}   ·   {self.mode}")
+        else:
+            ui.summary(
+                self.names[self.joint_idx], f"{self.mode}   /   Frame {self.frame}",
+                badge="Preview", tone="preview",
+            )
         if self.mode == "FK":
             original = self.result.motion.local_rotation(self.frame, self.joint_idx)
             ui.rotation("Change (local axes, degrees)", self._preview_rotation, relative_to=original)
@@ -1437,13 +1506,18 @@ class MotionEditor:
         if self.status:
             ui.status(self.status, self.status_tone)
         self._preview_actions()
-        ui.hint("Apply to update the motion or cancel to keep the original pose.")
+        if not brand:
+            ui.hint("Apply to update the motion or cancel to keep the original pose.")
 
     def _draw_edit_range(self):
-        # Keep both bounds and Full clip on the same line when the clip is short.
+        # Size the inputs for the whole clip so scrubbing never moves the end field.
         digits = max(4, len(str(self.last_frame)))
-        field_width = imgui.calc_text_size("0" * digits)[0] + imgui.calc_text_size(" ")[0] * 2
-        ui.field_label("Edit range", 12)
+        field_width = imgui.calc_text_size("0" * digits)[0] + imgui.calc_text_size("M")[0] * 1.5
+        if imgui._editor_brand():
+            ui.hint("Range", align=True)
+            ui.same_line_if_fits("to", field_width * 2)
+        else:
+            ui.field_label("Edit range", 11)
         imgui.set_next_item_width(field_width)
         first = imgui._input_int("##Edit start", self.range_start)
         ui.same_line_if_fits("to", field_width)
@@ -1453,8 +1527,8 @@ class MotionEditor:
         end = imgui._input_int("##Edit end", self.range_end)
         first = min(max(first, 0), self.range_end)
         self._set_range(first, min(max(end, first), self.last_frame))
-        ui.same_line_if_fits("Full clip")
-        if imgui.button("Full clip"):
+        ui.align_end(("Full clip",))
+        if ui.button("Full clip", "quiet", tooltip="Set the edit range to every frame"):
             self._set_range(0, self.last_frame)
 
     def _render_keyframes_panel(self) -> None:
@@ -1462,7 +1536,7 @@ class MotionEditor:
             if not self.app._panel_layout.is_panel_open("Motion Tools"):
                 self._preview_actions()
                 ui.same_line_if_fits("Playback paused")
-            ui.status("Playback paused during pose preview.", "warning")
+            ui.status("Playback paused during pose preview.", "preview")
             imgui.begin_disabled()
             try:
                 self._render_timeline()
@@ -1470,17 +1544,67 @@ class MotionEditor:
                 imgui.end_disabled()
             return
 
-        self.channels.toolbar(self)
+        graph = self.key_tracks.graph
+        width = imgui.content_region_avail()[0] / imgui.calc_text_size("M")[1]
+        if not graph.maximized:
+            self.channels.select_view(self)
+        # Keep room for the plot. The curve value and axes get priority over history.
+        brand = imgui._editor_brand()
+        curves = self.channels.view == "Curves"
+        narrow = brand and width < (78 if curves else 60)
+        overflow = narrow or (brand and curves and width < 104 and not graph.maximized)
+        if not narrow:
+            if not graph.maximized:
+                ui.toolbar_divider()
+            self.channels.toolbar(self, inline=not graph.maximized, compact=overflow)
+            if brand and self.channels.view == "Keys" and width >= 78:
+                ui.toolbar_divider()
+                imgui.begin_disabled(self.command_doc.preview or self.timeline.player.playing)
+                if self.key_tracks.selection or self.key_tracks.tools.clipboard:
+                    self.key_tracks.quick_actions(compact=width < 96)
+                else:
+                    self.key_tracks.snap_toggle()
+                imgui.end_disabled()
+
+        maximize = curves and not graph.maximized
+        if overflow:
+            if not graph.maximized:
+                ui.align_end(("Key tools...", "Maximize") if maximize else ("Key tools...",))
+            clicked = ui.button("Key tools...", tooltip="Key actions, history and curve settings")
+            if imgui._begin_key_menu(clicked, "Key actions", anchored=True):
+                try:
+                    if narrow:
+                        self.channels.toolbar(self, inline=False)
+                    self._key_history(inline=False)
+                finally:
+                    imgui._end_key_menu()
+        else:
+            self._key_history(inline=True)
+        if maximize:
+            ui.same_line_if_fits("Maximize")
+            graph.button()
+
+        if graph.maximized:
+            if not graph.inspector and self.status:
+                ui.status(self.status, self.status_tone, single_line=True)
+        elif not self.app._panel_layout.is_panel_open("Motion Tools"):
+            self._status_line()
+        self._render_timeline()
+
+    def _key_history(self, *, inline):
         graph = self.key_tracks.graph
         if self.key_tracks.selection and not (graph.maximized and graph.inspector):
             detail = f"{len(self.key_tracks.selection)} selected"
-            ui.same_line_if_fits(detail)
-            ui.hint(detail)
+            if inline:
+                ui.same_line_if_fits(detail)
+            ui.hint(detail, align=True)
 
-        maximize = self.channels.view == "Curves" and not graph.maximized
-        right = (ui.icons["previous"], ui.icons["next"], ui.icons["undo"], ui.icons["redo"],
-                 self.key_tracks.edit_label())
-        ui.align_end(right + ("Maximize",) if maximize else right)
+        if inline:
+            right = (ui.icons["previous"], ui.icons["next"], ui.icons["undo"], ui.icons["redo"],
+                     self.key_tracks.edit_label())
+            if self.channels.view == "Curves" and not graph.maximized:
+                right += ("Maximize",)
+            ui.align_end(right)
         imgui.begin_disabled(not self.key_tracks.has_keys or self.command_doc.preview)
         for label, icon, forward in (("Prev key", "previous", False), ("Next key", "next", True)):
             if forward:
@@ -1497,25 +1621,11 @@ class MotionEditor:
                 self.command_doc.ui("history." + label.lower())
                 self.selected_frames = frozenset()
         self.key_tracks.edit_button(inline=True)
-        if maximize:
-            ui.same_line_if_fits("Maximize")
-            self.key_tracks.graph.button()
-
-        if graph.maximized:
-            if not graph.inspector and self.status:
-                ui.status(self.status, self.status_tone, single_line=True)
-        elif not self.app._panel_layout.is_panel_open("Motion Tools"):
-            self._status_line()
-        self._render_timeline()
 
     def draw(self, panel: str) -> None:
         try:
-            if panel == "Motion Tools" and self.imported and self.pending is None:
-                scale = self.units.draw(self.imported.scale, compact=True)
-                if scale is not None:
-                    self.app.files.request("reimport", replace(self.imported, scale=scale))
             if panel == "Motion Tools" and self.surface is not None:
-                mode = motion_display(self.display)
+                mode = motion_display(self.display, caption=None if imgui._editor_brand() else "Display")
                 if mode != self.display:
                     self.display = mode
                     set_motion_display(self.surface, self.skeleton, mode)
@@ -1536,25 +1646,50 @@ class MotionEditor:
                 self._render_solver_panel()
             elif not self.key_tracks.graph.maximized:
                 self._render_tools_panel()
+            if panel == "Motion Tools" and self.imported and self.pending is None:
+                ui.section("Source units")
+                scale = self.units.draw(self.imported.scale, compact=True)
+                if scale is not None:
+                    self.app.files.request("reimport", replace(self.imported, scale=scale))
         except ValueError as error:
             self.status = str(error)
             self.status_tone = "danger"
 
+    def _export_menu(self, enabled):
+        if imgui._menu_item("Export BVH...", enabled):
+            self._export_bvh()
+        self.mirror.draw(self.command_doc, menu=True, enabled=enabled)
+
     def draw_save_actions(self, *, menu=False, enabled=True):
         if menu:
-            if imgui._menu_item("Export BVH...", enabled):
-                self._export_bvh()
-        else:
-            imgui.begin_disabled(not enabled)
-            row = ui.ButtonRow(("Save project", "Export BVH"))
-            if row.button("Save project", "primary" if self.app.project.dirty else "neutral",
-                          tooltip=f"Save project ({ui.SAVE_SHORTCUT}) or Save As ({ui.SAVE_AS_SHORTCUT})"):
-                self.app.files.request("save")
-            if row.button("Export BVH"):
-                self._export_bvh()
-            imgui.end_disabled()
+            self._export_menu(enabled)
+            return
 
-        self.mirror.draw(self.command_doc, menu=menu, enabled=enabled)
+        brand = imgui._editor_brand()
+        label = "Export..." if brand else "Export BVH"
+        imgui.begin_disabled(not enabled)
+        row = ui.ButtonRow(("Save project", label))
+        if row.button("Save project", "primary" if self.app.project.dirty else "neutral",
+                      tooltip=f"Save project ({ui.SAVE_SHORTCUT}) or Save As ({ui.SAVE_AS_SHORTCUT})"):
+            self.app.files.request("save")
+        export = row.button(label, tooltip="Export the edited motion as BVH")
+        imgui.end_disabled()
+        if not brand:
+            if export:
+                self._export_bvh()
+            self.mirror.draw(self.command_doc, enabled=enabled)
+            return
+
+        if imgui._begin_key_menu(export, "Motion export", anchored=True):
+            try:
+                self._export_menu(enabled)
+                ui.hint("Export Both saves the original and mirrored BVHs.")
+            finally:
+                imgui._end_key_menu()
+        if self.mirror.error:
+            ui.status(self.mirror.error, "warning", single_line=True)
+        elif self.mirror.status:
+            ui.status(self.mirror.status, self.mirror.tone, single_line=True)
 
     def _export_bvh(self):
         try:

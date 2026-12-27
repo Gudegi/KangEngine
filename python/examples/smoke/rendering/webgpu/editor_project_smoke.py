@@ -358,9 +358,7 @@ def check_open(app, directory):
     assert edit.stage is None and edit.source.fps() == 30
     assert edit.edits == motion.edits
     np.testing.assert_allclose(edit.result.matrices[3, 0, :3, 3], [1, 2, 3])
-    with patch.object(
-        app, "create_standard_materials", side_effect=RuntimeError("GPU")
-    ):
+    with patch.object(app, "rig_material", side_effect=RuntimeError("GPU")):
         with np.testing.assert_raises_regex(RuntimeError, "GPU"):
             app.activate("Edit")
     assert app.active == "Viewer" and edit.stage is None

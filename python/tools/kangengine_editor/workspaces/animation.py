@@ -150,7 +150,11 @@ def draw_overlay(app):
     if app.active == "Edit":
         editor = app.tools["Edit"]
         if editor.pending is not None:
-            ui.viewport_pair(app, "", "Preview    /    Enter to apply    /    Backspace to cancel")
+            if not editor.preview_in_header:
+                if imgui._editor_brand():
+                    editor.draw_viewport_actions(header=False)
+                else:
+                    ui.viewport_pair(app, "", "Preview    /    Enter to apply    /    Backspace to cancel")
         else:
             editor.review.draw_overlay(
                 app, editor.frame, editor.source_matrices[:, :, :3, 3],
@@ -264,14 +268,22 @@ def draw_tools(app):
 
 def _draw_project(app, editor):
     imgui.separator()
-    ui.heading("Project")
     hidden = not app._panel_layout.is_panel_open("Timeline")
     close = "Close Editing"
-    ui.align_end(("Show Timeline", close) if hidden else (close,))
-    if hidden:
-        if imgui.button("Show Timeline"):
+    if imgui._editor_brand():
+        if hidden and ui.button("Show Timeline", "quiet", wide=True):
             app._panel_layout.set_panel_open("Timeline", True)
-        imgui.same_line()
+        if ui.button("Back to Viewer", "quiet", tooltip="Pause this project and return to the viewer"):
+            app.activate("Viewer")
+            return
+        ui.align_end((close,))
+    else:
+        ui.heading("Project")
+        ui.align_end(("Show Timeline", close) if hidden else (close,))
+        if hidden:
+            if imgui.button("Show Timeline"):
+                app._panel_layout.set_panel_open("Timeline", True)
+            imgui.same_line()
     if imgui.button(close):
         app.close_motion()
         return

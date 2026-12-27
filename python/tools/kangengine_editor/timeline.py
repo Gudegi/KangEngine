@@ -409,7 +409,7 @@ class TimelineTracks:
         except ValueError as error:
             self._tool_error = str(error)
 
-    def quick_actions(self):
+    def quick_actions(self, *, compact=False):
         from . import ui
 
         tools = self.tools
@@ -423,9 +423,11 @@ class TimelineTracks:
             ("mirror", "Mirror time", selected, "Reverse keys around the selection midpoint"),
             ("snap", f"Snap {tools.grid}f", selected, "Snap each key to the nearest grid frame"),
         ):
+            if compact and action in ("flip", "mirror"):
+                continue
             if action == "flip" and not tools.flip:
                 continue
-            if action == "snap":
+            if action == "snap" and not compact:
                 ui.toolbar_divider()
             ui.same_line_if_fits(ui.icons.get(action, label))
             imgui.begin_disabled(self.dragging or not enabled)
@@ -438,8 +440,13 @@ class TimelineTracks:
                 self._dispatch(action)
             if action == "duplicate":
                 ui.toolbar_divider()
+        self.snap_toggle()
+
+    def snap_toggle(self):
+        from . import ui
+
         ui.same_line_if_fits("Snap drag", checkbox=True)
-        _, tools.snap_drag = imgui.checkbox("Snap drag", tools.snap_drag)
+        _, self.tools.snap_drag = imgui.checkbox("Snap drag", self.tools.snap_drag)
 
     def edit_label(self):
         tools = self.tools

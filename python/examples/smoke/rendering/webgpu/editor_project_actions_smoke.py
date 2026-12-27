@@ -62,9 +62,7 @@ def check_files(app, directory):
     app.scene.define_prim("/Box", ke.scene.PrimType.XFORM)
     edit = app.open_motion()
     edit.command_doc.ui("motion.set_solver", lock_root=False)
-    with patch.object(
-        app, "create_standard_materials", side_effect=RuntimeError("GPU")
-    ):
+    with patch.object(app, "rig_material", side_effect=RuntimeError("GPU")):
         with np.testing.assert_raises_regex(RuntimeError, "GPU"):
             app.open_motion()
     assert app.active == "Edit" and app.tools["Edit"] is edit

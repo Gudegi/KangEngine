@@ -25,19 +25,40 @@ class MotionReview:
     def draw_controls(self):
         from . import ui
 
-        ui.field_label("Compare", 18)
+        brand = imgui._editor_brand()
+        if brand and imgui.content_region_avail()[0] < 20 * ui.row_height():
+            clicked = ui.button(f"Compare   /   {self.view}###compare", wide=True,
+                                tooltip="Compare poses, show ghosts and review trajectories")
+            if imgui._begin_key_menu(clicked, "Compare motion", anchored=True):
+                try:
+                    self._controls(popup=True, brand=True)
+                finally:
+                    imgui._end_key_menu()
+        else:
+            self._controls(popup=False, brand=brand)
+
+    def _controls(self, *, popup, brand):
+        from . import ui
+
+        if not brand:
+            ui.field_label("Compare", 18)
         self.view = ui.choice("review", ("A Original", "B Edited", "Overlay"), self.view)
-        ui.toolbar_divider()
-        imgui.same_line()
+        if not popup:
+            ui.toolbar_divider()
+            ui.same_line_if_fits("Ghosts", checkbox=True)
         _, self.ghosts = imgui.checkbox("Ghosts", self.ghosts)
-        imgui.same_line()
-        imgui.begin_disabled(not self.ghosts)
-        imgui.set_next_item_width(imgui.calc_text_size("000 frames")[0] * 1.5)
-        _, self.spacing = imgui.slider_int("Frames##Ghost spacing", self.spacing, 1, self.frames_per_second)
-        imgui.end_disabled()
-        ui.same_line_if_fits("Trajectory", checkbox=True)
+        if self.ghosts or not brand:
+            width = imgui.calc_text_size("000 frames")[0] * 1.5
+            ui.same_line_if_fits("Frames", width)
+            imgui.begin_disabled(not self.ghosts)
+            imgui.set_next_item_width(width)
+            _, self.spacing = imgui.slider_int("Frames##Ghost spacing", self.spacing, 1, self.frames_per_second)
+            imgui.end_disabled()
+        if not popup:
+            ui.same_line_if_fits("Trajectory", checkbox=True)
         _, self.trajectory = imgui.checkbox("Trajectory", self.trajectory)
-        ui.same_line_if_fits("Clean playback", checkbox=True)
+        if not popup:
+            ui.same_line_if_fits("Clean playback", checkbox=True)
         _, self.clean_playback = imgui.checkbox("Clean playback", self.clean_playback)
 
     def draw_overlay(self, app, frame, source, edited, joint, *, playing, to_world=None):

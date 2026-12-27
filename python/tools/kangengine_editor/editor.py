@@ -295,7 +295,16 @@ class Editor(MotionTools, SceneEditor):
             if self.project.path is None and not self.hide_ui:
                 self._remember_editor_file(str(self.args.path.resolve()))
         elif self.args.edit is not None:
-            self.scene.add_ground(path=f"{self._motion_preview_root()}/Ground")
+            path = f"{self._motion_preview_root()}/Ground"
+            if self.hide_ui:
+                self.scene.add_ground(path=path)
+            else:
+                # Keep contact shadows on the preview floor just below the guide lines.
+                ground = self.scene.add_ground(path=path, scale=100.0, material=self.create_standard_materials().common)
+                ground.set_casts_shadow(False)
+                ground.set_base_color((0.010, 0.0115, 0.014, 1.0))
+                ground.prim.set_local_translation((0, -0.002, 0))
+                self._show_grid()
         self._start_project_tools()
 
     def _start_project_tools(self):
@@ -739,6 +748,7 @@ class Editor(MotionTools, SceneEditor):
                     self.remove_prim(edit.stage.path)
                     edit.stage = None
                     edit.surface = None
+                    edit._joint_prim = None
                 self.activate(previous)
                 self._motion_views.pop("Edit", None)
                 raise
@@ -860,6 +870,7 @@ class Editor(MotionTools, SceneEditor):
         if edit.stage is not None:
             self.remove_prim(edit.stage.path)
             edit.stage = edit.surface = edit.handle = edit.skeleton = edit.trail = None
+            edit._joint_prim = None
 
     def remove_motion(self):
         self.close_motion()

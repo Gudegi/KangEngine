@@ -199,12 +199,13 @@ class MotionContacts:
                 points = to_world(points)
             imgui._contact_points(app, points, self.mask[frame], self.labels)
 
-    def draw(self, doc):
+    def draw(self, doc, *, compact=False):
         from . import ui
 
         if not self._probe_ids:
             return
-        ui.section("Contacts")
+        if not compact:
+            ui.section("Contacts")
         enabled, settings = ui.toggle("Foot contacts", self.enabled, action="Thresholds")
         if enabled != self.enabled:
             doc.ui(_CONFIGURE, enabled=enabled)

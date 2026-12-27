@@ -150,7 +150,7 @@ class MotionMirror:
             imgui.end_disabled()
             if self.status:
                 ui.status(self.status, self.tone, single_line=True)
-            else:
+            elif not imgui._editor_brand():
                 ui.hint("Export Both saves the original and mirrored BVHs.")
             if self.preview:
                 self.draw_pairs()
@@ -158,7 +158,10 @@ class MotionMirror:
     def draw_pairs(self):
         from . import ui
 
-        if self.pairs and imgui.collapsing_header(f"{len(self.pairs)} joint pairs##mirror"):
+        if not self.pairs:
+            return
+        pairs = f"{len(self.pairs)} joint pairs"
+        if imgui._editor_disclosure("Mirror##pairs" if imgui._editor_brand() else pairs, pairs):
             for first, second in self.pairs:
                 ui.property_row(first.rsplit(":", 1)[-1], second.rsplit(":", 1)[-1])
 
