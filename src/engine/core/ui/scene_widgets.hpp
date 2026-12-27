@@ -5,10 +5,12 @@
 #include "engine/scene/native/prim.hpp"
 #include "engine/scene/component/rigid_body_component.hpp"
 #include "engine/scene/component/articulation_component.hpp"
+#include "engine/scene/component/articulation_binding_component.hpp"
 #include "scene_tree.hpp"
 #include "panel_layout.hpp"
 #include "animation/rotation_degrees.hpp"
 #include "editor_widgets.hpp"
+#include "editor_icons.hpp"
 #include "scene_colliders.hpp"
 #include "collider_lines.hpp"
 #include "engine/graphics/material/colors.hpp"
@@ -37,12 +39,19 @@ namespace KE::SceneWidgets {
 inline void colliderToggle(bool* showColliders) {
     if (!showColliders)
         return;
-    ImGui::SameLine();
-    if (ImGui::SmallButton(*showColliders ? ICON_FA_EYE "###Colliders"
-                                          : ICON_FA_EYE_SLASH "###Colliders"))
-        *showColliders = !*showColliders;
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Show colliders for the current selection");
+    if (editorTheme().brand) {
+        const float side = ImGui::GetFrameHeight();
+        EditorWidgets::sameLineIfFits(side);
+        const auto icon = *showColliders ? EditorWidgets::Icon::Eye : EditorWidgets::Icon::Hidden;
+        if (EditorWidgets::lineButton("##Colliders", icon, nullptr, {side, side}, *showColliders))
+            *showColliders = !*showColliders;
+    } else {
+        ImGui::SameLine();
+        if (ImGui::SmallButton(*showColliders ? ICON_FA_EYE "###Colliders"
+                                              : ICON_FA_EYE_SLASH "###Colliders"))
+            *showColliders = !*showColliders;
+    }
+    EditorWidgets::itemTooltip(*showColliders ? "Hide selected colliders" : "Show selected colliders");
 }
 
 // App-owned simulations omit Reset and Stop. Previews keep them visible
@@ -50,7 +59,7 @@ inline void colliderToggle(bool* showColliders) {
 inline std::optional<Scene::ScenePhysicsPreview::Action>
 physicsControls(float right, bool running,
                 std::optional<bool> resetEnabled = std::nullopt,
-                const char* error = nullptr) {
+                const char* error = nullptr, ToolbarGaps::Span* gap = nullptr) {
     using Action = Scene::ScenePhysicsPreview::Action;
     std::optional<Action> action;
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
@@ -85,6 +94,8 @@ physicsControls(float right, bool running,
     } else {
         ImGui::SetCursorPosX(std::clamp((ImGui::GetWindowWidth() - width) / 2,
                                         left, right - width));
+        if (gap)
+            *gap = {left, ImGui::GetCursorPosX()};
         if (PanelLayout::menuBarButton(icon, tip, running))
             action = Action::Toggle;
         ImGui::SameLine(0, spacing);

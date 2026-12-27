@@ -229,8 +229,8 @@ class Editor(MotionTools, SceneEditor):
             name = self.project.path.name if self.project.path else "Untitled"
             imgui._project_title(name, str(self.project.path or name), self.project.dirty)
             return True
-        if action in ("save", "save_as"):
-            if self._document_busy() or self.files.job:
+        if action in imgui._project_file_items:
+            if self._document_busy() or self.files.job or self.loading.job:
                 return False
             self.files.request(action)
             return True

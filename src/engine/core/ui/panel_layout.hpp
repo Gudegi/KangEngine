@@ -18,6 +18,27 @@ enum class UILayoutMode {
     Overlay, // Full-window scene view + floating panels
 };
 
+inline constexpr std::array<const char*, 3> layoutModeNames = {"Viewer", "Editor", "Overlay"};
+
+struct ProjectMenuItem {
+    const char* action;
+    const char* title;
+};
+
+inline constexpr ProjectMenuItem projectFileMenu[] = {
+    {"new", "New Project"}, {"project", "Open Project..."}, {"scene", "Open Scene..."},
+    {"save", "Save Project"}, {"save_as", "Save Project As..."}, {"export", "Export Scene..."},
+};
+
+// Empty spans between toolbar groups, in window-local logical points.
+struct ToolbarGaps {
+    struct Span {
+        float left = 0, right = 0;
+        bool contains(float x) const { return left <= x && x < right; }
+    };
+    Span workspaces, playback, layout;
+};
+
 // Shared docking, panel visibility and menu state. Each host owns its ImGui
 // context and registers panels backed by its own scene and input sources.
 class PanelLayout {
@@ -33,9 +54,12 @@ class PanelLayout {
     static constexpr const char* PANEL_VIEWPORT = "Viewport";
     static constexpr const char* PANEL_CAMERA_VIEW = "Camera View";
     static constexpr const char* PANEL_ADDONS = "Add-ons";
+    static constexpr const char* SCENE_CAPTION = "Scene Graph";
+    static constexpr const char* PERFORMANCE_CAPTION = "Profiler";
 
     void addPanel(std::unique_ptr<Panel> panel);
     void addToolPanel(std::string name, std::function<void()> draw);
+    void setStandaloneLeftTool(const char* name, bool available);
     void addWorkspace(std::string name, std::vector<std::string> left,
                       std::string bottom, std::vector<std::string> preview,
                       const std::vector<std::string>& hidden,
@@ -49,16 +73,26 @@ class PanelLayout {
     Panel* findPanel(const char* name) const;
     bool isPanelOpen(const char* name) const;
     void setPanelOpen(const char* name, bool open);
+    void setRetargetReview(bool review);
     void resetLayout();
     ImGuiID dockSpaceId() const { return current().dock().id; }
     void beginDockSpace(float scale = 1.0f);
     void render();
     void viewMenu();
+    struct PanelMenuItem {
+        const char* name;
+        const char* label;
+        bool visible;
+        bool firstTool = false;
+    };
+    void visitViewPanels(const std::function<void(PanelMenuItem)>& visit) const;
+    void togglePanel(const char* name);
     void panelMenuItem(const Panel& panel);
     static bool menuBarButton(const char* icon, const char* tooltip,
                               bool selected = false);
     void layoutButtons(const std::function<void(float)>& center = {},
-                       bool showFPS = true);
+                       bool showFPS = true, bool transport = false);
+    ToolbarGaps toolbarGaps;
 
   protected:
     void clearPanels();
@@ -66,10 +100,12 @@ class PanelLayout {
     std::list<std::unique_ptr<Panel>> _panels;
 
   private:
+    bool _needsMergedTabFont = false;
     static constexpr float DefaultSidebarRatio = 0.24f;
     struct Dock {
         ImGuiID id = 0, sidebar = 0;
-        float ratio = DefaultSidebarRatio;
+        // Choose a default once the viewport and the active theme are known.
+        float ratio = 0;
         bool initialized = false;
     };
     struct Workspace {
@@ -88,18 +124,30 @@ class PanelLayout {
         void setOpen(const std::string& panel, bool open);
     };
     Workspace _standalone;
+    Panel* _standaloneTool = nullptr;
+    bool _autoFoldLeft = false;
     // Only registered workspaces get tabs. Disabled add-ons keep their settings.
     std::map<std::string, Workspace> _settings;
     std::vector<Workspace*> _tabs;
     std::vector<Panel*> _tools;
+    // Hiding a dock temporarily must not overwrite the user's open tabs.
+    std::array<std::vector<Panel*>, 3> _folded;
+    bool folded(const Panel& panel) const;
+    void dockButtons();
+    void toolbar(const std::function<void(float)>& center, bool showFPS, bool transport);
     int _active = -1, _requested = -1;
     bool _applyPending = false;
+    bool _retargetReview = false;
+    bool _selectRetargetTabs = false;
+    // Docking may auto-select the last tab when a reset introduces new windows.
+    std::vector<ImGuiID> _initialTabs;
     Workspace& current() { return _active < 0 ? _standalone : *_tabs[_active]; }
     const Workspace& current() const { return _active < 0 ? _standalone : *_tabs[_active]; }
     void loadWorkspaceSettings();
     void applyWorkspace();
     float _lastWidth = 0, _lastScale = 0;
     bool canShow(const Panel& panel) const;
+    PanelMenuItem menuItem(const Panel& panel) const;
     void initLayout(ImVec2 viewportSize, float sidebarWidth);
 };
 

@@ -34,6 +34,13 @@ def draw_frames(app, count):
         app.update_and_draw()
 
 
+def open_editor_menu(app, name):
+    # The 14 px KE toolbar opens a single column of application menus.
+    click(app, 30, 30)
+    row = ("File", "Edit", "Add", "Settings", "View", "Help").index(name)
+    click(app, 45, 64 + 20 * row)
+
+
 def switch(app, name):
     click(app, 40 if name == "Layout" else 120, 32)
     draw_frames(app, 3)
@@ -1837,6 +1844,26 @@ def check_layout_restore(app, rects, reset):
     assert timeline_rect(app) == rects["Animation"]
 
 
+def check_dock_buttons(app):
+    draw_frames(app, 5)
+    layout = app._panel_layout
+    layout.set_panel_open("Renderer Debug", False)
+    panels = ((1821, "Motion Tools"), (1857, "Timeline"), (1893, "Scene"))
+    for x, name in panels:
+        assert layout.is_panel_open(name)
+        click(app, x, 18)
+        assert not layout.is_panel_open(name)
+    assert layout.is_panel_open("Viewport")
+    assert not layout.is_panel_open("Inspector")
+    assert not layout.is_panel_open("Performance")
+    for x, name in reversed(panels):
+        click(app, x, 18)
+        assert layout.is_panel_open(name)
+    assert layout.is_panel_open("Inspector")
+    assert layout.is_panel_open("Performance")
+    assert not layout.is_panel_open("Renderer Debug")
+
+
 def check_ui_assets():
     # An incremental Python build must pick up UI changes even without a module relink.
     source = Path(__file__).resolve().parents[5] / "assets"
@@ -1856,6 +1883,8 @@ def check_ui_assets():
 
 def main():
     check_ui_assets()
+    with isolated_preferences():
+        run_session(["--workspace", "Animation"], check_dock_buttons, width=1920, height=1080)
     with isolated_preferences() as directory:
         run_session(["--workspace", "Animation"], check_loading, directory, width=1920, height=1080)
 

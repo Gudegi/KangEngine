@@ -78,6 +78,7 @@ class MenuBarPanel : public Panel {
   private:
     App* _app;
     std::unique_ptr<Backend::Texture> _logo;
+    void loadLogo();
     std::vector<std::string> _recentFiles;
     std::string _sceneDialog;
     std::string _sceneToOpen;

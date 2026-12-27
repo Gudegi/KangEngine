@@ -12,6 +12,7 @@
 #include "engine/graphics/material/material.hpp"
 #include "engine/graphics/material/colors.hpp"
 #include "engine/graphics/renderer/rasterizer.hpp"
+#include "engine/graphics/renderer/render_backend/native/native_render_extension.hpp"
 #include "engine/scene/component/camera_component.hpp"
 #include "engine/scene/component/articulation_component.hpp"
 #include "engine/scene/component/articulation_binding_component.hpp"
@@ -1977,6 +1978,12 @@ void samplePreview(ImDrawList& draw, std::string_view id, ImVec2 center, float e
 
 } // namespace
 
+void MenuBarPanel::loadLogo() {
+    constexpr auto path = "branding/favicon-512.png";
+    if (!_logo && assetExists(path))
+        _logo = _app->getGraphicsDevice()->createTexture(getAssetPath(path));
+}
+
 std::pair<std::string, std::string> MenuBarPanel::welcome() {
     constexpr auto title = "Welcome to KangEngine";
     const auto* viewport = ImGui::GetMainViewport();
@@ -1986,9 +1993,7 @@ std::pair<std::string, std::string> MenuBarPanel::welcome() {
     std::string motion;
     if (!ImGui::IsPopupOpen(title)) {
         _recentFiles = _app->preferences().recentFiles();
-        constexpr auto logo = "branding/favicon-512.png";
-        if (!_logo && assetExists(logo))
-            _logo = _app->getGraphicsDevice()->createTexture(getAssetPath(logo));
+        loadLogo();
         ImGui::OpenPopup(title);
     }
     ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
@@ -2090,10 +2095,17 @@ std::pair<std::string, std::string> MenuBarPanel::welcome() {
 
 void MenuBarPanel::buildPanel() {
     auto& dialog = FileDialogService::instance();
-    if (ImGui::BeginMainMenuBar()) {
+    const bool brand = _app && editorTheme().brand;
+    if (EditorWidgets::beginToolbar(brand)) {
+        if (brand) {
+            loadLogo();
+        }
         const bool authoring = _app && _app->_sceneAuthoring;
         const bool editable = authoring && !_app->_physicsPreview.active();
-        if (ImGui::BeginMenu("File")) {
+        const bool menus = !brand || EditorWidgets::beginApplicationMenu(
+            _logo ? _app->uiTextureId(_logo.get()) : 0);
+        bool exitRequested = false;
+        if (menus && ImGui::BeginMenu("File")) {
             if (authoring && drawFileTools) {
                 drawFileTools();
                 ImGui::Separator();
@@ -2122,17 +2134,16 @@ void MenuBarPanel::buildPanel() {
                 }
                 ImGui::Separator();
             }
-            if (ImGui::MenuItem("Exit")) {
-                if (_app && (!_app->_editorAction || !_app->_editorAction("exit", "")))
-                    _app->requestClose();
-            }
+            exitRequested = ImGui::MenuItem("Exit");
             ImGui::EndMenu();
         }
+        const auto& io = ImGui::GetIO();
+        const bool available = !io.WantTextInput && !ImGui::IsAnyItemActive() &&
+                               !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+        if (exitRequested && _app && (!_app->_editorAction || !_app->_editorAction("exit", "")))
+            _app->requestClose();
         if (_app && _app->_editorAction) {
-            const auto& io = ImGui::GetIO();
             const bool shortcut = io.KeyCtrl || (io.ConfigMacOSXBehaviors && io.KeySuper);
-            const bool available = !io.WantTextInput && !ImGui::IsAnyItemActive() &&
-                                   !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
             if (available && !io.KeyMods && ImGui::IsKeyPressed(ImGuiKey_F, false) &&
                 !ImGui::IsAnyMouseDown() && !_app->_gizmo.isUsing())
                 _app->_editorAction("frame_selection", "");
@@ -2144,12 +2155,12 @@ void MenuBarPanel::buildPanel() {
                 else if (!io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_S, false))
                     _app->_editorAction(io.KeyShift ? "save_as" : "save", "");
             }
-            if (ImGui::BeginMenu("Edit")) {
+            if (menus && ImGui::BeginMenu("Edit")) {
                 _app->_editorAction("menu", "");
                 ImGui::EndMenu();
             }
         }
-        if (authoring) {
+        if (menus && authoring) {
             auto drawShapes = [&] {
                 if (_app->_editorAction && _app->_editorAction("add_menu", ""))
                     ImGui::Separator();
@@ -2158,11 +2169,11 @@ void MenuBarPanel::buildPanel() {
                     editable && !_app->hasLinkedStage(), false, drawShapes))
                 addScenePrim(*_app, kind);
         }
-        if (_app)
+        if (menus && _app)
             _app->_preferences->menu();
-        if (_app)
+        if (menus && _app)
             _app->_panelManager.viewMenu();
-        if (ImGui::BeginMenu("Help")) {
+        if (menus && ImGui::BeginMenu("Help")) {
             const bool shortcutHelpOpen = _app && _app->_showShortcutHelp;
             if (ImGui::MenuItem("Keyboard & Mouse Help", "?", shortcutHelpOpen,
                                 _app != nullptr)) {
@@ -2170,6 +2181,8 @@ void MenuBarPanel::buildPanel() {
             }
             ImGui::EndMenu();
         }
+        if (brand && menus)
+            ImGui::EndPopup();
         if (_app && _app->_editorAction)
             _app->_editorAction("title", "");
         if (_app && _app->getUILayoutMode() != UILayoutMode::Editor) {
@@ -2179,14 +2192,16 @@ void MenuBarPanel::buildPanel() {
                     !_app->_colliders.requiresRigidTransform(target)));
         }
         if (_app) {
-            _app->_panelManager.layoutButtons([this](float right) {
+            const auto mode = _app->playbackMode();
+            auto& panels = _app->_panelManager;
+            panels.layoutButtons([this, mode, &panels](float right) {
 #ifdef KANGENGINE_USE_PHYSX
                 using Action = Scene::ScenePhysicsPreview::Action;
-                const auto mode = _app->playbackMode();
+                auto* gap = &panels.toolbarGaps.playback;
                 if (mode == App::PlaybackMode::Simulation) {
                     const bool running = !_app->isSimulationPaused();
-                    const auto action =
-                        SceneWidgets::physicsControls(right, running);
+                    const auto action = SceneWidgets::physicsControls(
+                        right, running, std::nullopt, nullptr, gap);
                     if (action == Action::Toggle)
                         _app->setSimulationPaused(running);
                     else if (action == Action::Step) {
@@ -2197,12 +2212,13 @@ void MenuBarPanel::buildPanel() {
                     auto& preview = _app->_physicsPreview;
                     if (auto action = SceneWidgets::physicsControls(
                             right, preview.running(), preview.active(),
-                            preview.error().c_str()))
+                            preview.error().c_str(), gap))
                         preview.apply(*action, *_app->getScene()->getRootPrim(),
                                       _app->_upAxis);
                 }
 #endif
-            }, _app->_preferences->showFPS());
+            }, _app->_preferences->showFPS(),
+               mode == App::PlaybackMode::Simulation || mode == App::PlaybackMode::Preview);
         }
 
         ImGui::EndMainMenuBar();

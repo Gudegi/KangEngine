@@ -343,6 +343,10 @@ void bind_imgui(py::module& m) {
             EditorWidgets::section(label.c_str(), align);
     }, py::arg("label"), py::kw_only(), py::arg("align") = false);
     imgui.def("_editor_brand", []() { return hasImGuiFrame() && editorTheme().brand; });
+    py::dict projectFiles;
+    for (const auto& item : projectFileMenu)
+        projectFiles[item.action] = item.title;
+    imgui.attr("_project_file_items") = projectFiles;
     imgui.def("_motion_legend_width", []() {
         if (!hasImGuiFrame())
             return 0.f;
