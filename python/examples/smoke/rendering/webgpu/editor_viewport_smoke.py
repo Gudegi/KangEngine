@@ -5,9 +5,16 @@ import numpy as np
 import kangengine as ke
 from kangengine.app.mcp.control import camera_get
 
-from editor_workspace_smoke import draw_frames, finish_project, run_session, switch
+from editor_workspace_smoke import draw_frames, finish_project, run_session
 from remote_ui_smoke import click, click_button, isolated_preferences, pointer, press, widget_position
 from kangengine_editor.project_io import read_project
+
+
+def switch(app, name):
+    # KE workspace tabs at 1280 x 800 with the default font size.
+    click(app, {"Layout": 442, "Animation": 530}[name], 30)
+    draw_frames(app, 3)
+    assert app._panel_layout.workspace == name
 
 
 def scene_text(axis, scale):
@@ -183,8 +190,12 @@ def check_document(app, directory, axis, scale):
     assert not app.get_renderer().point_lights()
     app.select_prim(app.scene.get_prim_at_path("/Group/Left"))
 
-    # Open the viewport eye menu in the fixed 1280 x 800 Layout preset.
-    click(app, 50, 289)
+    # Switch tools without leaking clicks through to the scene below them.
+    for y, mode in ((96, ke.InteractionMode.EDIT), (130, ke.InteractionMode.FORCE),
+                    (62, ke.InteractionMode.INSPECT)):
+        click(app, 52, y)
+        assert app.get_interaction_mode() == mode
+    click(app, 52, 174)
     widget_position(app, "Lighting", "_combo")
     widget_position(app, "Camera", "_combo")
     x, y = widget_position(app, "Focus on Selected", "_menu_item")
@@ -265,6 +276,17 @@ def check_viewport(app, directory):
     app.update_and_draw()
     assert not app.get_renderer().point_lights()
 
+    # The default editor backdrop fades to the edges. Custom clears stay uniform.
+    pixels = app.read_rgb_pixels()
+    h, w = pixels.shape[:2]
+    assert pixels[h // 2, w // 2].mean() > pixels[0, 0].mean()
+    app.set_background_color(ke.Vec4(0.1, 0.02, 0.02, 1.0))
+    app.update_and_draw()
+    pixels = app.read_rgb_pixels()
+    np.testing.assert_array_equal(pixels[h // 2, w // 2], pixels[0, 0])
+    assert pixels[0, 0, 0] > pixels[0, 0, 1]
+    app._set_editor_background()
+
     # Pick a joint instance, then move the playhead before framing it.
     switch(app, "Animation")
     click_button(app, "Preview walk", colored=True)
@@ -272,7 +294,7 @@ def check_viewport(app, directory):
     center = app._clip_world_points(clip)[5]
     app.set_camera_view(position=center + [0.2, -0.6, 0.1], target=center)
     draw_frames(app, 4)
-    click(app, 639, 275)
+    click(app, 624, 318)
     draw_frames(app, 4)
     pick = app.get_selection()
     assert pick.handle == clip.visual.joint_handle() and pick.instance_index == 5

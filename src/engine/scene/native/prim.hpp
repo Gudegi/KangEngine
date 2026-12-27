@@ -115,7 +115,6 @@ class Prim {
     ManipulationPolicy _manipulationPolicy = ManipulationPolicy::Inherit;
 
     void setAttributeValue(const Token& name, AttributeValue value);
-    const AttributeValue* findAttribute(const Token& name) const;
     void markStructureChanged();
     glm::mat4 computeRigidPose() const;
     void markWorldTransformDirtyRecursive();
@@ -360,6 +359,10 @@ class Prim {
     bool hasAttribute(const std::string& name) const {
         return hasAttribute(Token(name));
     }
+
+    // Borrowed values are valid until the attribute or its component changes.
+    const AttributeValue* findAttribute(const Token& name) const;
+    const auto& customAttributes() const { return _Attributes; }
 
     // Inspection snapshot; xform values remain owned by TransformComponent.
     std::unordered_map<Token, AttributeValue, Token::Hash> getAttributes() const;

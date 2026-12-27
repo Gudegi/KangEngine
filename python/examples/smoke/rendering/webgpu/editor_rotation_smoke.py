@@ -82,7 +82,8 @@ def check_rotation(app, project, parent_scale):
 
 
 if __name__ == "__main__":
-    with isolated_preferences() as directory:
+    # The pixel samples below target the original 16 px Dracula viewport.
+    with isolated_preferences(theme=0) as directory:
         for scale in ([2, 1, 1], [-1, 1, 1]):
             run_session(["--workspace", "Layout"], check_rotation, directory / "rings.kproj", scale,
                         width=1920, height=1080)

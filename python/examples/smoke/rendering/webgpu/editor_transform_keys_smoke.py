@@ -6,7 +6,7 @@ import kangengine as ke
 from editor_workspace_smoke import (
     check_rotation_delta, drag, drag_inspector_scale, draw_frames, run_session, save_and_reopen, select_gizmo,
 )
-from remote_ui_smoke import click, click_button, isolated_preferences, pointer, press
+from remote_ui_smoke import click, click_button, isolated_preferences, pointer, press, widget_position
 
 
 STATIC_SCENE = """version: 1
@@ -71,8 +71,8 @@ def check_keys(app, project):
     assert app._can_edit_scene_prim(path, False)
 
     # Drag the Inspector translation and the viewport's usual X handle.
-    drag(app, 1530, 653, 32, 0)
-    drag(app, 785, 575, 32, 0)
+    drag(app, 1716, 645, 32, 0)
+    drag(app, 852, 557, 32, 0)
     np.testing.assert_array_equal(box.get_local_translation(), [0, 0, 1])
     assert not doc.preview and not app._history_error
     app.set_scene_frame(30)
@@ -105,7 +105,8 @@ def check_keys(app, project):
     # A UI change spans multiple frames without restoring a stale local matrix.
     app.select_prim(box)
     app.update_and_draw()
-    click(app, 1479, 848)
+    # State > Visible below the read-only transform.
+    click(app, 1884, 816)
     assert not box.is_visible() and app.project.dirty
     app.set_scene_frame(45)
     state = app.commands.query("editor_inspect", document_id=doc.id)["state"]
@@ -184,7 +185,9 @@ def check_timeline(app, project):
     assert not app.project.dirty
 
     # Scrub the ruler, then drag the red handle at the interpolated position.
-    click(app, 817, 772)
+    _, toolbar_y = widget_position(app, "Auto Key", "_editor_button")
+    ruler_y = toolbar_y + 79
+    click(app, 840, ruler_y)
     assert not panel.is_playing() and app.scene_frame == 30
     assert box.get_local_translation().x == 0.5
     click_button(app, "Auto Key", colored=True)
@@ -192,7 +195,7 @@ def check_timeline(app, project):
     assert timeline.auto_key and app._can_edit_scene_prim(path, True)
     before = np.asarray(box.compute_local_matrix()).copy()
     cursor = app.commands.query("editor_changes")["latest"]
-    drag(app, 1063, 374, 28, 0)
+    drag(app, 1070, 474, 28, 0)
     app.update_and_draw()
     moved = box.get_local_translation().x
     assert moved > 0.6 and len(doc.history.past) == 1
@@ -206,10 +209,10 @@ def check_timeline(app, project):
     assert box.get_local_translation().x == moved
 
     # Inserting a sample preserves interpolation. Move the marker, then delete it.
-    click(app, 472, 772)
+    click(app, 480, ruler_y)
     assert app.scene_frame == 15 and box.get_local_translation().x == moved / 2
     click_button(app, "Insert Key", colored=True)
-    drag(app, 472, 810, 115, 0)
+    drag(app, 480, ruler_y + 36, 119, 0)
     assert app.scene_frame == 20 and box.get_local_translation().x == moved / 2
     assert app._scene_key_frames()[path] == [0, 20, 30, 60]
     with np.testing.assert_raises_regex(ValueError, "already exists"):
@@ -220,13 +223,14 @@ def check_timeline(app, project):
     assert app.scene_frame == 30
 
     # Cancel an Inspector drag before replacing the same key.
-    for x, buttons in ((1602, 0), (1602, 1), (1635, 1)):
-        pointer(app, x, 620, buttons)
+    for x, buttons in ((1716, 0), (1716, 1), (1749, 1)):
+        pointer(app, x, 612, buttons)
     assert doc.preview
     press(app, ke.keys.ESCAPE)
-    pointer(app, 1635, 620, 0)
+    pointer(app, 1749, 612, 0)
     assert box.get_local_translation().x == moved and len(doc.history.past) == 4
-    drag(app, 1582, 620, 30, 0)
+    # Start away from the cancelled drag to avoid entering text mode on a double-click.
+    drag(app, 1700, 612, 30, 0)
     app.update_and_draw()
     edited = box.get_local_translation().x
     assert edited > moved and app._scene_key_frames()[path] == [0, 30, 60]
@@ -256,17 +260,19 @@ def check_local_edits(app, project):
     app.scene_edits.timeline.auto_key = True
     draw_frames(app, 6)
 
-    # The red handle moves in depth under the rotated parent. Holding the
-    # pointer still must leave both the preview and the committed key in place.
+    # Start inside the red arrowhead, away from the rotation ring.
+    x, y = 757, 619
+    # Under the rotated parent, holding the pointer still must leave both
+    # the preview and the committed key in place as the handle moves in depth.
     positions = []
     for hold in (0, 8):
-        for x, y, buttons in ((693, 626, 0), (693, 626, 1), (669, 660, 1), (645, 695, 1)):
-            pointer(app, x, y, buttons)
+        for dx, dy, buttons in ((0, 0, 0), (0, 0, 1), (-24, 34, 1), (-48, 69, 1)):
+            pointer(app, x + dx, y + dy, buttons)
         assert doc.preview
         preview = np.asarray(box.compute_world_matrix()).copy()
         draw_frames(app, hold)
         np.testing.assert_allclose(box.compute_world_matrix(), preview, atol=1e-6)
-        pointer(app, 645, 695, 0)
+        pointer(app, x - 48, y + 69, 0)
         app.update_and_draw()
         assert len(doc.history.past) == 1 and app._scene_key_frames()[path] == [0, 30, 60]
         np.testing.assert_allclose(box.compute_world_matrix(), preview, atol=1e-6)
@@ -314,7 +320,9 @@ def check_rotation_keys(app, project):
 
     # World Z and the white screen ring would shear the local basis. Neither
     # should start a preview or create a key, even on a drag back to pickup.
-    for space, x, y in ((ke.GizmoSpace.WORLD, 753, 643), (ke.GizmoSpace.LOCAL, 728, 661)):
+    z_ring = (834, 634)
+    screen_ring = (848, 640)
+    for space, (x, y) in ((ke.GizmoSpace.WORLD, z_ring), (ke.GizmoSpace.LOCAL, screen_ring)):
         app.set_gizmo_space(space)
         for u, v, buttons in ((x, y, 0), (x, y, 1), (x + 22, y - 10, 1)):
             pointer(app, u, v, buttons)
@@ -333,8 +341,8 @@ def check_rotation_keys(app, project):
 
     # World X is still valid because the parent's Y and Z scales match.
     for space, axis, motion in (
-        (ke.GizmoSpace.WORLD, 0, (728, 612, 0, -28)),
-        (ke.GizmoSpace.LOCAL, 2, (753, 643, 22, -10)),
+        (ke.GizmoSpace.WORLD, 0, (795, 601, 0, -28)),
+        (ke.GizmoSpace.LOCAL, 2, (*z_ring, 22, -10)),
     ):
         app.set_gizmo_space(space)
         drag(app, *motion)

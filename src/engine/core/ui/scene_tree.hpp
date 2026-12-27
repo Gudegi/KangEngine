@@ -3,6 +3,7 @@
 #include <imgui.h>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace KE {
@@ -23,6 +24,8 @@ class SceneTree {
         bool unusedResource;
         unsigned batchInstanceCount = 0;
         bool movable = false;
+        const char* caption = nullptr;
+        bool acceptsChildren = movable;
     };
 
     struct Action {
@@ -41,7 +44,7 @@ class SceneTree {
         return !filtering() || path.find(_filter) != std::string::npos;
     }
 
-    bool begin(const char* notice = nullptr, bool allowMove = false) {
+    bool begin(const char* notice = nullptr, bool allowMove = false, bool brand = false) {
         const auto* payload = ImGui::GetDragDropPayload();
         if (allowMove && payload && payload->IsDataType("KE_SCENE_PRIM")) {
             // Reuse the filter row so the objects under the pointer stay put.
@@ -49,35 +52,52 @@ class SceneTree {
             dropTarget("/");
         } else {
             ImGui::SetNextItemWidth(-1);
-            ImGui::InputTextWithHint("##filter", "Filter paths", _filter,
+            ImGui::InputTextWithHint("##filter", brand ? "Search by path" : "Filter paths", _filter,
                                      sizeof(_filter));
         }
         if (notice)
             ImGui::TextWrapped("%s", notice);
+        if (brand) {
+            if (!ImGui::BeginTable("SceneOutline", 2, ImGuiTableFlags_NoSavedSettings |
+                                    ImGuiTableFlags_NoPadOuterX | ImGuiTableFlags_SizingStretchProp))
+                return false;
+            ImGui::TableSetupColumn("Object", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Visible", ImGuiTableColumnFlags_WidthFixed,
+                                    ImGui::GetFrameHeight());
+            return true;
+        }
         if (!ImGui::BeginTable("ScenePrimTree", 2,
                                ImGuiTableFlags_Resizable |
                                    ImGuiTableFlags_RowBg |
                                    ImGuiTableFlags_BordersInnerV))
             return false;
-        ImGui::TableSetupColumn("Scene", ImGuiTableColumnFlags_WidthStretch,
-                                0.65f);
-        ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch,
-                                0.35f);
+        ImGui::TableSetupColumn("Scene", ImGuiTableColumnFlags_WidthStretch, 0.65f);
+        ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch, 0.35f);
         ImGui::TableHeadersRow();
         return true;
     }
 
-    void dragDrop(const std::string& path) {
-        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_PayloadAutoExpire)) {
-            ImGui::SetDragDropPayload("KE_SCENE_PRIM", path.c_str(), path.size() + 1);
-            ImGui::Text("Move %s", path.c_str());
+    void dragDrop(const Row& row) {
+        if (row.movable && ImGui::BeginDragDropSource(ImGuiDragDropFlags_PayloadAutoExpire)) {
+            ImGui::SetDragDropPayload("KE_SCENE_PRIM", row.path.c_str(), row.path.size() + 1);
+            ImGui::Text("Move %s", row.path.c_str());
             ImGui::EndDragDropSource();
         }
-        dropTarget(path);
+        if (row.acceptsChildren)
+            dropTarget(row.path);
     }
 
     std::pair<std::string, std::string> takeMove() {
         return std::exchange(_move, {});
+    }
+
+    // Expand once per selection, preserving searches and manual collapses.
+    void revealSelection(std::string_view path) {
+        if (filtering() || path == _lastSelection)
+            return;
+        _lastSelection = path;
+        const auto slash = path.rfind('/');
+        _reveal = slash == path.npos ? std::string_view{} : path.substr(0, slash);
     }
 
     void revealParent(const std::string& path) {
@@ -153,7 +173,7 @@ class SceneTree {
     }
 
     std::pair<std::string, std::string> _move;
-    std::string _reveal;
+    std::string _lastSelection, _reveal;
     char _filter[128] = {};
     std::string _pendingDelete;
     size_t _descendants = 0;

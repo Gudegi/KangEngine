@@ -27,8 +27,13 @@ class MotionSequencerPanel : public Panel {
     void setMotion(std::string motionName, int numFrames, double fps);
     void setMotions(std::vector<std::string> motionNames,
                     std::vector<int> numFrames, std::vector<double> fps);
+    void replaceMotionTracks(std::vector<std::string> names,
+                             std::vector<int> frames, std::vector<double> rates,
+                             double hiddenDuration);
     void clearMotions();
     void setMotionName(std::string name);
+    void setMotionColorIndex(size_t track, size_t color) { _tracks.at(track).colorIdx = color; }
+    void setResultTrack(std::string name, std::optional<std::pair<int, int>> frames, size_t color);
     // Identifies a track set even when a replacement has the same name and frame grid.
     uint64_t motionId() const { return _motionId; }
     void setCurrentTime(double time);
@@ -51,7 +56,10 @@ class MotionSequencerPanel : public Panel {
     bool loop() const { return _loop; }
     // Inclusive zero-based frames; applies only while playing with Loop enabled.
     void setLoopRange(int startFrame, int endFrame);
-    void clearLoopRange() { _loopRange.reset(); }
+    void clearLoopRange() {
+        _loopRange.reset();
+        _viewerRange.reset();
+    }
     std::optional<std::pair<int, int>> loopRange() const { return _loopRange; }
     // Exclusive end time includes the full duration of the last frame.
     std::optional<std::pair<double, double>> loopRangeTimes() const;
@@ -116,7 +124,7 @@ class MotionSequencerPanel : public Panel {
     }
     const UI::KeyInput& keyInput() const { return _keyInput; }
     // Draw inside the caller's window and return the active track and press edge.
-    std::pair<std::string, bool> buildTimeline();
+    std::pair<std::string, bool> buildTimeline(int* motionTrack = nullptr);
     // For custom timeline UIs, call once after ImGui::NewFrame().
     void handlePlaybackShortcuts();
     static bool hasPlaybackFocus();
@@ -128,7 +136,7 @@ class MotionSequencerPanel : public Panel {
     float logicalPx(float value) const;
     float trackHeight() const;
     void fitVisibleValues(UI::TimelineCurve& curve) const;
-    std::pair<std::string, bool> drawTimeline(float rowHeight);
+    std::pair<std::string, bool> drawTimeline(float rowHeight, int* motionTrack = nullptr);
     void processPlaybackShortcuts(bool accelerate, bool togglePlayback);
     void emitPlayingChanged();
 
@@ -137,7 +145,9 @@ class MotionSequencerPanel : public Panel {
         std::string name;
         int start;
         int end;
-        double period;
+        // A solved excerpt shares its source clock and has no independent loop.
+        std::optional<double> period;
+        size_t colorIdx = 0;
     };
     std::vector<MotionTrack> _tracks{{"Motion", 0, 0, 1.0 / 30.0}};
     UI::ContactRows _contacts;
@@ -159,6 +169,12 @@ class MotionSequencerPanel : public Panel {
     bool _playbackManaged = false;
     bool _loop = true;
     std::optional<std::pair<int, int>> _loopRange;
+    // A shorter or slower visible clip can temporarily clip or round the timeline.
+    // Each explicit seek, range edit or pan replaces only its own saved seconds.
+    std::optional<double> _viewerTime;
+    std::optional<std::pair<double, double>> _viewerRange;
+    std::optional<std::pair<double, double>> _viewerView;
+    int _lastCursor = -1;
     bool _fitToContent = true;
     float _visibleFrames = 0;
     bool _expanded = true;
@@ -168,6 +184,7 @@ class MotionSequencerPanel : public Panel {
     bool _showProgressBar = false;
     float _overlayWidthRatio = 0.70f;
     float _legendWidth = 200.0f;
+    bool _autoMotionLegend = true;
     float _timeScale = 1.0f;
     UI::TimelineShortcuts _shortcuts;
     int _lastPlaybackShortcutFrame = -1;

@@ -18,6 +18,22 @@ void NativeRenderExtension::setViewportSize(int width, int height) {
     _rasterizer->setViewportSize(width, height);
 }
 
+void NativeRenderExtension::recordViewportGradient(Backend::RenderPassEncoder& pass) {
+    if (!_gradient) {
+        ShaderLibrary shaders;
+        SceneHookPipelineDesc desc;
+        desc.label = "viewport_gradient";
+        desc.depthTest = false;
+        desc.blend = SceneHookBlendMode::Alpha;
+        desc.shader = shaders.loadGraphics(
+            _device->getBackendType(), getAssetPath("shaders/rhi/gl/fullscreen.vs"),
+            getAssetPath("shaders/rhi/gl/viewport_gradient.fs"),
+            getAssetPath("shaders/rhi/webgpu/viewport_gradient.wgsl"));
+        _gradient = createSceneHookPipeline(desc);
+    }
+    FullscreenPass::record(pass, _gradient.get(), _viewportWidth, _viewportHeight);
+}
+
 std::unique_ptr<Backend::Texture> NativeRenderExtension::createTexture(
     const Scene::TextureSourceResource& source) {
     source.validate();

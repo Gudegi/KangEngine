@@ -146,13 +146,6 @@ bool isSelectablePrim(const Scene::Prim* prim) {
     return !selection || selection->isSelectable();
 }
 
-bool isManipulatablePrim(const Scene::Prim* prim) {
-    if (!prim)
-        return false;
-    auto selection = prim->getSelectionComponent();
-    return !selection || selection->isManipulatable();
-}
-
 bool allowsForceDragPick(const RayPickResult& pick,
                          bool externalForceDragEnabled) {
     if (!pick.hit)
@@ -1350,14 +1343,19 @@ void App::executeFrame(bool update, bool displayPaced) {
         frameGuard.device = _graphicsDevice.get();
         _graphicsDevice->beginFrame();
     }
+    const bool editorViewportMode =
+        !_hideUI && _panelManager.getLayoutMode() == UILayoutMode::Editor;
+    if (_sceneAuthoring && getRasterizer()) {
+        // Respect custom clear colors, authored environments and standalone viewers.
+        _renderer.native().viewportGradient = editorViewportMode && editorTheme().brand &&
+            _renderer.settings().background.backgroundColor == ViewportPanel::defaultBackground;
+    }
     _renderer.beginFrame();
     {
         auto scope = profile.cpuScope("render/scene");
         coreRender();
         this->render();
     }
-    const bool editorViewportMode =
-        !_hideUI && _panelManager.getLayoutMode() == UILayoutMode::Editor;
     _renderer.endFrame(_renderer.capabilities().selectionOutline
                            ? _interaction.selection()
                            : RayPickResult{},
@@ -1560,11 +1558,14 @@ void App::processPlaybackHotkeys() {
     // Consume key edges even while editing, so held keys do not fire on focus
     // loss.
     if (!_hideUI && ImGui::GetCurrentContext()) {
-        // A comparison button keeps focus in the viewport, above the image.
-        const bool playbackFocus = mode == PlaybackMode::Motion &&
-            (MotionSequencerPanel::hasPlaybackFocus() ||
-             (spacePressed && _editorViewportPanel && _editorViewportPanel->isOpen() &&
-              _editorViewportPanel->isFocused()));
+        // The viewport also owns its comparison header and the margins around a
+        // fitted image. Keep mouse picking restricted to the image itself.
+        const bool viewportFocus = _editorViewportPanel && _editorViewportPanel->isOpen() &&
+                                   _editorViewportPanel->isFocused();
+        const bool playbackFocus = preview
+            ? viewportFocus && getUILayoutMode() == UILayoutMode::Editor
+            : mode == PlaybackMode::Motion &&
+              (MotionSequencerPanel::hasPlaybackFocus() || (spacePressed && viewportFocus));
         const bool captured = playbackFocus ? _io->remoteWidgetActive || widgetOwnsKeyboard()
                                             : isKeyboardInputCaptured();
         if (captured || _gizmo.isUsing() ||
@@ -1934,8 +1935,9 @@ void App::renderViewMenu() {
     if (editor) {
         if (!_editorViewportPanel || !_editorViewportPanel->isOpen())
             return;
-        origin = _editorViewportPanel->imageMin();
-        size = _editorViewportPanel->imageSize();
+        const auto bounds = _editorViewportPanel->toolBounds();
+        origin = bounds.first;
+        size = bounds.second;
     }
     auto* colliders = sceneColliders();
     // The undocked scene fills the framebuffer behind floating panels.
@@ -3057,14 +3059,14 @@ Scene::Prim* App::manipulationTarget(const RayPickResult& result) const {
     // ExternalBuffer instances are pickable, but only their producer can move
     // them.
     if (!result.hit || result.transformSource != TransformSource::SceneGraph ||
-        !isManipulatablePrim(result.prim))
+        !Scene::isManipulatablePrim(result.prim))
         return nullptr;
     auto* target = result.prim->resolveManipulationTarget();
     // Only explicit control groups accept gizmo edits in a preview subtree.
     if (isPreviewPrim(result.prim) &&
         (!target || target->getManipulationPolicy() != Scene::ManipulationPolicy::Root))
         return nullptr;
-    return isManipulatablePrim(target) && target->isActiveInHierarchy()
+    return Scene::isManipulatablePrim(target) && target->isActiveInHierarchy()
                ? target
                : nullptr;
 }

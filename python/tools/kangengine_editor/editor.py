@@ -284,8 +284,8 @@ class Editor(MotionTools, SceneEditor):
                 lambda: owner()._draw_viewport("draw_viewport_overlay"),
             )
             if not self.args.studio:
-                self.set_background_color(ke.Vec4(0.035, 0.046, 0.074, 1.0))
-                if self.args.path is None and self.args.edit is None and not self.args.retarget:
+                self._set_editor_background()
+                if self.args.path is None and self.args.edit is None:
                     self._show_grid()
         if self.args.path is not None:
             if self._interactive_start:
@@ -323,21 +323,34 @@ class Editor(MotionTools, SceneEditor):
             stage.set_lighting(self, stage.mode)
 
     def _show_grid(self):
-        # One persistent batch in the empty Z-up viewport, outside the scene file.
         import numpy as np
 
-        radius = 12
-        ticks = np.arange(-radius, radius + 1, dtype=np.float32)
-        starts = np.column_stack((ticks, np.full_like(ticks, -radius), np.zeros_like(ticks)))
+        # One persistent batch in meters. Fade the subdivisions before the
+        # meter lines so distant cells don't shimmer during camera motion.
+        radius, step = 12, 0.5
+        ticks = np.arange(-radius, radius + 0.25, 0.25, dtype=np.float32)
+        along = np.arange(-radius, radius, step, dtype=np.float32)
+        x, y = np.meshgrid(ticks, along)
+        distance_sq = x**2 + (y + step * 0.5)**2
+        major = x % 1 == 0
+        fade = np.maximum(0, 1 - distance_sq / np.where(major, radius**2, 4**2)) ** 3
+        alpha = fade * np.where(x == 0, 0.33, np.where(major, 0.24, 0.12))
+        visible = alpha >= 2 / 255
+        x, y = x[visible], y[visible]
+        starts = np.column_stack((x, y, np.zeros_like(x)))
         ends = starts.copy()
-        ends[:, 1] = radius
-        colors = np.full((2 * len(ticks), 4), (0.12, 0.15, 0.21, 1.0), np.float32)
-        colors[radius] = ke.preset_rgba(ke.ColorType.SEA_GREEN)
-        colors[len(ticks) + radius] = ke.preset_rgba(ke.ColorType.PASTEL_RED)
-        self.log_debug_lines(
-            self.GRID_PATH, np.vstack((starts, starts[:, [1, 0, 2]])),
-            np.vstack((ends, ends[:, [1, 0, 2]])), colors,
-        )
+        ends[:, 1] += step
+        colors = np.full((2, x.size, 4), (0.125, 0.152, 0.175, 1.0), np.float32)
+        y_up = self.up_axis == ke.UpAxis.Y
+        colors[0, x == 0, :3] = (0.12, 0.20, 0.37) if y_up else (0.115, 0.287, 0.202)
+        colors[1, x == 0, :3] = (0.335, 0.145, 0.138)
+        colors[..., 3] = alpha[visible]
+
+        def on_floor(points):
+            lines = np.vstack((points, points[:, [1, 0, 2]])) * self.preview_units_per_meter
+            return lines[:, [0, 2, 1]] if y_up else lines
+
+        self.log_debug_lines(self.GRID_PATH, on_floor(starts), on_floor(ends), colors.reshape(-1, 4))
 
     def _setup_workspaces(self) -> None:
         from .rendering.render_output import RenderOutput

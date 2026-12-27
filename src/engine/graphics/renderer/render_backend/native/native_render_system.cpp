@@ -539,6 +539,9 @@ void NativeRenderSystem::beginFrame() {
     auto encoder = _device.createCommandEncoder();
     auto pass = encoder->beginRenderPass(_sceneClearTarget.get(),
                                          _device.profilePass("render/clear"));
+    if (_renderer.native().viewportGradient && _viewSettings.mode == RenderViewMode::RGB &&
+        !_rasterizer->transparentBackground())
+        _renderer.native().recordViewportGradient(*pass);
     pass->end();
     auto commands = encoder->finish();
     _device.submit(*commands);

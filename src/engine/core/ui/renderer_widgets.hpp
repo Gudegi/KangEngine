@@ -35,6 +35,7 @@ struct ViewportTools {
     bool edit;
     bool force;
     bool scale = true;
+    const char* editRestriction = "Stop the physics preview before editing";
 };
 
 InteractionMode transformMenuBar(InteractionMode mode, GizmoController& gizmo,
@@ -42,7 +43,8 @@ InteractionMode transformMenuBar(InteractionMode mode, GizmoController& gizmo,
 InteractionMode viewportToolbox(ImVec2 origin, ImVec2 size,
                                 InteractionMode mode, GizmoController& gizmo,
                                 ViewportTools enabled,
-                                const char* cameraLabel = nullptr);
+                                const char* cameraLabel = nullptr,
+                                ImVec2* bottomToolSize = nullptr);
 
 // The host supplies platform metrics and scene commands. Renderer settings,
 // counters and their ImGui controls have the same owner on both platforms.
@@ -52,6 +54,8 @@ void performance(Renderer& renderer, int& statistic, int& window,
 constexpr float maxMoveSpeed = 500.f;
 constexpr float minOutlineRadius = 1.f;
 constexpr float maxOutlineRadius = 8.f;
+// Use a hidden ImGui label ("##Name") so the caption can move above narrow inputs.
+const char* debugField(const char* id, float minWidthEm = 6.f);
 bool cameraMoveSpeed(float& speed, const char* label = nullptr, bool relative = false);
 void selectionOutline(SelectionOutlineConfig& config,
                       const char* (*label)(const char*) = nullptr);

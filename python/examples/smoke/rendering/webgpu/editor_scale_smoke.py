@@ -25,13 +25,20 @@ def check_scale(app, directory):
     doc = app.scene_edits.doc
     original = np.asarray(ball.compute_world_matrix()).copy()
 
+    # World is a read-only inspection mode. Switching back restores local editing.
+    draw_frames(app, 3)
+    click(app, 1884, 530)
+    drag_inspector_scale(app, 0, 50)
+    np.testing.assert_array_equal(ball.compute_world_matrix(), original)
+    click(app, 1832, 530)
+
     # Layout at 1920 x 1080. Hit both the scale dots and the axis segments.
     for eye, x, y, dx, dy, axes in (
-        ([0, -4, 1], 800, 575, 30, 0, [0]),
-        ([0, -4, 1], 728, 503, 0, -30, [2]),
-        ([4, 0, 1.8], 786, 575, 30, 0, [1]),
-        ([1, -4, 1.8], 800, 578, 30, 0, [0]),
-        ([0, -4, 1.8], 728, 575, 30, 0, [0, 1, 2]),
+        ([0, -4, 1], 875, 557, 30, 0, [0]),
+        ([0, -4, 1], 795, 477, 0, -30, [2]),
+        ([4, 0, 1.8], 853, 557, 30, 0, [1]),
+        ([1, -4, 1.8], 867, 554, 30, 0, [0]),
+        ([0, -4, 1.8], 795, 557, 30, 0, [0, 1, 2]),
     ):
         app.set_camera_view(position=eye, target=[0, 0, 1])
         draw_frames(app, 3)
@@ -56,7 +63,7 @@ def check_scale(app, directory):
     app.select_prim(ball)
     app.update_and_draw()
     local = np.asarray(ball.compute_local_matrix()).copy()
-    for x, y, buttons in ((728, 575, 0), (728, 575, 1), (748, 560, 1), (748, 560, 0)):
+    for x, y, buttons in ((795, 557, 0), (795, 557, 1), (815, 542, 1), (815, 542, 0)):
         pointer(app, x, y, buttons)
         assert not doc.preview and not app._history_error
         np.testing.assert_array_equal(ball.compute_local_matrix(), local)
@@ -88,19 +95,19 @@ def check_shear(app, ball, directory):
     count = len(doc.history.past)
 
     # An exact zero would lose a basis column. Esc must also leave no edit.
-    for x, buttons in ((1810, 0), (1810, 1), (1710, 1), (1710, 0)):
-        pointer(app, x, 720, buttons)
+    for x, buttons in ((1860, 0), (1860, 1), (1760, 1), (1760, 0)):
+        pointer(app, x, 685, buttons)
     np.testing.assert_array_equal(ball.compute_local_matrix(), before)
-    for x, buttons in ((1530, 0), (1530, 1), (1562, 1)):
-        pointer(app, x, 670, buttons)
+    for x, buttons in ((1700, 0), (1700, 1), (1732, 1)):
+        pointer(app, x, 651, buttons)
     assert doc.preview
     press(app, ke.keys.ESCAPE)
-    pointer(app, 1562, 670, 0)
+    pointer(app, 1732, 651, 0)
     assert len(doc.history.past) == count and not app.project.dirty
     np.testing.assert_array_equal(ball.compute_local_matrix(), before)
 
     # Local Z rotation turns all three columns together around the same origin.
-    drag(app, 1810, 670, 32, 0)
+    drag(app, 1860, 651, 32, 0)
     angle = np.radians(3.2)
     c, s = np.cos(angle), np.sin(angle)
     expected = before.copy()
@@ -134,7 +141,8 @@ def check_import(app):
         draw_frames(app, 4)
         original = app._editor_prim(path)
         before = np.asarray(prim.compute_local_matrix()).copy()
-        click(app, 1550, 620)  # Inspector recovery button
+        # Inspector recovery button
+        click(app, 1640, 632)
         after = np.asarray(prim.compute_local_matrix())
         if path == "/Custom":
             np.testing.assert_allclose(after[:, 0], [np.sqrt(0.75), 0.5, 0, 0], atol=1e-6)

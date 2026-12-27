@@ -15,10 +15,11 @@ _LIGHTING = ("Auto", "Scene", "Environment", "Studio")
 
 def _environment(up_axis):
     key = ke.scene.DirectionalLight()
-    key.direction = ke.Vec3(*stage_vector(up_axis, 0.35, -0.82, 0.45))
-    key.color = ke.Vec3(1.0, 0.94, 0.86)
-    key.ambient = ke.Vec3(0.42, 0.40, 0.36)
-    key.intensity = 1.15
+    # Light the front and side of the subject from above the navigation camera.
+    key.direction = ke.Vec3(*stage_vector(up_axis, -0.50, -1.0, -0.78))
+    key.color = ke.Vec3(1.0, 0.97, 0.94)
+    key.ambient = ke.Vec3(0.19, 0.20, 0.22)
+    key.intensity = 2.5
     return key
 
 

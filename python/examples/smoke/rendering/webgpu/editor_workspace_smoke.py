@@ -14,7 +14,7 @@ from kangengine.animation._editing.sample_motion import walking_clip
 from kangengine.app.mcp.control import camera_get
 from kangengine.exports import save_motion_bvh
 import numpy as np
-from preferences_smoke import preferences
+from preferences_smoke import preferences, session
 from remote_ui_smoke import (
     capture, click, click_button, isolated_preferences, pointer, preferences_path, press, widget_position,
 )
@@ -76,7 +76,7 @@ def drag(app, x, y, dx, dy):
 
 def drag_inspector_scale(app, axis, dx):
     # The native Inspector uses three equal-width fields in the FHD Layout workspace.
-    drag(app, (1530, 1660, 1810)[axis], 720, dx, 0)
+    drag(app, (1716, 1792, 1868)[axis], 680, dx, 0)
 
 
 def check_gizmo_drag(app, prim, x, y, dx, dy):
@@ -839,8 +839,8 @@ def check_scene_gestures(app, directory):
     finish_project(app)
     original = app._editor_prim(path)
     # Native controls in the fixed FHD Layout preset, in screen pixels.
-    gizmo_x = (785, 575)
-    inspector_position_x = (1530, 616)
+    gizmo_x = (842, 558)
+    inspector_position_x = (1700, 617)
     drag_pixels = 32
     for x, y in (gizmo_x, inspector_position_x):
         drag(app, x, y, drag_pixels, 0)
@@ -1146,10 +1146,16 @@ def toggle_addon(app, name):
     click(app, x + 8, y + 7)
 
 
-def open_addons(app):
+def open_addons(app, *, brand=False):
     draw_frames(app, 3)
-    click(app, 147, 10)  # Settings
-    click(app, 172, 51)  # Add-ons
+    if brand:
+        open_editor_menu(app, "Settings")
+        click(app, 219, 144)
+    else:
+        # Settings
+        click(app, 147, 10)
+        # Add-ons
+        click(app, 172, 58)
     assert app._panel_layout.is_panel_open("Add-ons")
 
 
@@ -1390,18 +1396,54 @@ def check_theme(app, directory):
 
     draw_frames(app, 4)
     original = compare()
+    np.testing.assert_allclose(colors["addon"], np.array([155, 198, 180, 255]) / 255)
     presets = {colors["addon"]}
-    for index in (1, 2, 0):
+    active = 3
+    center_y = app.get_height() // 2
+    for index in (0, 1, 2, 3):
         preferences(app)
-        click(app, 694, 331)  # Theme
-        click(app, 610, 358 + 23 * index)
+        # KE uses taller controls. All four presets keep the same explicit text size.
+        brand = active == 3
+        click(app, 694, center_y - (74 if brand else 94))
+        click(app, 610, center_y - (42 if brand else 67) + 23 * index)
         assert f"theme: {index}" in preferences_path(directory).read_text()
+        active = index
         assert colors["builtin"] == colors["addon"]
         presets.add(colors["addon"])
-        click(app, 766, 620)  # Close
+        # Close
+        click(app, 766, center_y + 195)
         current = compare()
-        assert np.array_equal(current, original) == (index == 0)
-    assert len(presets) == 3
+        assert np.array_equal(current, original) == (index == 3)
+    assert len(presets) == 4
+
+
+def check_scaled_tools(app, text_height):
+    """Exercise the compact toolbar with saved scaling and a narrow dock."""
+    clicks = []
+    metrics = {}
+
+    def draw(_app):
+        metrics["text"] = ke.imgui.calc_text_size("한글")
+        metrics["missing"] = ke.imgui.calc_text_size("??")
+        metrics["accent"] = ui.color("primary")
+        ui.heading("모션 도구")
+        if ui.icon_button("Duplicate", "duplicate"):
+            clicks.append("Duplicate")
+        ke.imgui.begin_disabled(True)
+        if ui.icon_button("Copy", "copy", tooltip="Select a joint to copy"):
+            clicks.append("Copy")
+        ke.imgui.end_disabled()
+        ui.vector3("Translation", [0, 1, 2])
+
+    panels = app.registry.panels
+    panels["Motion Tools"] = replace(panels["Motion Tools"], draw=draw)
+    draw_frames(app, 4)
+    width, height = metrics["text"]
+    assert height == text_height and width > metrics["missing"][0]
+    np.testing.assert_allclose(np.asarray(metrics["accent"]), np.array([155, 198, 180, 255]) / 255)
+    click_button(app, "Copy", colored=True)
+    click_button(app, "Duplicate", colored=True)
+    assert clicks == ["Duplicate"]
 
 
 def check_overflow(app):
@@ -1717,7 +1759,7 @@ def check_joint_rotation(app):
     draw_frames(app, 4)
     # Hover the head while the right hand owns the Inspector and gizmo.
     with patch.object(edit, "hover_label", wraps=edit.hover_label) as describe:
-        pointer(app, 1016, 201, 0)
+        pointer(app, 1010, 254, 0)
         deadline = time.monotonic() + 2
         while not describe.called and time.monotonic() < deadline:
             app.update_and_draw()
@@ -1756,7 +1798,8 @@ def check_joint_rotation(app):
             before = edit.edits
             press(app, ke.keys.SPACE)
             assert not app.playback_controller.playing
-            click(app, 1610, 88)  # Scene path filter at FHD
+            # Scene path filter at FHD
+            click(app, 1630, 88)
             app.send_text_input(text="abc")
             app.update_and_draw()
             assert app.keyboard_input_captured
@@ -1844,6 +1887,95 @@ def check_layout_restore(app, rects, reset):
     assert timeline_rect(app) == rects["Animation"]
 
 
+def animation_tab_placement(layout, name):
+    # The shorter KE title bar changes panel height, but not the saved width or tab order.
+    section = layout.split(f"[Window][{name}##Animation]\n", 1)[1].split("\n\n", 1)[0]
+    fields = dict(line.split("=", 1) for line in section.splitlines())
+    return fields["Size"].split(",", 1)[0], fields["DockId"]
+
+
+def check_ke_dock_restore(app, reset):
+    draw_frames(app, 5)
+    if reset:
+        # Switching themes keeps the taller saved timeline until an explicit reset.
+        assert timeline_rect(app)[3] > app.get_height() / 4
+        open_editor_menu(app, "View")
+        # Reset Dock Layout, with built-in tools only.
+        click(app, 237, 522)
+        draw_frames(app, 5)
+    assert 140 <= timeline_rect(app)[3] <= app.get_height() / 4
+    # Closing View and reopening the editor must both leave Scene Graph in front.
+    click(app, 1630, 88)
+    app.send_text_input(text="Resources")
+    app.update_and_draw()
+    assert app.keyboard_input_captured
+
+
+def check_renderer_debug(app):
+    # In the 1000 x 850 layout, direction and color inputs wrap above the intensity slider.
+    draw_frames(app, 5)
+    click(app, 871, 392)
+    draw_frames(app, 3)
+    speed = app.get_camera_move_speed()
+    drag(app, 904, 549, 35, 0)
+    assert app.get_camera_move_speed() > speed
+    click(app, 954, 763)
+    sun = app.scene.get_prim_at_path("/lights/default_directional")
+    assert sun.get_directional_light().intensity > 6
+
+
+def check_app_panels():
+    # Compare the same selection at 14 px in both standalone modes and the Layout workspace.
+    def sidebar(app):
+        return capture(app)[:, -328:]
+
+    def select_ball(app):
+        ball = app.scene.add_mesh(
+            "/Ball", ke.geometry.create_sphere_data(0.2, 12, 8), app.create_standard_materials().common
+        ).prim
+        ball.set_local_translation([0, 0, 1])
+        app.select_prim(ball)
+        draw_frames(app, 6)
+        return ball
+
+    def compare(app, reference):
+        select_ball(app)
+        panels = sidebar(app)
+        # Scene Graph / Profiler, then Inspector / Renderer Debug and the object header.
+        np.testing.assert_array_equal(panels[34:106], reference[34:106])
+        np.testing.assert_array_equal(panels[474:502], reference[474:502])
+        np.testing.assert_array_equal(panels[505:561, :180], reference[505:561, :180])
+
+    with isolated_preferences(), session(width=1920, height=1080) as app:
+        ball = select_ball(app)
+        reference = sidebar(app).copy()
+        app.set_ui_layout_mode(ke.UILayoutMode.VIEWER)
+        draw_frames(app, 5)
+        np.testing.assert_array_equal(sidebar(app)[34:], reference[34:])
+
+        # World coordinates are read-only. Visibility is still independently editable.
+        drag(app, 1716, 612, 40, 0)
+        np.testing.assert_array_equal(ball.get_local_translation(), [0, 0, 1])
+        for visible in (False, True):
+            click(app, 1884, 784)
+            assert ball.is_visible() == visible and ball.is_active()
+
+        # Each disclosure must reveal its own content, then restore the original row spacing.
+        for row, label in enumerate(("Appearance", "Mesh", "Material", "Object", "Selection", "Attributes")):
+            y = 854 + row * 36
+            click(app, 1620, y)
+            pointer(app, 640, 360, 0)
+            draw_frames(app, 3)
+            assert np.any(sidebar(app)[y + 18:] != reference[y + 18:]), label
+            click(app, 1620, y)
+            pointer(app, 640, 360, 0)
+            draw_frames(app, 3)
+            np.testing.assert_array_equal(sidebar(app)[838:], reference[838:], err_msg=label)
+
+    with isolated_preferences():
+        run_session(["--workspace", "Layout"], compare, reference, width=1920, height=1080)
+
+
 def check_dock_buttons(app):
     draw_frames(app, 5)
     layout = app._panel_layout
@@ -1883,8 +2015,18 @@ def check_ui_assets():
 
 def main():
     check_ui_assets()
+    check_app_panels()
     with isolated_preferences():
         run_session(["--workspace", "Animation"], check_dock_buttons, width=1920, height=1080)
+    with isolated_preferences():
+        run_session(["--workspace", "Animation"], check_renderer_debug)
+    with isolated_preferences() as directory:
+        start = ["--workspace", "Animation"]
+        run_session(start, check_scaled_tools, 14, width=640, height=480)
+        path = preferences_path(directory)
+        path.write_text("theme: 3\nfont_size: 18\nui_scale: 125\n")
+        run_session(start, check_scaled_tools, 22.5)
+
     with isolated_preferences() as directory:
         run_session(["--workspace", "Animation"], check_loading, directory, width=1920, height=1080)
 
@@ -1944,7 +2086,26 @@ def main():
         run_session(start, check_layout_restore, rects, True)
         run_session(start, check_layout_restore, rects, False)
 
-    with isolated_preferences(font_size=14) as directory, patch.object(registry, "ADDON_DIR", directory):
+    with isolated_preferences(font_size=14, theme=0) as directory, patch.object(registry, "entry_points", return_value=[]):
+        start = ["--workspace", "Animation"]
+        run_session(start, draw_frames, 5, width=1920, height=1080)
+        layout_path = preferences_path(directory).with_name("layout.ini")
+        # Recreate the original window captions while keeping the generated dock tree.
+        captions = (("Scene", "Scene Graph"), ("Performance", "Profiler"))
+        original = layout_path.read_text()
+        for old, new in captions:
+            original = original.replace(f"[Window][{new}##Animation]", f"[Window][{old}##Animation]")
+        layout_path.write_text(original)
+        preferences_path(directory).write_text("theme: 3\nfont_size: 14\n")
+        run_session(start, draw_frames, 5, width=1920, height=1080)
+        restored = layout_path.read_text()
+        for old, new in captions:
+            assert animation_tab_placement(restored, new) == animation_tab_placement(original, old)
+
+        for reset in (True, False):
+            run_session(start, check_ke_dock_restore, reset, width=1920, height=1080)
+
+    with isolated_preferences(font_size=14, theme=0) as directory, patch.object(registry, "ADDON_DIR", directory):
         run_session([], check_welcome)
         run_session(["--studio"], check_studio)
         run_session([], check_workspaces, directory)

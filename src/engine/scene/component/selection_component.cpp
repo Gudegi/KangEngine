@@ -1,9 +1,17 @@
 #include "engine/scene/component/selection_component.hpp"
+#include "engine/scene/native/prim.hpp"
 
 #include <utility>
 
 namespace KE {
 namespace Scene {
+
+bool isManipulatablePrim(const Prim* prim) {
+    if (!prim)
+        return false;
+    const auto selection = prim->getSelectionComponent();
+    return !selection || selection->isManipulatable();
+}
 
 SelectionComponent::SelectionComponent(Prim* owner)
     : ComponentBase(owner, "SelectionComponent") {}

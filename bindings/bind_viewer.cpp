@@ -1888,7 +1888,11 @@ void bind_viewer(py::module& m) {
             }
             panel.setKeyTracks(std::move(tracks));
         }, py::arg("tracks"), py::arg("locked") = std::unordered_set<std::string>{})
-        .def("_build_timeline", &MotionSequencerPanel::buildTimeline)
+        .def("_build_timeline", [](MotionSequencerPanel& panel) { return panel.buildTimeline(); })
+        .def("_build_motion_timeline", [](MotionSequencerPanel& panel, int selected) {
+            panel.buildTimeline(&selected);
+            return selected;
+        })
         .def("_set_key_selection", &MotionSequencerPanel::setKeySelection)
         .def("_set_curve", [readSamples](MotionSequencerPanel& panel, CurveSamples values,
                                          std::string unit, int axis, float minSpan,
@@ -2396,6 +2400,9 @@ void bind_viewer(py::module& m) {
                 else
                     render->clearDisplayColor();
             }
+        })
+        .def("_set_editor_background", [](App& app) {
+            app.getRenderer().setBackgroundColor(ViewportPanel::defaultBackground);
         })
         .def("_set_editor_controls", [](App& app, std::function<void()> fileTools,
                                         std::function<bool(Scene::Prim*)> inspect,

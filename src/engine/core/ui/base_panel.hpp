@@ -9,6 +9,7 @@
 #include "scene_tree.hpp"
 #include "camera_view_controls.hpp"
 #include "engine/core/diagnostics/resource_monitor.hpp"
+#include "engine/scene/native/token.hpp"
 #include "engine/scene/types/camera.hpp"
 #include <functional>
 #include <memory>
@@ -66,6 +67,8 @@ class RendererDebugPanel : public Panel {
 class InspectorPanel : public Panel {
   private:
     App* _app;
+    bool _showWorld = false;
+    std::vector<Scene::Token> _attributeNames;
 
   public:
     explicit InspectorPanel(App* app);
@@ -109,6 +112,8 @@ class ViewportPanel : public Panel {
     bool _viewGuizmoCapturesMouse = false;
 
   public:
+    // Linear scene color shared by the editor stage and the viewport margins.
+    static constexpr glm::vec4 defaultBackground{.012f, .014f, .018f, 1.f};
     std::function<std::string(const RayPickResult&)> describeHover;
     std::function<bool()> toolOwnsInput;
     std::function<void()> drawHeader, drawOverlay;
@@ -173,6 +178,10 @@ class ScenePanel : public Panel {
   public:
     ScenePanel(App* app);
     ~ScenePanel();
+    void revealGroup(const std::string& path) {
+        if (!_tree.filtering())
+            _tree.revealParent(path);
+    }
     virtual void buildPanel();
 };
 
