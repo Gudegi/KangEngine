@@ -85,19 +85,23 @@ endif()
 
 ##### Browser assets #####
 # Preserve engine-relative paths in the Emscripten virtual filesystem.
-set(WEB_FONTS
+set(WEB_UI_ASSETS
+    branding/favicon-512.png
+    fonts/Roboto/Roboto-Regular.ttf
+    fonts/Roboto/Roboto-Medium.ttf
+    fonts/Roboto/Roboto-Bold.ttf
     fonts/godoFont/GodoM.ttf
     fonts/IconFont/fa-solid-900.ttf
 )
 set(WEB_SHADER_DIR "shaders/rhi/webgpu")
-foreach(asset IN ITEMS ${WEB_SHADER_DIR} ${WEB_FONTS})
+foreach(asset IN ITEMS ${WEB_SHADER_DIR} ${WEB_UI_ASSETS})
     target_link_options(scene_viewer PRIVATE "--preload-file=${ASSETS_DIR}/${asset}@/assets/${asset}")
 endforeach()
 
-# Repackage shader and font edits even when no C++ object needs rebuilding.
+# Repackage shader and UI edits even when no C++ object needs rebuilding.
 file(GLOB_RECURSE WEB_SHADERS CONFIGURE_DEPENDS "${ASSETS_DIR}/${WEB_SHADER_DIR}/*.wgsl")
-list(TRANSFORM WEB_FONTS PREPEND "${ASSETS_DIR}/" OUTPUT_VARIABLE WEB_FONT_FILES)
-set_property(TARGET scene_viewer APPEND PROPERTY LINK_DEPENDS ${WEB_SHADERS} ${WEB_FONT_FILES})
+list(TRANSFORM WEB_UI_ASSETS PREPEND "${ASSETS_DIR}/" OUTPUT_VARIABLE WEB_UI_FILES)
+set_property(TARGET scene_viewer APPEND PROPERTY LINK_DEPENDS ${WEB_SHADERS} ${WEB_UI_FILES})
 
 configure_file(index.html index.html COPYONLY)
 configure_file(scene_input.js scene_input.js COPYONLY)
@@ -112,6 +116,8 @@ foreach(dependency IN LISTS KANGENGINE_LICENSE_PROJECTS)
     file(COPY "${ENGINE_ROOT}/licenses/${dependency}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/licenses")
 endforeach()
 
+configure_file("${ASSETS_DIR}/fonts/Roboto/LICENSE.txt"
+    "licenses/Roboto/LICENSE.txt" COPYONLY)
 file(COPY "${ASSETS_DIR}/fonts/godoFont/license.txt"
     DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/licenses/godoFont")
 configure_file("${ASSETS_DIR}/fonts/IconFont/LICENSE.txt"

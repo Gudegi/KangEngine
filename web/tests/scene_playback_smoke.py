@@ -101,26 +101,26 @@ def validate(page, output, site, root):
             settle()
         assert page.evaluate("viewer.clip.playing") == playing
     # Actual ImGui input, not DOM replacement controls.
-    click(40, 135)
+    click(32, 124)
     page.wait("viewer.clip.playing && viewer.clip.frame > 1")
-    click(40, 135)
+    click(32, 124)
     page.wait("!viewer.clip.playing")
     paused = page.evaluate("viewer.clip.frame")
     settle()
     assert page.evaluate("viewer.clip.frame") == paused
-    click(83, 135)
+    click(80, 124)
     page.wait(f"viewer.clip.frame === {min(paused + 1, 239)}")
-    click(135, 135)
+    click(130, 124)
     page.wait("viewer.clip.frame === 0")
-    click(165, 135)  # Loop
+    click(174, 121)  # Loop
     page.evaluate("Module._viewer_playback(2, 239); Module._viewer_playback(1, 0)")
     settle()
     page.wait("viewer.clip.frame === 239 && !viewer.clip.playing")
-    click(165, 135)  # Loop
+    click(174, 121)  # Loop
     page.evaluate("Module._viewer_playback(1, 0)")
     page.wait("viewer.clip.frame < 60 && viewer.clip.playing")
     page.evaluate("Module._viewer_playback(0, 0)")
-    click(135, 160)
+    click(135, 158)
     page.wait(
         "viewer.clip.frame > 80 && viewer.clip.frame < 160 && !viewer.clip.playing"
     )
@@ -134,10 +134,13 @@ def validate(page, output, site, root):
     assert not page.evaluate("viewer.clip.playing")
     page.evaluate("Module._viewer_playback(2, 0)")
     page.wait("viewer.clip.frame === 0")
-    click(835, 145)
+    click(835, 123)
     page.screenshot(output / "selected.png")
     selected = shot("selected-baseline")
-    click(892, 865)
+    click(813, 923)  # Material
+    page.screenshot(output / "material.png")
+    click(913, 982)
+    click(813, 913)
     edited = shot("material-edited")
     assert edited != selected, "Local material did not change rendered pixels"
     page.evaluate("Module._viewer_playback(2, 150); Module._viewer_playback(2, 0)")
@@ -145,24 +148,26 @@ def validate(page, output, site, root):
     assert page.evaluate("viewer.selectionVisible"), (
         "Clip keyframes discarded selection"
     )
-    click(835, 145)
+    click(835, 123)
     assert shot("material-after-seek") == edited, (
         "Seeking discarded local material edits"
     )
-    click(784, 954)
+    click(784, 946)
     assert shot("material-reset") == selected
-    drag(753, 722, 70)
-    click(758, 793)
+    drag(776, 597, 70)
+    click(756, 736)
     assert shot("transform-edited") != selected
-    click(784, 954)
+    click(784, 946)
     assert shot("transform-reset") == selected
     # Reveal the shared Renderer Debug light controls.
-    click(820, 454)
-    click(797, 484)
-    click(790, 555)
-    click(792, 604)
+    click(760, 454)
+    click(797, 497)
+    page.screenshot(output / "debug-sections.png")
+    click(790, 535)
+    click(792, 575)
+    click(789, 640)
     page.screenshot(output / "light-controls.png")
-    drag(820, 675, 100)
+    drag(877, 724, 100)
     assert shot("light-edited") != selected, (
         "Local light did not change rendered pixels"
     )

@@ -126,7 +126,6 @@ window.sceneInput = (() => {
         controlRetry = setTimeout(() => connectControls(address), 1000);
     };
   }
-  const message = text => { document.getElementById('status').textContent = text; };
   function apply(buffer) {
     const bytes = new Uint8Array(buffer);
     if (bytes.length < 68 || bytes.length > 64 * 1024 * 1024)
@@ -157,24 +156,23 @@ window.sceneInput = (() => {
     if (stopped) return;
     socket = new WebSocket(address);
     socket.binaryType = 'arraybuffer';
-    socket.onopen = () => message('Connected');
+    socket.onopen = () => viewer.showStatus('Connected');
     socket.onmessage = event => {
       try {
         if (!(event.data instanceof ArrayBuffer)) throw new Error('Expected a binary scene packet.');
         apply(event.data);
         // Echo the exact uint64 sequence bytes; never round identities through Number.
         socket.send(event.data.slice(12, 20));
-        message('Connected');
       } catch (error) {
         stopped = true;
         viewer.inputError = String(error);
-        message(viewer.inputError);
+        viewer.showStatus(viewer.inputError, true);
         socket.close(1003, 'Scene input rejected');
       }
     };
     socket.onclose = () => {
       if (!stopped && viewer.state !== 'failed') {
-        message('Reconnecting…');
+        viewer.showStatus('Reconnecting…', true);
         retry = setTimeout(() => connect(address), 1000);
       }
     };
@@ -208,7 +206,7 @@ window.sceneInput = (() => {
       image.data[i + 3] = 255;
     }
     context.putImageData(image, 0, 0);
-    canvas.toBlob(blob => blob ? download(blob, name) : message('PNG encoding failed'));
+    canvas.toBlob(blob => blob ? download(blob, name) : viewer.showStatus('PNG encoding failed', true));
   }
   function chooseFiles(folder) {
     if (!localReady || importing || stopped) return;
@@ -254,7 +252,7 @@ window.sceneInput = (() => {
         if (choice < 0) return;
         model = roots[choice];
       }
-      message('Opening ' + model);
+      viewer.showStatus('Opening ' + model, true);
       // MEMFS is private to this page. The collector owns decoded data after import.
       for (const [index, file] of files.entries()) {
         const path = '/import/' + paths[index];
@@ -270,10 +268,10 @@ window.sceneInput = (() => {
         throw new Error(viewer.inputError || 'Asset could not be opened.');
       }
       viewer.asset = model;
-      message(status);
+      viewer.showStatus(status);
     } catch (error) {
       viewer.inputError = String(error);
-      message(viewer.inputError);
+      viewer.showStatus(viewer.inputError, true);
     } finally {
       importing = false;
       removeDirectory(fs, '/import');
@@ -298,7 +296,7 @@ window.sceneInput = (() => {
         if (!Module._viewer_physics_start)
           throw new Error('This build has no PhysX. Use the PhysX-enabled viewer.');
         if (!Module._viewer_physics_start()) throw new Error(viewer.inputError || 'PhysX startup failed.');
-        message('PhysX CPU · Shift + drag to pull');
+        viewer.showStatus('PhysX CPU · Shift + drag to pull');
       } else if (parameters.has('stream')) {
         const url = new URL(parameters.get('stream'), location.href);
         if (url.protocol === 'http:') url.protocol = 'ws:';
@@ -315,17 +313,17 @@ window.sceneInput = (() => {
         withBytes(bytes, pointer => {
           if (!Module._viewer_load_clip(pointer, bytes.length)) throw new Error(viewer.inputError);
         });
-        message('Recorded motion loaded');
+        viewer.showStatus('Recorded motion loaded');
       } else if (parameters.has('scene')) {
         const response = await fetch(new URL(parameters.get('scene'), location.href));
         if (!response.ok) throw new Error(`Scene download failed (${response.status}).`);
-        message(openScene(new Uint8Array(await response.arrayBuffer())));
+        viewer.showStatus(openScene(new Uint8Array(await response.arrayBuffer())));
       } else {
         Module._viewer_demo();
       }
     } catch (error) {
       viewer.inputError = String(error);
-      message(viewer.inputError);
+      viewer.showStatus(viewer.inputError, true);
     } finally {
       localReady = !parameters.has('stream') && !(localPhysics && viewer.inputError);
     }

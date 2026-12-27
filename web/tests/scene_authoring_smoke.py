@@ -38,7 +38,7 @@ def validate(page, output, url):
         page.settle()
         return (
             page.screenshot(output / (name + ".png"))
-            .crop((200, 330, 709, 790))
+            .crop((200, 350, 709, 790))
             .tobytes()
         )
 
@@ -48,9 +48,8 @@ def validate(page, output, url):
             "Browser.setDownloadBehavior", behavior="allow", downloadPath=str(folder)
         )
         navigate(1280, 920)
-        click(1178, 52)  # Editor layout
-        click(102, 52)
-        click(144, 120)  # View -> Camera View
+        page.layout("Editor")
+        page.menu("View", 142)  # Camera View
         before = page.screenshot(output / "preview.png")
         preview = (200, 690, 790, 872)
         assert min(visible_colors(before.crop(preview)).values()) > 500
@@ -62,7 +61,7 @@ def validate(page, output, url):
             after.crop((215, 200, 760, 490)).tobytes()
             != before.crop((215, 200, 760, 490)).tobytes()
         )
-        click(659, 659)
+        click(662, 679)
         with Image.open(wait_file(folder / "camera.png")) as capture:
             assert capture.size == (1920, 1080)
             assert (
@@ -71,35 +70,34 @@ def validate(page, output, url):
             )
 
         navigate(1000, 1100)
-        click(793, 192)  # First cube
-        click(156, 52)  # Timeline
+        click(793, 179)  # First cube
+        page.menu("Timeline")  # Timeline
         click(48, 211)  # Key at frame 0
         start = shot("start")
-        click(409, 234)  # Last frame
-        click(813, 763, dx=90)
-        click(753, 836)
+        click(401, 244)  # Last frame
+        click(777, 639, dx=90)
+        click(753, 780)
         click(48, 211)
         end = shot("end")
         assert end != start
-        click(258, 234)
+        click(258, 244)
         middle = shot("middle")
         assert middle != start and middle != end
         # The ruler must follow selection even for tracks of equal length.
         def markers(name):
             page.settle()
-            return page.screenshot(output / f"{name}.png").crop((105, 251, 410, 271)).tobytes()
+            return page.screenshot(output / f"{name}.png").crop((105, 275, 410, 302)).tobytes()
 
         original = markers("first-track")
-        click(793, 216)
+        click(793, 206)
         click(48, 211)
-        click(330, 234)
+        click(330, 244)
         click(48, 211)
-        click(258, 234)
+        click(258, 244)
         assert markers("second-track") != original
-        click(793, 192)
+        click(793, 179)
         assert markers("first-again") == original
-        click(23, 52)
-        click(72, 131)  # File -> Save scene
+        page.menu("File", 116)  # Save scene
         archive = wait_file(folder / "scene.kscene")
         bad = folder / "bad.kscene"
         assert archive.read_bytes().startswith(b"version: 1\n")
@@ -113,12 +111,12 @@ def validate(page, output, url):
         navigate(1000, 1100)
         drop(archive)
         page.wait("viewer.asset === 'scene.kscene'", timeout=5)
-        click(793, 192)
-        click(156, 52)
+        click(793, 179)
+        page.menu("Timeline")
         assert shot("reopened") == middle
-        click(125, 136)
+        click(140, 111)
         assert shot("rewound") == start
-        click(409, 234)
+        click(401, 244)
         assert shot("last") == end
         key("Home")
         assert shot("home") == start
@@ -127,7 +125,7 @@ def validate(page, output, url):
         assert stepped != start
         key("ArrowLeft")
         assert shot("left") == start
-        click(80, 137)
+        click(86, 111)
         assert shot("button") == stepped
         key("End")
         assert shot("end-key") == end
@@ -135,18 +133,18 @@ def validate(page, output, url):
         assert shot("removed") == start
         drop(archive)
         page.settle()
-        click(125, 136)
-        click(36, 137)
+        click(140, 111)
+        click(40, 111)
         time.sleep(0.3)
-        click(36, 137)
+        click(40, 111)
         assert shot("played") != start
         # Animated transforms can change between the pick request and GPU readback.
-        click(36, 137)
+        click(40, 111)
         click(480, 850)
         page.wait("viewer.pickCompleted === 1 && !viewer.selectionVisible", timeout=3)
         click(600, 530)
         page.wait("viewer.pickCompleted === 2 && viewer.selectionVisible", timeout=3)
-        click(36, 137)
+        click(40, 111)
         assert not page.errors and not page.evaluate("viewer.error"), page.errors
     return {
         "adapter": page.evaluate("viewer.adapter"),

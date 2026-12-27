@@ -130,8 +130,7 @@ f 1/1 2/2 3/3 4/4
     page.evaluate(
         "HTMLInputElement.prototype.click = function() { window.picker = this; }"
     )
-    gesture(22, 52)
-    gesture(65, 98)
+    page.menu("File", 76)
     page.wait("window.picker?.webkitdirectory", timeout=3)
     picker = page.call("Runtime.evaluate", expression="picker")["result"]["objectId"]
     page.call("DOM.setFileInputFiles", objectId=picker, files=[str(folder)])
@@ -144,8 +143,7 @@ f 1/1 2/2 3/3 4/4
     page.evaluate("viewer.inputError = ''")
     # Only the downloaded file is supplied when restoring the nested texture.
     page.call("Browser.setDownloadBehavior", behavior="allow", downloadPath=str(root))
-    gesture(23, 52)
-    gesture(70, 131)
+    page.menu("File", 116)
     saved = wait_file(root / "scene.kscene")
     drop(obj, mtl, texture)
     restored = drop(saved)
@@ -199,12 +197,12 @@ end_header
         )
     )
     camera = page.camera()
-    gesture(500, 507)
+    gesture(500, 500)
     page.wait("viewer.selectionVisible", timeout=4)
-    gesture(271, 52)  # Edit Transform
-    gesture(299, 52)  # Scale
-    gesture(500, 507, -35)
-    gesture(243, 52)  # Inspect
+    gesture(115, 17)  # Edit Transform
+    gesture(152, 17)  # Scale
+    gesture(500, 500, -35)
+    gesture(80, 17)  # Inspect
     scaled = np.asarray(page.screenshot(output / "scale.png"))[150:900, 240:710, :3]
 
     def area(image):
@@ -212,10 +210,10 @@ end_header
 
     original = np.asarray(Image.open(output / "robot.urdf.png"))[150:900, 240:710, :3]
     assert area(scaled) < 0.6 * area(original)
-    gesture(271, 52)  # Edit restores the combined move and rotate handles.
+    gesture(115, 17)  # Edit restores the combined move and rotate handles.
     page.screenshot(output / "ring.png")
-    gesture(556, 507, -10, 36)
-    gesture(243, 52)
+    gesture(556, 500, -10, 36)
+    gesture(80, 17)
     rotated = np.asarray(page.screenshot(output / "rotate.png"))[150:900, 240:710, :3]
     assert page.camera() == camera
     assert np.count_nonzero(np.any(rotated != scaled, axis=2)) > 5000
@@ -225,7 +223,7 @@ end_header
     page.wait("viewer.clip.frame === 30")
     pose = np.asarray(page.screenshot(output / "pose.png"))[150:900, 310:710, :3]
     assert np.count_nonzero(pose != first[:, 70:470]) > 5000
-    gesture(135, 135)
+    gesture(146, 130)
     page.wait("viewer.clip.frame === 0")
     # Move off Reset so its tooltip cannot overlap the compared viewport pixels.
     page.call("Input.dispatchMouseEvent", type="mouseMoved", x=600, y=490)
@@ -234,12 +232,11 @@ end_header
         np.asarray(page.screenshot(output / "reset.png"))[150:900, 310:710, :3],
         first[:, 70:470],
     )
-    gesture(40, 135)
+    gesture(40, 130)
     page.wait("viewer.clip.playing && viewer.clip.frame > 1")
     # Both entry points in this folder reuse relative meshes/*.STL paths.
-    for model, row in [("g1_29dof.xml", 452), ("g1_29dof.urdf", 434)]:
-        gesture(22, 52)
-        gesture(65, 98)
+    for model, row in [("g1_29dof.xml", 465), ("g1_29dof.urdf", 445)]:
+        page.menu("File", 76)
         picker = page.call("Runtime.evaluate", expression="picker")["result"][
             "objectId"
         ]

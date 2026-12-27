@@ -102,7 +102,7 @@ def add_robot(path):
 def check_preview(page, output):
     # The right mesh is dynamic. Measure its pixels inside the viewport,
     # independent of the toolbar and the changing performance display.
-    page.gesture(897, 52)  # Editor
+    page.layout("Editor")
     page.settle()
 
     def right_mesh(name):
@@ -118,12 +118,12 @@ def check_preview(page, output):
             page.settle()
 
     original = right_mesh("before")
-    page.gesture(456, 52)  # Play Physics
+    page.gesture(448, 17)  # Play Physics
     page.settle()
     key("Space")
     paused = right_mesh("paused")
     assert np.count_nonzero(paused != original) > 500
-    page.gesture(737, 168)  # /right visibility is locked until Stop.
+    page.gesture(970, 151)  # /right visibility is locked until Stop.
     page.settle()
     np.testing.assert_array_equal(right_mesh("held"), paused)
     key("Space")
@@ -134,15 +134,15 @@ def check_preview(page, output):
     key("Enter")
     key("Enter")
     assert np.any(right_mesh("resumed") != stepped)
-    page.gesture(515, 52)  # Reset
+    page.gesture(528, 17)  # Reset
     np.testing.assert_array_equal(right_mesh("reset"), original)
-    page.gesture(544, 52)  # Stop
+    page.gesture(568, 17)  # Stop
     np.testing.assert_array_equal(right_mesh("stopped"), original)
-    page.gesture(737, 168)
+    page.gesture(970, 151)
     assert np.any(right_mesh("hidden-after-stop") != original)
-    page.gesture(737, 168)
+    page.gesture(970, 151)
     np.testing.assert_array_equal(right_mesh("visible-after-stop"), original)
-    page.gesture(156, 52)  # Close the timeline to give physics the shortcuts.
+    page.menu("Timeline")  # Close the timeline to give physics the shortcuts.
     key("Enter")
     key("Space")
     assert np.any(right_mesh("started") != original)
@@ -154,13 +154,13 @@ def check_preview(page, output):
     key("Enter")
     page.settle()
     assert np.any(right_mesh("restarted") != original)
-    page.gesture(544, 52)
+    page.gesture(568, 17)
     np.testing.assert_array_equal(right_mesh("restored"), original)
 
     # No selection is required. Each switch should affect only its own group.
     def open_inspector():
-        page.gesture(30, 352)
-        page.gesture(92, 369)
+        page.gesture(40, 336)
+        page.gesture(92, 353)
 
     def outlines(name):
         # Close the popup so it cannot hide the static collider.
@@ -174,19 +174,20 @@ def check_preview(page, output):
         return bool(pink.any()), bool(green.any())
 
     open_inspector()
+    page.screenshot(output / "collider-controls.png")
     assert outlines("collider-menu") == (False, False)
-    page.gesture(233, 370)
+    page.gesture(223, 362)
     assert outlines("static") == (True, False)
-    page.gesture(233, 394)
+    page.gesture(223, 396)
     assert outlines("both") == (True, True)
-    page.gesture(233, 370)
+    page.gesture(223, 362)
     assert outlines("dynamic") == (False, True)
-    page.gesture(233, 394)
-    page.gesture(233, 418)
+    page.gesture(223, 396)
+    page.gesture(223, 430)
     assert outlines("simple-static") == (True, False)
-    page.gesture(233, 442)
+    page.gesture(223, 464)
     assert outlines("simple-both") == (True, True)
-    page.gesture(233, 418)
+    page.gesture(223, 430)
     assert outlines("simple-dynamic") == (False, True)
     # Enter must not start physics while a menu owns the keyboard.
     visible = right_mesh("menu-open")
@@ -213,8 +214,7 @@ def validate(page, output, url):
             page.call("Input.dispatchDragEvent", type=event, x=480, y=490, data=data)
 
     def save():
-        page.gesture(23, 52)
-        page.gesture(72, 131)
+        page.menu("File", 116)
         return wait_file(folder / "scene.kscene")
 
     with TemporaryDirectory(dir=output) as tmp:
@@ -228,15 +228,20 @@ def validate(page, output, url):
         drop(path, image)
         page.wait("viewer.asset === 'native.kscene'")
         page.settle()
-        page.gesture(795, 168)
-        page.gesture(899, 858)  # Parent
-        page.gesture(797, 921)  # /group
-        page.gesture(754, 763, dx=60)
-        page.gesture(753, 836)
-        page.gesture(768, 931, dx=-37)  # Stay inside the red channel field.
-        page.gesture(810, 953)  # Metallic
+        page.gesture(795, 151)
+        page.screenshot(output / "before-parent.png")
+        page.gesture(899, 987)  # Parent
+        page.screenshot(output / "parent.png")
+        page.gesture(857, 1061)  # /group
+        page.gesture(775, 639, dx=60)
+        page.gesture(753, 779)
+        page.gesture(775, 1058)  # Material
+        page.scroll(841, 947, 800)
+        page.screenshot(output / "material.png")
+        page.gesture(845, 883, dx=-37)  # Stay inside the red channel field.
+        page.gesture(906, 917)  # Metallic
         page.screenshot(output / "selected.png")
-        page.gesture(156, 52)
+        page.menu("Timeline")
         page.gesture(48, 211)
         edited = save().rename(folder / "edited.kscene")
         read_scene(edited)
@@ -249,7 +254,7 @@ def validate(page, output, url):
         view = page.evaluate("viewer.setOrbit(0, 0, 5); viewer.getCamera()")
         offset = np.subtract(view["position"], view["target"])
         assert offset[1] < 0 and abs(offset[2]) < 1e-5
-        text = save().read_text()
+        text = save().rename(folder / "robot.kscene").read_text()
         assert "parent: base" in text and "child: arm" in text and "lowerLimit: -0.5" in text
 
         assert "position: 0.125" in text and "velocity: -0.25" in text

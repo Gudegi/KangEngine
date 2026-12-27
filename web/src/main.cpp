@@ -122,7 +122,7 @@ EM_BOOL frame(double now, void*) {
                 delete viewer.clip;
                 viewer.sequence = "0";
                 viewer.inputError = "";
-                document.getElementById('status').textContent = 'Local scene';
+                viewer.showStatus('Local scene');
             });
         }
 
