@@ -17,6 +17,35 @@
 
 namespace KE {
 
+namespace {
+
+// With nonnegative weights the transformed influence boxes enclose every
+// blended vertex. Build the bind-pose boxes once, outside the frame loop.
+std::vector<Geometry::AABB> skinInfluenceBounds(const Scene::SkinnedMeshData& skin) {
+    std::vector<Geometry::AABB> bounds(1, Geometry::AABB::empty());
+    for (size_t i = 0; i < skin.mesh.vertices.size(); ++i) {
+        bool weighted = false;
+        for (int j = 0; j < 4; ++j) {
+            const int bone = skin.boneIndices[i][j];
+            const float weight = skin.boneWeights[i][j];
+            if (bone < 0 || weight == 0.0f)
+                continue;
+            const size_t slot = static_cast<size_t>(bone) + 1;
+            if (weight < 0.0f || slot > Scene::MaxSkinningBones)
+                return {};
+            if (slot >= bounds.size())
+                bounds.resize(slot + 1, Geometry::AABB::empty());
+            bounds[slot].expand(skin.mesh.vertices[i]);
+            weighted = true;
+        }
+        if (!weighted)
+            bounds[0].expand(skin.mesh.vertices[i]);
+    }
+    return bounds;
+}
+
+} // namespace
+
 MeshInstancer::Attributes
 MeshInstancer::prepareAttributes(const Scene::MeshData& mesh) {
     const auto count = mesh.vertices.size();
@@ -128,6 +157,7 @@ void MeshInstancer::_setupSkinningAttribs(
             std::to_string(Scene::MaxSkinningBones));
     }
     _hasSkinning = true;
+    _skinBounds = skinInfluenceBounds(skinnedMesh);
 
     std::vector<SkinningVertex> vertices(skinnedMesh.boneIndices.size());
     for (size_t i = 0; i < vertices.size(); ++i)
@@ -1121,6 +1151,24 @@ RayPickResult MeshInstancer::pickInstance(int instanceIndex) const {
     if (i < _worldBounds.size())
         result.bounds = _worldBounds[i];
     return result;
+}
+
+Geometry::AABB MeshInstancer::selectionLocalBounds() const {
+    if (!_hasSkinning)
+        return _localBounds;
+    if (_skinBounds.empty() || _skinBounds.size() > _boneMatrices.size() + 1)
+        return Geometry::AABB::empty();
+
+    // Geometry updates replace the bind positions, so only the updated
+    // whole-mesh box is safe for each influence in that case.
+    auto bounds = Geometry::AABB::empty();
+    for (size_t i = 0; i < _skinBounds.size(); ++i) {
+        if (!_skinBounds[i].isValid())
+            continue;
+        const auto& box = _hasGeometryUpdates ? _localBounds : _skinBounds[i];
+        bounds.expand(i == 0 ? box : Geometry::transformAABB(box, _boneMatrices[i - 1]));
+    }
+    return bounds;
 }
 
 void MeshInstancer::recordInstanceMask(Backend::RenderPassEncoder& pass,

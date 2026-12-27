@@ -838,7 +838,8 @@ void Rasterizer::updateDebugRenderAABB() {
 // Render
 
 void Rasterizer::updateFrameData(const glm::mat4& view, const glm::mat4& proj) {
-    _viewFrustum = Geometry::Frustum::fromViewProjection(proj * view);
+    _viewProjection = proj * view;
+    _viewFrustum = Geometry::Frustum::fromViewProjection(_viewProjection);
 
     const std::array<glm::mat4, 2> camera{view, proj};
     _cameraUBO->setData(camera.data(), sizeof(camera));
@@ -1212,18 +1213,60 @@ RayPickResult Rasterizer::resolvePick(const RenderPickHit& hit) const {
     return result;
 }
 
-void Rasterizer::renderSelectionMaskPass(const RenderPickHit& selection,
-                                         Backend::Framebuffer* target,
-                                         int width, int height) {
+namespace {
+
+glm::vec4 selectionMaskUvBounds(const MeshInstancer& inst, int instanceIndex,
+                                const glm::mat4& viewProjection) {
+    // Keep the full mask for GPU-only transforms without forcing a readback.
+    constexpr glm::vec4 full{0, 0, 1, 1};
+    if (instanceIndex < 0)
+        return {};
+    glm::mat4 model;
+    if (!inst.getInstanceTransform(instanceIndex, model))
+        return full;
+    const auto box = inst.selectionLocalBounds();
+    if (!box.isValid())
+        return full;
+
+    const glm::mat4 clipFromLocal = viewProjection * model;
+    glm::vec2 lower(1.0f), upper(0.0f);
+    int inFront = 0;
+    for (int i = 0; i < 8; ++i) {
+        const glm::vec4 corner(i & 1 ? box.max.x : box.min.x,
+                               i & 2 ? box.max.y : box.min.y,
+                               i & 4 ? box.max.z : box.min.z, 1.0f);
+        const glm::vec4 clip = clipFromLocal * corner;
+        if (clip.w <= 0.0f)
+            continue;
+        ++inFront;
+        const glm::vec2 uv = glm::vec2(clip) * (0.5f / clip.w) + 0.5f;
+        lower = glm::min(lower, uv);
+        upper = glm::max(upper, uv);
+    }
+
+    // Corner projections bound the visible box only if it lies in front
+    // of the eye plane. A crossing can cover the entire viewport.
+    if (inFront == 0)
+        return {};
+    if (inFront < 8)
+        return full;
+    return glm::clamp(glm::vec4(lower, upper), 0.0f, 1.0f);
+}
+
+} // namespace
+
+glm::vec4 Rasterizer::renderSelectionMaskPass(const RenderPickHit& selection,
+                                              Backend::Framebuffer* target,
+                                              int width, int height) {
     if (!target || !selection.hit || selection.handle >= _handleTable.size())
-        return;
+        return {};
 
     MeshInstancer* inst = _handleTable[selection.handle];
     if (!inst || selection.instanceIndex < 0)
-        return;
+        return {};
 
     if (width <= 0 || height <= 0)
-        return;
+        return {};
     int instanceIndex = selection.instanceIndex;
     const auto input = _sceneBridges.find(inst);
     if (input != _sceneBridges.end() && selection.sceneInstanceId != 0) {
@@ -1243,6 +1286,9 @@ void Rasterizer::renderSelectionMaskPass(const RenderPickHit& selection,
     pass->end();
     auto commands = encoder->finish();
     _graphicsDevice->submit(*commands);
+
+    // Follow the instance actually drawn, including any batch compaction.
+    return selectionMaskUvBounds(*inst, instanceIndex, _viewProjection);
 }
 
 // -------------------------------------------------------------------------

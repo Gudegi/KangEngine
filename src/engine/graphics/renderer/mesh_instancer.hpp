@@ -118,6 +118,8 @@ class MeshInstancer {
     std::vector<glm::vec4> _culledColors;
     std::vector<std::pair<Backend::Texture*, int>> _textures;
     std::vector<glm::mat4> _boneMatrices;
+    // Slot 0 holds unweighted vertices. Slot i+1 bounds vertices influenced by bone i.
+    std::vector<Geometry::AABB> _skinBounds;
     std::vector<Scene::Prim*> _instancePrims;
     std::vector<VertexBufferBinding> _vertexBufferBindings;
     ExternalBufferDesc _externalBufferDesc;
@@ -295,6 +297,7 @@ class MeshInstancer {
     bool hasTangents() const { return _hasTangents; }
     bool hasVertexColors() const { return _vertexColors != nullptr; }
     const Geometry::AABB& localBounds() const { return _localBounds; }
+    Geometry::AABB selectionLocalBounds() const;
     const Geometry::Sphere& localSphere() const { return _localSphere; }
     const Geometry::AABB& combinedWorldBounds() const {
         return _combinedWorldBounds;

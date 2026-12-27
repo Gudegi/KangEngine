@@ -19,7 +19,8 @@ class SelectionOutlineProcessor {
   public:
     void init(Backend::GraphicsDevice* device, int width, int height);
     void renderOutlineCompositePass(Backend::Texture* sceneColor,
-                                    Backend::Texture* selectionMask);
+                                    Backend::Texture* selectionMask,
+                                    glm::vec4 maskUvBounds = {0, 0, 1, 1});
     Backend::Texture* getResult();
     Backend::Framebuffer* getOutputFramebuffer();
     void blitToScreen(int width, int height);
@@ -34,6 +35,7 @@ class SelectionOutlineProcessor {
     struct alignas(16) OutlineParams {
         glm::vec4 texelSizeAndRadius{0.0f};
         glm::vec4 color{1.0f};
+        glm::vec4 outlineUvBounds;
     };
 
     Backend::GraphicsDevice* _device = nullptr;

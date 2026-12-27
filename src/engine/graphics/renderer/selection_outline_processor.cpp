@@ -1,6 +1,8 @@
 #include "selection_outline_processor.hpp"
 #include "fullscreen_pass.hpp"
 #include "utils/asset_path.hpp"
+#include <algorithm>
+#include <cmath>
 
 namespace KE {
 
@@ -123,7 +125,8 @@ void SelectionOutlineProcessor::ensurePassBindings(
 }
 
 void SelectionOutlineProcessor::renderOutlineCompositePass(
-    Backend::Texture* sceneColor, Backend::Texture* selectionMask) {
+    Backend::Texture* sceneColor, Backend::Texture* selectionMask,
+    glm::vec4 maskUvBounds) {
     if (!sceneColor || !selectionMask || !_outputTarget || _width <= 0 ||
         _height <= 0)
         return;
@@ -131,11 +134,14 @@ void SelectionOutlineProcessor::renderOutlineCompositePass(
     ensurePassBindings(sceneColor, selectionMask);
     auto scope =
         _device->profileContext()->cpuScope("render/selection_outline");
+    const float radius = std::clamp(std::ceil(_config.radius), 1.0f, 8.0f);
+    const glm::vec2 texel(1.0f / _width, 1.0f / _height);
+    // Cover the outer edge and allow one pixel for rasterization rounding.
+    const auto margin = texel * (radius + 1.0f);
     OutlineParams params;
-    params.texelSizeAndRadius =
-        glm::vec4(1.0f / static_cast<float>(_width),
-                  1.0f / static_cast<float>(_height), _config.radius, 0.0f);
+    params.texelSizeAndRadius = glm::vec4(texel, radius, 0.0f);
     params.color = _config.color;
+    params.outlineUvBounds = maskUvBounds + glm::vec4(-margin, margin);
     _paramsBuffer->setData(&params, sizeof(params));
 
     auto encoder = _device->createCommandEncoder();
