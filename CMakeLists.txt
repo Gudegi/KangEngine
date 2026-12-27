@@ -250,8 +250,10 @@ target_link_libraries(engine_core PRIVATE ke_onetbb yaml-cpp::yaml-cpp Threads::
 if(APPLE)
     enable_language(OBJCXX)
     target_sources(engine_core PRIVATE
+        ${SRC_DIR}/engine/core/window/mac_editor.mm
         ${SRC_DIR}/engine/core/window/mac_dock_icon.mm)
     set_source_files_properties(
+        ${SRC_DIR}/engine/core/window/mac_editor.mm
         ${SRC_DIR}/engine/core/window/mac_dock_icon.mm
         PROPERTIES COMPILE_OPTIONS "-std=c++17;-fobjc-arc")
     target_link_libraries(engine_core PRIVATE "-framework AppKit")

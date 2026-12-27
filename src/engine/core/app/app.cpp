@@ -1175,12 +1175,18 @@ void App::executeFrame(bool update, bool displayPaced) {
     _viewMatrix = frameCamera.getViewMatrix();
     _projectionMatrix = frameCamera.getProjMatrix();
 
+    const bool drawUI = !_hideUI || _showExitConfirmation || _uiReadback;
+    if (!_hideUI && !_preferences)
+        _preferences = std::make_unique<Preferences>(*this);
+    if (drawUI && _preferences)
+        _preferences->beforeFrame();
+#ifdef __APPLE__
+    // Use the same theme for the native controls and the ImGui toolbar.
+    if (getWindow())
+        _panelManager.syncMacWindow(_hideUI ? nullptr : getWindow(), editorNavigation());
+#endif
     // ImGui::NewFrame() must come before any ImGui widget calls
-    if (!_hideUI || _showExitConfirmation || _uiReadback) {
-        if (!_hideUI && !_preferences)
-            _preferences = std::make_unique<Preferences>(*this);
-        if (_preferences)
-            _preferences->beforeFrame();
+    if (drawUI) {
         // Remote shortcuts run after widgets. Remember who owned the key before
         // NewFrame can dismiss a popup or deactivate a text field.
         _io->remoteWidgetActive = _uiReadback && !_hideUI && widgetOwnsKeyboard();
@@ -1390,7 +1396,7 @@ void App::executeFrame(bool update, bool displayPaced) {
     }
 
     // Compose panels onto the window or the remote UI target.
-    if (!_hideUI || _showExitConfirmation || _uiReadback) {
+    if (drawUI) {
         auto uiScope = profile.cpuScope("render/ui");
         if (_uiReadback && !editorViewportMode) {
             const bool topDown = presentedImageTopDown();

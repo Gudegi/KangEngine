@@ -16,6 +16,9 @@ PanelManager::PanelManager() : _fontSize(panelFontSize) {}
 PanelManager::~PanelManager() { shutdown(); }
 
 void PanelManager::shutdown() {
+#ifdef __APPLE__
+    macEditor.reset();
+#endif
     if (_initialized) {
         _renderer.reset();
         if (ImGui::GetIO().BackendPlatformUserData)
@@ -27,6 +30,15 @@ void PanelManager::shutdown() {
     }
     clearPanels();
 }
+
+#ifdef __APPLE__
+void PanelManager::syncMacWindow(GLFWwindow* window, bool projectMenus) {
+    if (!_theme.brand || !window)
+        macEditor.reset();
+    else if (!macEditor && glfwGetWindowAttrib(window, GLFW_VISIBLE))
+        macEditor = std::make_unique<MacEditor>(window, projectMenus, *this);
+}
+#endif
 
 void PanelManager::init(GLFWwindow* window, Backend::GraphicsDevice* device) {
     IMGUI_CHECKVERSION();

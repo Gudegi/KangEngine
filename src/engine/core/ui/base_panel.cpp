@@ -2098,6 +2098,10 @@ void MenuBarPanel::buildPanel() {
     const bool brand = _app && editorTheme().brand;
     if (EditorWidgets::beginToolbar(brand)) {
         if (brand) {
+#ifdef __APPLE__
+            if (const auto& native = _app->_panelManager.macEditor)
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + native->layoutTitlebar(ImGui::GetWindowHeight()));
+#endif
             loadLogo();
         }
         const bool authoring = _app && _app->_sceneAuthoring;
@@ -2140,6 +2144,24 @@ void MenuBarPanel::buildPanel() {
         const auto& io = ImGui::GetIO();
         const bool available = !io.WantTextInput && !ImGui::IsAnyItemActive() &&
                                !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+#ifdef __APPLE__
+        if (_app) {
+            auto& layout = _app->_panelManager;
+            if (auto& native = layout.macEditor) {
+                const auto action = native->takeCommand(available, editable);
+                if (action == "exit")
+                    exitRequested = true;
+                else if (action == "preferences")
+                    _app->_preferences->openWindow();
+                else if (action == "help")
+                    _app->_showShortcutHelp = !_app->_showShortcutHelp;
+                else if (action == "reset")
+                    layout.resetLayout();
+                else if (!action.empty() && editable && _app->_editorAction)
+                    _app->_editorAction(action, "");
+            }
+        }
+#endif
         if (exitRequested && _app && (!_app->_editorAction || !_app->_editorAction("exit", "")))
             _app->requestClose();
         if (_app && _app->_editorAction) {
@@ -2219,6 +2241,14 @@ void MenuBarPanel::buildPanel() {
 #endif
             }, _app->_preferences->showFPS(),
                mode == App::PlaybackMode::Simulation || mode == App::PlaybackMode::Preview);
+#ifdef __APPLE__
+            if (auto& native = panels.macEditor) {
+                const bool enabled = brand && !ImGui::IsAnyItemActive() &&
+                                     !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+                native->setDragAreas(panels.toolbarGaps, ImGui::GetWindowHeight(),
+                                     EditorWidgets::toolbarInset(), enabled);
+            }
+#endif
         }
 
         ImGui::EndMainMenuBar();
