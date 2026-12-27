@@ -6,6 +6,8 @@ from kangengine import imgui
 
 from .. import ui
 
+_FILE_SHORTCUTS = {"save": ui.SAVE_SHORTCUT, "save_as": ui.SAVE_AS_SHORTCUT}
+
 
 def register(editor):
     editor.register_panel("Motion Tools", draw_tools, menu_order=1)
@@ -41,6 +43,7 @@ def process_open_dialog(app):
         app._panel_layout.select_workspace("Animation")
         app.activate("Viewer")
         app._ensure_motion_tools()
+        app._skeletal_inputs()
         app.skeletal_path = path
         app._try_load("skeletal")
 
@@ -48,16 +51,9 @@ def process_open_dialog(app):
 def draw_file_menu(app):
     project = app.tools.get("Edit")
     available = not app._document_busy() and not app.files.job and not app.loading.job
-    for action, title, shortcut in (
-        ("new", "New Project", None),
-        ("project", "Open Project...", None),
-        ("scene", "Open Scene...", None),
-        ("save", "Save Project", ui.SAVE_SHORTCUT),
-        ("save_as", "Save Project As...", ui.SAVE_AS_SHORTCUT),
-        ("export", "Export Scene...", None),
-    ):
-        if imgui._menu_item(title, available, shortcut):
-            app.files.request(action)
+    for action, title in imgui._project_file_items.items():
+        if imgui._menu_item(title, available, _FILE_SHORTCUTS.get(action)):
+            app._editor_action(action, "")
     if app.project.source and imgui._menu_item("Export USD Layer...", available):
         app.files.request("layer")
     remote = app.files.remote
@@ -86,42 +82,58 @@ def draw_file_menu(app):
         app.files.request("remove")
 
 
-def draw_playback(app):
-    ui.heading("Playback")
-    scene = app.scene_edits.timeline
-    if scene.active:
-        ui.property_row("Source", "Scene")
-        ui.property_row("State", "Playing" if scene.panel.is_playing() else "Paused")
-        ui.property_row("Frame", f"{app.scene_frame} / {app.scene_end_frame}")
-        ui.hint("Select a track or scene object. Use Space to play or pause.")
+def draw_motion_inspector(app):
+    if app.scene_edits.timeline.active:
+        ui.heading("Scene")
+        ui.hint("Select an object in Scene Graph to inspect its properties.")
         return
-    if app.sequencer is None or not app.clips:
-        ui.hint("Open a character motion or load a robot in Motion Tools.")
-        ui.section("Controls")
-        ui.property_row("Play / pause", "Space in viewport")
-        ui.property_row("Scrub", "Drag the timeline ruler")
-        ui.property_row("Loop", "Timeline > Range")
+    clip = app.selected_clip
+    if clip is None:
+        ui.heading("Motion")
+        ui.hint("Open a motion in Motion Tools.")
         return
-    if not app.playback_controller.has_targets:
-        ui.status("Enable Show on a clip to resume playback.", "warning")
-        return
-    panel = app.sequencer
-    ui.property_row("State", "Playing" if panel.is_playing() else "Paused")
-    ui.property_row("Time", f"{panel.current_time():.3f} s")
-    for slot, label in (("skeletal", "Character"), ("articulation", "Robot")):
-        clip = app.clips.get(slot)
-        if clip is None or not clip.visible:
-            continue
-        frame = app.preview_frame(clip.visual)
-        last = clip.motion.num_frames() - 1
-        ui.section(label)
-        if slot == "skeletal" and app.mirror.enabled:
-            ui.property_row("Preview", "Mirrored")
-        ui.property_row("Source frame", f"{frame} / {last}")
-        ui.progress(frame / last if last else 1.0)
-        ui.property_row("Joints", str(clip.motion.num_joints()))
-        ui.property_row("Source", str(clip.source))
-    ui.hint("Space to play or pause with the viewport focused.")
+
+    from ..animation.motion_units import source_unit
+    from ..animation.retarget_editor_common import coordinate_label
+
+    # The timeline ruler can have a different frame rate from the selected clip.
+    motion = clip.motion
+    brand = imgui._editor_brand()
+    single = brand and len(app.clips) == 1
+    if not clip.shown:
+        detail = "Hidden"
+    elif single:
+        detail = "Articulation motion" if clip.model else "Skeleton motion"
+    else:
+        frame = app.sequencer._source_frame(motion.num_frames(), motion.fps())
+        detail = f"Source frame  {frame} / {motion.num_frames() - 1}"
+    badge = clip.source.suffix[1:].upper()
+    if brand:
+        imgui._motion_header(clip.label, detail, badge, joint=clip.mirror is not None, model=clip.model is not None)
+    else:
+        ui.summary(clip.label, detail, badge=badge, tone="selected")
+
+    ui.section("Source")
+    if clip.mirror and clip.mirror.enabled:
+        ui.property_row("Preview", "Mirrored")
+    ui.property_row("Axes", coordinate_label(clip.coordinates))
+    ui.property_row("Unit", source_unit(clip.source_scale) or f"{clip.source_scale:g} m / unit")
+    if clip.import_note:
+        ui.status(clip.import_note, "selected")
+    if not brand or imgui._editor_disclosure("Clip details", secondary=True, open=not single):
+        if not brand:
+            ui.section("Clip details")
+        if clip.model:
+            ui.property_row("Model", clip.model.name)
+        ui.property_row("Duration", f"{motion.duration():.2f} s")
+        ui.property_row("Frame rate", f"{motion.fps():g} fps")
+        ui.property_row("Joints", str(motion.num_joints()))
+    if (clip.imported or clip.model) and imgui._editor_disclosure("File paths", secondary=True):
+        ui.property_row("Motion", str(clip.source))
+        if clip.model:
+            ui.property_row("Model", str(clip.model))
+            if clip.model_import.angle_config_path and clip.source.suffix.lower() != ".npz":
+                ui.property_row("Config", clip.model_import.angle_config_path)
 
 
 def draw_inspector(app, prim):
@@ -157,9 +169,15 @@ def _project_actions(app, project):
         if ui.button("Resume Editing", "primary", wide=True):
             app.activate("Edit")
         return
-    clip = app.clips.get("skeletal") if app.sequencer is not None else None
+    clip = app.skeletal_clip
     open_label = "Open for Editing..."
-    if clip and clip.visible:
+    if not clip and imgui._editor_brand():
+        if imgui._action_row(open_label, "folder", "Open a BVH, FBX or saved NPZ project"):
+            choose_motion(app, edit=True)
+        if imgui._action_row("Edit a Walk", "edit", "Start with the sample walk"):
+            app.open_motion()
+        return
+    if app.active != "Viewer" and clip and clip.visible:
         edit_label = "Edit Original" if app.mirror.enabled else "Edit Motion"
         actions = ui.ButtonRow((edit_label, open_label))
         if actions.button(edit_label, "primary", tooltip="Start editing the source clip at the current frame"):
@@ -175,25 +193,27 @@ def _project_actions(app, project):
 
 def draw_tools(app):
     project = app.tools.get("Edit")
+    brand = imgui._editor_brand()
     if app.active == "Edit":
-        ui.heading("Motion Editor")
+        if not brand:
+            ui.heading("Motion Editor")
         if project.pending is not None:
+            if brand:
+                project.draw_summary()
             project.draw("Motion Tools")
             return
-        ui.align_end(("Back to Viewer",))
-        if ui.button("Back to Viewer", "quiet", tooltip="Pause this project and return to the viewer"):
-            app.activate("Viewer")
-            return
+        if not brand:
+            ui.align_end(("Back to Viewer",))
+            if ui.button("Back to Viewer", "quiet", tooltip="Pause this project and return to the viewer"):
+                app.activate("Viewer")
+                return
         project.draw_summary()
     elif app.active == "Viewer":
         app._ensure_motion_tools()
-        ui.heading("Motion Viewer")
-        if project or "skeletal" in app.clips:
+        if project:
             _project_actions(app, project)
             if app.active != "Viewer":
                 return
-        elif not app.clips:
-            ui.hint("Preview a character, a robot or both together.")
     else:
         if ui.button("Motion Viewer", "primary"):
             app.activate("Viewer")
@@ -201,29 +221,44 @@ def draw_tools(app):
         _project_actions(app, project)
         return
 
-    # Reserve a project header, two action rows and export feedback below the scroll area.
+    # Short docks scroll as one surface so the footer cannot cover the joint picker.
     editing = app.active == "Edit"
-    visible = imgui.begin_child(app.active, height=-4 * ui.row_height() if editing else 0,
-                                flags=imgui.WindowFlags_AlwaysVerticalScrollbar)
+    footer = 0
+    if editing:
+        width, height = imgui.content_region_avail()
+        rows = 4
+        if brand:
+            rows = 2 + (not app._panel_layout.is_panel_open("Timeline"))
+            rows += bool(project.mirror.error or project.mirror.status)
+        if not brand or (height >= (rows + 4) * ui.row_height() and width >= 7 * ui.row_height()):
+            footer = (rows + .5 if brand else rows) * ui.row_height()
+    # Toggling contacts grows the scroll area. Keep the display buttons stationary.
+    reserve_scroll = editing or app.skeletal_clip is not None or not brand
+    flags = imgui.WindowFlags_AlwaysVerticalScrollbar if reserve_scroll else 0
+    visible = imgui.begin_child(app.active, height=-footer, flags=flags)
     try:
         if not visible:
             return
         if editing:
             project.draw("Motion Tools")
-            if not app._panel_layout.is_panel_open("Solver") and imgui.collapsing_header("Solver"):
+            solver = "Root locked" if project.edits.lock_root else "Root free"
+            if not app._panel_layout.is_panel_open("Solver") and imgui._editor_disclosure("Solver", solver):
                 project.draw("Solver")
             project.mirror.draw_pairs()
+            if not footer:
+                _draw_project(app, project)
         else:
-            app._draw_motion_tools()
+            app._draw_motion_tools(edit_motion=None if project else app.edit_loaded_motion)
+            if app.active != "Viewer":
+                return
             if (app.clips or app.scene_edits.timeline.active) and not app._panel_layout.is_panel_open("Timeline"):
                 if ui.button("Show Timeline"):
                     app._panel_layout.set_panel_open("Timeline", True)
-            if not project and "skeletal" not in app.clips:
-                ui.section("Editing")
+            if not project and imgui._editor_disclosure("Editing", "", not app.clips):
                 _project_actions(app, project)
     finally:
         imgui.end_child()
-    if editing:
+    if footer:
         _draw_project(app, project)
 
 

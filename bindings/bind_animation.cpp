@@ -1266,6 +1266,17 @@ void bind_animation(py::module& m) {
             py::arg("index"),
             "Return the indexed node's Quat in the state's local/global frame.")
         .def(
+            "_place_root",
+            [](SkeletonState& state, const glm::quat& rotation, const glm::vec3& offset) {
+                if (state.rotations().empty())
+                    throw py::value_error("A preview pose needs a root joint");
+                const auto basis = fromGlm(rotation);
+                state.setRootTranslation(basis * state.rootTranslation() + fromGlm(offset));
+                state.setRotation(0, basis * state.rotation(0));
+            },
+            py::arg("rotation"), py::arg("offset") = glm::vec3(0.f),
+            "Place a sampled local pose in preview coordinates, in meters.")
+        .def(
             "set_joint_quat_wxyz",
             [](SkeletonState& self, int i, const FloatArray& q) {
                 self.setRotation(i, eigenQuatWxyzFromArray(q, "quat_wxyz"));

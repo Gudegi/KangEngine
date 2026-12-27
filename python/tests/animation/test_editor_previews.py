@@ -1093,6 +1093,83 @@ def test_replacing_a_solution_updates_the_same_frame_once(ik):
     assert ik.target_visual.apply_state.call_count == 2
 
 
+def test_viewer_tracks_keep_time_loop_and_pan_on_grid_change():
+    panel = ke.MotionSequencerPanel()
+    panel.set_motions(["fast", "slow"], [180, 90], [60, 30])
+    panel.set_current_frame(52)
+    panel.set_loop(True)
+    panel.set_loop_range(20, 81)
+    panel.set_playing(True)
+    panel._set_view(12, True, 0, False)
+    panel._replace_motion_tracks(["slow"], [90], [30])
+    assert panel.is_playing() and panel.current_frame() == 26
+    assert panel.loop_range() == (10, 40) and panel._view()[0] == 6
+    panel._replace_motion_tracks(["short"], [32], [30])
+    assert panel.loop_range() == (10, 31)
+    panel._replace_motion_tracks(["short"], [8], [30])
+    assert panel.loop_range() is None
+
+
+@pytest.mark.parametrize("action", ["restore", "edit", "play"])
+def test_viewer_hiding_long_track_preserves_offscreen_time_loop_and_pan(action):
+    panel = ke.MotionSequencerPanel()
+    panel.set_motions(["long", "short"], [180, 30], [30, 30])
+    panel.set_loop(True)
+    panel.set_loop_range(90, 120)
+    panel.set_current_frame(100)
+    panel._set_view(65, True, 0, False)
+    panel._replace_motion_tracks(["short"], [30], [30], hidden_duration=6.0)
+    assert panel.current_frame() == 10 and panel.loop_range() is None
+    assert panel._view()[0] == 29
+    if action == "edit":
+        panel.set_current_frame(12)
+        panel.set_loop_range(8, 15)
+        panel._set_view(4, True, 0, False)
+    elif action == "play":
+        panel.set_playing(True)
+        panel._advance(.1)
+        panel.set_playing(False)
+    panel._replace_motion_tracks(["long", "short"], [180, 30], [30, 30])
+    assert panel.current_frame() == {"restore": 100, "edit": 12, "play": 13}[action]
+    assert panel.loop_range() == ((8, 15) if action == "edit" else (90, 120))
+    assert panel._view()[0] == (4 if action == "edit" else 65)
+
+
+@pytest.mark.parametrize("hide_first", [False, True])
+def test_viewer_unloading_long_track_discards_offscreen_time_loop_and_pan(hide_first):
+    panel = ke.MotionSequencerPanel()
+    panel.set_motions(["long", "short"], [180, 30], [30, 30])
+    panel.set_loop(True)
+    panel.set_loop_range(90, 120)
+    panel.set_current_frame(100)
+    panel._set_view(65, True, 0, False)
+    if hide_first:
+        panel._replace_motion_tracks(["short"], [30], [30], hidden_duration=6.0)
+    panel._replace_motion_tracks(["short"], [30], [30])
+    panel._replace_motion_tracks(["short", "other"], [30, 240], [30, 30])
+    assert panel.current_frame() == 10 and panel.loop_range() is None
+    assert panel._view()[0] == 29
+
+
+def test_viewer_loop_round_trip_preserves_original_boundaries_until_edited():
+    panel = ke.MotionSequencerPanel()
+    panel.set_motion("fast", 120, 30)
+    panel._set_view(10, True, 0, False)
+    panel.set_loop_range(10, 29)
+    panel._replace_motion_tracks(["slow"], [80], [20], hidden_duration=4.0)
+    assert panel._view()[0] == 7
+    assert panel.loop_range() == (7, 19)
+    panel._replace_motion_tracks(["fast"], [120], [30])
+    assert panel.loop_range() == (10, 29)
+    assert panel._view()[0] == 10
+    panel.set_loop_range(30, 59)
+    panel._replace_motion_tracks(["slow"], [80], [20], hidden_duration=4.0)
+    assert panel.loop_range() == (20, 39)
+    panel.clear_loop_range()
+    panel._replace_motion_tracks(["fast"], [120], [30])
+    assert panel.loop_range() is None
+
+
 def test_partial_solve_stays_on_source_frame(ik):
     ik.sequencer.set_loop_range(40, 55)
     ik.sequencer.set_current_frame(45)

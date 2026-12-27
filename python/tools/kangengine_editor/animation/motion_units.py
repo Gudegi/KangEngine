@@ -1,4 +1,4 @@
-"""Show source skeleton dimensions and offer explicit file unit conversions."""
+"""Use the source joint span to suggest file unit conversions."""
 
 import numpy as np
 
@@ -9,6 +9,10 @@ from .. import ui
 
 
 _SOURCE_UNITS = {"m": 1.0, "cm": 0.01, "mm": 0.001}
+
+
+def source_unit(scale):
+    return next((name for name, value in _SOURCE_UNITS.items() if value == scale), "")
 
 
 def joint_height(state, up_axis):
@@ -44,20 +48,24 @@ class MotionUnits:
     def draw(self, scale, *, compact=False):
         """Return a requested scale. Keep the displayed value until the new rig is ready."""
         height = self.height
-        current = next((name for name, value in _SOURCE_UNITS.items() if value == scale), "")
+        current = source_unit(scale)
         caption = None if compact else "Source unit"
         selected = ui.choice("import_unit", _SOURCE_UNITS, current, caption=caption)
         if compact:
-            # The editor shows height in the clip summary to keep IK actions in view.
-            width = imgui.calc_text_size("100.0000")[0] * 1.3
+            width = imgui.calc_text_size("100.0000")[0] * (1.1 if imgui._editor_brand() else 1.3)
             ui.same_line_if_fits("Scale", width)
-            imgui.set_next_item_width(width)
-            commit, value = ui.curve_value("Scale##import_scale", scale)
+            if imgui._editor_brand():
+                ui.hint("Scale", align=True)
+                imgui.same_line()
+                imgui.set_next_item_width(-1)
+                commit, value = ui.curve_value("##import_scale", scale)
+            else:
+                imgui.set_next_item_width(width)
+                commit, value = ui.curve_value("Scale##import_scale", scale)
         else:
             ui.field_label("Import scale")
             imgui.set_next_item_width(-1)
             commit, value = ui.curve_value("##import_scale", scale)
-            ui.property_row("Source height", f"{height:.3g} m")
         if selected != current:
             self.scale_error = ""
             return _SOURCE_UNITS[selected]
@@ -73,11 +81,9 @@ class MotionUnits:
             ui.status(self.scale_error, "danger")
 
         if height > 0 and not 0.25 <= height <= 5.0:
-            ui.status("Unusual height for a human. Check the source unit.", "warning")
+            ui.status("Unusual skeleton scale. Check the source unit.", "warning")
             unit = _suggested_unit(height, scale)
-            if unit:
-                factor = _SOURCE_UNITS[unit]
-                if ui.button(f"Use {unit} ({height * factor / scale:.3g} m)##fix_unit", "primary"):
-                    self.scale_error = ""
-                    return factor
+            if unit and ui.button(f"Use {unit}##fix_unit", "primary"):
+                self.scale_error = ""
+                return _SOURCE_UNITS[unit]
         return None

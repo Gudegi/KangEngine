@@ -518,7 +518,7 @@ class Editor(MotionTools, SceneEditor):
                 return True
             if (self.active == "Viewer" and self._panel_layout.workspace == "Animation"
                     and not self._physics_preview_active):
-                animation.draw_playback(self)
+                animation.draw_motion_inspector(self)
                 return True
             return False
         tool = self.tools.get(self.active)
@@ -560,10 +560,10 @@ class Editor(MotionTools, SceneEditor):
             self.output.reset(self)
         super().cleanup()
 
-    def _arrange(self):
+    def _sync_tracks(self, clips):
         # Viewer clips and scene keys have different clocks and frame grids.
         self.scene_edits.timeline.suspend()
-        super()._arrange()
+        super()._sync_tracks(clips)
         self.scene_edits.timeline.attach()
 
     def _show(self, name, visible):
@@ -604,8 +604,8 @@ class Editor(MotionTools, SceneEditor):
         """Attach a motion in stage coordinates. The visual is the ownership token."""
         self._check_document_change()
         self._ensure_motion_tools()
-        if self.active != "Viewer" or slot in self.clips or slot not in ("skeletal", "articulation"):
-            raise RuntimeError("Select Motion Viewer and free the requested preview slot.")
+        if self.active != "Viewer" or slot not in ("skeletal", "articulation"):
+            raise RuntimeError("Select Motion Viewer and specify a skeletal or articulation preview.")
 
         def load(path):
             visual = create_visual(path)
@@ -613,32 +613,32 @@ class Editor(MotionTools, SceneEditor):
 
         return self._install_clip(slot, load)
 
-    def _preview_slot(self, visual):
+    def _preview_id(self, visual):
         if self.sequencer is not None:
-            for slot, clip in self.clips.items():
+            for clip_id, clip in self.clips.items():
                 if clip.visual is visual:
-                    return slot
+                    return clip_id
         return None
 
     def has_preview(self, visual: PreviewVisual) -> bool:
-        return self._preview_slot(visual) is not None
+        return self._preview_id(visual) is not None
 
     def preview_frame(self, visual: PreviewVisual) -> int | None:
-        slot = self._preview_slot(visual)
-        if self.active != "Viewer" or slot is None or not self.clips[slot].visible:
+        clip_id = self._preview_id(visual)
+        if self.active != "Viewer" or clip_id is None or not self.clips[clip_id].is_shown():
             return None
-        motion = self.clips[slot].motion
+        motion = self.clips[clip_id].motion
         return self.sequencer._source_frame(motion.num_frames(), motion.fps())
 
     def release_preview(self, visual: PreviewVisual) -> None:
-        """A replaced visual no longer owns its former slot."""
-        slot = self._preview_slot(visual)
-        if slot is None:
+        """Remove only the clip that owns this visual."""
+        clip_id = self._preview_id(visual)
+        if clip_id is None:
             return
         self._check_document_change()
         if self.active != "Viewer":
             raise RuntimeError("Select Motion Viewer before releasing a preview.")
-        self._remove(slot)
+        self._remove(clip_id)
         self._arrange()
 
     def open_tool(self, name: str, *args, **kwargs) -> EditorTool:
@@ -794,7 +794,7 @@ class Editor(MotionTools, SceneEditor):
     def edit_loaded_motion(self):
         from kangengine.animation._editing.motion_document import MotionDocument
 
-        clip = self.clips["skeletal"]
+        clip = self.skeletal_clip
         motion = clip.motion
         target = ke.utils.CoordinateSystem.Y_UP_Z_FORWARD
         if clip.coordinates != target:
@@ -900,6 +900,7 @@ class Editor(MotionTools, SceneEditor):
 
     def _evaluate_motion(self):
         if self.active == "Viewer":
+            self._sync_visibility()
             scene = self.scene_edits.timeline
             if not self.playback_controller.has_targets:
                 scene.attach()
@@ -1068,13 +1069,10 @@ class Editor(MotionTools, SceneEditor):
             try:
                 if addon:
                     _call_tool(tool, "_draw_tracks")
+                elif self.active == "Viewer" and timeline.panel is self.sequencer and self.selected_clip:
+                    self._draw_motion_timeline()
                 else:
-                    viewer_contacts = self.active == "Viewer" and self.contacts
-                    if viewer_contacts:
-                        self.contacts.sync_timeline(visible=self.clips["skeletal"].visible)
                     timeline.panel._build_timeline()
-                    if viewer_contacts:
-                        self.contacts.clicked_joint()
             finally:
                 imgui.end_disabled()
             if addon:

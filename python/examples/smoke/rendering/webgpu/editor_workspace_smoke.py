@@ -1,5 +1,6 @@
 """Exercise workspace layouts and motion tools with windowless ImGui input."""
 
+from concurrent.futures import Future
 from dataclasses import replace
 import filecmp
 from pathlib import Path
@@ -22,6 +23,7 @@ from remote_ui_smoke import (
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from kangengine_editor import ui
+from kangengine_editor.animation.clip_loading import ClipImport, LoadedClip
 from kangengine_editor.editor import Editor, parse_args
 from kangengine_editor.project_io import ProjectSnapshot, publish_project, read_project
 from kangengine_editor.workspaces import registry
@@ -1103,21 +1105,21 @@ def check_workspaces(app, directory):
     assert preview == "/MotionPreview_2"
     subjects = app.scene.get_prim_at_path(f"{preview}/Subjects")
     with patch.object(app.scene, "remove_prim", wraps=app.scene.remove_prim) as remove:
-        app._remove("skeletal")
+        app._remove(app._selected_motion)
         remove.assert_not_called()
     assert not subjects.get_children()
 
     # Also cover a real skinned surface when the external sample is installed.
     if default_fbx_file().is_file():
         app.skeletal_path = str(default_fbx_file())
-        app._replace("skeletal")
-        clip = app.clips["skeletal"]
+        app._open_skeletal(background=False)
+        clip = app.skeletal_clip
         pos = clip.parent.get_world_translation()
         np.testing.assert_allclose([pos.x, pos.y, pos.z], clip.translation)
-        app._remove("skeletal")
+        app._remove(app._selected_motion)
         assert not subjects.get_children()
     app.skeletal_path = str(motion)
-    app._replace("skeletal")
+    app._open_skeletal(background=False)
     check_motion_tools(app, motion)
     with patch.object(app, "_draw_motion_tools", side_effect=ValueError("Clip error")):
         app.update_and_draw()
@@ -1497,18 +1499,408 @@ def check_overflow(app):
     switch(app, "Layout")
 
 
+def click_motion_action(app, method, key=None):
+    """Use the right edge of the current dock, including its scrollbar and UI scale."""
+    draw = getattr(ke.imgui, method)
+    positions = []
+
+    def locate(*args):
+        if key is None or args[0] == key:
+            x, y = ke.imgui.cursor_screen_pos()
+            width, _ = ke.imgui.content_region_avail()
+            inset = ui.row_height() / 2
+            positions.append((x + width - inset, y + inset))
+        return draw(*args)
+
+    with patch.object(ke.imgui, method, locate):
+        app.update_and_draw()
+    assert len(positions) == 1, positions
+    click(app, *positions[0])
+
+
+def choose_preview(app, label):
+    click_motion_action(app, "_motion_list_header")
+    x, y = widget_position(app, label, "_menu_item")
+    click(app, x + 15, y + 6)
+
+
+def select_preview(app, clip_id):
+    x, y = widget_position(app, clip_id, "_motion_asset")
+    click(app, x + 12, y + 12)
+    assert app._selected_motion == clip_id
+
+
+def check_model_instances(app, path):
+    first_id, first = app._selected_motion, app.selected_clip
+    choose_preview(app, "Add with this model...")
+    assert Path(app._model_input.model_path) == first.model and not app._model_input.motion_path
+    app._model_input.motion_path = str(path)
+    click_button(app, "Load motion", colored=True)
+    second_id, second = app._selected_motion, app.selected_clip
+    assert first_id != second_id and second.visual.asset is first.visual.asset
+    assert second.visual is not first.visual and second.source == path
+    assert second.model_import is not first.model_import
+
+    panel = app.sequencer
+    panel.set_current_time(.5)
+    with patch.object(ui, "viewport_pair", wraps=ui.viewport_pair) as labels:
+        draw_frames(app, 3)
+    labels.assert_not_called()
+    assert app.preview_frame(first.visual) == 10 and app.preview_frame(second.visual) == 15
+    assert first.translation[1] < second.translation[1]
+    # Rotations must differ even after excluding the automatic placement offsets.
+    rotations = [np.asarray(c.visual.prims[0].compute_world_matrix())[:3, :3] for c in (first, second)]
+    assert not np.allclose(*rotations)
+
+    # Only a track label selects a clip. The track body remains a scrub surface.
+    camera = camera_get(app)
+    left, top, width, _ = timeline_rect(app)
+    for expanded in (False, True):
+        click(app, left + 12, top + 47)
+        assert panel._view()[1] == expanded and panel.current_time() == .5
+    # Inspector follows one selection and reports its own source frame rate.
+    for clip, frame in ((first, 10), (second, 15)):
+        if clip is first:
+            click(app, left + 42, top + 104)
+        else:
+            select_preview(app, second_id)
+        assert app.selected_clip is clip and panel.current_time() == .5
+        with patch.object(ke.imgui, "_motion_header", wraps=ke.imgui._motion_header) as header:
+            app.update_and_draw()
+        header.assert_called_once_with(clip.label, f"Source frame  {frame} / 40", "NPZ", joint=False, model=True)
+    assert camera_get(app) == camera
+    legend = panel.legend_width()
+    click(app, left + legend + (width - legend) * .5, top + 104)
+    assert app.selected_clip is second and abs(panel.current_time() - 1) < .1
+    panel.set_current_time(.5)
+    first_color, second_color = first.color_idx, second.color_idx
+    assert first_color != second_color
+    # A comparison eye owns only its group. Preserve local eyes, loop and camera.
+    mesh = first.visual.prims[0]
+    mesh.set_visible(False)
+    panel.set_loop_range(10, 29)
+    camera = camera_get(app)
+    for visible in (False, True):
+        click_motion_action(app, "_motion_asset", first_id)
+        assert first.visible == visible and second.track_idx == int(visible)
+        assert second.color_idx == second_color and app.selected_clip is second
+        assert first.root.is_visible() == visible and not mesh.is_visible()
+        assert panel.loop_range() == (10, 29) and panel.current_time() == .5
+        assert camera_get(app) == camera
+
+    # The Scene Graph and Inspector toggle the prim directly, even while paused.
+    first.root.set_visible(False)
+    with patch.object(first, "apply", wraps=first.apply) as apply:
+        app.update_and_draw()
+        assert first.track_idx == -1 and second.track_idx == 0 and not first.visible
+        panel.set_current_time(.6)
+        app.update_and_draw()
+        assert app.preview_frame(first.visual) is None and app.preview_frame(second.visual) == 18
+        apply.assert_not_called()
+        first.root.set_visible(True)
+        app.update_and_draw()
+        apply.assert_called_once()
+    assert app.preview_frame(first.visual) == 12 and second.track_idx == 1
+    assert not mesh.is_visible() and camera_get(app) == camera
+    assert panel.loop_range() == (10, 29)
+    panel.set_current_time(.5)
+    panel.clear_loop_range()
+    mesh.set_visible(True)
+
+    # Placement opens by default for a comparison and can still fold away.
+    x, y = widget_position(app, "Placement", "_editor_disclosure")
+    for expanded in (False, True):
+        click(app, x + 10, y + 10)
+        with patch.object(ui, "vector3", wraps=ui.vector3) as offset:
+            app.update_and_draw()
+        assert offset.called == expanded
+    before = first.translation.copy()
+    old = second.translation.copy()
+    with patch.object(ui, "vector3", return_value=(True, [0, .3, 0])):
+        app.update_and_draw()
+    np.testing.assert_allclose(first.translation, before)
+    np.testing.assert_allclose(second.translation, old + [0, .3, 0], atol=1e-6)
+    assert panel.current_time() == .5
+
+    # A failed import must leave both IDs and visuals usable. A successful
+    # replacement changes only the visual belonging to the targeted row.
+    app._model_input.motion_path = "missing.npz"
+    app._try_load("articulation", replace_id=second_id)
+    assert app.status_tone == "danger" and app.selected_clip is second
+    app._model_input.motion_path = str(first.source)
+    app._try_load("articulation", replace_id=second_id)
+    new = app.selected_clip
+    assert app._selected_motion == second_id and new.label != first.label and new.color_idx == second_color
+    assert not app.has_preview(second.visual) and app.has_preview(first.visual)
+    np.testing.assert_allclose(new.offset, [0, .3, 0])
+    app.release_preview(second.visual)
+    assert app.selected_clip is new
+
+    # Add-ons can attach several visual-only clips of the same kind.
+    name = "Étude · 歩行 · " * 24 + "Copy.npz"
+    extra = app.preview_motion(name, first.motion, first.visual.create_instance)
+    assert len(app.clips) == 3 and app.preview_frame(extra) == 10
+    extra_id = app._selected_motion
+    select_preview(app, first_id)
+    select_preview(app, extra_id)
+    assert app.selected_clip.label == name and app.selected_clip.visual is extra
+    app.release_preview(extra)
+    app.release_preview(new.visual)
+    assert app.selected_clip is first and app.preview_frame(first.visual) == 10
+    check_model_reload(app, first, path)
+    panel.set_current_time(0)
+
+
+def check_model_reload(app, first, path):
+    # Keep another instance alive while replacing a model in place.
+    model = path.parent / "robot.xml"
+    meshes = first.model.parent / "meshes"
+    original = first.model.read_text().replace('meshdir="meshes"', f'meshdir="{meshes}"')
+    model.write_text(original)
+    settings = replace(first.model_import, model_path=str(model), motion_path=str(path))
+    app._install_clip("articulation", app._load_articulation, settings)
+    old = app.selected_clip
+    count = len(old.visual.prims)
+    model.write_text("\n".join(line for line in original.splitlines() if 'mesh="pelvis"' not in line))
+    app._begin_model_import(replace_id=app._selected_motion)
+    app._try_load("articulation", replace_id=app._import_target)
+    new = app.selected_clip
+    assert new.visual.asset is not old.visual.asset and len(new.visual.prims) == count - 1
+    assert app.has_preview(first.visual) and len(first.visual.prims) == count
+
+    # Adding with the same model must also notice edits to the source file.
+    model.write_text(original)
+    app._begin_model_import(reuse=True)
+    app._model_input.motion_path = str(path)
+    app._try_load("articulation")
+    restored = app.selected_clip
+    assert len(restored.visual.prims) == count and restored.visual.asset is not new.visual.asset
+    app.release_preview(restored.visual)
+    app.release_preview(new.visual)
+    assert app.selected_clip is first
+
+
+def check_hidden_parent(app, clip):
+    subjects = app.scene.get_prim_at_path(f"{app._motion_preview_root()}/Subjects")
+    panel = app.sequencer
+    original_time = panel.current_time()
+    track = clip.track_idx
+    for toggle in (subjects.set_visible, subjects.set_active):
+        toggle(False)
+        with patch.object(clip, "apply", wraps=clip.apply) as pose, \
+                patch.object(ke.imgui, "_contact_points", wraps=ke.imgui._contact_points) as points:
+            panel.set_current_frame(12)
+            panel.set_playing(True)
+            panel._advance(.1)
+            panel.set_playing(False)
+            draw_frames(app, 2)
+            assert clip.visible and clip.track_idx == track and app.preview_frame(clip.visual) is None
+            pose.assert_not_called()
+            points.assert_not_called()
+            toggle(True)
+            draw_frames(app, 2)
+            pose.assert_called_once()
+            assert points.called and app.preview_frame(clip.visual) == 15
+    panel.set_current_time(original_time)
+
+
+def check_skeletal_instances(app):
+    first_id, first = app._selected_motion, app.selected_clip
+    first.document.ui("motion.set_contacts", enabled=True)
+    first.document.ui("motion.preview_mirror", enabled=True)
+    choose_preview(app, "Preview walk")
+    second_id, second = app._selected_motion, app.selected_clip
+    assert first.label != second.label and len(app.clips) == 3
+    assert first.mirror.enabled and first.contacts.enabled
+    assert not second.mirror.enabled and not second.contacts.enabled
+    assert app.commands.documents["Viewer"] is second.document
+    check_hidden_parent(app, first)
+    select_preview(app, first_id)
+    assert app.mirror is first.mirror and app.contacts is first.contacts
+    assert app.commands.documents["Viewer"] is first.document
+    first.document.ui("motion.preview_mirror", enabled=False)
+    first.document.ui("motion.set_contacts", enabled=False)
+    select_preview(app, second_id)
+    click_button(app, f"Unload##{second_id}", colored=True)
+    assert app.skeletal_clip is first and first.document.session is app.commands
+    assert second.document.session is None and app.selected_clip is first
+
+
+def check_motion_pair(app, directory):
+    model = Path(ke.__file__).resolve().parent / "assets/characters/g1/g1_29dof.xml"
+    data = ke.asset.MJCFLoader.load(mjcf_path=str(model), order="DFS")
+    layout = ke.animation.ArticulationCoordinateLayout.from_data(data=data, free_root=True)
+    q = np.zeros((41, layout.nq), dtype=np.float32)
+    q[:, 2] = np.linspace(.8, .9, len(q))
+    q[:, 3] = 1
+    qd = np.zeros((len(q), layout.nv), dtype=np.float32)
+    qd[:, 2] = .05
+    motion = ke.animation.ArticulationMotion.from_arrays(layout, q, qd, 20, "Lift")
+    path = ke.animation.save_articulation_motion_npz(motion, directory / "Lift.npz")
+
+    draw_frames(app, 4)
+    x, y = widget_position(app, "Motion with model...", "_action_row")
+    click(app, x + 12, y + 10)
+    app._model_input.model_path, app._model_input.motion_path = str(model), str(path)
+    with patch.object(ke.asset.MJCFLoader, "load", wraps=ke.asset.MJCFLoader.load) as load:
+        click_button(app, "Load motion", colored=True)
+        load.assert_called_once()
+    robot_id, robot = app._selected_motion, app.selected_clip
+    q[:, 2] = .8
+    q[:, 4] = np.sin(np.linspace(0, .1, len(q)))
+    q[:, 3] = np.cos(np.linspace(0, .1, len(q)))
+    qd.fill(0)
+    motion = ke.animation.ArticulationMotion.from_arrays(layout, q, qd, 30, "Tilt")
+    check_model_instances(app, ke.animation.save_articulation_motion_npz(motion, directory / "Tilt.npz"))
+
+    choose_preview(app, "Preview walk")
+    walk_id, walk = app._selected_motion, app.selected_clip
+    assert walk_id != robot_id and robot.visible and walk.visible
+    check_skeletal_instances(app)
+
+    # Both visuals sample the same clock, even with different source frame rates.
+    panel = app.sequencer
+    panel.set_playing(True)
+    panel._advance(.5)
+    app._apply_pose()
+    panel.set_playing(False)
+    assert app.preview_frame(walk.visual) == 15 and app.preview_frame(robot.visual) == 10
+    camera = camera_get(app)
+    select_preview(app, robot_id)
+    assert app._selected_motion == robot_id and robot.visible and walk.visible
+    assert panel.current_time() == .5 and camera_get(app) == camera
+    panel.set_playing(True)
+    for clip_id in (walk_id, robot_id):
+        select_preview(app, clip_id)
+        assert panel.is_playing() and robot.visible and walk.visible
+    panel.set_playing(False)
+    panel.set_current_time(.5)
+    for visible in (False, True):
+        click_motion_action(app, "_motion_asset", walk_id)
+        assert walk.visible == visible and robot.visible and app._selected_motion == robot_id
+        assert app.preview_frame(robot.visual) == 10
+    click_button(app, f"Unload##{robot_id}", colored=True)
+    assert app._selected_motion == walk_id and app.preview_frame(walk.visual) == 15
+    click_button(app, "Edit Motion", colored=True)
+    assert app.active == "Edit" and app.tools["Edit"].frame == 15
+
+
+def check_hidden_timeline(app, clip):
+    source = clip.motion
+    motion = ke.animation.SkeletonMotion.from_arrays(
+        source.skeleton_tree, np.tile(source.root_translations(), (4, 1)),
+        np.tile(source.local_rotations_wxyz(), (4, 1, 1)), source.fps(),
+    )
+    app._install_clip("skeletal", app._skeleton_clip, Path("Long"), motion, clip.coordinates)
+    long_clip = app.selected_clip
+    panel = app.sequencer
+    panel.set_current_frame(330)
+    panel.set_loop_range(300, 350)
+    left, top, width, _ = timeline_rect(app)
+    draw_frames(app, 3)
+
+    # Zoom away from the playhead. Replacing tracks must not trigger cursor follow.
+    x, y = left + width * .62, top + 104
+    pointer(app, x, y, 0)
+    app.send_pointer_event(x=x, y=y, buttons=0, wheel_y=6)
+    draw_frames(app, 3)
+    first = panel._view()[0]
+    assert first > source.num_frames() and not panel._view()[3]
+    long_clip.root.set_visible(False)
+    draw_frames(app, 3)
+    assert panel._view()[0] == 0 and panel.loop_range() is None
+    long_clip.root.set_visible(True)
+    draw_frames(app, 3)
+    assert panel._view()[0] == first and panel.loop_range() == (300, 350)
+    assert panel.current_frame() == 330
+    panel.set_current_frame(0)
+    draw_frames(app, 3)
+    assert panel._view()[0] == 0
+    for visible in (False, True):
+        long_clip.root.set_visible(visible)
+        draw_frames(app, 3)
+        assert panel._view()[0] == 0
+    panel._set_view(0, True, -1, True)
+    panel.set_current_frame(330)
+    app.release_preview(long_clip.visual)
+    assert panel.current_frame() == 60 and panel.loop_range() is None
+    app._install_clip("skeletal", app._skeleton_clip, Path("Other"), motion, clip.coordinates)
+    assert panel.current_frame() == 60 and panel.loop_range() is None
+    app.release_preview(app.selected_clip.visual)
+
+
+def check_background_replacement(app, directory):
+    first_id, first = app._selected_motion, app.selected_clip
+    app._install_clip("skeletal", app._walk)
+    second_id = app._selected_motion
+    imported = ClipImport(directory / "Replacement.bvh", 1.0)
+
+    # Keep the read pending until the user has selected another row.
+    def load(*_):
+        return (yield task)
+
+    with patch.object(ClipImport, "load", load):
+        task = Future()
+        job = app._open_skeletal(background=True, imported=imported, replace_id=second_id)
+        select_preview(app, first_id)
+        assert app.loading.job and not task.cancelled()
+        task.set_result(LoadedClip(walking_clip()))
+        with patch.object(app, "frame_subjects") as fit:
+            finish_load(app)
+            fit.assert_not_called()
+        assert app.commands.jobs[job]["status"] == "completed", app.loading.error
+        assert app.clips[second_id].source == imported.path
+        assert app.selected_clip is first and app.commands.documents["Viewer"] is first.document
+
+        select_preview(app, second_id)
+        task = Future()
+        job = app._open_skeletal(background=True, imported=imported, replace_id=second_id)
+        app.release_preview(app.selected_clip.visual)
+        finish_load(app)
+        assert app.commands.jobs[job]["status"] == "cancelled"
+        assert task.cancelled() and second_id not in app.clips
+
+
 def check_motion_viewer(app, directory):
     draw_frames(app, 4)
     click_button(app, "Preview walk", colored=True)
     assert app.active == "Viewer" and "Edit" not in app.tools
-    clip = app.clips["skeletal"]
+    clip = app.skeletal_clip
     assert clip.motion.motion_name() == "Walk"
+    # Drag inside the track body. The child must not consume the divider gesture.
+    draw_frames(app, 3)
+    width = app.sequencer.legend_width()
+    frame = app.sequencer.current_frame()
+    drag(app, 12 + width, 1004, -46, 0)
+    draw_frames(app, 3)
+    assert app.sequencer.legend_width() == width - 46
+    assert app.sequencer.current_frame() == frame
+
+    for visible in (False, True):
+        click_motion_action(app, "_motion_asset", app._selected_motion)
+        assert clip.visible == visible
+        assert app.playback_controller.has_targets == visible
+        if not visible:
+            with patch.object(ke.imgui, "_motion_header", wraps=ke.imgui._motion_header) as header:
+                app.update_and_draw()
+            assert header.call_args.args[:2] == (clip.label, "Hidden")
+    click_motion_action(app, "_motion_asset", app._selected_motion)
+    assert not app.playback_controller.has_targets
+    clip.root.set_visible(True)
+    app.update_and_draw()
+    assert app.playback_controller.has_targets and clip.track_idx == 0
+    check_hidden_timeline(app, clip)
+    check_background_replacement(app, directory)
     app.sequencer.set_current_frame(20)
     app.update_and_draw()
     assert app.preview_frame(clip.visual) == 20
-    with patch.object(app.dialogs, "choose", return_value="missing.bvh"):
+
+    def missing_motion(key):
+        return "missing.bvh" if key == "view_motion" else None
+
+    with patch.object(app.dialogs, "selected", side_effect=missing_motion):
         app.update_and_draw()
-    assert app.clips["skeletal"] is clip and app.status_tone == "danger"
+    assert app.skeletal_clip is clip and app.status_tone == "danger"
     click_button(app, "Edit Motion", colored=True)
     edit = app.tools["Edit"]
     assert edit.frame == 20
@@ -1580,11 +1972,11 @@ def check_motion_viewer(app, directory):
                       side_effect=lambda key: (True, str(path)) if key == "motion" else (False, None)):
         app.update_and_draw()
     finish_load(app)
-    assert app.active == "Viewer" and app.clips["skeletal"].source == path
-    height = app.clips["skeletal"].units.height
+    assert app.active == "Viewer" and app.skeletal_clip.source == path
+    height = app.skeletal_clip.units.height
     assert height > 100 and app.get_camera().get_far_plane() > height
-    set_unit(app, f"Use cm ({height * 0.01:.3g} m)##fix_unit")
-    np.testing.assert_allclose(app.clips["skeletal"].units.height, height * 0.01, rtol=1e-5)
+    set_unit(app, "Use cm##fix_unit")
+    np.testing.assert_allclose(app.skeletal_clip.units.height, height * 0.01, rtol=1e-5)
     assert app.project.motion is edit.document
     app.open_project(project)
     finish_project(app)
@@ -1598,14 +1990,18 @@ def check_motion_viewer(app, directory):
 def check_skinned_motion(app, directory):
     from kangengine_editor.animation.motion_units import bind_height
 
-    clip = app.clips["skeletal"]
+    clip = app.skeletal_clip
     bind = ke.asset.FBXLoader.load_skeleton(str(clip.source), scale=clip.imported.scale, bind_pose=True)
     height = bind_height(bind, ke.UpAxis.Y)
     np.testing.assert_allclose(clip.units.height, height, atol=1e-6)
     set_unit(app, "mm##import_unit")
-    np.testing.assert_allclose(app.clips["skeletal"].units.height, height * 0.1, rtol=1e-5)
+    np.testing.assert_allclose(app.skeletal_clip.units.height, height * 0.1, rtol=1e-5)
+    with patch.object(ui, "property_row", wraps=ui.property_row) as rows:
+        app.update_and_draw()
+    rows.assert_any_call("Unit", "mm")
+    rows.assert_any_call("Axes", "Y up / +Z forward")
     set_unit(app, "cm##import_unit")
-    clip = app.clips["skeletal"]
+    clip = app.skeletal_clip
     np.testing.assert_allclose(clip.units.height, height, rtol=1e-5)
     for name in ("Fill", "Rim"):
         assert app.scene.get_prim_at_path(f"{clip.parent.get_path()}/{name}") is None
@@ -1618,7 +2014,7 @@ def check_skinned_motion(app, directory):
     history = app.scene_edits.doc.history
     revision = history.revision
     for visible in (False, True):
-        click(app, 1556, 164)
+        click(app, 1890, 156)
         assert root.is_visible() == visible and root.is_active()
         assert history.revision == revision and not history.dirty
 
@@ -1675,7 +2071,7 @@ def check_skinned_motion(app, directory):
     toggle = widget_position(app, "Pin contact", "_editor_button")
     save = widget_position(app, "Save project", "_editor_button")
     # At FHD the default timeline gets a third of the screen, with IK actions above the footer.
-    assert timeline_rect(app)[3] >= 1080 / 3
+    assert 140 <= timeline_rect(app)[3] <= 1080 / 4
     _, target_y = widget_position(app, "Add target", "_editor_button")
     _, footer_y = widget_position(app, "Close Editing")
     assert target_y + (save[1] - footer_y) <= footer_y
@@ -1767,7 +2163,7 @@ def check_skinned_motion(app, directory):
     edit.document.save(project)
     app.close_motion()
     assert app.sequencer.current_frame() == frame and clip.display == "Both"
-    app._remove("skeletal")
+    app._remove(app._selected_motion)
     reopened = app.open_motion(project)
     assert reopened.surface is not None and reopened.edits == edit.edits
     np.testing.assert_allclose(reopened.result.matrices[frame], pose, atol=1e-5)
@@ -2086,6 +2482,9 @@ def main():
 
     with isolated_preferences() as directory:
         run_session(["--workspace", "Animation"], check_motion_viewer, directory, width=1920, height=1080)
+
+    with isolated_preferences() as directory:
+        run_session(["--workspace", "Animation"], check_motion_pair, directory)
 
     with isolated_preferences() as directory:
         run_session(["--workspace", "Layout"], check_scene_gestures, directory, width=1920, height=1080)

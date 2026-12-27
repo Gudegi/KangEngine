@@ -275,6 +275,7 @@ void bind_animation_visual(py::module& m) {
         .def("apply_motion", &SkeletalVisualBridge::applyMotion,
              py::arg("motion"), py::arg("time"), py::arg("loop") = true,
              "Update visuals by sampling a SkeletonMotion.")
+        .def("_set_preview_opacity", &SkeletalVisualBridge::setPreviewOpacity)
         .def("set_visible", &SkeletalVisualBridge::setVisible,
              py::arg("visible"), "Set visibility for all skeleton visuals.")
         .def("set_show_joints", &SkeletalVisualBridge::setShowJoints,

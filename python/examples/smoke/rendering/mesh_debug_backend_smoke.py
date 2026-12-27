@@ -37,7 +37,9 @@ def run(backend):
                 )
                 surface.prims[0].set_local_translation(ke.Vec3(0, 1, 0))
                 component = surface.prims[0].get_render_component()
-                set_shadow = lambda enabled: setattr(component, "casts_shadow", enabled)
+
+                def set_shadow(enabled):
+                    component.casts_shadow = enabled
             else:
                 surface = app.scene.add_mesh(
                     "/caster", ke.geometry.create_cube_data(1.5), material,
@@ -99,6 +101,15 @@ def run(backend):
         skeleton.set_show_joints(True)
         joints = capture()
         assert np.abs(joints - bones).mean() > 0.2
+        if backend == "native":
+            # Recolor the paused batches, then verify the next pose keeps the same alpha.
+            skeleton._set_preview_opacity(.25)
+            faded = capture()
+            assert np.abs(faded - joints).mean() > .1
+            skeleton.apply_state(state)
+            assert np.abs(capture() - faded).mean() < .1
+            skeleton._set_preview_opacity(1.)
+            assert np.abs(capture() - joints).mean() < .1
         skeleton.set_visible(False)
         assert np.abs(capture() - empty).mean() < 1
         skeleton.set_show_joints(False)

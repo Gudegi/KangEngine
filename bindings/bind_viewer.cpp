@@ -1970,6 +1970,9 @@ void bind_viewer(py::module& m) {
         .def("set_motions", &MotionSequencerPanel::setMotions,
              py::arg("motion_names"), py::arg("num_frames"), py::arg("fps"),
              "Display multiple motion tracks on one shared time axis.")
+        .def("_replace_motion_tracks", &MotionSequencerPanel::replaceMotionTracks,
+             py::arg("names"), py::arg("frames"), py::arg("rates"), py::kw_only(),
+             py::arg("hidden_duration") = 0.0)
         .def("clear_motions", &MotionSequencerPanel::clearMotions,
              "Remove every motion track and reset playback state.")
         .def("set_current_time", &MotionSequencerPanel::setCurrentTime)
@@ -1985,6 +1988,8 @@ void bind_viewer(py::module& m) {
         .def("duration", &MotionSequencerPanel::duration)
         .def("_frame_spec", &MotionSequencerPanel::frameSpec)
         .def("_set_motion_name", &MotionSequencerPanel::setMotionName)
+        .def("_set_motion_color_index", &MotionSequencerPanel::setMotionColorIndex)
+        .def("_set_result_track", &MotionSequencerPanel::setResultTrack)
         .def("_source_frame", &MotionSequencerPanel::sourceFrame)
         .def_static("_frame_at_time", &MotionSequencerPanel::frameAtTime)
         .def("_advance", &MotionSequencerPanel::advance,
@@ -3339,6 +3344,7 @@ void bind_viewer(py::module& m) {
         .def("set_pickable", &Bridge::SkinVisualBridge::setPickable,
              py::arg("pickable"),
              "Choose whether ray picking can hit the skinned meshes.")
+        .def("_set_preview_opacity", &Bridge::SkinVisualBridge::setPreviewOpacity)
         .def("set_color", &Bridge::SkinVisualBridge::setColor, py::arg("color"))
         .def("set_casts_shadow", &Bridge::SkinVisualBridge::setCastsShadow,
              py::arg("enabled") = true)

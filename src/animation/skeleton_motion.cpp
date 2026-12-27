@@ -215,6 +215,12 @@ FrameInterval SkeletonMotion::sampleIntervalInto(double time, SkeletonState& out
         }
     }
     output.setRootTranslation(root);
+    // Integer-frame seeks need only the stored, normalized rotation.
+    if (alpha == 0.0f) {
+        for (int j = 0; j < numJoints(); ++j)
+            output.setRotation(j, localRotation(i0, j));
+        return interval;
+    }
     for (int j = 0; j < numJoints(); ++j) {
         Eigen::Quaternionf q0 = localRotation(i0, j);
         Eigen::Quaternionf q1 = localRotation(i1, j);

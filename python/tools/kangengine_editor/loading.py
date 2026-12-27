@@ -22,13 +22,14 @@ class Loading:
             self._tasks = tasks.BackgroundTasks()
         return self._tasks
 
-    def start(self, label, steps, *, document=None):
+    def start(self, label, steps, *, document=None, is_current=None):
         """Yield CPU tasks or texture batches. Install after the last yield."""
         self.cancel()
         self.error = ""
         self._label = label
         self._steps = steps
         self._document = document
+        self._is_current = is_current
         self._revision = document.history.revision if document else None
         # File names and loader errors stay local, even for add-on requests.
         self.job = self._commands.start_file_job(
@@ -40,7 +41,7 @@ class Loading:
 
     def _finish(self, status):
         job_id = self.job["job_id"]
-        self._steps = self._task = self._document = self.job = None
+        self._steps = self._task = self._document = self._is_current = self.job = None
         self._commands.job(
             self._commands.documents.get("Scene"),
             job_id,
@@ -68,9 +69,11 @@ class Loading:
         if self.job is None:
             return
         doc = self._document
-        if doc and (
-            not doc.session or doc.preview or doc.history.revision != self._revision
-        ):
+        if self._is_current is not None:
+            stale = not self._is_current()
+        else:
+            stale = doc is not None and not doc.session
+        if stale or (doc and (doc.preview or doc.history.revision != self._revision)):
             self.cancel()
             return
         self._advance()

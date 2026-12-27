@@ -4,18 +4,43 @@ import numpy as np
 import torch
 
 import kangengine as ke
-from kangengine.utils.batched_rotations import matrix_to_quat_wxyz, quat_wxyz_multiply
+from kangengine import imgui
+from kangengine.utils.batched_rotations import matrix_to_quat_wxyz
 
 from .. import ui
 
-# Keep the joints visible through the character without changing its materials.
-_OVERLAY_ALPHA = 0.38
+# Linear colors for the unlit motion guides. The mesh retains its imported material.
+_OVERLAY_ALPHA = 0.68
+_BONE = (0.54, 0.70, 0.84, 1.0)
+JOINT = (0.60, 0.76, 0.88, 0.91)
+_JOINT_HALO = (0.17, 0.27, 0.33, 0.055)
+PATH_LINE = (0.25, 0.60, 0.46, 0.82)
+PATH_POINT = (0.40, 0.85, 0.64, 0.84)
+PATH_KEY = (1.0, 0.55, 0.16, 1.0)
+PATH_SELECTED = (0.45, 1.0, 0.51, 1.0)
 # Offset the camera by a fraction of its distance so a single rig's limbs don't overlap.
 SINGLE_VIEW_OFFSET = 0.45
 
 
-def motion_display(mode):
-    return ui.choice("display", ("Mesh", "Skeleton", "Both"), mode, caption="Display")
+def skeleton_style(size, units_per_meter, *, editing=False):
+    # In the editor a faint outer sphere retains the original joint hit area.
+    # Its center is a constant-size point, so close finger joints stay distinct.
+    config = ke.visual.SkeletalVisualConfig(
+        bone_color=_BONE,
+        joint_color=_JOINT_HALO if editing else JOINT,
+        bone_radius=size * 0.004,
+        joint_radius=size * (0.022 if editing else 0.010),
+        segments=12,
+    )
+    config._display_scale = units_per_meter
+    return config
+
+
+def motion_display(mode, *, caption="Display"):
+    modes = ("Mesh", "Skeleton", "Both")
+    if imgui._editor_brand() and imgui.content_region_avail()[0] < 12 * imgui.calc_text_size("M")[1]:
+        return modes[imgui._combo(ui.input_label(caption or "Display"), modes.index(mode), modes)]
+    return ui.choice("display", modes, mode, caption=caption, stretch=True)
 
 
 def set_motion_display(surface, skeleton, mode):
@@ -25,20 +50,14 @@ def set_motion_display(surface, skeleton, mode):
         surface.set_alpha(_OVERLAY_ALPHA if mode == "Both" else 1.0)
 
 
-def place_skeleton(state, basis, rotation, translation=None):
-    # Instanced skeletons use world positions and bypass the parent prim.
-    root = basis @ np.asarray(state.root_translation(), dtype=np.float32)
-    if translation is not None:
-        root += translation
-    state.set_root_translation(root)
-    quat = torch.as_tensor(np.asarray(state.get_joint_quat(0), dtype=np.float32))
-    state.set_joint_quat_wxyz(0, quat_wxyz_multiply(rotation, quat).numpy())
-    return state
+def stage_rotation(basis):
+    # Convert once per stage or clip, outside the playback loop.
+    return ke.Quat.from_wxyz(matrix_to_quat_wxyz(torch.from_numpy(basis)).numpy())
 
 
-def studio_floor(app, path, up_axis):
+def studio_floor(app, path, up_axis, *, color=(0.12, 0.145, 0.19, 1.0)):
     material = app.create_pbr_material(
-        base_color=(0.12, 0.145, 0.19, 1.0),
+        base_color=color,
         roughness=0.83,
         metallic=0.0,
     )
@@ -98,18 +117,23 @@ def joint_bounds(points, center):
     return center - extent, center + extent
 
 
-def frame_preview(app, points, *, side_offset=0.0):
+def frame_preview(app, points, *, side_offset=0.0, face_x=False):
     """Fit world-space bounds with margin for the viewport labels and controls."""
     lower, upper = points.min(axis=0), points.max(axis=0)
     center = (lower + upper) * 0.5
     up = 2 if app.up_axis == ke.UpAxis.Z else 1
-    depth = 3 - up
+    across, depth = (1, 0) if face_x else (0, 3 - up)
     span = upper - lower
     aspect = app.get_render_width() / max(1, app.get_render_height())
     half_fov = np.radians(app.get_camera().get_fov()) * 0.5
-    height = max(span[up], span[0] / max(aspect, 0.5), 0.25 * app.preview_units_per_meter)
+    height = max(span[up], span[across] / max(aspect, 0.5), 0.25 * app.preview_units_per_meter)
+    if face_x:
+        # Joint bounds omit rigid heads and hands. Leave room for arm travel
+        # when the comparison starts from a narrow standing pose.
+        center[up] += span[up] * 0.07
+        height *= 1.28
     distance = 0.68 * height / np.tan(half_fov) + span[depth] * 0.5
-    offset = stage_vector(app.up_axis, side_offset, 0.14, 1)
+    offset = (1, -side_offset, 0.14) if face_x else stage_vector(app.up_axis, side_offset, 0.14, 1)
     _frame_camera(app, center + distance * np.asarray(offset), center)
     return center, height
 
@@ -137,8 +161,7 @@ class PreviewStage:
         self.rotation = None
         # Skeleton instances receive their scale separately from the root rotation.
         if up_axis != app.up_axis:
-            self.axes = self.basis[:3, :3] / self.units_per_meter
-            self.rotation = matrix_to_quat_wxyz(torch.from_numpy(self.axes))
+            self.rotation = stage_rotation(self.basis[:3, :3] / self.units_per_meter)
         if self.rotation is not None or self.units_per_meter != 1:
             self.root.set_local_matrix(self.basis.T.copy())
 
@@ -146,7 +169,8 @@ class PreviewStage:
         # Avoid adding a second floor over the scene or Motion Viewer studio.
         if self.app.args.path is not None or self.app.args.studio:
             return
-        floor = studio_floor(self.app, f"{self.path}/Floor", self.up_axis)
+        # Keep the shadow receiver close to the viewport background under the grid.
+        floor = studio_floor(self.app, f"{self.path}/Floor", self.up_axis, color=(0.014, 0.017, 0.021, 1.0))
         floor.prim.set_local_translation(
             (0, -0.002, 0) if self.up_axis == ke.UpAxis.Y else (0, 0, -0.002)
         )
@@ -159,7 +183,7 @@ class PreviewStage:
 
     def display_state(self, state):
         if self.rotation is not None:
-            return place_skeleton(state, self.axes, self.rotation)
+            state._place_root(self.rotation)
         return state
 
     def set_camera(self, position, target):

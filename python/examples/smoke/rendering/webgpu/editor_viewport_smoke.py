@@ -290,7 +290,7 @@ def check_viewport(app, directory):
     # Pick a joint instance, then move the playhead before framing it.
     switch(app, "Animation")
     click_button(app, "Preview walk", colored=True)
-    clip = app.clips["skeletal"]
+    clip = app.selected_clip
     center = app._clip_world_points(clip)[5]
     app.set_camera_view(position=center + [0.2, -0.6, 0.1], target=center)
     draw_frames(app, 4)

@@ -262,10 +262,14 @@ _COORDINATES = tuple(ke.utils.CoordinateSystem)
 _COORDINATE_LABELS = ("Y up / +Z forward", "Y up / -Z forward", "Z up / +X forward")
 
 
+def coordinate_label(value):
+    return _COORDINATE_LABELS[_COORDINATES.index(value)]
+
+
 def coordinates(label, value):
-    idx = _COORDINATES.index(value)
     ui.field_label(label)
-    if ui.button(f"{_COORDINATE_LABELS[idx]}##{label}", wide=True):
+    if ui.button(f"{coordinate_label(value)}##{label}", wide=True):
+        idx = _COORDINATES.index(value)
         return _COORDINATES[(idx + 1) % len(_COORDINATES)]
     return value
 
@@ -273,9 +277,17 @@ def coordinates(label, value):
 class RetargetFileDialogs:
     """Small adapter around the shared ImGui file-dialog lifecycle."""
 
-    def choose(self, key, label, filters, path, *, primary=False, row=None):
-        button = row.button if row else retarget_button
-        if button(f"{label}...##{key}", "primary" if primary else "neutral"):
+    def choose(self, key, label, filters, path, *, primary=False, row=None, asset=None, layer=None):
+        if layer:
+            clicked = layer.draw(key, *asset, label, path)
+        elif asset:
+            name, detail = asset
+            clicked = imgui._retarget_input(key, label, name, detail, key in ("target_skeleton", "pair_config"),
+                                            key == "pair_config")
+        else:
+            button = row.button if row else retarget_button
+            clicked = button(f"{label}...##{key}", "primary" if primary else "neutral")
+        if clicked:
             self.open_file(key, label, filters, str(path))
         return self.selected(key)
 

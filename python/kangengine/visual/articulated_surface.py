@@ -83,11 +83,15 @@ class ArticulatedSurfaceAsset:
             order=order,
             target_coordinate_system=target_coordinate_system.value,
         )
+        return cls._from_data(data, path, scale, order, target_coordinate_system), data
+
+    @classmethod
+    def _from_data(cls, data, path, scale, order, target_coordinate_system):
         native = _ke.animation.ArticulationVisualAsset.from_data(
             data=data, scale=float(scale), asset_path=str(path)
         )
         mesh_path = _mesh_asset_path(path, scale, order, target_coordinate_system)
-        return cls(native, mesh_path), data
+        return cls(native, mesh_path)
 
     @classmethod
     def from_urdf(
