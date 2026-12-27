@@ -4,7 +4,9 @@ from contextlib import redirect_stdout
 import io
 from itertools import product
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -13,6 +15,53 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/wheel"))
 import validate_wheel
+
+
+class UIAssetTests(unittest.TestCase):
+    def test_incremental_build_mirrors_only_ui_resources(self):
+        script = Path(__file__).resolve().parents[2] / "scripts/sync_ui_assets.py"
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source assets"
+            package = Path(directory) / "package assets"
+            for folder in ("shaders/gl", "fonts", "branding"):
+                (source / folder).mkdir(parents=True)
+            shader = source / "shaders/gl/old.fs"
+            shader.write_bytes(b"old")
+            font = source / "fonts/label.ttf"
+            font.write_bytes(b"regular")
+            logo = source / "branding/logo.png"
+            logo.write_bytes(b"logo")
+            command = [sys.executable, script, source, package]
+            subprocess.run(command, check=True)
+            self.assertEqual((package / "shaders/gl/old.fs").read_bytes(), b"old")
+            self.assertEqual((package / "branding/logo.png").read_bytes(), b"logo")
+
+            # A rename, removal, addition and same-size edit in a single rebuild.
+            shader.rename(shader.with_name("new.fs"))
+            logo.unlink()
+            (source / "branding/icon.png").write_bytes(b"icon")
+            old_time = font.stat().st_mtime_ns
+            font.write_bytes(b"another")
+            os.utime(font, ns=(old_time, old_time))
+            other = package / "characters/robot.xml"
+            other.parent.mkdir()
+            other.write_bytes(b"robot")
+            subprocess.run(command, check=True)
+            self.assertFalse((package / "shaders/gl/old.fs").exists())
+            self.assertFalse((package / "branding/logo.png").exists())
+            self.assertEqual((package / "branding/icon.png").read_bytes(), b"icon")
+            self.assertEqual((package / "fonts/label.ttf").read_bytes(), b"another")
+            self.assertEqual(other.read_bytes(), b"robot")
+
+            # An untouched output keeps its timestamp even if the source time differs.
+            output = package / "shaders/gl/new.fs"
+            self.assertEqual(output.read_bytes(), b"old")
+            os.utime(output, (100, 100))
+            (source / "fonts").rename(source / "fonts-before")
+            (source / "fonts").mkdir()
+            subprocess.run(command, check=True)
+            self.assertEqual(output.stat().st_mtime, 100)
+            self.assertEqual(list((package / "fonts").iterdir()), [])
 
 
 class WheelValidationTests(unittest.TestCase):

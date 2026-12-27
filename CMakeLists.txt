@@ -495,6 +495,12 @@ if(IS_PYTHON_LIB)
         PATTERN ".git" EXCLUDE
         PATTERN "external" EXCLUDE
     )
+    # Shader and UI asset edits do not trigger a module relink.
+    add_custom_target(sync_python_ui_assets
+        COMMAND "${Python_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/python/scripts/sync_ui_assets.py"
+            "${ASSETS_DIR}" "${PYTHON_ASSETS_DIR}"
+        VERBATIM)
+    add_dependencies(${PYTHON_MODULE_NAME} sync_python_ui_assets)
     # cmake --build build/release --target install
     install(DIRECTORY "${ASSETS_DIR}/" 
         DESTINATION "${PYTHON_ASSETS_DIR}"
