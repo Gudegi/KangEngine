@@ -8,6 +8,7 @@ from kangengine.adapters.newton.conventions import (
 )
 from kangengine.adapters.newton.geometry import compute_vertex_normals
 from kangengine.adapters.newton.buffers import (
+    TransformReadback,
     rgba_array,
     transform_array_to_torch_matrices,
     transform_array_to_warp_matrices,
@@ -225,6 +226,15 @@ def test_warp_cuda_transform_conversion_matches_cpu_conversion():
     np.testing.assert_allclose(
         fused_matrices.cpu().numpy(), numpy_matrices, atol=1.0e-6
     )
+
+    with wp.ScopedStream(wp.Stream(xforms.device)):
+        readback = TransformReadback(xforms)
+        host = readback.update(xforms, scales)
+        np.testing.assert_allclose(host, numpy_matrices, atol=1.0e-6)
+        scales.zero_()
+        assert readback.update(xforms, scales) is host
+        np.testing.assert_array_equal(host[:, :3], 0.0)
+        np.testing.assert_array_equal(host[:, 3], numpy_matrices[:, 3])
 
 
 def test_newton_primitive_mesh_bounds_are_baked_once():

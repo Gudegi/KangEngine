@@ -69,6 +69,11 @@ def is_newton_available() -> bool:
     return True
 
 
+def load_shape_transform_kernel():
+    """Use Newton's model-to-viewer row mapping and world/layer conventions."""
+    return import_module("newton._src.viewer.kernels").update_model_shape_xforms
+
+
 def load_raycast_kernel():
     """Reuse Newton's shape raycasts without starting its force-drag interaction."""
     return import_module("newton._src.geometry.raycast").raycast_kernel

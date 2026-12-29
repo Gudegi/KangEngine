@@ -11,6 +11,7 @@ import torch
 import warp as wp
 
 from kangengine.adapters.newton import NewtonVisualizer, NewtonViewer
+from kangengine.utils.warp import stream_from_torch
 
 
 pytestmark = pytest.mark.skipif(
@@ -236,6 +237,99 @@ def test_inspector_colliders_com_and_state_swap(device):
         assert not inspector.dynamic_visible
         visualizer.release()
         assert inspector.source is None
+    finally:
+        visualizer.release()
+        app.close()
+
+
+@pytest.mark.parametrize("backend", [ke.render.BackendType.OPENGL, ke.render.BackendType.WEBGPU])
+def test_cuda_shape_batch_updates_and_storage(backend):
+    """Refresh mixed mesh counts, live appearance and world filters on a reused batch."""
+    world = newton.ModelBuilder()
+    body = world.add_body()
+    world.add_shape_box(body, color=(0., 1., 0.))
+    for x in (-1., 1.):
+        world.add_shape_sphere(
+            body, radius=0.25, xform=wp.transform(wp.vec3(x, 0., 0.), wp.quat_identity()),
+        )
+    builder = newton.ModelBuilder()
+    builder.replicate(world, world_count=2)
+    model = builder.finalize(device="cuda:0")
+    state = model.state()
+    app = ke.App()
+    app.initialize(width=128, height=128, headless=True, graphics_backend_type=backend)
+    visualizer = NewtonVisualizer(app, allow_cuda_readback=True)
+    try:
+        visualizer.set_model(model, view_environments=True)
+        visualizer.set_world_offsets((0., 0., 0.))
+        camera = app.scene.define_prim("/top", ke.scene.PrimType.CAMERA)
+        camera.set_local_translation(ke.Vec3(0, 0, 5))
+        camera.add_camera_component().set_perspective(50., 0.1, 12.)
+        rgb = np.empty((2, 64, 64, 3), dtype=np.uint8)
+        depth = np.empty(rgb.shape[:3], dtype=np.float32)
+
+        def capture():
+            visualizer.log_state(state)
+            app.render_camera_batch(["/top", "/top"], env_ids=[0, 1], out=rgb, depth=depth, shadows=False)
+
+        with torch.inference_mode():
+            capture()
+        before = rgb.copy()
+        assert np.all(depth[:, 32, 32] > 0.)
+        packed = visualizer._shape_batch
+        output = packed.output
+        assert sorted(desc.count for desc in output.descriptors) == [2, 4]
+        assert (output.host is None) == (backend == ke.render.BackendType.OPENGL)
+        descriptors = tuple(output.descriptors)
+        pointer = output.transforms.data_ptr()
+        boxes = next(batch for batch in visualizer._instances.values() if batch.count == 2)
+        spheres = next(batch for batch in visualizer._instances.values() if batch.count == 4)
+        sphere_colors = spheres.colors
+        with patch.object(packed, "_publish_appearance", side_effect=AssertionError("unchanged appearance")):
+            capture()
+        np.testing.assert_array_equal(before, rgb)
+
+        # In-place updates must be visible on the producing stream with no recreation.
+        colors = model.shape_color.numpy()
+        colors[0] = (1., 0., 0.)
+        alpha = model.shape_opacity.numpy()
+        alpha[0] = 0.5
+        with wp.ScopedStream(wp.Stream(model.device)):
+            model.shape_color.assign(colors)
+            model.shape_opacity.assign(alpha)
+            capture()
+        assert boxes.view.component.alpha_mode == ke.render.AlphaMode.BLEND
+        np.testing.assert_array_equal(boxes.colors[0], [1., 0., 0., 0.5])
+        assert spheres.colors is sphere_colors
+        assert np.any(before[0] != rgb[0])
+        np.testing.assert_array_equal(before[1], rgb[1])
+        alpha[0] = 1.
+        model.shape_opacity.assign(alpha)
+        poses = state.body_q.numpy()
+        poses[1, 0] = 5.
+        # KELab can submit Warp kernels on the Torch default stream (handle zero).
+        default = torch.cuda.default_stream(model.device.ordinal)
+        with wp.ScopedStream(stream_from_torch(default)):
+            state.body_q.assign(poses)
+            capture()
+        assert packed._producer.cuda_stream == default.cuda_stream
+        if output.host is not None:
+            torch.testing.assert_close(output.host, output.transforms.cpu(), atol=0., rtol=0.)
+        assert boxes.view.component.alpha_mode == ke.render.AlphaMode.OPAQUE
+        assert depth[0, 32, 32] > 0 and depth[1, 32, 32] == 0
+        assert visualizer._shape_batch is packed and output.transforms.data_ptr() == pointer
+        assert all(a is b and b.view.version == visualizer._frame_version
+                   for a, b in zip(descriptors, output.descriptors))
+
+        visualizer.show_visual = False
+        visualizer.show_collision = False
+        capture()
+        assert not depth.any()
+        visualizer.show_visual = True
+        visualizer.set_visible_worlds([0])
+        capture()
+        assert depth[0, 32, 32] > 0 and not depth[1].any()
+        assert sorted(desc.count for desc in visualizer._shape_batch.output.descriptors) == [1, 2]
     finally:
         visualizer.release()
         app.close()

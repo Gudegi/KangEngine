@@ -16,6 +16,7 @@ import numpy as np
 from ..._core import _ke
 from ... import render as render_api
 from ...utils.math import quat_xyzw_to_wxyz
+from .._transform_output import TransformOutput, transform_stream
 from ..articulation_visual import ArticulationVisualAsset
 from ..rigid_visual import RigidVisual
 from ..utils import (
@@ -82,11 +83,15 @@ class _RigidExternalBackend(_VisualLifetime):
         self.num_envs = len(self.env_ids)
         self.num_bodies = 1
         self._groups = groups
-        self._handle_env_ids = {
-            handle: tuple(self.env_ids[row] for row in rows)
-            for rows, visual in groups
-            for handle in visual.body_handles
-        }
+        self._handle_env_ids = {}
+        for rows, visual in groups:
+            # Parts of one appearance share the same row order for picking and cameras.
+            group_ids = tuple(self.env_ids[row] for row in rows)
+            for handle in visual.body_handles:
+                self._handle_env_ids[handle] = group_ids
+            app.get_scene_render_system().set_view_environments(
+                [view.component for view in visual.views], group_ids,
+            )
 
     @property
     def prims(self):
@@ -275,8 +280,7 @@ class RigidGPUExternalBackend(_RigidExternalBackend):
                     )
         finally:
             # The next physics fetch must wait until these borrowed poses are consumed.
-            producer = torch.cuda.ExternalStream(state.stream_handle, device=self.device_id)
-            producer.wait_stream(stream)
+            transform_stream(state.stream_handle, self.device_id).wait_stream(stream)
         return self
 
     def release(self):
@@ -301,29 +305,23 @@ class RigidGPUTransformBufferBackend(RigidGPUExternalBackend):
     def __init__(self, *args, **kwargs):
         import torch
 
-        from ...utils import to_external_transform_desc
+        from ...utils import to_gpu_array_view
 
         super().__init__(*args, **kwargs)
         self._stream = torch.cuda.current_stream(self.device_id)
         self._ready = torch.cuda.Event()
         self._version = 0
-        self._transforms = []
+        self._outputs = []
         self._output_views = []
-        self._descriptors = []
-        self._host_transforms = None
         for rows, visual in self._groups:
-            transforms = torch.empty(
-                (len(visual.body_handles), len(rows), 4, 4),
-                dtype=torch.float32, device=self.device_id,
-            )
-            descriptors = [to_external_transform_desc(part)[0] for part in transforms]
-            self._transforms.append(transforms)
-            self._descriptors.append(descriptors)
-            self._output_views.append([desc.view for desc in descriptors])
+            output = TransformOutput(self.app, visual.body_handles, len(rows), self.device_id)
+            self._outputs.append(output)
+            if output.host is None:
+                self._output_views.append([desc.view for desc in output.descriptors])
+            else:
+                self._output_views.append([to_gpu_array_view(part) for part in output.transforms])
 
     def sync(self):
-        import torch
-
         self._require_valid()
         gpu_system = self.world.gpu_system
         gpu_system.fetch_rigid_data()
@@ -336,31 +334,12 @@ class RigidGPUTransformBufferBackend(RigidGPUExternalBackend):
         finally:
             self._ready.record(self._stream)
             # Protect borrowed PhysX rows until every part's transform is written.
-            producer = torch.cuda.ExternalStream(state.stream_handle, device=self.device_id)
-            producer.wait_event(self._ready)
+            transform_stream(state.stream_handle, self.device_id).wait_event(self._ready)
 
         self._version += 1
         renderer = self.app.get_renderer()
-        descriptors = self._descriptors
-        if self.app.graphics_backend_type == render_api.BackendType.WEBGPU:
-            from ...utils import to_external_transform_desc
-
-            # WebGPU cannot import CUDA buffers. Only the display poses cross to host.
-            # TODO: Add CUDA-WebGPU interop to avoid CPU readback and re-upload.
-            with torch.cuda.stream(self._stream):
-                self._host_transforms = [value.cpu() for value in self._transforms]
-            descriptors = [
-                [to_external_transform_desc(part)[0] for part in group]
-                for group in self._host_transforms
-            ]
-        for (_, visual), parts in zip(self._groups, descriptors):
-            for handle, desc in zip(visual.body_handles, parts):
-                view = desc.view
-                view.version = self._version
-                if self._host_transforms is None:
-                    view.ready_event_handle = self._ready.cuda_event
-                desc.view = view
-                renderer.set_renderable_external_buffer(handle, desc)
+        for output in self._outputs:
+            output.submit(renderer, self._stream, self._ready, self._version)
         return self
 
     def release(self):
@@ -369,9 +348,7 @@ class RigidGPUTransformBufferBackend(RigidGPUExternalBackend):
         self._stream.synchronize()
         super().release()
         self._output_views.clear()
-        self._descriptors.clear()
-        self._transforms.clear()
-        self._host_transforms = None
+        self._outputs.clear()
         self._ready = None
         return self
 
@@ -671,25 +648,19 @@ class ArticulationGPUTransformBufferBackend(ArticulationGPUExternalBackend):
     def __init__(self, *args, **kwargs):
         import torch
 
-        from ...utils import to_gpu_array_view, to_external_transform_desc
+        from ...utils import to_gpu_array_view
 
         super().__init__(*args, **kwargs)
-        self._stream = torch.cuda.ExternalStream(self.stream_handle, device=self.device_id)
+        # The gather kernel and the WebGPU staging copy must use the same stream.
+        self._stream = torch.cuda.current_stream(self.device_id)
         self._ready = torch.cuda.Event()
         self._version = 0
-        self._transforms = torch.empty(
-            (len(self.body_handles), self.num_envs, 4, 4),
-            dtype=torch.float32, device=self.device_id,
+        self._output = TransformOutput(
+            self.app, self.body_handles, self.num_envs, self.device_id,
         )
-        self._transform_view = to_gpu_array_view(self._transforms)
-        self._host_transforms = None
-        self._descriptors = [
-            to_external_transform_desc(part)[0] for part in self._transforms
-        ]
+        self._transform_view = to_gpu_array_view(self._output.transforms)
 
     def sync(self):
-        import torch
-
         self._require_valid()
         if not self.body_handles:
             return self
@@ -702,26 +673,10 @@ class ArticulationGPUTransformBufferBackend(ArticulationGPUExternalBackend):
         )
         self._ready.record(self._stream)
         # PhysX must not overwrite borrowed link poses before the gather finishes.
-        producer = torch.cuda.ExternalStream(link_view.stream_handle, device=self.device_id)
-        producer.wait_event(self._ready)
+        transform_stream(link_view.stream_handle, self.device_id).wait_event(self._ready)
 
         self._version += 1
-        renderer = self.app.get_renderer()
-        descriptors = self._descriptors
-        if self.app.graphics_backend_type == render_api.BackendType.WEBGPU:
-            from ...utils import to_external_transform_desc
-
-            # TODO: Add CUDA-WebGPU interop to avoid CPU readback and re-upload.
-            with torch.cuda.stream(self._stream):
-                self._host_transforms = self._transforms.cpu()
-            descriptors = [to_external_transform_desc(part)[0] for part in self._host_transforms]
-        for handle, desc in zip(self.body_handles, descriptors):
-            view = desc.view
-            view.version = self._version
-            if self._host_transforms is None:
-                view.ready_event_handle = self._ready.cuda_event
-            desc.view = view
-            renderer.set_renderable_external_buffer(handle, desc)
+        self._output.submit(self.app.get_renderer(), self._stream, self._ready, self._version)
         return self
 
     def release(self):
@@ -729,10 +684,8 @@ class ArticulationGPUTransformBufferBackend(ArticulationGPUExternalBackend):
             return self
         self._stream.synchronize()
         super().release()
-        self._descriptors.clear()
         self._transform_view = None
-        self._transforms = None
-        self._host_transforms = None
+        self._output = None
         self._ready = None
         return self
 
@@ -984,7 +937,7 @@ class SimWorldVisualizer:
         )
         render_prims = list(articulation_visual.render_prims())
         body_handles, base_colors = self._register_articulation_parts(
-            articulation_visual, data, material=material, color=color,
+            articulation_visual, data, env_ids=(key[0],), material=material, color=color,
             add_shapes=add_shapes,
         )
         handle_body_ids = dict(zip(body_handles, render_body_ids))
@@ -999,24 +952,11 @@ class SimWorldVisualizer:
                 mesh_asset_base_path=mesh_asset_base_path,
             )
 
-        collision_prims = []
-        if collision_path is not None:
-            collision_prims = list(
-                self.physics_bridge.add_collision_visuals(
-                    articulation,
-                    self.scene,
-                    collision_path,
-                    bool(show_collision),
-                )
-            )
-            shape_material = (
-                visual_material(self.app, None, override=material)
-                if collision_material is None
-                else collision_material
-            )
-            if add_shapes and shape_material is not None:
-                for prim in collision_prims:
-                    self.app.scene.add_renderable(prim, shape_material)
+        collision_prims = self._add_articulation_collision_visuals(
+            articulation, key[0], collision_path,
+            material if collision_material is None else collision_material,
+            show_collision, add_shapes=add_shapes,
+        )
 
         prim_body_ids = None
         if not body_handles:
@@ -1077,16 +1017,11 @@ class SimWorldVisualizer:
             articulation_visual, sim_view.articulation
         )
         body_handles, base_colors = self._register_articulation_parts(
-            articulation_visual, data, material=material, external=True,
+            articulation_visual, data, env_ids=env_ids, material=material, external=True,
         )
         collision_prims = self._add_articulation_collision_visuals(
-            sim_view.articulation,
-            collision_base_path,
-            (
-                material
-                if collision_material is None
-                else collision_material
-            ),
+            sim_view.articulation, env_ids[0], collision_base_path,
+            material if collision_material is None else collision_material,
             show_collision,
         )
         backend_type = (
@@ -1154,16 +1089,11 @@ class SimWorldVisualizer:
             articulation_visual, sim_view.articulation
         )
         body_handles, base_colors = self._register_articulation_parts(
-            articulation_visual, data, material=material, external=True,
+            articulation_visual, data, env_ids=env_ids, material=material, external=True,
         )
         collision_prims = self._add_articulation_collision_visuals(
-            sim_view.articulation,
-            collision_base_path,
-            (
-                material
-                if collision_material is None
-                else collision_material
-            ),
+            sim_view.articulation, env_ids[0], collision_base_path,
+            material if collision_material is None else collision_material,
             show_collision,
         )
         backend = ArticulationCPUExternalBackend(
@@ -1308,6 +1238,10 @@ class SimWorldVisualizer:
             color=color,
         )
 
+        if rigid_visual.views:
+            self.app.get_scene_render_system().set_view_environments(
+                [view.component for view in rigid_visual.views], [key[0]],
+            )
         record = VisualRigidSceneGraph(
             key[0],
             key[1],
@@ -1364,7 +1298,7 @@ class SimWorldVisualizer:
             int(i) for i in articulation_visual.render_prim_body_indices()
         ]
         body_handles, base_colors = self._register_articulation_parts(
-            articulation_visual, data, material=material, color=color,
+            articulation_visual, data, env_ids=(key[0],), material=material, color=color,
             add_shapes=add_shapes,
         )
         handle_body_ids = dict(zip(body_handles, render_body_ids))
@@ -1589,10 +1523,11 @@ class SimWorldVisualizer:
         record.set_color(color)
 
     def _register_articulation_parts(
-        self, visual, data, *, material=None, color=None, external=False,
+        self, visual, data, *, env_ids, material=None, color=None, external=False,
         add_shapes=True,
     ):
-        handles, base_colors = [], []
+        handles, base_colors, components = [], [], []
+        system = self.app.get_scene_render_system()
         geoms = list(data.visual_geoms)
         tint = _normalize_color_array(color)
         transform_source = (
@@ -1625,9 +1560,12 @@ class SimWorldVisualizer:
                 color=_ke.Vec4(*display), transform_source=transform_source,
             )
             apply_visual_alpha(view, part_material, base)
-            handle = self.app.get_scene_render_system()._handle(view.component, required=external)
+            components.append(view.component)
+            handle = system._handle(view.component, required=external)
             if handle is not None:
                 handles.append(int(handle))
+        if components:
+            system.set_view_environments(components, env_ids)
         return handles, base_colors
 
     def _articulation_visual_asset(
@@ -1677,22 +1615,27 @@ class SimWorldVisualizer:
     def _add_articulation_collision_visuals(
         self,
         articulation,
+        env_id: int,
         collision_base_path: str | None,
         material,
         visible: bool,
+        *,
+        add_shapes: bool = True,
     ):
         if collision_base_path is None:
-            return ()
-        material = visual_material(self.app, None, override=material)
-        collision_prims = tuple(
-            self.physics_bridge.add_collision_visuals(
-                articulation,
-                self.scene,
-                collision_base_path,
-                bool(visible),
-            )
+            return []
+        # The bridge generates collision prims for one representative articulation.
+        collision_prims = self.physics_bridge.add_collision_visuals(
+            articulation, self.scene, collision_base_path, bool(visible),
         )
-        if material is not None:
-            for prim in collision_prims:
-                self.app.scene.add_renderable(prim, material)
+        if not add_shapes or not collision_prims:
+            return collision_prims
+        material = visual_material(self.app, None, override=material)
+        components = []
+        for prim in collision_prims:
+            view = self.app.scene.add_renderable(prim, material)
+            # PhysicsBridge supplies translucent tints. USD requires explicit opacity.
+            apply_visual_alpha(view, material, prim.get_display_color_alpha())
+            components.append(view.component)
+        self.app.get_scene_render_system().set_view_environments(components, [env_id])
         return collision_prims

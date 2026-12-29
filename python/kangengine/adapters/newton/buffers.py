@@ -230,9 +230,7 @@ def transform_array_to_torch_matrices(xforms, scales=None, out=None):
     return out, torch_stream
 
 
-def transform_array_to_warp_matrices(xforms, scales, out=None):
-    """Convert Warp transforms to a reused Torch matrix buffer in one kernel."""
-
+def _write_transform_matrices(xforms, scales, output):
     if scales is None:
         raise ValueError("fused Warp transform conversion requires scales")
     count = len(xforms)
@@ -241,11 +239,6 @@ def transform_array_to_warp_matrices(xforms, scales, out=None):
         raise ValueError(
             f"scales has {scale_count} entries; expected 1 or {count}"
         )
-    device = wp.to_torch(xforms).device
-    if out is None or out.shape != (count, 4, 4) or out.device != device:
-        out = torch.empty((count, 4, 4), dtype=torch.float32, device=device)
-
-    output = wp.from_torch(out.reshape(count, 16), dtype=wp.float32)
     wp.launch(
         kernel=_transform_to_glm_kernel,
         dim=count,
@@ -254,6 +247,35 @@ def transform_array_to_warp_matrices(xforms, scales, out=None):
         device=xforms.device,
         record_tape=False,
     )
+
+
+class TransformReadback:
+    """Reuse the Warp conversion and both sides of a WebGPU transform upload."""
+
+    def __init__(self, xforms):
+        shape = (len(xforms), 16)
+        self.device_rows = wp.empty(shape, dtype=wp.float32, device=xforms.device)
+        self.host_rows = wp.empty(shape, dtype=wp.float32, device="cpu", pinned=True)
+        self.matrices = self.host_rows.numpy().reshape(-1, 4, 4)
+
+    def update(self, xforms, scales):
+        _write_transform_matrices(xforms, scales, self.device_rows)
+        stream = wp.get_stream(xforms.device)
+        wp.copy(self.host_rows, self.device_rows, stream=stream)
+        wp.synchronize_stream(stream)
+        return self.matrices
+
+
+def transform_array_to_warp_matrices(xforms, scales, out=None):
+    """Convert Warp transforms to a reused Torch matrix buffer in one kernel."""
+
+    count = len(xforms)
+    device = wp.to_torch(xforms).device
+    if out is None or out.shape != (count, 4, 4) or out.device != device:
+        out = torch.empty((count, 4, 4), dtype=torch.float32, device=device)
+
+    output = wp.from_torch(out.reshape(count, 16), dtype=wp.float32)
+    _write_transform_matrices(xforms, scales, output)
     torch_stream = (
         wp.stream_to_torch(wp.get_stream(xforms.device))
         if device.type == "cuda"

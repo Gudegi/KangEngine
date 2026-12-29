@@ -1,6 +1,5 @@
-"""Check GPU robot visuals, reset, stream handoff, and recreation on both backends."""
+"""Check GPU robot visuals, reset, stream handoff, and recreation on each renderer."""
 
-import argparse
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +11,8 @@ import torch
 import kangengine as ke
 from kangengine.utils.batched_rotations import quat_xyzw_to_matrix
 
+from _visual_backend import buffer_identity, initialize_app, parse_renderer
+
 
 MODEL = '''<mujoco><worldbody><body name="base" pos="0 0 1">
 <geom type="box" size=".2 .2 .2"/>
@@ -22,16 +23,12 @@ MODEL = '''<mujoco><worldbody><body name="base" pos="0 0 1">
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--renderer", choices=("native", "ovrtx"), default="native")
-    args = parser.parse_args()
+    renderer = parse_renderer(__doc__)
     app = ke.App()
     world = ke.sim.KangSimWorld(num_envs=3, sim_device="cuda:0", add_ground=False)
     visualizer = None
     try:
-        app.initialize(width=320, height=240, hide_ui=True, headless=True,
-                       up_axis=ke.UpAxis.Z, renderer=args.renderer)
-        app.set_camera_view(position=(5, -8, 5), target=(0, 0, 1))
+        initialize_app(app, renderer, camera_z=7)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "robot.xml"
             path.write_text(MODEL)
@@ -50,14 +47,26 @@ def main():
             return app.read_rgb_pixels().astype(float)
 
         empty = capture()
-        for _ in range(2):
+        cuda_depth = None
+        if app.get_renderer().capabilities["view_environments"]:
+            views = np.empty((3, 120, 160, 3), np.uint8)
+            depth = np.empty(views.shape[:3], np.float32)
+            labels = np.empty(views.shape[:3], np.int32)
+            background = np.empty_like(views[:1])
+            app.render_camera_batch(["/top"], out=background)
+            if app.get_renderer().capabilities["view_cuda"]:
+                with torch.cuda.stream(update_stream):
+                    cuda_depth = torch.empty(depth.shape, device="cuda")
+        for iteration in range(2):
             visualizer = ke.visual.sim.SimWorldVisualizer(app, world)
-            with torch.cuda.stream(creation_stream):
+            stream = creation_stream if iteration else torch.cuda.default_stream()
+            with torch.cuda.stream(stream):
                 batch = visualizer.add(robots, path="/robots")
             backend = batch._backend
             assert batch.body_handles
-            if args.renderer == "ovrtx":
-                pointer = backend._transforms.data_ptr()
+            if renderer != "native":
+                buffers = buffer_identity(backend._output)
+                assert backend._stream.cuda_stream == backend._transform_view.stream_handle
 
             before = capture()
             assert np.abs(before - empty).mean() > 0.2
@@ -69,16 +78,36 @@ def main():
                 with patch.object(torch.Tensor, "cpu", side_effect=AssertionError("CPU pose copy")), \
                      patch.object(torch.Tensor, "numpy", side_effect=AssertionError("NumPy pose copy")):
                     visualizer.sync()
-                    visualizer.sync()
+                    if iteration:
+                        visualizer.sync()
+                    capabilities = app.get_renderer().capabilities
+                    if capabilities["view_environments"]:
+                        tiled = iteration == 1 and capabilities["view_tiles"]
+                        app.render_camera_batch(["/top"] * 3, env_ids=[0, 1, 2], out=views,
+                                                depth=depth, segmentation=labels, tiled=tiled)
+                        np.testing.assert_array_equal(labels > 0, depth > 0)
+                        assert not labels[1].any() and labels[0].any() and labels[2].any()
+                        assert not np.intersect1d(labels[0][labels[0] > 0], labels[2]).size
+                        np.testing.assert_array_equal(views[1], background[0])
+                        assert not np.array_equal(views[0], views[2])
+                        for image in views[::2]:
+                            assert not np.array_equal(image, background[0])
+                        if cuda_depth is not None:
+                            app.render_camera_batch(["/top"] * 3, env_ids=[0, 1, 2],
+                                                    depth=cuda_depth, tiled=tiled)
             torch.cuda.synchronize()
+            if cuda_depth is not None:
+                np.testing.assert_array_equal(cuda_depth.cpu().numpy(), depth)
 
-            if args.renderer == "ovrtx":
-                assert pointer == backend._transforms.data_ptr()
+            if renderer != "native":
+                assert buffers == buffer_identity(backend._output)
                 state = world.gpu_system.articulation_link_data().torch()
                 rows = [world.articulation_gpu_row(i, 0) for i in batch.env_ids]
                 links = backend._link_indices_tensor.long()
                 selected = state[rows][:, links].transpose(0, 1)
-                matrices = backend._transforms
+                matrices = backend._output.transforms
+                if renderer == "webgpu":
+                    torch.testing.assert_close(backend._output.host, matrices.cpu(), atol=0., rtol=0.)
                 torch.testing.assert_close(matrices[:, :, 3, :3], selected[:, :, :3])
                 expected_rotation = quat_xyzw_to_matrix(selected[:, :, 3:7]).transpose(-1, -2)
                 torch.testing.assert_close(matrices[:, :, :3, :3], expected_rotation)
@@ -110,7 +139,7 @@ def main():
             robots.set_dof_state(env_ids=None, positions=torch.zeros_like(targets),
                                  velocities=torch.zeros_like(targets))
             world.apply_resets()
-        print(f"PASS: {args.renderer} GPU articulation poses, streams, reset, visibility, and recreation")
+        print(f"PASS: {renderer} GPU articulation poses, streams, reset, visibility, and recreation")
     finally:
         if visualizer is not None:
             visualizer.release()

@@ -34,6 +34,8 @@ def main():
         viewer.app.pre_render = lambda: viewer.log_instances(
             key, batch.mesh_name, None, None, colors, None, opacities=alpha
         )
+        # The first profiled frame has a different upload baseline from steady state.
+        viewer.end_frame()
         viewer.end_frame()
         unchanged_bytes = renderer.latest_frame_profile().counters.buffer_upload_bytes
         cached = batch.colors

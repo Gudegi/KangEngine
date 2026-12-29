@@ -17,6 +17,7 @@ from ._dependency import (
     load_viewer_base,
 )
 from .buffers import (
+    TransformReadback,
     instance_rgba,
     rgba_array,
     to_numpy,
@@ -25,6 +26,7 @@ from .buffers import (
 from .conventions import transform_array_to_glm_matrices
 from .force_drag import ForceDrag
 from .geometry import compute_vertex_normals, mesh_data_from_arrays
+from .shape_batch import ShapeBatch
 
 try:
     _newton, _warp = load_newton()
@@ -48,6 +50,7 @@ class _InstanceBatch:
     transform_buffer: object | None = None
     colors: np.ndarray | None = None
     cuda: bool = False
+    readback: TransformReadback | None = None
 
 
 @dataclass(slots=True)
@@ -75,6 +78,9 @@ class NewtonVisualizer(_ViewerBase):
         self._meshes: dict[str, object] = {}
         self._mesh_colors: dict[str, np.ndarray] = {}
         self._instances: dict[str, _InstanceBatch] = {}
+        self._view_environments = {}
+        self._isolate_worlds = False
+        self._shape_batch = None
         self._lines: dict[str, object] = {}
         self._points: dict[str, object] = {}
         self._dynamic_meshes: dict[str, _DynamicMeshBatch] = {}
@@ -93,7 +99,15 @@ class NewtonVisualizer(_ViewerBase):
         self.materials = app.create_standard_materials()
         self.newton_material = self.materials.pbr
 
-    def set_model(self, model, max_worlds=None):
+    def set_model(self, model, max_worlds=None, *, view_environments=False):
+        """Register the model, optionally isolating Newton worlds in camera batches.
+
+        Enabling view_environments snapshots static shape membership once at setup.
+        The order of model_shapes matches the original per-mesh transform rows.
+        """
+        self._shape_batch = None
+        self._isolate_worlds = False
+        self._view_environments.clear()
         inspector = self.app.physics_inspector
         if (
             self._inspection_source is not None
@@ -141,6 +155,10 @@ class NewtonVisualizer(_ViewerBase):
             self.set_visible_worlds(range(count))
         model_device = getattr(model, "device", None)
         device_is_cuda = bool(getattr(model_device, "is_cuda", False))
+        self._use_shape_batch = (
+            device_is_cuda and self.app.render_backend == "native"
+            and (self.allow_cuda_readback or self.app.graphics_backend_type != render_api.BackendType.WEBGPU)
+        )
         picking_enabled = (
             self._enable_picking
             and model is not None
@@ -153,6 +171,9 @@ class NewtonVisualizer(_ViewerBase):
         )
         if self._drag is not None:
             self._drag.picking.visible_worlds_mask = self._visible_worlds_mask
+        self._isolate_worlds = view_environments
+        if view_environments and model is not None:
+            self._assign_view_environments()
         self._cache_particle_constraints(model)
         if model is not None:
             from .inspection import NewtonInspectionSource
@@ -161,6 +182,27 @@ class NewtonVisualizer(_ViewerBase):
             if inspector.source is None:
                 inspector.set_source(self._inspection_source)
         return result
+
+    def _assign_view_environments(self):
+        worlds = self.model.shape_world.numpy()
+        for shapes in self._shape_instances.values():
+            ids = worlds[shapes.model_shapes]
+            if (ids >= 0).any():
+                if (ids < 0).any():
+                    raise ValueError("Shared and world-local shapes require separate Newton camera batches")
+                self._view_environments[shapes.name] = ids
+
+    def set_visible_worlds(self, worlds):
+        # Newton rebuilds its mesh groups and reuses names for different rows.
+        for shapes in self._shape_instances.values():
+            batch = self._instances.pop(shapes.name, None)
+            if batch is not None:
+                batch.view.remove()
+        self._shape_batch = None
+        self._view_environments.clear()
+        super().set_visible_worlds(worlds)
+        if self._isolate_worlds:
+            self._assign_view_environments()
 
     def set_world_offsets(self, offset):
         result = super().set_world_offsets(offset)
@@ -183,10 +225,20 @@ class NewtonVisualizer(_ViewerBase):
         self._last_state = state
         if self.model.device.is_cuda:
             self._inspection_stream = _warp.get_stream(self.model.device)
-        result = super().log_state(state)
+        if self._use_shape_batch:
+            visibility = (self.show_visual, self.show_collision, self.show_static, self.show_ground,
+                          self._layer_force_hidden())
+            if self._shape_batch is None or self._shape_batch.visibility != visibility:
+                self._shape_batch = ShapeBatch(self, visibility)
+            self._shape_batch.update(self, state, self._inspection_stream)
+            # Preserve Newton's other passes, including SDF, joints and particles.
+            self._log_gaussian_shapes(state)
+            self._log_non_shape_state(state)
+            self.model_changed = False
+        else:
+            super().log_state(state)
         self._log_particle_constraints(state)
         self._log_picking_line()
-        return result
 
     def _cache_particle_constraints(self, model):
         segments = []
@@ -359,6 +411,18 @@ class NewtonVisualizer(_ViewerBase):
             )
             dynamic.colors = values
 
+    def _register_instances(self, key, mesh, mesh_data, matrices, *, cuda=False):
+        view = self.app.scene.add_mesh(
+            _path(key, "Instances"), mesh_data, self.newton_material,
+            transform_source=render_api.TransformSource.EXTERNAL_BUFFER,
+        )
+        view._render_system.update_instances(view.component, matrices)
+        if key in self._view_environments:
+            view.set_view_environments(self._view_environments[key])
+        batch = _InstanceBatch(view=view, mesh_name=str(mesh), count=len(matrices), cuda=cuda)
+        self._instances[key] = batch
+        return batch
+
     def log_instances(
         self,
         name,
@@ -389,41 +453,44 @@ class NewtonVisualizer(_ViewerBase):
             raise KeyError(f"Newton mesh {mesh!r} was not registered") from exc
 
         device = getattr(xforms, "device", None)
-        # WebGPU has no CUDA interop: its viewer opts into CPU readback below,
-        # followed by a host-buffer upload. Rendering still runs on the GPU.
-        # TODO: Add CUDA-WebGPU interop to avoid CPU readback and re-upload.
-        if (
-            bool(getattr(device, "is_cuda", False))
-            and self.app.graphics_backend_type != render_api.BackendType.WEBGPU
-        ):
-            self._log_cuda_instances(
-                key, name, mesh, mesh_data, xforms, scales, colors, opacities
-            )
+        cuda = bool(getattr(device, "is_cuda", False))
+        # WebGPU image interop does not cover CUDA transform inputs.
+        if cuda and self.app.graphics_backend_type != render_api.BackendType.WEBGPU:
+            self._log_cuda_instances(key, mesh, xforms, scales, colors, opacities)
             return
 
-        transform_values = to_numpy(
-            xforms,
-            name=f"{name}.xforms",
-            allow_cuda_readback=self.allow_cuda_readback,
-        )
-        scale_values = (
-            None
-            if scales is None
-            else to_numpy(
-                scales,
-                name=f"{name}.scales",
+        batch = self._instances.get(key)
+        readback = None
+        if cuda and self.allow_cuda_readback and getattr(scales, "device", None) == device:
+            if batch is not None and batch.count == len(xforms) and batch.readback is not None:
+                if batch.readback.device_rows.device == device:
+                    readback = batch.readback
+            if readback is None:
+                readback = TransformReadback(xforms)
+            matrices = readback.update(xforms, scales)
+        else:
+            transform_values = to_numpy(
+                xforms,
+                name=f"{name}.xforms",
                 allow_cuda_readback=self.allow_cuda_readback,
             )
-        )
-        batch = self._instances.get(key)
-        try:
-            matrices = transform_array_to_glm_matrices(
-                transform_values,
-                scale_values,
-                out=None if batch is None else batch.transform_buffer,
+            scale_values = (
+                None
+                if scales is None
+                else to_numpy(
+                    scales,
+                    name=f"{name}.scales",
+                    allow_cuda_readback=self.allow_cuda_readback,
+                )
             )
-        except ValueError as exc:
-            raise ValueError(f"Newton instance batch {name!r}: {exc}") from exc
+            try:
+                matrices = transform_array_to_glm_matrices(
+                    transform_values,
+                    scale_values,
+                    out=None if batch is None else batch.transform_buffer,
+                )
+            except ValueError as exc:
+                raise ValueError(f"Newton instance batch {name!r}: {exc}") from exc
         if (
             batch is None
             or batch.mesh_name != str(mesh)
@@ -431,17 +498,10 @@ class NewtonVisualizer(_ViewerBase):
         ):
             if batch is not None:
                 batch.view.remove()
-            view = self.app.scene.add_mesh(
-                _path(name, "Instances"),
-                mesh_data,
-                self.newton_material,
-                transform_source=render_api.TransformSource.EXTERNAL_BUFFER,
-            )
-            batch = _InstanceBatch(view=view, mesh_name=str(mesh), count=len(matrices))
-            self._instances[key] = batch
-            batch.view._render_system.update_instances(batch.view.component, matrices)
+            batch = self._register_instances(key, mesh, mesh_data, matrices)
         self._update_instance_appearance(batch, colors, opacities)
         batch.transform_buffer = matrices
+        batch.readback = readback
         batch.view.set_transform_buffer(
             matrices,
             sim_device="cpu",
@@ -474,9 +534,11 @@ class NewtonVisualizer(_ViewerBase):
         )
         batch.colors = values
 
-    def _log_cuda_instances(
-        self, key, name, mesh, mesh_data, xforms, scales, colors, opacities
-    ):
+    def _register_cuda_instances(self, key, mesh, count):
+        identities = np.broadcast_to(np.eye(4, dtype=np.float32), (count, 4, 4))
+        return self._register_instances(key, mesh, self._meshes[str(mesh)], identities, cuda=True)
+
+    def _log_cuda_instances(self, key, mesh, xforms, scales, colors, opacities):
         """Update one Newton instance batch without CUDA-to-host state copies."""
 
         from ...utils.sim_buffer import SimBuffer
@@ -486,18 +548,7 @@ class NewtonVisualizer(_ViewerBase):
         if batch is None or batch.mesh_name != str(mesh) or batch.count != count:
             if batch is not None:
                 batch.view.remove()
-            view = self.app.scene.add_mesh(
-                _path(name, "Instances"),
-                mesh_data,
-                self.newton_material,
-                transform_source=render_api.TransformSource.EXTERNAL_BUFFER,
-            )
-            identities = np.repeat(np.eye(4, dtype=np.float32)[None], count, axis=0)
-            view._render_system.update_instances(view.component, identities)
-            batch = _InstanceBatch(
-                view=view, mesh_name=str(mesh), count=count, cuda=True
-            )
-            self._instances[key] = batch
+            batch = self._register_cuda_instances(key, mesh, count)
 
         self._update_instance_appearance(batch, colors, opacities)
 

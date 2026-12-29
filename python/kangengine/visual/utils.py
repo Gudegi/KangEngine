@@ -122,7 +122,7 @@ def apply_visual_alpha(view, material, color):
         view.set_alpha_mode(render_api.AlphaMode.MASK)
         return
 
-    alpha = color[3]
+    alpha = color.w if isinstance(color, _ke.Vec4) else color[3]
     if isinstance(material, _ke.PBRMaterial):
         alpha *= material.base_color.w
     if alpha < 1.0:

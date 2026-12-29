@@ -1,6 +1,5 @@
 """Check grouped GPU rigid visuals, local parts, resets, and buffer lifetime."""
 
-import argparse
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -10,18 +9,16 @@ import torch
 import kangengine as ke
 from kangengine.utils.batched_rotations import quat_xyzw_to_matrix
 
+from _visual_backend import buffer_identity, initialize_app, parse_renderer
+
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--renderer", choices=("native", "ovrtx"), default="native")
-    args = parser.parse_args()
+    renderer = parse_renderer(__doc__)
     app = ke.App()
     world = ke.sim.KangSimWorld(num_envs=3, sim_device="cuda:0", add_ground=False)
     visualizer = None
     try:
-        app.initialize(width=320, height=240, hide_ui=True, headless=True,
-                       up_axis=ke.UpAxis.Z, renderer=args.renderer)
-        app.set_camera_view(position=(5, -8, 5), target=(0, 0, 1))
+        initialize_app(app, renderer, camera_z=7)
         mesh = ke.geometry.create_cube_data(0.4)
         collision = ke.asset.CollisionGeomDesc(
             type=ke.asset.CollisionGeomDescType.BOX, size=(0.2, 0.2, 0.2),
@@ -53,6 +50,12 @@ def main():
             return app.read_rgb_pixels().astype(float)
 
         empty = capture()
+        if app.get_renderer().capabilities["view_environments"]:
+            views = np.empty((4, 120, 160, 3), np.uint8)
+            normals = np.empty(views.shape, np.float32)
+            labels = np.empty(views.shape[:3], np.int32)
+            app.render_camera_batch(["/top"], out=views[3:])
+            background = views[3].copy()
         for iteration in range(2):
             visualizer = ke.visual.sim.SimWorldVisualizer(app, world)
             with torch.cuda.stream(creation_stream):
@@ -61,8 +64,8 @@ def main():
             assert len(backend._groups) == 2
             before = capture()
             assert np.abs(before - empty).mean() > 0.2
-            if args.renderer == "ovrtx":
-                pointers = [buffer.data_ptr() for buffer in backend._transforms]
+            if renderer != "native":
+                pointers = [buffer_identity(output) for output in backend._outputs]
 
             positions = torch.tensor([[1.2, 0, 1.5], [-1, 0, 1], [0, 2, 1]], device="cuda:0")
             positions[:, 2] += iteration * 0.4
@@ -76,11 +79,27 @@ def main():
                      patch.object(torch.Tensor, "numpy", side_effect=AssertionError("NumPy pose copy")):
                     visualizer.sync()
                     visualizer.sync()
+                    capabilities = app.get_renderer().capabilities
+                    if capabilities["view_environments"]:
+                        tiled = iteration == 1 and capabilities["view_tiles"]
+                        app.render_camera_batch(["/top"] * 4, env_ids=[0, 1, 2, 99], out=views,
+                                                normals=normals, segmentation=labels, tiled=tiled)
+                        np.testing.assert_allclose(np.linalg.norm(normals, axis=-1),
+                                                   labels > 0, atol=1e-5)
+                        assert not labels[3].any() and all(image.any() for image in labels[:3])
+                        np.testing.assert_array_equal(views[3], background)
+                        # Two appearances and a permuted GPU buffer, observed from +Z.
+                        for image, (x, y) in zip(views, ((-1, 0), (0, 2), (1.2, 0))):
+                            rows, cols = np.where((image != background).any(axis=2))
+                            assert len(rows) > 10
+                            assert abs(cols.mean() - (80 + 18 * x)) < 9
+                            assert abs(rows.mean() - (60 - 18 * y)) < 9
             torch.cuda.synchronize()
 
-            if args.renderer == "ovrtx":
-                assert pointers == [buffer.data_ptr() for buffer in backend._transforms]
-                for (rows, visual), matrices in zip(backend._groups, backend._transforms):
+            if renderer != "native":
+                assert pointers == [buffer_identity(output) for output in backend._outputs]
+                for (rows, visual), output in zip(backend._groups, backend._outputs):
+                    matrices = output.transforms
                     env_ids = [batch.env_ids[row] for row in rows]
                     local_source = sources[env_ids[0]]
                     root = torch.eye(4, device="cuda:0").repeat(len(rows), 1, 1)
@@ -116,7 +135,7 @@ def main():
             visualizer = None
             assert app.get_scene_render_system().registration_count == 0
             assert np.abs(capture() - empty).mean() < 1
-        print(f"PASS: {args.renderer} GPU rigid groups, local transforms, streams, reset, and recreation")
+        print(f"PASS: {renderer} GPU rigid groups, local transforms, streams, reset, and recreation")
     finally:
         if visualizer is not None:
             visualizer.release()

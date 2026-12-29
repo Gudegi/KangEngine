@@ -1,0 +1,32 @@
+"""Common setup for simulation visual backend checks."""
+
+import argparse
+
+import kangengine as ke
+
+
+def parse_renderer(description):
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--renderer", choices=("native", "webgpu", "ovrtx"), default="native")
+    return parser.parse_args().renderer
+
+
+def initialize_app(app, renderer, camera_z):
+    webgpu = renderer == "webgpu"
+    app.initialize(
+        width=320, height=240, hide_ui=True, headless=True, up_axis=ke.UpAxis.Z,
+        renderer="native" if webgpu else renderer,
+        graphics_backend_type=ke.render.BackendType.WEBGPU if webgpu else None,
+    )
+    app.set_camera_view(position=(5, -8, 5), target=(0, 0, 1))
+    if app.get_renderer().capabilities["view_environments"]:
+        camera = app.scene.define_prim("/top", ke.scene.PrimType.CAMERA)
+        camera.set_local_translation(ke.Vec3(0, 0, camera_z))
+        camera.add_camera_component().set_perspective(60, 0.1, 100)
+
+
+def buffer_identity(output):
+    return (
+        output.transforms.data_ptr(), output.host.data_ptr() if output.host is not None else None,
+        tuple(id(desc) for desc in output.descriptors),
+    )

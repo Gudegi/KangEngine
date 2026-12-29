@@ -208,27 +208,37 @@ def test_body_and_frame_names_on_simulation_handles(tmp_path):
 
 
 def test_frame_axes_query_only_while_enabled(tmp_path, monkeypatch):
+    from contextlib import ExitStack
     from types import SimpleNamespace
+
     from kangengine.visual.sim.world_visualizer import SimWorldVisualizer
 
-    world = ke.sim.KangSimWorld(num_envs=1)
     draws, cleared, queries = [], [], []
     app = SimpleNamespace(
         get_native_scene=lambda: None,
+        _set_physics_inspector_callback=lambda callback, details: None,
         debug=SimpleNamespace(overlay=SimpleNamespace(
             axes=lambda path, p, q, **kw: draws.append((path, p.copy(), q.copy())),
             clear=cleared.append,
         )),
     )
-    visual = SimWorldVisualizer(app, world)
-    try:
+    with ExitStack() as cleanup:
+        world = ke.sim.KangSimWorld(num_envs=1)
+        cleanup.callback(world.release)
+        app.physics_inspector = ke.visual.PhysicsInspector(app=app)
+        cleanup.callback(app.physics_inspector.release)
+        visual = SimWorldVisualizer(app, world)
+        cleanup.callback(visual.release)
+
         world.add_articulation(chain(tmp_path), env_id=0, obj_id=0,
                                config=ke.physics.ArticulationConfig.fixed_base())
         world.state.refresh()
         original = world.state.get_frame_pos
+
         def read_frames(*args, **kwargs):
             queries.append(kwargs["frame_names"])
             return original(*args, **kwargs)
+
         monkeypatch.setattr(world.state, "get_frame_pos", read_frames)
         visual.sync()
         assert not queries
@@ -243,8 +253,5 @@ def test_frame_axes_query_only_while_enabled(tmp_path, monkeypatch):
         assert cleared == [draws[0][0]]
         visual.set_frames_visible(0, True, frame_names=["mount"])
         visual.sync()
-        visual.release()
-        assert cleared[-1] == draws[-1][0]
-    finally:
-        visual.release()
-        world.release()
+
+    assert cleared[-1] == draws[-1][0]
