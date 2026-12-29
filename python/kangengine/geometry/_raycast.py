@@ -93,11 +93,12 @@ class MeshRaycaster:
     def __init__(self, vertices, indices, device):
         self.device = torch.device(device)
         wp.init()
+        # Torch owns the query buffers. Avoid a second copy of contiguous mesh data.
         self.vertices = torch.tensor(
-            np.array(vertices), device=self.device, dtype=torch.float32
+            np.ascontiguousarray(vertices, dtype=np.float32), device=self.device
         )
         self.indices = torch.tensor(
-            np.array(indices).reshape(-1), device=self.device, dtype=torch.int32
+            np.ascontiguousarray(indices, dtype=np.int32).reshape(-1), device=self.device
         )
         stream = (
             stream_from_torch(torch.cuda.current_stream(self.device))

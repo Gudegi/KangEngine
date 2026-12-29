@@ -7,6 +7,7 @@ from collections.abc import Callable
 import numpy as np
 
 from .._core import _ke
+from ..geometry._collision_geometry import mesh_data
 from ..render import TransformSource
 from ..utils.math import quat_wxyz_to_matrix_numpy, quat_xyzw_to_wxyz
 from .physics_inspection_source import PhysicsInspectionSource
@@ -24,12 +25,7 @@ def _mesh_edges(shape, plane_size, simple):
         vertices = np.asarray(mesh.vertices, dtype=np.float32)
         triangles = np.asarray(mesh.indices, dtype=np.int32).reshape(-1, 3)
     else:
-        vertices = np.asarray(shape["vertices"], dtype=np.float32)
-        triangles = np.asarray(shape["triangles"], dtype=np.int32).reshape(-1, 3)
-        if kind != "heightfield":
-            rotation = _rotation(shape["mesh_scale_rotation_xyzw"])
-            # Scale in the rotated mesh axes before applying the shape pose.
-            vertices = ((vertices @ rotation.T) * shape["mesh_scale"]) @ rotation
+        vertices, triangles = mesh_data(shape)
 
     vertices, vertex_ids = np.unique(vertices, axis=0, return_inverse=True)
     triangles = vertex_ids.reshape(-1)[triangles]

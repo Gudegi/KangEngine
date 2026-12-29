@@ -38,6 +38,28 @@ def initialize(world):
         world.init_gpu_system()
 
 
+def test_live_rigid_target(world):
+    pytest.importorskip("warp")
+    batch = ke.sim.GridCloner(world, spacing=5).add_rigid(rigid_source())
+    initialize(world)
+    pos = torch.tensor([[0., 0., 2.], [0., 0., 4.]], device=world.sim_device)
+    rot = pos.new_tensor([[0., 0., 0., 1.], [0., 0., 0., 1.]])
+    batch.set_root_state(None, pos, rot, immediate=not pos.is_cuda)
+    world.apply_resets()
+    target = ke.geometry.RayTarget.from_physx(batch, batch.get_root_pose)
+    starts = torch.zeros_like(pos)
+    starts[1, 0] = 1
+    camera = ke.geometry.RaycastBatch(
+        None, ke.geometry.RayPattern.camera(1, 1), starts, rot, targets=(target,), fields=("depth", "shape_id"),
+    )
+    data = camera.cast()
+    torch.testing.assert_close(data.depth.flatten(), pos.new_tensor([1.8, 3.8]))
+    assert data.shape_id.flatten().tolist() == [0, 1]
+    world.step()
+    camera.cast()
+    assert (data.depth.flatten() < pos.new_tensor([1.8, 3.8])).all()
+
+
 @pytest.mark.parametrize("mode", ["dynamic", "kinematic", "static"])
 def test_rigid_body_and_shape_slots(world, mode, monkeypatch):
     sources = [rigid_source(), rigid_source("box", 2.0)]

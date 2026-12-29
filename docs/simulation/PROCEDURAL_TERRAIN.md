@@ -234,6 +234,125 @@ use `TerrainInstance.raycast()` with world-space starts and directions; its hit
 positions are also in world space. These queries cover the selected static
 mesh, not dynamic actors in the physics world.
 
+## Measure depth and range from moving poses
+
+Use a shared ray grid for a batch of cameras or LiDARs. The query needs Torch
+and Warp on CPU or CUDA and runs without a viewer. This example looks down at
+the terrain with an optical frame rotated 180 degrees around X.
+
+```python
+import kangengine as ke
+import torch
+
+asset: ke.terrain.TerrainMesh = ke.terrain.pyramid_stairs_mesh()
+positions = torch.tensor([[0., 0., 3.], [1., 0., 3.]])
+rotations = torch.tensor([[1., 0., 0., 0.], [1., 0., 0., 0.]])
+grid: ke.geometry.RayPattern = ke.geometry.RayPattern.camera(96, 54, horizontal_fov=70)
+camera: ke.geometry.RaycastBatch = ke.geometry.RaycastBatch(
+    asset, grid, positions, rotations, near=0.05, far=12., fields=("depth", "valid"),
+)
+data: ke.geometry.RaycastData = camera.cast()
+positions[0, 2] += 1
+camera.cast(mask=torch.tensor([True, False]))
+```
+
+Pass float32 positions and unit XYZW rotations on one device. A translated
+`TerrainInstance` accepts world poses. The camera uses top-left pixel centers,
++X right, +Y down and +Z forward. Use `ortho_width` in meters for parallel rays.
+`RayPattern.lidar(columns=512, channels=16)` samples increasing elevations
+from −15 to 15 degrees and azimuths from −180 to 180 degrees (end excluded)
+about +Z from +X toward +Y.
+
+Request only the fields you need. `distance` is ray length, `depth` is optical Z
+and `valid` is a boolean mask, all shaped [N, H, W]. `points_w` and `normals_w`
+add a final XYZ axis. The closest surface must lie in [near, far) meters,
+measured along optical Z for cameras and along the ray for LiDAR. Misses give
+positive infinity for positions and distances, zero normals and false validity.
+The optional `directions_w` field stores a world unit vector per fired ray,
+including misses.
+
+Update the poses in place. Each cast overwrites the same output buffers on
+the current Torch stream. Clone a result to retain it. Keep the batch alive
+until GPU work completes and order access from other streams with events.
+
+### Cast part of a moving scan
+
+Use `RayPattern.lidar_rings` to preserve a calibrated channel order. Supply
+elevations and optional azimuth corrections in degrees. To model firing
+times, pass a `RayMotion` with one fixed time in seconds for each ray and
+two borrowed start-of-step pose buffers. The regular pose buffers describe
+the end of the step. All four tensors use float32 on the same device.
+
+```python
+import numpy as np
+
+position_w = positions.clone()
+orientation_xyzw = torch.tensor([[0., 0., 0., 1.]]).repeat(len(positions), 1)
+rings: ke.geometry.RayPattern = ke.geometry.RayPattern.lidar_rings(
+    columns=512, elevations=(-12., -4., 2.), azimuth_offsets=(0., 0.1, -0.1),
+)
+times = np.broadcast_to(np.arange(512) * (0.1 / 512), (3, 512))
+motion: ke.geometry.RayMotion = ke.geometry.RayMotion(
+    time_offset=times, previous_position_w=position_w.clone(),
+    previous_orientation_xyzw=orientation_xyzw.clone(),
+)
+scan: ke.geometry.RaycastBatch = ke.geometry.RaycastBatch(
+    asset, rings, position_w, orientation_xyzw, motion=motion,
+)
+# Move the sensor 1 cm along world X over the first 5 ms.
+position_w[:, 0] += .01
+partial: ke.geometry.RaycastData = scan.cast(interval=(0., 0.005))
+motion.previous_position_w.copy_(position_w)
+motion.previous_orientation_xyzw.copy_(orientation_xyzw)
+```
+
+Use half-open intervals relative to the scan start. Only rays firing in
+`[start, end)` change. Positions interpolate linearly and orientations use
+quaternion slerp. Moving targets use their current step pose. For a step
+crossing a turn boundary, finish the first turn, consume the completed
+image, then subtract the period from both endpoints and cast again with
+the same poses. Keep partial results separate from policy observations.
+
+The optional `fov_scale` is a positive float32 tensor of shape [N] on the
+pose device. It scales camera half-angle tangents or orthographic width,
+and LiDAR elevation tangents while preserving azimuth.
+
+### Include moving objects and links
+
+Add one `RayTarget` per replicated object. Each pose reader returns the current
+float32 world positions and XYZW rotations in camera row order. For example,
+given a PhysX articulation batch and its refreshed link buffers, use
+
+```python
+robot: ke.geometry.RayTarget = ke.geometry.RayTarget.from_physx(
+    batch, poses=lambda: (link_positions, link_rotations),
+)
+camera = ke.geometry.RaycastBatch(
+    asset, grid, positions, rotations, targets=(robot.excluding([0]),),
+    fields=("depth", "valid", "obj_id", "body_id", "shape_id"),
+)
+```
+
+Replicas share the first object's collider layout. Give each object a distinct
+nonnegative ID. Use [N, B, 3] and [N, B, 4] pose arrays or omit B for one rigid
+body. Only row-matched objects and the shared terrain participate. Omit a
+target to exclude an entire group and pass `None` for terrain to query only
+moving shapes. Selection precedes clipping. IDs are int32, local to the object
+and body respectively, and −1 for terrain or misses. Check `valid` to tell
+them apart. Recreate the batch after topology changes.
+
+Boxes, spheres, capsules and cylinders use analytic intersections. Convex
+and triangle meshes and triangulated heightfields use local mesh queries.
+Reuse a `RayTarget` across sensors. Selections made with `excluding()` share
+each retained mesh's acceleration structure on the same device and preserve
+the original shape IDs. Use `RayTarget.from_visual(obj_id, asset, poses)`
+to query authored mesh parts instead of colliders.
+Infinite planes need a finite terrain mesh. Traversal cost grows with the
+number of selected shapes. Pose readers should return persistent views.
+
+Use `python python/tools/benchmark_batch_sensors.py --num-envs 4096` to time
+the prepared-direction and posed-grid queries with matching outputs on CUDA.
+
 ## Place terrain in separate environments
 
 Use `ke.asset.rigid_from_terrain_mesh()` to reuse a generated `TerrainMesh`

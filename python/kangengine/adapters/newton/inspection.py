@@ -14,6 +14,47 @@ from ..._core import _ke
 from ._dependency import load_raycast_kernel
 
 
+_IDENTITY = (0., 0., 0., 1.)
+# Newton capsules and planes use Z. Shared inspection primitives use X.
+_X_TO_Z = wp.transform(wp.vec3(), wp.quat(0, -np.sqrt(0.5), 0, np.sqrt(0.5)))
+
+
+def collision_shape(idx, kind, scale, local_pose, sources):
+    """Describe one Newton shape in the shared X-axis collision convention."""
+    shape = dict(
+        type=newton.GeoType(int(kind)).name.lower(),
+        shape_idx=idx,
+        local_pose=local_pose,
+    )
+    if kind == newton.GeoType.BOX:
+        shape["half_extents"] = scale
+    elif kind == newton.GeoType.SPHERE:
+        shape["radius"] = float(scale[0])
+    elif kind == newton.GeoType.CYLINDER:
+        shape.update(radius=float(scale[0]), half_height=float(scale[1]), axis="z")
+    elif kind == newton.GeoType.CAPSULE or (
+        kind == newton.GeoType.PLANE and not np.all(scale[:2] > 0)
+    ):
+        shape["local_pose"] = np.array(
+            wp.transform_multiply(wp.transform_expand(local_pose), _X_TO_Z),
+            np.float32,
+        )
+        if kind == newton.GeoType.CAPSULE:
+            shape.update(radius=float(scale[0]), half_height=float(scale[1]))
+    elif kind in (newton.GeoType.MESH, newton.GeoType.CONVEX_MESH):
+        source = sources[idx]
+        shape.update(
+            type="convex_mesh"
+            if kind == newton.GeoType.CONVEX_MESH
+            else "triangle_mesh",
+            vertices=source.vertices,
+            triangles=np.asarray(source.indices).reshape(-1, 3),
+            mesh_scale=scale,
+            mesh_scale_rotation_xyzw=_IDENTITY,
+        )
+    return shape
+
+
 @wp.kernel
 def _body_poses(
     body_ids: wp.array[int],
@@ -241,9 +282,6 @@ class NewtonInspectionSource:
         worlds = model.shape_world.numpy()
         offsets = visualizer.world_offsets.numpy()
         meshes = None
-        identity = np.array([0, 0, 0, 0, 0, 0, 1], np.float32)
-        # Newton capsules and planes use Z; the inspector primitives use X.
-        x_to_z = wp.transform(wp.vec3(), wp.quat(0, -np.sqrt(0.5), 0, np.sqrt(0.5)))
         mesh_payloads = {}
         shapes = {}
         collision_flags = int(
@@ -260,38 +298,11 @@ class NewtonInspectionSource:
             if worlds[idx] >= 0:
                 actor = wp.transform(wp.vec3(*offsets[worlds[idx]]), wp.quat_identity())
             actor = wp.transform_multiply(visualizer.layer.xform, actor)
-            shape = dict(
-                type=newton.GeoType(int(kind)).name.lower(),
-                shape_idx=idx,
-                local_pose=local_pose,
-                actor_pose=np.array(actor, np.float32),
-            )
-            scale = scales[idx]
-            if kind == newton.GeoType.BOX:
-                shape["half_extents"] = scale
-            elif kind == newton.GeoType.SPHERE:
-                shape["radius"] = float(scale[0])
-            elif kind == newton.GeoType.CAPSULE or (
-                kind == newton.GeoType.PLANE and not np.all(scale[:2] > 0)
+            shape = collision_shape(idx, kind, scales[idx], local_pose, model.shape_source)
+            shape["actor_pose"] = np.array(actor, np.float32)
+            if shape["type"] not in ("sphere", "box", "capsule", "convex_mesh", "triangle_mesh") and (
+                kind != newton.GeoType.PLANE or np.all(scales[idx][:2] > 0)
             ):
-                shape["local_pose"] = np.array(
-                    wp.transform_multiply(wp.transform_expand(local_pose), x_to_z),
-                    np.float32,
-                )
-                if kind == newton.GeoType.CAPSULE:
-                    shape.update(radius=float(scale[0]), half_height=float(scale[1]))
-            elif kind in (newton.GeoType.MESH, newton.GeoType.CONVEX_MESH):
-                source = model.shape_source[idx]
-                shape.update(
-                    type="convex_mesh"
-                    if kind == newton.GeoType.CONVEX_MESH
-                    else "triangle_mesh",
-                    vertices=source.vertices,
-                    triangles=np.asarray(source.indices).reshape(-1, 3),
-                    mesh_scale=scale,
-                    mesh_scale_rotation_xyzw=identity[3:],
-                )
-            else:
                 # Only generated geometry needs Newton's visual mesh lookup.
                 if meshes is None:
                     meshes = {
@@ -314,7 +325,7 @@ class NewtonInspectionSource:
                     vertices=vertices,
                     triangles=triangles,
                     mesh_scale=np.ones(3),
-                    mesh_scale_rotation_xyzw=identity[3:],
+                    mesh_scale_rotation_xyzw=_IDENTITY,
                 )
             shapes[idx] = shape
         return shapes

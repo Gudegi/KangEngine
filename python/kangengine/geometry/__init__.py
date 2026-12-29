@@ -16,9 +16,15 @@ from .primitive import (
     create_plane_data,
     create_sphere_data,
 )
+from .ray_batch import RaycastBatch, RaycastData, RayMotion, RayPattern, RayTarget
 from .signed_distance import SignedDistanceMesh
 
 __all__ = [
+    "RayPattern",
+    "RayMotion",
+    "RayTarget",
+    "RaycastBatch",
+    "RaycastData",
     "SignedDistanceMesh",
     "create_arrow_data",
     "create_box_data",

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from .._core import _ke
+from ..geometry._collision_geometry import validate_triangle_mesh
 
 if TYPE_CHECKING:
     import torch
@@ -22,20 +23,7 @@ class TerrainMesh:
     def __init__(self, vertices, indices, *, max_triangles_per_chunk=250_000):
         vertices = np.array(vertices, dtype=np.float32, order="C", copy=True)
         raw_indices = np.asarray(indices)
-        if (
-            vertices.ndim != 2
-            or vertices.shape[1] != 3
-            or not np.isfinite(vertices).all()
-        ):
-            raise ValueError("vertices must be finite [N, 3]")
-        if raw_indices.dtype.kind not in "iu" or raw_indices.size % 3:
-            raise ValueError("indices must contain integer triangles")
-        if (
-            raw_indices.size == 0
-            or raw_indices.min() < 0
-            or raw_indices.max() >= len(vertices)
-        ):
-            raise ValueError("triangle index out of range or empty mesh")
+        validate_triangle_mesh(vertices, raw_indices)
         if max_triangles_per_chunk < 1:
             raise ValueError("max_triangles_per_chunk must be positive")
         indices = np.array(raw_indices, dtype=np.int32, order="C", copy=True).reshape(
