@@ -45,6 +45,13 @@ def main():
         assert renderer.request_image() is None
         # A synchronous read must not consume a pending recording frame.
         np.testing.assert_array_equal(app.read_rgb_pixels(False), expected[::-1])
+        camera = app.scene.define_prim("/capture", ke.scene.PrimType.CAMERA)
+        camera.set_local_translation(ke.Vec3(0, 0, 4))
+        camera.add_camera_component()
+        views = np.empty((2, 27, 39, 4), dtype=np.uint8)
+        app.render_camera_batch(["/capture", "/capture"], out=views)
+        np.testing.assert_array_equal(views[0], views[1])
+        assert views[0, :, :, 3].max() == 255
         assert renderer.request_image() is None
         app.resize_headless(width=39, height=27)
 

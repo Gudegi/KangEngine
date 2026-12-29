@@ -17,6 +17,7 @@ struct Material {
 @group(3) @binding(0) var<uniform> material: Material;
 
 @fragment fn fs(input: Vertex) -> @location(0) vec4f {
+    selectView(input);
     var color = material.base * input.color *
                 textureSample(tex1, materialSampler, input.uv);
     if (material.alpha.z > .5) {

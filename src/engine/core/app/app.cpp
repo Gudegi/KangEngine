@@ -43,6 +43,7 @@
 #include <glm/geometric.hpp>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <iomanip>
 #include <memory>
 #include <optional>
@@ -55,6 +56,20 @@
 
 namespace KE {
 namespace {
+
+struct FrameGuard {
+    bool& active;
+    Backend::GraphicsDevice* device = nullptr;
+    bool uiFrame = false;
+    explicit FrameGuard(bool& value) : active(value) { active = true; }
+    ~FrameGuard() {
+        if (device)
+            device->abortFrame();
+        if (uiFrame)
+            ImGui::EndFrame();
+        active = false;
+    }
+};
 
 // GLFW key values keep local and remote App input on the same public API.
 ImGuiKey remoteKey(int key) {
@@ -960,13 +975,55 @@ void App::updateAndDraw() { executeFrame(true); }
 
 void App::drawFrame() { executeFrame(false); }
 
-void App::executeFrame(bool update, bool displayPaced) {
+void App::requireFrameReady() const {
     requireOwnerThread();
     if (_closed || !_initialized)
         throw std::runtime_error(
             "App must be initialized and open before rendering");
     if (_inFrame)
         throw std::runtime_error("App cannot render a nested frame");
+}
+
+void App::renderViews(const std::vector<std::string>& cameraPaths, int width,
+                      int height, uint8_t* pixels, size_t bytes,
+                      const std::vector<int>& envIds, bool shadows, bool withAlpha,
+                      CameraSurfaces surfaces, CameraCudaStream cuda, bool tiled,
+                      const float* opticalPoses, bool msaa, bool postprocess) {
+    requireFrameReady();
+    _renderer.capabilities().requireCameraOutputs(pixels != nullptr, bool(surfaces), bool(cuda));
+    FrameGuard frameGuard(_inFrame);
+    _viewCameras.clear();
+    _viewCameras.reserve(cameraPaths.size());
+    for (size_t i = 0; i < cameraPaths.size(); ++i) {
+        const auto& path = cameraPaths[i];
+        // Consecutive replicas share the lens, while poses belong to this call.
+        auto camera = i && path == cameraPaths[i - 1] ? _viewCameras.back()
+            : Scene::RenderSceneDataCollector::collectCamera(*_scene, path);
+        if (opticalPoses) {
+            float p[7];
+            std::memcpy(p, opticalPoses + i * 7, sizeof(p));
+            glm::quat q(p[6], p[3], p[4], p[5]);
+            const float norm = glm::dot(q, q);
+            if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2]) ||
+                !std::isfinite(norm) || std::abs(norm - 1.f) > 1e-3f)
+                throw std::invalid_argument("Expected a finite optical pose with a unit quaternion");
+            // Optical +Y down, +Z forward -> renderer +Y up, -Z forward.
+            camera.world = glm::mat4_cast(glm::normalize(q));
+            camera.world[1] *= -1.f;
+            camera.world[2] *= -1.f;
+            camera.world[3] = glm::vec4(p[0], p[1], p[2], 1.f);
+        }
+        _viewCameras.push_back(camera);
+    }
+    const RenderViewBatch batch(_viewCameras, width, height, _upAxis, pixels,
+                                bytes, envIds, shadows, withAlpha, surfaces, cuda, tiled,
+                                msaa, postprocess);
+    _sceneRenderSystem.syncScene(*_scene, _sceneResourceManager);
+    _renderer.renderViews(getScene(), batch);
+}
+
+void App::executeFrame(bool update, bool displayPaced) {
+    requireFrameReady();
     // The menu defers replacement until the previous UI draw has finished.
     if (!_pendingScenePath.empty()) {
         try {
@@ -975,19 +1032,7 @@ void App::executeFrame(bool update, bool displayPaced) {
             _sceneFileError = error.what();
         }
     }
-    struct FrameGuard {
-        bool& active;
-        Backend::GraphicsDevice* device = nullptr;
-        bool uiFrame = false;
-        explicit FrameGuard(bool& value) : active(value) { active = true; }
-        ~FrameGuard() {
-            if (device)
-                device->abortFrame();
-            if (uiFrame)
-                ImGui::EndFrame();
-            active = false;
-        }
-    } frameGuard(_inFrame);
+    FrameGuard frameGuard(_inFrame);
 
     auto smoothMetric = [](float& metric, double valueSeconds) {
         const float valueMs = static_cast<float>(valueSeconds * 1000.0);

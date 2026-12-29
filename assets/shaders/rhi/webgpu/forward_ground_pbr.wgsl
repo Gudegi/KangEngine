@@ -37,6 +37,7 @@ fn gridAA(uv: vec2f, lineWidth: f32) -> f32 {
     input: Vertex,
     @builtin(front_facing) front: bool
 ) -> @location(0) vec4f {
+    selectView(input);
     let uv = input.uv * max(ground.factors.w, .0001);
     var base =
         mix(ground.checker1, ground.checker2, checkerAA(uv)) * input.color;

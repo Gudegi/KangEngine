@@ -23,6 +23,13 @@ int SelectShadowCascade() {
 }
 
 float SampleShadowDepth(int cascadeIndex, vec2 uv) {
+#ifdef KE_TILED
+    int columns = int(shadowInfo.w);
+    int row = int(vTile);
+    ivec2 cell = ivec2(row % columns, 1 - row / columns);
+    float size = cascadeMapSizes[cascadeIndex];
+    uv = (vec2(cell) + clamp(uv, 0.5 / size, 1.0 - 0.5 / size)) / vec2(columns, 2);
+#endif
     if(cascadeIndex == 0)
         return texture(shadowMap0, uv).r;
     if(cascadeIndex == 1)
@@ -86,7 +93,11 @@ float ShadowCalculation() {
 
     float shadow = 0.0;
     vec2 texelSize = vec2(1.0 / shadowMapWH);
-    float angle = rand(gl_FragCoord.xy) * 2.0 * PI;
+    vec2 pixel = gl_FragCoord.xy;
+#ifdef KE_TILED
+    pixel -= vBounds.xy;
+#endif
+    float angle = rand(pixel) * 2.0 * PI;
     float s = sin(angle), c = cos(angle);
     mat2 rot = mat2(c, -s, s, c);
     for(int i = 0; i < 16; i++) {

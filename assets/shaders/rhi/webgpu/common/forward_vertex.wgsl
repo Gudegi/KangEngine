@@ -3,6 +3,9 @@
 #endif
 
 struct Input {
+#ifdef KE_TILED
+    @location(12) row: f32,
+#endif
     @location(0) position: vec3f,
     @location(1) normal: vec3f,
     @location(3) m0: vec4f,
@@ -34,10 +37,18 @@ struct Input {
 #endif
     let model = mat4x4f(input.m0, input.m1, input.m2, input.m3);
     let posedModel = model * deformation;
+#ifdef KE_TILED
+    let camera = cameras[u32(input.row)];
+#endif
     let mv = camera.view * posedModel;
     let p = mv * vec4f(input.position, 1.0);
     var output: Vertex;
     output.position = camera.projection * p;
+#ifdef KE_TILED
+    output.bounds = camera.bounds;
+    output.slot = input.row;
+    output.position = projectTile(output.position, camera.tile);
+#endif
     // Engine cameras retain OpenGL clip depth; WebGPU clips to [0,w].
     output.position.z = (output.position.z + output.position.w) * .5;
     output.viewPosition = p.xyz;

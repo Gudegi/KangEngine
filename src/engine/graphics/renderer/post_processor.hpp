@@ -38,7 +38,8 @@ class PostProcessor {
     void init(Backend::GraphicsDevice* device, int width, int height);
     void process(Backend::Texture* src, float gamma, ToneMapMode toneMapMode,
                  float tonemapExposure, const BloomConfig& bloom,
-                 float exposure = 1.0f, bool straightAlpha = false);
+                 float exposure = 1.0f, bool straightAlpha = false, int tileRows = 1,
+                 Backend::CommandEncoder* shared = nullptr);
     Backend::Texture* getResult();
     Backend::Framebuffer* getOutputFramebuffer();
     void blitToScreen(int width, int height);
@@ -124,7 +125,7 @@ class PostProcessor {
     std::unique_ptr<Backend::Framebuffer> _bloomCompositeFBO;
 
     // Main post-process size and cached bloom buffer size.
-    int _width = 0, _height = 0;
+    int _width = 0, _height = 0, _tileRows = 1;
     int _bloomWidth = 0, _bloomHeight = 0, _bloomDownsample = 0;
 
     // Lazily creates/resizes bloom buffers only when bloom is enabled.
@@ -160,7 +161,7 @@ class PostProcessor {
     // Converts final HDR source into the LDR output framebuffer.
     void renderToneMapPass(Backend::Texture* src, float gamma,
                            ToneMapMode toneMapMode, float tonemapExposure,
-                           float exposure, bool straightAlpha);
+                           float exposure, bool straightAlpha, Backend::CommandEncoder* shared);
 };
 
 } // namespace KE

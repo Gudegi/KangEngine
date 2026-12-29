@@ -36,6 +36,7 @@ fn gridAA(uv: vec2f, lineWidth: f32) -> f32 {
     input: Vertex,
     @builtin(front_facing) front: bool
 ) -> @location(0) vec4f {
+    selectView(input);
     let uv = input.uv * max(ground.factors.w, .0001);
     var base =
         mix(ground.checker1, ground.checker2, checkerAA(uv)) * input.color;
@@ -43,7 +44,7 @@ fn gridAA(uv: vec2f, lineWidth: f32) -> f32 {
                       ground.factors.x > .5);
     let n = normalAt(input, front, vec3f(0), false);
     let shadowValue = shadowAmount(input, front);
-    let diffuse = max(dot(n, normalize(lights.direction.xyz)), 0.0);
+    let diffuse = max(dot(n, normalize(lightInView(lights.direction.xyz, 0.0))), 0.0);
     let lighting =
         lights.ambient.rgb + (1.0 - shadowValue) * diffuse * lights.color.rgb;
     let color = vec4f(base.rgb * lighting * shadowTint(input), base.a);

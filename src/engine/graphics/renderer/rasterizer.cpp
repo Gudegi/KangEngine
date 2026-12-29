@@ -1,4 +1,5 @@
 #include "rasterizer.hpp"
+#include "camera_tiles.hpp"
 #include <stdexcept>
 #include "engine/graphics/backend/base/graphics_device.hpp"
 #include "engine/graphics/material/material.hpp"
@@ -22,10 +23,8 @@
 #include <memory>
 #include <vector>
 
-namespace {
-
 // Match the std140/WGSL frame layouts; upload each block in one write.
-struct LightUniforms {
+struct KE::Rasterizer::LightUniforms {
     glm::vec4 direction, color, ambient;
     std::array<glm::vec4, KE::MaxPointLights> pointPositionRange, pointColor;
     std::array<glm::vec4, KE::MaxSpotLights> spotPositionRange;
@@ -34,18 +33,13 @@ struct LightUniforms {
     std::array<glm::vec4, KE::MaxRectLights> rectCenter, rectEdgeX, rectEdgeY;
     std::array<glm::vec4, KE::MaxRectLights> rectRadiance;
 };
-static_assert(sizeof(LightUniforms) ==
-              sizeof(glm::vec4) *
-                  (3 + KE::MaxPointLights * 2 + KE::MaxSpotLights * 3 + 1 +
-                   KE::MaxRectLights * 4));
 
-struct ShadowUniforms {
+struct KE::Rasterizer::ShadowUniforms {
     std::array<glm::mat4, KE::Rasterizer::MaxShadowCascades> matrices;
     glm::vec4 splits, orthoHalfSizes, mapSizes, params, info;
 };
-static_assert(sizeof(ShadowUniforms) ==
-              KE::Rasterizer::MaxShadowCascades * sizeof(glm::mat4) +
-                  5 * sizeof(glm::vec4));
+
+namespace {
 
 void appendAABBLines(const KE::Geometry::AABB& box,
                      std::vector<glm::vec3>& starts,
@@ -392,6 +386,8 @@ void Rasterizer::removeSceneBatch(RenderableHandle handle) {
     auto* instancer = _handleTable[handle];
     _forwardPass.releaseBatch(*instancer);
     _shadowPass.releaseBatch(*instancer);
+    if (_surfacePass)
+        _surfacePass->releaseBatch(handle);
     _sceneBridges.erase(instancer);
     _legacySceneBridges.erase(instancer);
     _handleTable[handle] = nullptr;
@@ -409,6 +405,8 @@ void Rasterizer::invalidateSceneBatch(RenderableHandle handle) {
     if (handle < _handleTable.size() && _handleTable[handle]) {
         _forwardPass.releaseBatch(*_handleTable[handle]);
         _shadowPass.releaseBatch(*_handleTable[handle]);
+        if (_surfacePass)
+            _surfacePass->releaseBatch(handle);
     }
 }
 
@@ -572,6 +570,30 @@ Backend::Texture* Rasterizer::renderInspection(const glm::mat4& view,
     }
     return _inspectionPass->inspect(_handleTable, _shaderLibrary, view, projection,
                                     width, height, settings);
+}
+
+PickingPass& Rasterizer::prepareSurfaces(const RenderViewBatch& batch, const CameraTiles& tiles) {
+    if (!_surfacePass) {
+        _surfacePass = std::make_unique<PickingPass>();
+        _surfacePass->initialize(_graphicsDevice);
+    }
+    _surfacePass->prepareSurfaces(_handleTable, _shaderLibrary, batch, tiles,
+                                  _tileRows ? _tileCameraUBO.get() : nullptr);
+    return *_surfacePass;
+}
+
+int32_t Rasterizer::segmentationId(RenderableHandle handle, Scene::Prim& prim, int row) const {
+    const auto* inst = _handleTable.at(handle);
+    if (!inst || !_surfacePass)
+        throw std::logic_error("Capture segmentation before requesting an instance ID");
+    if (inst->transformSource() == TransformSource::SceneGraph) {
+        if (row != 0)
+            throw std::out_of_range("SceneGraph components have one instance");
+        const auto it = _sceneBridges.find(inst);
+        if (it != _sceneBridges.end())
+            row = it->second->instanceIndex(prim);
+    }
+    return _surfacePass->segmentationId(handle, row);
 }
 
 RayPickResult Rasterizer::raycast(const Geometry::Ray& ray) const {
@@ -832,11 +854,26 @@ void Rasterizer::updateDebugRenderAABB() {
 // Render
 
 void Rasterizer::updateFrameData(const glm::mat4& view, const glm::mat4& proj) {
+    updateInstanceData();
+    updateViewData(view, proj);
+}
+
+void Rasterizer::updateViewData(const glm::mat4& view, const glm::mat4& proj) {
     _viewFrustum = Geometry::Frustum::fromViewProjection(proj * view);
 
     const std::array<glm::mat4, 2> camera{view, proj};
     _cameraUBO->setData(camera.data(), sizeof(camera));
 
+    const auto lights = viewLights(view);
+    _lightUBO->setData(&lights, sizeof(lights));
+    _lightDirty = false;
+}
+
+Rasterizer::LightUniforms Rasterizer::viewLights(const glm::mat4& view) const {
+    static_assert(sizeof(LightUniforms) ==
+                  sizeof(glm::vec4) *
+                      (3 + KE::MaxPointLights * 2 + KE::MaxSpotLights * 3 + 1 +
+                       KE::MaxRectLights * 4));
     LightUniforms lights{};
     // Shaders consume surface-to-light vectors; public direction follows
     // emitted rays.
@@ -899,14 +936,165 @@ void Rasterizer::updateFrameData(const glm::mat4& view, const glm::mat4& proj) {
     lights.counts =
         glm::ivec4(static_cast<int>(pointCount), static_cast<int>(spotCount),
                    static_cast<int>(_rectLights.size()), 0);
-    _lightUBO->setData(&lights, sizeof(lights));
-    _lightDirty = false;
+    return lights;
+}
 
-    // Update all instancers (must run before shadow pass AND scene pass)
+size_t Rasterizer::tileLimit(const RenderViewBatch& batch) const {
+    if (!batch.pixels)
+        return TileCamera::Capacity;
+    const bool shadows = batch.shadows && _shadowDistance > 0;
+    // Custom draws receive single-view bindings from their owner.
+    if (!_renderHooks[0].empty() || !_renderHooks[1].empty())
+        return 1;
+    // Four full-resolution maps fit a 2 x 2 depth atlas.
+    return shadows ? MaxShadowCascades : TileCamera::Capacity;
+}
+
+void Rasterizer::beginTiles(int rows, bool color) {
+    _tileRows = rows;
+    Backend::BufferDesc desc;
+    desc.usage = Backend::BufferUsage::Uniform | Backend::BufferUsage::CopyDst;
+    if (!_tileCameraUBO) {
+        desc.size = TileCamera::Capacity * sizeof(TileCamera);
+        desc.label = "camera_tile_uniforms";
+        _tileCameraUBO = _graphicsDevice->createBuffer(desc);
+    }
+    if (color && !_tileLightUBO) {
+        desc.size = sizeof(LightUniforms);
+        desc.label = "light_tile_uniforms";
+        _tileLightUBO = _graphicsDevice->createBuffer(desc);
+        desc.size = MaxShadowCascades * sizeof(ShadowUniforms);
+        desc.label = "shadow_tile_uniforms";
+        _tileShadowUBO = _graphicsDevice->createBuffer(desc);
+        _forwardPass.initializeTileFrame(_tileCameraUBO.get(), _tileLightUBO.get(),
+                                         _tileShadowUBO.get());
+    }
+    if (color) {
+        // Transform one shared set of world lights in the tiled shaders.
+        const auto lights = viewLights(glm::mat4(1.f));
+        _tileLightUBO->setData(&lights, sizeof(lights));
+    }
+}
+
+void Rasterizer::endTiles() {
+    for (auto& [key, inst] : _instancers)
+        inst.clearTiles();
+    _tileRows = 0;
+}
+
+void Rasterizer::updateTiles(Camera* cameras, const CameraTiles& tiles, size_t strip,
+                             const RenderViewBatch& batch) {
+    const int active = tiles.activeViews(strip);
+    _activeTiles = active;
+    const bool shadows = batch.pixels && batch.shadows && _shadowDistance > 0.f;
+    TileCamera frame[TileCamera::Capacity];
+    Geometry::Frustum frusta[TileCamera::Capacity];
+    const glm::vec2 scale(1.f / tiles.columns, 1.f / tiles.rows);
+    for (int i = 0; i < active; ++i) {
+        auto& view = frame[i];
+        view.view = cameras[i].getViewMatrix();
+        view.projection = cameras[i].getProjMatrix();
+        view.viewProjection = view.projection * view.view;
+        if (_frustumCullingEnabled)
+            frusta[i] = Geometry::Frustum::fromViewProjection(view.viewProjection);
+        const int x = i % tiles.columns, y = i / tiles.columns;
+        view.tile = {scale.x, scale.y, (2 * x + 1 - tiles.columns) * scale.x,
+                     (tiles.rows - 1 - 2 * y) * scale.y};
+        view.bounds = {x * batch.width, tiles.viewportY(_graphicsDevice->getBackendType(), i),
+                       batch.width, batch.height};
+    }
+    _tileCameraUBO->setData(frame, active * sizeof(TileCamera));
+
+    const int* envIds = batch.envIds ? batch.envIds + strip * tiles.capacity : nullptr;
+    _tileInstances.clear();
+    for (size_t i = 0; i < _handleTable.size(); ++i) {
+        auto* inst = _handleTable[i];
+        if (!inst)
+            continue;
+        inst->clearTiles();
+        if (!inst->visibleCount())
+            continue;
+        // Offscreen casters may still shadow visible receivers.
+        const bool cull = _frustumCullingEnabled && !(shadows && inst->castsShadow());
+        const auto* labels = batch.surfaces.segmentation ? _surfacePass->tileLabels(i) : nullptr;
+        inst->selectTiles(_tileInstances, active, envIds, labels, cull ? frusta : nullptr);
+    }
+    _tileInstances.upload(*_graphicsDevice);
+    if (!batch.pixels)
+        return;
+
+    if (shadows) {
+        _tileShadowsCleared = false;
+        renderTileShadows(cameras, active, batch.upAxis);
+    } else {
+        // Disabled rows have zero shadow extent and never sample a depth map.
+        if (!_tileShadowsCleared) {
+            static const ShadowUniforms empty[MaxShadowCascades]{};
+            _tileShadowUBO->setData(empty, sizeof(empty));
+            _tileShadowsCleared = true;
+        }
+        if (!_shadowPass.samplingBindGroup())
+            rebuildShadowSamplingBindings(_shadowFbo->getDepthTexture());
+    }
+}
+
+void Rasterizer::renderTileShadows(Camera* cameras, int active, UpAxis upAxis) {
+    auto scope = _graphicsDevice->profileContext()->cpuScope("render/shadow");
+    const int columns = _tileRows > 2 ? 2 : 1;
+    const int cascades = _useCsm ? _cascadeCount : 1;
+    ShadowUniforms views[MaxShadowCascades];
+    for (int i = 0; i < active; ++i) {
+        computeShadowMatrices(cameras[i], upAxis);
+        views[i] = shadowUniforms(_activeShadowOrthoHalfSize, _useCsm);
+        views[i].info.w = float(columns);
+    }
+    _tileShadowUBO->setData(views, active * sizeof(ShadowUniforms));
+
+    // The shadow vertex stage consumes one matrix per view. The forward
+    // stage consumes all cascades of one view. Both use the same tile IDs.
+    std::array<Backend::Texture*, MaxShadowCascades> textures{};
+    for (int c = 0; c < cascades; ++c) {
+        const int size = _useCsm ? _cascadeMapSizes[c] : _shadowMapWH;
+        const int width = columns * size;
+        const int height = 2 * size;
+        auto* target = _shadowPass.tileDepthTarget(c, width, height);
+        textures[c] = _shadowPass.tileDepthTexture(c);
+        ShadowUniforms pass{};
+        for (int i = 0; i < active; ++i)
+            pass.matrices[i] = views[i].matrices[c];
+        pass.mapSizes.x = float(size);
+        pass.info.w = float(columns);
+        _shadowUBO->setData(&pass, sizeof(pass));
+        drawShadowCasters(target, width, height);
+    }
+    std::fill(textures.begin() + cascades, textures.end(), textures.front());
+    _shadowPass.rebuildSampling(textures, false);
+}
+
+void Rasterizer::updateInstanceData() {
     for (auto& [instancer, input] : _legacySceneBridges)
         input->collect();
     for (auto& [key, inst] : _instancers)
         inst.update();
+}
+
+void Rasterizer::restoreCulledInstances() {
+    if (_cullingCulledInstances == 0)
+        return;
+    for (auto& [key, inst] : _instancers)
+        inst.restoreCulledInstances();
+}
+
+void Rasterizer::selectEnvironment(int envId) {
+    _viewEnvId = envId;
+    for (auto& [key, inst] : _instancers)
+        inst.selectEnvironment(envId);
+}
+
+std::vector<MeshInstancer*>& Rasterizer::beginDrawList() {
+    _drawList.clear();
+    _drawList.reserve(_instancers.size());
+    return _drawList;
 }
 
 void Rasterizer::render(const glm::mat4& view, const glm::mat4& proj,
@@ -917,7 +1105,8 @@ void Rasterizer::render(const glm::mat4& view, const glm::mat4& proj,
     _cullingCulledInstances = 0;
 
     Backend::Texture* shadowTexture = activeShadowTexture();
-    rebuildShadowSamplingBindings(shadowTexture);
+    if (!_tileRows)
+        rebuildShadowSamplingBindings(shadowTexture);
     renderOpaquePass(shadowTexture, sceneDrawTarget);
     recordRenderHooks(RenderHookPhase::AfterOpaque, sceneDrawTarget);
     if (!_transparentBackground)
@@ -987,25 +1176,56 @@ Backend::Texture* Rasterizer::activeShadowTexture() const {
 // -------------------------------------------------------------------------
 // Opaque Scene Pipeline
 // -------------------------------------------------------------------------
+// Camera batches record the three scene stages into the same pass. The
+// viewer retains separate passes and hook boundaries.
+template <typename Record>
+static void scenePass(Backend::GraphicsDevice& device, Backend::RenderTarget* target,
+                      Backend::RenderPassEncoder* shared, const char* label, Record record) {
+    if (shared) {
+        record(*shared);
+        return;
+    }
+    auto encoder = device.createCommandEncoder();
+    auto pass = encoder->beginRenderPass(target, device.profilePass(label));
+    record(*pass);
+    pass->end();
+    auto commands = encoder->finish();
+    device.submit(*commands);
+}
+
+void Rasterizer::recordCamera(const glm::mat4& view, const glm::mat4& proj,
+                              Backend::RenderTarget* target, Backend::RenderPassEncoder& pass) {
+    auto* shadow = activeShadowTexture();
+    if (!_tileRows)
+        rebuildShadowSamplingBindings(shadow);
+    renderOpaquePass(shadow, target, &pass);
+    if (!_transparentBackground)
+        renderSkyboxPass(view, proj, target, &pass);
+    renderTransparentPass(shadow, target, &pass);
+}
+
 void Rasterizer::renderOpaquePass(Backend::Texture* shadowTexture,
-                                  Backend::RenderTarget* sceneDrawTarget) {
+                                  Backend::RenderTarget* sceneDrawTarget,
+                                   Backend::RenderPassEncoder* shared) {
     auto scope =
         _graphicsDevice->profileContext()->cpuScope("render/scene/opaque");
     if (!sceneDrawTarget || !_forwardPass.frameBindGroup() ||
         !_shadowPass.samplingBindGroup())
         return;
 
-    std::vector<MeshInstancer*> drawables;
-    drawables.reserve(_instancers.size());
+    auto& drawables = beginDrawList();
     for (auto& entry : _instancers) {
         MeshInstancer& inst = entry.second;
         if (inst.hasTransparent() || inst.visibleCount() == 0)
             continue;
-        if (_frustumCullingEnabled) {
+        if (!_tileRows && _frustumCullingEnabled) {
             ++_cullingTotalBatches;
-            const int total = inst.instanceCount();
+            const int total = inst.visibleCount();
             _cullingTotalInstances += total;
-            inst.applyFrustumCulling(&_viewFrustum);
+            if (_viewEnvId >= 0)
+                inst.selectEnvironment(_viewEnvId, &_viewFrustum);
+            else
+                inst.applyFrustumCulling(&_viewFrustum);
             const int culled = total - inst.visibleCount();
             _cullingCulledInstances += culled;
             if (inst.visibleCount() == 0) {
@@ -1019,57 +1239,53 @@ void Rasterizer::renderOpaquePass(Backend::Texture* shadowTexture,
         return;
 
     const bool nativeWireframe = _graphicsDevice->supportsWireframe();
-    auto prepared = _forwardPass.prepare(drawables, false,
+    const auto& prepared = _forwardPass.prepare(drawables, false,
                                          _wireframeEnabled && !nativeWireframe,
-                                         _transparentBackground);
+                                         _transparentBackground, _tileRows != 0, *sceneDrawTarget);
 
-    auto encoder = _graphicsDevice->createCommandEncoder();
-    auto pass = encoder->beginRenderPass(
-        sceneDrawTarget, _graphicsDevice->profilePass("render/scene/opaque"));
-    pass->setViewport(0.0f, 0.0f, static_cast<float>(_viewportWidth),
-                      static_cast<float>(_viewportHeight));
-    pass->setPolygonMode(_wireframeEnabled && nativeWireframe
-                             ? Backend::PolygonMode::Line
-                             : Backend::PolygonMode::Fill);
-    _forwardPass.record(*pass, prepared, _shadowPass.samplingBindGroup());
-    pass->end();
-    auto commands = encoder->finish();
-    _graphicsDevice->submit(*commands);
+    scenePass(*_graphicsDevice, sceneDrawTarget, shared, "render/scene/opaque",
+              [&](Backend::RenderPassEncoder& pass) {
+        pass.setViewport(0.0f, 0.0f, static_cast<float>(_viewportWidth),
+                          static_cast<float>(_viewportHeight));
+        pass.setPolygonMode(_wireframeEnabled && nativeWireframe
+                                 ? Backend::PolygonMode::Line
+                                 : Backend::PolygonMode::Fill);
+        _forwardPass.record(pass, prepared, _shadowPass.samplingBindGroup());
+    });
 }
 
 // -------------------------------------------------------------------------
 // Skybox Pipeline
 // -------------------------------------------------------------------------
 void Rasterizer::renderSkyboxPass(const glm::mat4& view, const glm::mat4& proj,
-                                  Backend::RenderTarget* sceneDrawTarget) {
+                                  Backend::RenderTarget* sceneDrawTarget,
+                                   Backend::RenderPassEncoder* shared) {
     // Drawn after opaque geometry so the skybox only fills empty pixels.
     if (!sceneDrawTarget || !_skyboxPass.ready()) {
         return;
     }
-    auto encoder = _graphicsDevice->createCommandEncoder();
-    auto pass = encoder->beginRenderPass(
-        sceneDrawTarget, _graphicsDevice->profilePass("render/skybox"));
-    pass->setViewport(0.0f, 0.0f, static_cast<float>(_viewportWidth),
-                      static_cast<float>(_viewportHeight));
-    _skyboxPass.record(*pass, _forwardPass.frameBindGroup());
-    pass->end();
-    auto commands = encoder->finish();
-    _graphicsDevice->submit(*commands);
+    scenePass(*_graphicsDevice, sceneDrawTarget, shared, "render/skybox",
+              [&](Backend::RenderPassEncoder& pass) {
+        pass.setViewport(0.0f, 0.0f, static_cast<float>(_viewportWidth),
+                          static_cast<float>(_viewportHeight));
+        _skyboxPass.record(pass, _forwardPass.frameBindGroup(_tileRows != 0),
+                           _tileRows ? _activeTiles : 0, *sceneDrawTarget);
+    });
 }
 
 // -------------------------------------------------------------------------
 // Transparent Scene Pipeline
 // -------------------------------------------------------------------------
 void Rasterizer::renderTransparentPass(Backend::Texture* shadowTexture,
-                                       Backend::RenderTarget* sceneDrawTarget) {
+                                       Backend::RenderTarget* sceneDrawTarget,
+                                   Backend::RenderPassEncoder* shared) {
     auto scope =
         _graphicsDevice->profileContext()->cpuScope("render/scene/transparent");
     if (!sceneDrawTarget || !_forwardPass.frameBindGroup() ||
         !_shadowPass.samplingBindGroup())
         return;
 
-    std::vector<MeshInstancer*> drawables;
-    drawables.reserve(_instancers.size());
+    auto& drawables = beginDrawList();
     for (auto& entry : _instancers) {
         MeshInstancer& inst = entry.second;
         if (inst.hasTransparent() && inst.visibleCount() > 0)
@@ -1079,23 +1295,19 @@ void Rasterizer::renderTransparentPass(Backend::Texture* shadowTexture,
         return;
 
     const bool nativeWireframe = _graphicsDevice->supportsWireframe();
-    auto prepared = _forwardPass.prepare(drawables, true,
+    const auto& prepared = _forwardPass.prepare(drawables, true,
                                          _wireframeEnabled && !nativeWireframe,
-                                         _transparentBackground);
+                                         _transparentBackground, _tileRows != 0, *sceneDrawTarget);
 
-    auto encoder = _graphicsDevice->createCommandEncoder();
-    auto pass = encoder->beginRenderPass(
-        sceneDrawTarget,
-        _graphicsDevice->profilePass("render/scene/transparent"));
-    pass->setViewport(0.0f, 0.0f, static_cast<float>(_viewportWidth),
-                      static_cast<float>(_viewportHeight));
-    pass->setPolygonMode(_wireframeEnabled && nativeWireframe
-                             ? Backend::PolygonMode::Line
-                             : Backend::PolygonMode::Fill);
-    _forwardPass.record(*pass, prepared, _shadowPass.samplingBindGroup());
-    pass->end();
-    auto commands = encoder->finish();
-    _graphicsDevice->submit(*commands);
+    scenePass(*_graphicsDevice, sceneDrawTarget, shared, "render/scene/transparent",
+              [&](Backend::RenderPassEncoder& pass) {
+        pass.setViewport(0.0f, 0.0f, static_cast<float>(_viewportWidth),
+                          static_cast<float>(_viewportHeight));
+        pass.setPolygonMode(_wireframeEnabled && nativeWireframe
+                                 ? Backend::PolygonMode::Line
+                                 : Backend::PolygonMode::Fill);
+        _forwardPass.record(pass, prepared, _shadowPass.samplingBindGroup());
+    });
 }
 
 // -------------------------------------------------------------------------
@@ -1144,7 +1356,8 @@ void Rasterizer::initShadowRhi() {
 
 void Rasterizer::rebuildShadowSamplingBindings(
     Backend::Texture* fallbackTexture) {
-    if (!fallbackTexture)
+    // Zero shadow extent skips sampling. Keep any valid bindings, including CSM.
+    if (!fallbackTexture || (!_shadowMap && _shadowPass.samplingBindGroup()))
         return;
     const bool hasShadow = _shadowMap && _shadowDistance > 0.0f;
     std::array<Backend::Texture*, MaxShadowCascades> textures{};
@@ -1241,12 +1454,14 @@ void Rasterizer::renderSelectionMaskPass(const RenderPickHit& selection,
 // Shadow Depth Pipeline - frame data, CSM setup, and command submission
 // -------------------------------------------------------------------------
 
-void Rasterizer::updateShadowUBO(float activeOrthoHalfSize) {
+Rasterizer::ShadowUniforms Rasterizer::shadowUniforms(float activeOrthoHalfSize,
+                                                      bool csmActive) const {
+    static_assert(sizeof(ShadowUniforms) == MaxShadowCascades * sizeof(glm::mat4) +
+                                           5 * sizeof(glm::vec4));
     std::array<glm::mat4, MaxShadowCascades> matrices{};
     std::array<float, MaxShadowCascades> orthoHalfSizes{};
     matrices.fill(glm::mat4(1.0f));
 
-    const bool csmActive = _useCsm && _shadowMap && _shadowDistance > 0.0f;
     if (csmActive) {
         matrices = _cascadeLightMatrices;
         orthoHalfSizes = _cascadeOrthoHalfSizes;
@@ -1269,9 +1484,13 @@ void Rasterizer::updateShadowUBO(float activeOrthoHalfSize) {
                          csmActive ? static_cast<float>(_cascadeCount) : 0.0f,
                          csmActive ? 1.0f : 0.0f, 0.0f};
 
-    const ShadowUniforms uniforms{
-        matrices,        cascadeSplits, cascadeOrthoHalfSizes,
-        cascadeMapSizes, shadowParams,  shadowInfo};
+    return {matrices, cascadeSplits, cascadeOrthoHalfSizes, cascadeMapSizes,
+            shadowParams, shadowInfo};
+}
+
+void Rasterizer::updateShadowUBO(float activeOrthoHalfSize) {
+    const auto uniforms = shadowUniforms(activeOrthoHalfSize,
+                                         _useCsm && _shadowMap && _shadowDistance > 0.f);
     _shadowUBO->setData(&uniforms, sizeof(uniforms));
 }
 
@@ -1428,15 +1647,13 @@ glm::mat4 Rasterizer::computeLightSpaceMatrix(Camera& camera,
     return lightProj * lightView;
 }
 
-void Rasterizer::renderShadowMap(Camera& camera, UpAxis upAxis) {
-    auto scope = _graphicsDevice->profileContext()->cpuScope("render/shadow");
-    if (!_shadowPass.singleDepthTarget() || _shadowDistance <= 0.0f) {
-        _shadowMap = nullptr;
-        updateShadowUBO(0.0f);
+void Rasterizer::computeShadowMatrices(Camera& camera, UpAxis upAxis) {
+    _cascadeSplits = computeCascadeSplits(camera);
+    if (!_useCsm) {
+        _lightSpaceMatrix = computeLightSpaceMatrix(camera, upAxis);
+        _cascadeOrthoHalfSizes[0] = _activeShadowOrthoHalfSize;
         return;
     }
-
-    _cascadeSplits = computeCascadeSplits(camera);
     float cascadeNear = camera.getNearPlane();
     for (int i = 0; i < _cascadeCount; ++i) {
         const float cascadeFar = _cascadeSplits[i];
@@ -1446,10 +1663,21 @@ void Rasterizer::renderShadowMap(Camera& camera, UpAxis upAxis) {
         cascadeNear = cascadeFar;
     }
 
-    _lightSpaceMatrix = _useCsm ? _cascadeLightMatrices[0]
-                                : computeLightSpaceMatrix(camera, upAxis);
-    if (!_useCsm)
-        _cascadeOrthoHalfSizes[0] = _activeShadowOrthoHalfSize;
+    _lightSpaceMatrix = _cascadeLightMatrices[0];
+}
+
+void Rasterizer::renderShadowMap(Camera& camera, UpAxis upAxis, bool enabled) {
+    if (!enabled || !_shadowPass.singleDepthTarget() || _shadowDistance <= 0.0f) {
+        // Initialization already uploads zero extent. Only invalidate a live map once.
+        if (_shadowMap) {
+            _shadowMap = nullptr;
+            updateShadowUBO(0.0f);
+        }
+        return;
+    }
+
+    auto scope = _graphicsDevice->profileContext()->cpuScope("render/shadow");
+    computeShadowMatrices(camera, upAxis);
     _shadowMap = _useCsm && _cascadeFbos[0] ? _cascadeFbos[0]->getDepthTexture()
                                             : _shadowFbo->getDepthTexture();
     updateShadowUBO(_shadowMap ? _activeShadowOrthoHalfSize : 0.0f);
@@ -1467,34 +1695,33 @@ void Rasterizer::renderShadowMap(Camera& camera, UpAxis upAxis) {
             const int mapSize = _cascadeMapSizes[static_cast<size_t>(i)];
             drawShadowCasters(
                 _shadowPass.cascadeDepthTarget(static_cast<size_t>(i)),
-                mapSize);
+                mapSize, mapSize);
         }
         _lightSpaceMatrix = _cascadeLightMatrices[0];
         _shadowMap = _cascadeMaps[0];
         updateShadowUBO(_shadowMap ? _activeShadowOrthoHalfSize : 0.0f);
     } else {
         updateShadowPassUBO(_lightSpaceMatrix, _activeShadowOrthoHalfSize);
-        drawShadowCasters(_shadowPass.singleDepthTarget(), _shadowMapWH);
+        drawShadowCasters(_shadowPass.singleDepthTarget(), _shadowMapWH, _shadowMapWH);
     }
 }
 
-void Rasterizer::drawShadowCasters(Backend::RenderTarget* target, int mapSize) {
-    if (!target || mapSize <= 0)
+void Rasterizer::drawShadowCasters(Backend::RenderTarget* target, int width, int height) {
+    if (!target || width <= 0 || height <= 0)
         return;
 
-    std::vector<MeshInstancer*> casters;
-    casters.reserve(_instancers.size());
+    auto& casters = beginDrawList();
     for (auto& [key, inst] : _instancers) {
         if (inst.visibleCount() > 0 && inst.castsShadow())
             casters.push_back(&inst);
     }
-    auto prepared = _shadowPass.prepare(casters, _forwardPass.whiteTexture());
+    const auto& prepared = _shadowPass.prepare(casters, _forwardPass.whiteTexture(), _tileRows != 0);
 
     auto encoder = _graphicsDevice->createCommandEncoder();
     auto pass = encoder->beginRenderPass(
         target, _graphicsDevice->profilePass("render/shadow"));
-    pass->setViewport(0.0f, 0.0f, static_cast<float>(mapSize),
-                      static_cast<float>(mapSize));
+    pass->setViewport(0.0f, 0.0f, static_cast<float>(width),
+                      static_cast<float>(height));
     _shadowPass.record(*pass, prepared);
     pass->end();
     auto commands = encoder->finish();

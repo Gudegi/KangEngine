@@ -24,6 +24,10 @@ void bind_scene_render(py::module& m) {
         .def("is_registered", &KE::Scene::SceneRenderSystem::isRegistered,
              py::arg("component"),
              "Return whether a render component is registered with this system.")
+        .def("set_view_environments", &KE::Scene::SceneRenderSystem::setViewEnvironments,
+             py::arg("components"), py::arg("env_ids"),
+             "Assign the same environment row layout to registered components. "
+             "Pass an empty list to share them across views.")
         .def(
             "_handle",
             [](const KE::Scene::SceneRenderSystem& self,
@@ -36,6 +40,9 @@ void bind_scene_render(py::module& m) {
             },
             py::arg("component"), py::kw_only(), py::arg("required") = true,
             "Return the execution batch handle; required=False allows None.")
+        .def("segmentation_id", &KE::Scene::SceneRenderSystem::segmentationId,
+             py::arg("component"), py::arg("instance_idx") = 0,
+             "Return the last segmentation ID for this component and source row.")
         .def("shares_batch", &KE::Scene::SceneRenderSystem::sharesBatch,
              py::arg("first"), py::arg("second"),
              "Return whether two components share one renderer batch without "

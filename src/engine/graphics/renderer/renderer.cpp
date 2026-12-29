@@ -157,16 +157,78 @@ void Renderer::syncFrame(Scene::SceneBackend* scene, const glm::mat4& view,
     if (_renderBackend)
         _renderBackend->syncFrame(view, projection);
     else if (_rasterizer)
-        _rasterizer->updateFrameData(view, projection);
+        _rasterizer->updateViewData(view, projection);
 }
 
-void Renderer::syncSceneInstances() {
+RenderViewBatch::RenderViewBatch(
+    const std::vector<Scene::RenderCameraSource>& cameras, int width, int height,
+    UpAxis upAxis, uint8_t* pixels, size_t bytes, const std::vector<int>& envIds,
+    bool shadows, bool withAlpha, CameraSurfaces surfaces, CameraCudaStream cuda, bool tiled,
+    bool msaa, bool postprocess)
+    : cameras(cameras.data()), count(cameras.size()), width(width),
+      height(height), upAxis(upAxis), pixels(pixels),
+      imageBytes(size_t(width) * height * Backend::colorChannels(withAlpha)),
+      envIds(envIds.empty() ? nullptr : envIds.data()), shadows(shadows),
+      withAlpha(withAlpha), surfaces(surfaces), cuda(cuda), tiled(tiled),
+      msaa(msaa), postprocess(postprocess) {
+    if (withAlpha && !postprocess)
+        throw std::invalid_argument("Straight-alpha RGBA requires postprocessing");
+    const size_t maxStride = surfaces.normals ? 3 * sizeof(float) : 4;
+    if (!count || width <= 0 || height <= 0 || (!pixels && !surfaces) ||
+        size_t(width) > SIZE_MAX / maxStride / height / count ||
+        bytes != (pixels ? count * imageBytes : 0) ||
+        (surfaces && surfaces.pixelCount != count * width * height))
+        throw std::invalid_argument("Expected nonempty camera outputs matching the views");
+    if (surfaces) {
+        // A later attachment must never overwrite an earlier one, even for
+        // overlapping NumPy views of the same allocation.
+        const size_t n = surfaces.pixelCount;
+        const uintptr_t ptr[] = {uintptr_t(pixels), uintptr_t(surfaces.depth),
+                                 uintptr_t(surfaces.normals), uintptr_t(surfaces.segmentation)};
+        const size_t sizes[] = {bytes, n * sizeof(float), n * 3 * sizeof(float),
+                                n * sizeof(int32_t)};
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < i; ++j)
+                if (ptr[i] && ptr[j] && ptr[i] < ptr[j] + sizes[j] &&
+                    ptr[j] < ptr[i] + sizes[i])
+                    throw std::invalid_argument("Camera output arrays must not overlap");
+    }
+    if (!envIds.empty() &&
+        (envIds.size() != count || *std::min_element(envIds.begin(), envIds.end()) < 0))
+        throw std::invalid_argument("Expected one nonnegative env_id per view");
+}
+
+void Renderer::renderViews(Scene::SceneBackend* scene,
+                           const RenderViewBatch& batch) {
+    const auto caps = capabilities();
+    caps.requireCameraOutputs(batch.pixels != nullptr, bool(batch.surfaces), bool(batch.cuda));
+    if ((batch.tiled || !batch.msaa || !batch.postprocess) && !caps.viewTiles)
+        throw std::runtime_error("Render backend does not support tiled camera batches");
+    if (batch.withAlpha && !caps.multiViewRgba)
+        throw std::runtime_error("Render backend does not support multi-view RGBA");
+    if (batch.envIds && !caps.viewEnvironments)
+        throw std::runtime_error("Render backend does not support environment isolation");
+    if (!batch.shadows && !caps.viewShadows)
+        throw std::runtime_error("Render backend cannot disable shadows for multi-view RGB");
+
+    // No viewport syncFrame here: its camera and pending pick belong to the UI.
+    if (batch.pixels)
+        syncSceneLights(scene);
+    syncSceneInstances(batch.envIds != nullptr);
+    renderBackend().renderViews(batch);
+}
+
+void Renderer::syncSceneInstances(bool collectEnvironments) {
     for (auto& [key, batch] : _sceneBatches) {
         if (!_rasterizer && !batch->bridge.empty())
             batch->materialSource = Scene::SceneRenderBridge::materialSource(
                 *batch->material, _sceneResources);
         batch->bridge.collect();
+        if (collectEnvironments)
+            batch->bridge.collectEnvironments(std::get<2>(key));
     }
+    if (_rasterizer)
+        _rasterizer->updateInstanceData();
 }
 
 void Renderer::bindSceneResources(
@@ -329,6 +391,7 @@ Backend::Texture* Renderer::renderCameraPreview(Camera& camera, UpAxis upAxis,
                                                 RenderImage* capture) {
     auto& rasterizer = native().rasterizer();
     Rasterizer::CameraPass pass(rasterizer, includeDebug, transparent);
+    syncSceneInstances();
     // Camera previews always draw RGB, even when the viewport inspects another
     // channel.
     rasterizer.renderShadowMap(camera, upAxis);
@@ -339,6 +402,7 @@ Backend::Texture* Renderer::renderCameraPreview(Camera& camera, UpAxis upAxis,
 Backend::Texture* Renderer::renderCameraPreview(const glm::mat4& view,
                                                 const glm::mat4& projection,
                                                 int width, int height) {
+    syncSceneInstances();
     return nativeRenderSystem().renderCameraPreview(view, projection, width,
                                                     height);
 }
@@ -494,7 +558,7 @@ void Renderer::renderSceneToFramebuffer(const glm::mat4& view,
     if (_renderBackend)
         _renderBackend->syncFrame(view, projection);
     else
-        extension.rasterizer().updateFrameData(view, projection);
+        extension.rasterizer().updateViewData(view, projection);
     extension.renderSceneToFramebuffer(view, projection, target, width, height,
                                        clear, resources);
 }

@@ -8,7 +8,6 @@
 #include <map>
 
 namespace KE::Backend {
-namespace {
 
 // Compatibility resource owner: all rendering still uses explicit RHI passes.
 class WebGPUFramebuffer final : public Framebuffer {
@@ -73,20 +72,25 @@ class WebGPUFramebuffer final : public Framebuffer {
     }
 
     std::vector<uint8_t> readColorPixels(bool flipY, bool withAlpha = false) override {
-        if (!_colorView)
-            throw std::logic_error(
-                "depth-only framebuffer has no color pixels");
+        std::vector<uint8_t> result(size_t(_desc.width) * _desc.height *
+                                    colorChannels(withAlpha));
+        readColorPixelsInto(result.data(), result.size(), flipY, withAlpha);
+        return result;
+    }
+
+    void readColorChunk(const ColorReadback& readback) override {
         if (_desc.colorFormat != FramebufferColorFormat::RGBA16F)
-            return _device.readColorBytes(_color.get(), flipY, withAlpha);
+            return _device.readColorBytes(_color.get(), readback);
 
         const auto image = _device.readTexture(_colorView.get());
-        const uint32_t channels = colorChannels(withAlpha);
+        const uint32_t channels = colorChannels(readback.withAlpha);
+        auto* result = readback.pixels +
+                       readback.imageIdx * image.width * image.height * channels;
         if (image.componentCount < channels)
             throw std::logic_error("Framebuffer has too few color channels");
-        std::vector<uint8_t> result(size_t(image.width) * image.height * channels);
         for (uint32_t y = 0; y < image.height; ++y) {
             // Preserve the existing API: flipY=true returns a top-down image.
-            const auto sourceY = flipY ? y : image.height - 1 - y;
+            const auto sourceY = readback.flipY ? y : image.height - 1 - y;
             for (uint32_t x = 0; x < image.width; ++x)
                 for (uint32_t c = 0; c < channels; ++c)
                     result[(size_t(y) * image.width + x) * channels + c] =
@@ -99,7 +103,6 @@ class WebGPUFramebuffer final : public Framebuffer {
                                 0.0f, 1.0f) *
                             255));
         }
-        return result;
     }
 
     std::vector<uint8_t> readColorPixelsResized(int width, int height,
@@ -172,7 +175,6 @@ class WebGPUFramebuffer final : public Framebuffer {
     std::map<TextureFormat, std::unique_ptr<GraphicsPipeline>> _copyPipelines;
     std::unique_ptr<BindGroup> _copyGroup;
 };
-} // namespace
 
 std::unique_ptr<Framebuffer>
 WebGPUDevice::createFramebuffer(const FramebufferDesc& desc) {

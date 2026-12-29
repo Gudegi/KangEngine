@@ -4,6 +4,7 @@
 
 #include "engine/graphics/material/material.hpp"
 #include "engine/scene/component/mesh_component.hpp"
+#include "engine/scene/component/render_component.hpp"
 #include "engine/scene/component/selection_component.hpp"
 #include "engine/scene/native/prim.hpp"
 #include "engine/scene/scene_resource_manager.hpp"
@@ -11,12 +12,11 @@
 #include <algorithm>
 #include <atomic>
 #include <stdexcept>
+#include <tuple>
 
 namespace KE {
 namespace Scene {
 namespace {
-std::atomic<RenderInstanceId> nextInstanceId{1};
-
 bool visible(const Prim& prim) {
     return prim.isActiveInHierarchy() && prim.isVisibleInHierarchy();
 }
@@ -26,6 +26,11 @@ bool pickable(const Prim& prim) {
     return !selection || selection->isPickable();
 }
 } // namespace
+
+RenderInstanceId allocateRenderInstanceIds(size_t count) {
+    static std::atomic<RenderInstanceId> nextInstanceId{1};
+    return nextInstanceId.fetch_add(count, std::memory_order_relaxed);
+}
 
 RenderMeshData SceneRenderBridge::meshData(const Prim& prim) {
     RenderMeshData input;
@@ -38,8 +43,7 @@ RenderMeshData SceneRenderBridge::meshData(const Prim& prim) {
 void SceneRenderBridge::add(Prim& prim) {
     if (!_prims.insert(&prim).second)
         return;
-    _entries.push_back(
-        {&prim, nextInstanceId.fetch_add(1, std::memory_order_relaxed)});
+    _entries.push_back({&prim, allocateRenderInstanceIds(1)});
 }
 
 bool SceneRenderBridge::contains(const Prim& prim) const {
@@ -181,6 +185,62 @@ void SceneRenderBridge::collect() {
     _instances.ids.resize(instanceCount);
     _instances.pickable.resize(instanceCount);
     _instancePrims.resize(instanceCount);
+}
+
+void RenderEnvironmentRows::append(int envId, int count) {
+    if (runs.empty() || runs.back().envId != envId)
+        runs.push_back({envId, size, 0});
+    runs.back().count += count;
+    size += count;
+}
+
+void RenderEnvironmentRows::index() {
+    auto less = [](const Run& a, const Run& b) {
+        return std::tie(a.envId, a.first) < std::tie(b.envId, b.first);
+    };
+    if (!std::is_sorted(runs.begin(), runs.end(), less))
+        std::sort(runs.begin(), runs.end(), less);
+}
+
+void SceneRenderBridge::collectEnvironments(TransformSource source) {
+    // The bridge has already compacted visible owners into the current row order.
+    auto membership = [](const Prim* prim) {
+        auto component = prim->getRenderComponent();
+        return component ? component->viewEnvironments() : nullptr;
+    };
+    auto& rows = _instances.environments;
+    if (_instancePrims.empty()) {
+        rows.reset();
+        return;
+    }
+    if (_instancePrims.size() == 1 || source == TransformSource::ExternalBuffer) {
+        rows = membership(_instancePrims.front());
+        for (size_t i = 1; i < _instancePrims.size(); ++i) {
+            const auto other = membership(_instancePrims[i]);
+            if (other != rows && (!other || !rows || other->runs != rows->runs))
+                throw std::invalid_argument(
+                    "Owners of one external buffer must share its environment layout");
+        }
+        return;
+    }
+
+    // SceneGraph rows may move or disappear. Shared-only batches need no index.
+    rows.reset();
+    auto it = std::find_if(_instancePrims.begin(), _instancePrims.end(), membership);
+    if (it == _instancePrims.end())
+        return;
+    if (!_environmentRows)
+        _environmentRows = std::make_shared<RenderEnvironmentRows>();
+    _environmentRows->runs.clear();
+    _environmentRows->size = 0;
+    if (it != _instancePrims.begin())
+        _environmentRows->append(-1, static_cast<int>(it - _instancePrims.begin()));
+    for (; it != _instancePrims.end(); ++it) {
+        const auto member = membership(*it);
+        _environmentRows->append(member ? member->runs.front().envId : -1);
+    }
+    _environmentRows->index();
+    rows = _environmentRows;
 }
 
 void SceneRenderBridge::refreshSelection() {

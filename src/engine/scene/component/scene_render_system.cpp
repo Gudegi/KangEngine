@@ -2,6 +2,7 @@
 
 #include "engine/graphics/material/material.hpp"
 #include "engine/graphics/renderer/renderer.hpp"
+#include "engine/graphics/renderer/rasterizer.hpp"
 #include "engine/scene/component/render_component.hpp"
 #include "engine/scene/component/mesh_component.hpp"
 #include "engine/scene/component/selection_component.hpp"
@@ -16,6 +17,31 @@ namespace KE {
 namespace Scene {
 
 SceneRenderSystem::~SceneRenderSystem() { clear(); }
+
+void SceneRenderSystem::setViewEnvironments(
+    const std::vector<std::shared_ptr<RenderComponent>>& components,
+    const std::vector<int>& envIds) {
+    for (const auto& component : components) {
+        if (!component || !isRegistered(*component))
+            throw std::invalid_argument("Expected a registered render component");
+        if (component->transformSource() == TransformSource::SceneGraph &&
+            envIds.size() > 1)
+            throw std::invalid_argument("A SceneGraph prim belongs to one environment");
+    }
+    std::shared_ptr<RenderEnvironmentRows> rows;
+    if (!envIds.empty()) {
+        rows = std::make_shared<RenderEnvironmentRows>();
+        rows->runs.reserve(envIds.size());
+        for (int envId : envIds) {
+            if (envId < 0)
+                throw std::invalid_argument("Environment IDs must be nonnegative");
+            rows->append(envId);
+        }
+        rows->index();
+    }
+    for (const auto& component : components)
+        component->_viewEnvironments = rows;
+}
 
 void SceneRenderSystem::bind(Renderer* renderer,
                              SceneResourceManager* resources) {
@@ -497,6 +523,15 @@ RenderableHandle SceneRenderSystem::handle(const RenderComponent& component,
         throw std::runtime_error(
             "Source-only registration has no execution batch handle");
     return it->second.handle;
+}
+
+int32_t SceneRenderSystem::segmentationId(const RenderComponent& component,
+                                          int instanceIdx) const {
+    const auto& registration = requireBatch(component);
+    auto* rasterizer = _renderer->rasterizer();
+    if (!rasterizer)
+        throw std::runtime_error("Render backend does not provide segmentation IDs");
+    return rasterizer->segmentationId(registration.handle, *registration.prim, instanceIdx);
 }
 
 void SceneRenderSystem::validateSceneRegistrations(

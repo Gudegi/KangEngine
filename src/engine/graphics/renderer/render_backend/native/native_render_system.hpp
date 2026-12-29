@@ -22,8 +22,19 @@ class NativeRenderSystem final : public RenderBackend {
     NativeRenderSystem& operator=(const NativeRenderSystem&) = delete;
 
     RenderBackendCapabilities capabilities() const override {
-        return {true, true, true, true, true, true, true, false, true, true,
-                _device.supportsImageReadback()};
+        RenderBackendCapabilities caps{true, true, true, true, true, true,
+                                       true, false, true, true,
+                                       _device.supportsImageReadback()};
+#ifndef __EMSCRIPTEN__
+        caps.multiViewRgb = true;
+        caps.multiViewRgba = true;
+        caps.viewSurfaces = true;
+        caps.viewTiles = true;
+        caps.viewCuda = _device.supportsCudaImageBatch();
+        caps.viewEnvironments = true;
+        caps.viewShadows = true;
+#endif
+        return caps;
     }
     void initialize(int width, int height) override;
     bool supportsViewMode(RenderViewMode mode) const override;
@@ -76,6 +87,7 @@ class NativeRenderSystem final : public RenderBackend {
         RenderableHandle handle,
         const std::vector<glm::mat4>& boneMatrices) override;
     void syncFrame(const glm::mat4& view, const glm::mat4& projection) override;
+    void renderViews(const RenderViewBatch& batch) override;
     // Prepare shadows after scene synchronization and interaction callbacks.
     void prepareFrame(Camera& camera, UpAxis upAxis) override;
     void beginFrame() override;
@@ -111,6 +123,7 @@ class NativeRenderSystem final : public RenderBackend {
     Backend::GraphicsDevice& _device;
     Renderer& _renderer;
     std::unique_ptr<Backend::ImageReadback> _imageReadback;
+    std::unique_ptr<Backend::CudaImageOutput> _cudaOutput;
     uint64_t _nextImageRequestId = 1;
     struct SceneBatch {
         Scene::RenderMeshData mesh;
@@ -134,6 +147,7 @@ class NativeRenderSystem final : public RenderBackend {
         _sourceMaterials;
     void updateMaterialSource(const Scene::RenderMaterialSource& source,
                               Material& material);
+    void syncMaterials();
     struct MaterialTexture {
         std::unique_ptr<Backend::Texture> image;
         bool used = false;
@@ -167,10 +181,19 @@ class NativeRenderSystem final : public RenderBackend {
         std::unique_ptr<OffscreenTarget> resources;
     };
     CameraTarget _preview;
-    std::unique_ptr<CameraTarget> _capture;
-    bool _capturedLastFrame = false;
+    std::vector<Camera> _tileCameras;
+    std::vector<uint8_t> _tileReadback;
+    CameraTarget& cameraTarget(int width, int height, bool capture,
+                               bool msaa = true, bool postprocess = true);
+    void drawCamera(CameraTarget& target, const glm::mat4& view,
+                    const glm::mat4& projection, int width, int height,
+                    Backend::CommandEncoder* shared = nullptr);
+    std::array<std::unique_ptr<CameraTarget>, 4> _captures;
+    enum class CaptureUse { Idle, Export, Views };
+    CaptureUse _captureUse = CaptureUse::Idle;
     void postProcess(PostProcessor& post, Backend::Texture* source,
-                     bool straightAlpha = false);
+                     bool straightAlpha = false, int tileRows = 1,
+                     Backend::CommandEncoder* shared = nullptr);
     std::unique_ptr<PostProcessor> _postProcessor;
     std::unique_ptr<SelectionOutlineProcessor> _selectionOutlineProcessor;
     std::unique_ptr<Rasterizer> _rasterizer;

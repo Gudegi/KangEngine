@@ -8,19 +8,7 @@ in vec3 WorldNormal;
 in vec2 TexCoord;
 in vec4 vColor;
 
-layout(std140) uniform ke_g0_b1 {
-    vec4 lightDir;
-    vec4 lightColor;
-    vec4 ambient;
-};
-layout(std140) uniform ke_g0_b2 {
-    mat4 lightSpaceMatrices[4];
-    vec4 cascadeSplits;
-    vec4 cascadeOrthoHalfSizes;
-    vec4 cascadeMapSizes;
-    vec4 shadowParams;
-    vec4 shadowInfo;
-};
+#import "forward_lights.glsl"
 uniform sampler2D ke_g1_b0;
 uniform sampler2D ke_g1_b1;
 uniform sampler2D ke_g1_b2;
@@ -69,10 +57,10 @@ void main() {
     vec3 N = normalize(Normal);
     if (!gl_FrontFacing)
         N = -N;
-    float diffuse = max(dot(N, normalize(lightDir.xyz)), 0.0);
+    float diffuse = max(dot(N, normalize(lightInView(lights.lightDir.xyz, 0.0))), 0.0);
     float shadow = ShadowCalculation();
-    vec3 lighting = ambient.rgb +
-                    (1.0 - shadow) * diffuse * lightColor.rgb;
+    vec3 lighting = lights.ambient.rgb +
+                    (1.0 - shadow) * diffuse * lights.lightColor.rgb;
     vec4 color = vec4(base.rgb * lighting * ShadowCascadeTint(), base.a);
     if (groundFactors.x > 0.5)
         color = mix(color, gridColor * vColor, gridMask);

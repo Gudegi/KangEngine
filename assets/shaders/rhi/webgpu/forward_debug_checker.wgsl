@@ -33,6 +33,7 @@ fn checkerPattern(uv: vec2f) -> f32 {
     input: Vertex,
     @builtin(front_facing) front: bool
 ) -> @location(0) vec4f {
+    selectView(input);
     let fine = gridPattern(input.uv * 200.0, .025);
     let coarse = gridPattern(input.uv * 20.0, .02);
     let check = checkerPattern(input.uv * 20.0);
@@ -41,7 +42,7 @@ fn checkerPattern(uv: vec2f) -> f32 {
     pattern = clamp(mix(pattern, 1.12, coarse), .72, 1.15);
     let albedo = clamp(input.color.rgb * pattern, vec3f(0), vec3f(1));
     let n = normalAt(input, front, vec3f(0), false);
-    let l = normalize(lights.direction.xyz);
+    let l = normalize(lightInView(lights.direction.xyz, 0.0));
     let h = normalize(l + normalize(-input.viewPosition));
     let spec = pow(max(dot(n, h), 0.0), 32.0) * .18;
     let direct = (albedo * max(dot(n, l), 0.0) + spec) * lights.color.rgb;

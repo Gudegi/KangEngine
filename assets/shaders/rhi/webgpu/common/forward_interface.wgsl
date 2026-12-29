@@ -10,6 +10,10 @@ fn forwardColor(color: vec4f) -> vec4f {
 
 struct Vertex {
     @builtin(position) position: vec4f,
+#ifdef KE_TILED
+    @location(7) @interpolate(flat) bounds: vec4f,
+    @location(8) @interpolate(flat) slot: f32,
+#endif
     @location(0) normal: vec3f,
     @location(1) viewPosition: vec3f,
     @location(2) uv: vec2f,
@@ -19,12 +23,16 @@ struct Vertex {
     @location(6) worldNormal: vec3f,
 };
 
+#ifdef KE_TILED
+#import "camera_tiles.wgsl"
+#else
 struct Camera {
     view: mat4x4f,
     projection: mat4x4f
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
+#endif
 
 struct Lights {
     direction: vec4f,
@@ -43,6 +51,28 @@ struct Lights {
 };
 
 @group(0) @binding(1) var<uniform> lights: Lights;
+#ifdef KE_TILED
+var<private> cameraSlot: u32;
+var<private> lightRow: u32;
+#else
+const lightRow = 0u;
+#endif
+
+fn lightInView(v: vec3f, w: f32) -> vec3f {
+#ifdef KE_TILED
+    return (cameras[cameraSlot].view * vec4f(v, w)).xyz;
+#else
+    return v;
+#endif
+}
+
+fn selectView(input: Vertex) {
+#ifdef KE_TILED
+    clipTile(input.position.xy, input.bounds);
+    cameraSlot = u32(input.slot);
+    lightRow = min(cameraSlot, 3u);
+#endif
+}
 
 fn normalAt(input: Vertex, front: bool, texel: vec3f, mapped: bool) -> vec3f {
     var n = normalize(input.normal);
@@ -60,7 +90,7 @@ fn colorLight(
     base: vec3f,
     shadowValue: f32
 ) -> vec3f {
-    let l = normalize(lights.direction.xyz);
+    let l = normalize(lightInView(lights.direction.xyz, 0.0));
     let h = normalize(l + normalize(-position));
     return lights.ambient.rgb * base +
            (1.0 - shadowValue) * lights.color.rgb *

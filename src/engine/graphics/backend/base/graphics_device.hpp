@@ -6,6 +6,7 @@
 #define _GRAPHICS_DEVICE_HPP_
 
 #include "rhi_types.hpp"
+#include "cuda_image_batch.hpp"
 #include "profile_types.hpp"
 #include "shader_preprocessor.hpp"
 #include "sim/gpu_array_view.hpp"
@@ -369,6 +370,11 @@ class GraphicsDevice {
     virtual std::unique_ptr<Framebuffer>
     createFramebuffer(const FramebufferDesc& desc) = 0;
 
+    virtual bool supportsCudaImageBatch() const { return false; }
+    virtual std::unique_ptr<CudaImageOutput> createCudaImageOutput(int) {
+        throw std::runtime_error("CUDA camera output is unavailable on this device");
+    }
+
     // Short-lived CUDA access to backend buffers. The buffers must be
     // unmapped before graphics commands consume them.
     virtual bool mapCudaBuffers(const std::vector<Buffer*>&,
@@ -481,6 +487,19 @@ class CommandEncoder {
 // CPU framebuffer reads return tightly packed RGB8 or RGBA8.
 constexpr int colorChannels(bool withAlpha) { return withAlpha ? 4 : 3; }
 
+// One copy within a bounded group. The last copy maps all images into pixels.
+struct ColorReadback {
+    uint8_t* pixels;
+    bool flipY;
+    bool withAlpha;
+    size_t imageIdx = 0;
+    size_t count = 1;
+    // A partial final strip only writes its top rows. Zero means full height.
+    int lastHeight = 0;
+
+    bool last() const { return imageIdx + 1 == count; }
+};
+
 class Framebuffer {
   public:
     virtual ~Framebuffer() = default;
@@ -491,12 +510,20 @@ class Framebuffer {
     virtual void blitToScreen(int scrWidth, int scrHeight) = 0;
     virtual std::vector<uint8_t> readColorPixels(bool flipY = true,
                                                  bool withAlpha = false) = 0;
+    // Submit consecutive images of this framebuffer in order. The final call
+    // completes the entire caller-owned array. No host pointer is retained.
+    void readColorPixelsInto(uint8_t* pixels, size_t bytes, bool flipY,
+                             bool withAlpha = false, size_t imageIdx = 0,
+                             size_t count = 1, int lastHeight = 0);
     virtual std::vector<uint8_t> readColorPixelsResized(int width, int height,
                                                         bool flipY = true) = 0;
     virtual Texture* getColorTexture() = 0;
     virtual Texture* getDepthTexture() = 0;
     virtual Texture* getStencilTexture() = 0;
     virtual Texture* getDepthStencilTexture() = 0;
+
+  private:
+    virtual void readColorChunk(const ColorReadback& readback) = 0;
 };
 
 class Texture {
@@ -545,12 +572,18 @@ class RenderTarget {
     virtual int getWidth() const = 0;
     virtual int getHeight() const = 0;
     virtual uint32_t getSampleCount() const = 0;
+    // Read RGBA8 in top-down order, optionally trimming the last strip.
+    void readRgba8Into(uint32_t attachment, uint8_t* pixels, size_t bytes,
+                       size_t imageIdx, size_t count, int lastHeight = 0);
     virtual TextureFormat getColorFormat(uint32_t index) const {
         return getDesc()
             .colorAttachments.at(index)
             .view->getTexture()
             ->getFormat();
     }
+
+  private:
+    virtual void readAttachment(uint32_t attachment, const ColorReadback& readback) = 0;
 };
 
 class GraphicsPipeline {

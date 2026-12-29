@@ -10,6 +10,7 @@
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
 #include <glm/gtc/matrix_inverse.hpp>
+#include <array>
 #include <cmath>
 #include <climits>
 #include <cstring>
@@ -114,7 +115,17 @@ void addMaterialSource(py::dict& item, const RenderMaterialData& value,
     item["textures"] = textures;
 }
 
-py::dict sceneFrameToDict(const RenderSceneFrame& frame) {
+py::dict cameraToDict(const RenderCameraSource& source) {
+    py::dict camera;
+    camera["world"] = floatArrayFromMat4(source.world);
+    camera["vertical_fov"] = source.verticalFov;
+    camera["near"] = source.nearPlane;
+    camera["far"] = source.farPlane;
+    return camera;
+}
+
+py::dict sceneFrameToDict(const RenderSceneFrame& frame,
+                          const KE::RenderViewBatch* views = nullptr) {
     py::dict result;
     py::list objects;
     for (const auto& object : frame.objects) {
@@ -140,12 +151,14 @@ py::dict sceneFrameToDict(const RenderSceneFrame& frame) {
     result["objects"] = objects;
     result["incremental"] = frame.incremental;
     result["removed_objects"] = frame.removedObjects;
-    py::dict camera;
-    camera["world"] = floatArrayFromMat4(frame.camera.world);
-    camera["vertical_fov"] = frame.camera.verticalFov;
-    camera["near"] = frame.camera.nearPlane;
-    camera["far"] = frame.camera.farPlane;
-    result["camera"] = camera;
+    if (views) {
+        py::tuple cameras(views->count);
+        for (size_t i = 0; i < views->count; ++i)
+            cameras[i] = cameraToDict(views->cameras[i]);
+        result["cameras"] = std::move(cameras);
+    } else {
+        result["camera"] = cameraToDict(frame.camera);
+    }
     py::list lights;
     const char* types[] = {"directional", "point", "spot", "rect", "dome"};
     for (const auto& source : frame.lighting.lights) {
@@ -214,6 +227,7 @@ class PythonRenderBackend final : public KE::RenderBackend,
             return result;
         }
         result.cudaImageOutput = _gpuOutput;
+        result.multiViewRgb = _multiViewRgb;
         result.cpuInstanceTransformsInput = true;
         result.skinning = true;
         result.texturePixelsInput = true;
@@ -225,6 +239,8 @@ class PythonRenderBackend final : public KE::RenderBackend,
         py::gil_scoped_acquire gil;
         _adapter = _factory(width, height);
         _picking = py::hasattr(_adapter, "pick_result");
+        // A viewport CUDA image alone does not provide independent render products.
+        _multiViewRgb = !_sceneOutput && py::hasattr(_adapter, "render_views");
         if (py::hasattr(_adapter, "set_ground_style"))
             setGroundStyle(KE::BackgroundSettings{});
         _width = width;
@@ -629,19 +645,30 @@ class PythonRenderBackend final : public KE::RenderBackend,
         }
         return best;
     }
+    void renderViews(const KE::RenderViewBatch& batch) override {
+        py::gil_scoped_acquire gil;
+        const auto update = _updates.prepare(_scene);
+        auto frame = sceneFrameToDict(update, &batch);
+        frame["batches"] = batchesToList();
+        // The adapter must finish writing before returning and never retain out.
+        const std::array<py::ssize_t, 4> shape = {
+            py::ssize_t(batch.count), batch.height, batch.width, 3};
+        py::array_t<uint8_t> out(shape, batch.pixels, py::none());
+        _adapter.attr("render_views")(frame, out);
+        _updates.accept(update);
+    }
     void renderScene(const glm::mat4&, const glm::mat4&, bool) override {
         py::gil_scoped_acquire gil;
         const auto update = _updates.prepare(_scene);
         auto frame = sceneFrameToDict(update);
+        frame["batches"] = batchesToList();
         if (_sceneOutput) {
             // Python freezes resources and values on this thread before any
             // network worker can consume them. No image or GPU is created.
-            frame["batches"] = batchesToList();
             _adapter.attr("publish")(frame);
             _updates.accept(update);
             return;
         }
-        frame["batches"] = batchesToList();
         py::dict selection;
         selection["hit"] = _selection.hit;
         selection["id"] = _selection.sceneInstanceId;
@@ -931,6 +958,7 @@ class PythonRenderBackend final : public KE::RenderBackend,
     bool _gpuOutput = false;
     bool _sceneOutput = false;
     bool _picking = false;
+    bool _multiViewRgb = false;
     std::optional<KE::RenderPickRequest> _pickRequest;
     std::optional<KE::RenderPickResult> _pickResult;
     KE::RenderPickHit _selection;

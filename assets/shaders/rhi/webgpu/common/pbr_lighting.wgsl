@@ -57,20 +57,20 @@ fn rectLighting(
     let weights = array<f32, 4>(.347854845, .652145155, .652145155, .347854845);
     var result = vec3f(0);
     for (var i = 0; i < min(lights.counts.z, 16); i++) {
-        let ex = lights.rectEdgeX[i].xyz;
-        let ey = lights.rectEdgeY[i].xyz;
+        let ex = lightInView(lights.rectEdgeX[i].xyz, 0.0);
+        let ey = lightInView(lights.rectEdgeY[i].xyz, 0.0);
         let areaNormal = cross(ey, ex) * lights.rectCenter[i].w;
         let area = length(areaNormal);
         if (area < 1e-10 || dot(lights.rectRadiance[i].rgb, vec3f(1)) <= 0.0) {
             continue;
         }
         let normal = areaNormal / area;
-        if (dot(normal, position - lights.rectCenter[i].xyz) <= 0.0) {
+        if (dot(normal, position - lightInView(lights.rectCenter[i].xyz, 1.0)) <= 0.0) {
             continue;
         }
         for (var x = 0; x < 4; x++) {
             for (var y = 0; y < 4; y++) {
-                let d = lights.rectCenter[i].xyz +
+                let d = lightInView(lights.rectCenter[i].xyz, 1.0) +
                         .5 * (ex * nodes[x] + ey * nodes[y]) - position;
                 let distanceSquared = max(dot(d, d), 1e-8);
                 let l = d * inverseSqrt(distanceSquared);
@@ -99,10 +99,10 @@ fn directLighting(
 ) -> vec3f {
     let v = normalize(-input.viewPosition);
     var direct = (1.0 - shadowValue) *
-                 evaluate(n, v, normalize(lights.direction.xyz),
+                 evaluate(n, v, normalize(lightInView(lights.direction.xyz, 0.0)),
                           lights.color.rgb, albedo, metallic, roughness);
     for (var i = 0; i < min(lights.counts.x, 4); i++) {
-        let d = lights.pointPositionRange[i].xyz - input.viewPosition;
+        let d = lightInView(lights.pointPositionRange[i].xyz, 1.0) - input.viewPosition;
         let len = length(d);
         direct += evaluate(n, v, d / max(len, .0001),
                            lights.pointColor[i].rgb *
@@ -110,12 +110,12 @@ fn directLighting(
                            albedo, metallic, roughness);
     }
     for (var i = 0; i < min(lights.counts.y, 2); i++) {
-        let d = lights.spotPositionRange[i].xyz - input.viewPosition;
+        let d = lightInView(lights.spotPositionRange[i].xyz, 1.0) - input.viewPosition;
         let len = length(d);
         let l = d / max(len, .0001);
         let cone = smoothstep(
             lights.spotColorOuter[i].w, lights.spotDirectionInner[i].w,
-            dot(-l, normalize(lights.spotDirectionInner[i].xyz)));
+            dot(-l, normalize(lightInView(lights.spotDirectionInner[i].xyz, 0.0))));
         direct += evaluate(n, v, l,
                            lights.spotColorOuter[i].rgb * cone *
                                attenuation(len, lights.spotPositionRange[i].w),

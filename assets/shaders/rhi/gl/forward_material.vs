@@ -12,10 +12,7 @@ layout(location = 10) in vec4 aTangent;
 layout(location = 11) in vec3 aVertexColor;
 #endif
 
-layout(std140) uniform ke_g0_b0 {
-    mat4 view;
-    mat4 projection;
-};
+#import "forward_camera.glsl"
 
 out vec3 Normal;
 out vec3 FragPos;
@@ -30,7 +27,14 @@ void main() {
     mat4 model = mat4(aInstanceTransform0, aInstanceTransform1,
                       aInstanceTransform2, aInstanceTransform3);
     vec4 worldPos = model * vec4(aPos, 1.0);
+#ifdef KE_TILED
+    mat4 view = cameras[int(aCameraRow)].view;
+    mat4 projection = cameras[int(aCameraRow)].projection;
+#endif
     gl_Position = projection * view * worldPos;
+#ifdef KE_TILED
+    projectTile();
+#endif
     FragPos = vec3(view * worldPos);
     Normal = mat3(view * model) * aNormal;
     WorldPos = worldPos.xyz;

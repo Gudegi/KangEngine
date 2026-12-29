@@ -32,6 +32,7 @@ struct Material {
     input: Vertex,
     @builtin(front_facing) front: bool
 ) -> @location(0) vec4f {
+    selectView(input);
     var base = material.base * input.color;
     if (material.flags0.x > .5) {
         base *= textureSample(tex1, materialSampler, input.uv);

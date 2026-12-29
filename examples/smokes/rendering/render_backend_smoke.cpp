@@ -44,8 +44,10 @@ class RecordingBackend final : public RenderBackend {
           _sceneBatches(sceneBatches), _picking(picking) {}
     ~RecordingBackend() override { _calls.push_back("destroy"); }
     RenderBackendCapabilities capabilities() const override {
-        return {false,         _picking, false,   _staticScene,
-                _sceneBatches, false,    _picking};
+        RenderBackendCapabilities caps{false, _picking, false, _staticScene,
+                                       _sceneBatches, false, _picking};
+        caps.multiViewRgb = _staticScene || _sceneBatches;
+        return caps;
     }
     void initialize(int width, int height) override {
         _calls.push_back("initialize");
@@ -142,6 +144,12 @@ class RecordingBackend final : public RenderBackend {
         }
     }
     void prepareFrame(Camera&, UpAxis) override { _calls.push_back("prepare"); }
+    void renderViews(const RenderViewBatch& batch) override {
+        _calls.push_back("views");
+        for (size_t i = 0; i < batch.count; ++i)
+            std::fill_n(batch.pixels + i * batch.imageBytes, batch.imageBytes,
+                        uint8_t(batch.cameras[i].world[3].x));
+    }
     void beginFrame() override { _calls.push_back("begin"); }
     void renderScene(const glm::mat4&, const glm::mat4&, bool) override {
         _calls.push_back("scene");
@@ -230,6 +238,14 @@ void checkRenderer() {
     requireRejected([&] { renderer.readImage(); });
     requireRejected([&] { renderer.syncScene({}); });
     requireRejected([&] { renderer.requestPick({0, 0}); });
+    std::vector<Scene::RenderCameraSource> cameras(2);
+    uint8_t rgb[6]{};
+    requireRejected([&] {
+        renderer.renderViews(nullptr, {cameras, 1, 1, UpAxis::Y, rgb, sizeof(rgb)});
+    });
+    requireRejected([&] {
+        RenderViewBatch(cameras, 1, 1, UpAxis::Y, rgb, sizeof(rgb) - 1);
+    });
     requireRejected([&] { renderer.updateRenderableTransforms(0, {}); });
     requireRejected([&] { renderer.setRenderableExternalBuffer(0, {}); });
     requireRejected([&] { renderer.setRenderableColors(0, {}); });
@@ -352,6 +368,18 @@ void checkPicking(bool batches) {
             "request forced synchronous completion");
     require(old.width == 64 && old.height == 32 && old.frame != 0,
             "request lost its view/frame");
+    auto* camera = scene->definePrim("/camera", Scene::PrimType::Camera);
+    camera->addCameraComponent();
+    camera->setLocalTranslation({7, 0, 0});
+    uint8_t rgb[6]{};
+    const auto before = calls.size();
+    app.renderViews({"/camera", "/camera"}, 1, 1, rgb, sizeof(rgb));
+    require(calls.size() == before + (batches ? 1 : 2) &&
+                (batches || calls[before] == "scene_data") &&
+                calls.back() == "views" && rgb[0] == 7 && rgb[5] == 7,
+            "expected one scene synchronization and one view submission");
+    require(renderer.hasPendingPick() && recording->pickRequest.id == old.id,
+            "multi-view capture replaced a pending viewport pick");
     const auto latest = request();
     RenderPickHit hit;
     hit.hit = true;

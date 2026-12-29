@@ -87,6 +87,9 @@ class OpenGLTexture : public Texture {
     TextureDimension _dimension = TextureDimension::D2;
     bool _portableResource = false;
     float _warpParam, _filterMinParam, _filterMaxParam;
+    // Reuse one pack buffer across targets that share this attachment.
+    GLuint _packBuffer = 0;
+    size_t _packCapacity = 0;
 
     void release();
 
@@ -103,6 +106,7 @@ class OpenGLTexture : public Texture {
     // Depth (or depth+stencil) texture for FBO attachment
     OpenGLTexture(int w, int h, bool stencil);
     ~OpenGLTexture() override;
+    void readBatch(GLuint fbo, GLenum attachment, const ColorReadback& readback);
 
     void bind(int slot = 0) override;
     void unbind() override;
@@ -169,6 +173,7 @@ class OpenGLRenderTarget : public RenderTarget {
     uint32_t _sampleCount = 1;
     std::vector<GLenum> _drawBuffers;
     std::vector<OpenGLTexture*> _resolveTextures;
+    void readAttachment(uint32_t attachment, const ColorReadback& readback) override;
 
   public:
     explicit OpenGLRenderTarget(const RenderPassDesc& desc);
@@ -258,12 +263,13 @@ class OpenGLFramebuffer : public Framebuffer {
     GLuint _msaaDepthRbo = 0; // GL_DEPTH_COMPONENT32
 
     FramebufferDesc _desc;
-    // TODO: Add ping-pong PBO readback
+    void readColorChunk(const ColorReadback& readback) override;
     std::unique_ptr<OpenGLFramebuffer> _scaledReadbackFramebuffer;
 
   public:
     OpenGLFramebuffer(const FramebufferDesc& desc);
     ~OpenGLFramebuffer() override;
+    GLuint getHandle() const { return _fbo; }
 
     void bind() override;
     void unbind() override;
@@ -314,6 +320,10 @@ class OpenGLDevice : public GraphicsDevice {
     void initialize(GLFWwindow* window) override;
     void shutdown() override;
     BackendType getBackendType() const override { return BackendType::OpenGL; }
+#ifdef KANGENGINE_USE_CUDA_GL_INTEROP
+    bool supportsCudaImageBatch() const override;
+    std::unique_ptr<CudaImageOutput> createCudaImageOutput(int deviceId) override;
+#endif
     bool supportsWireframe() const override { return true; }
     bool setVSync(bool enabled) override;
     bool renderTargetTopDown() const override { return false; }

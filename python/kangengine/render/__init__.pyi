@@ -620,6 +620,13 @@ class Renderer:
         - cpu_instance_transforms_input: submit CPU instance transform arrays.
         - cuda_image_output: return rendered images through CUDA handles.
         - async_image_readback: bounded nonblocking RGB8 capture.
+        - multi_view_rgb: same-scene RGB8 capture via App.render_camera_batch.
+        - multi_view_rgba: transparent, straight-alpha RGBA8 via App.render_camera_batch.
+        - view_cuda: write camera batches to CUDA tensors on the rendering GPU.
+        - view_surfaces: raw camera depth, world normals and instance segmentation.
+        - view_environments: isolate instances and shadows by camera environment.
+        - view_shadows: allow shadows=False for a batch of views.
+        - view_tiles: group independent camera viewports with tiled=True.
         """
         ...
     def request_image(self, flip_y: bool = True) -> int | None:

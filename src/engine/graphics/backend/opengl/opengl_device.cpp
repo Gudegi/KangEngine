@@ -4,9 +4,13 @@
 
 #include "opengl_device.hpp"
 #include "opengl_timestamp_pool.hpp"
+#ifdef KANGENGINE_USE_CUDA_GL_INTEROP
+#include "../base/cuda_image_utils.hpp"
+#endif
 #include "../base/base_utils.hpp"
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <iostream>
 #include <fstream>
 #include <stdexcept>
@@ -20,6 +24,34 @@ namespace KE {
 namespace Backend {
 
 namespace {
+
+// Pack offsets refer to the bound PBO. Client-side reads require buffer zero.
+struct ImagePack {
+    GLint framebuffer, buffer, alignment, rowLength, skipRows, skipPixels;
+    ImagePack(GLuint fbo, GLenum attachment, GLuint pbo) {
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &framebuffer);
+        glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &buffer);
+        glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
+        glGetIntegerv(GL_PACK_ROW_LENGTH, &rowLength);
+        glGetIntegerv(GL_PACK_SKIP_ROWS, &skipRows);
+        glGetIntegerv(GL_PACK_SKIP_PIXELS, &skipPixels);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+        glReadBuffer(attachment);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+        glPixelStorei(GL_PACK_SKIP_ROWS, 0);
+        glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+    }
+    ~ImagePack() {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, buffer);
+        glPixelStorei(GL_PACK_ALIGNMENT, alignment);
+        glPixelStorei(GL_PACK_ROW_LENGTH, rowLength);
+        glPixelStorei(GL_PACK_SKIP_ROWS, skipRows);
+        glPixelStorei(GL_PACK_SKIP_PIXELS, skipPixels);
+    }
+};
 
 // File images use tightly packed client memory, even after a PBO upload.
 struct ImageUnpack {
@@ -204,13 +236,108 @@ void OpenGLBuffer::setData(const void* data, size_t size, size_t offset) {
 #ifdef KANGENGINE_USE_CUDA_GL_INTEROP
 namespace {
 
-void checkCudaInterop(cudaError_t result, const char* operation) {
-    if (result != cudaSuccess)
-        throw std::runtime_error(std::string(operation) + ": " +
-                                 cudaGetErrorString(result));
-}
+// Register one read-only PBO, separate from the write-discard transform path.
+// Mapping once per chunk orders all prior GL copies with the caller's stream.
+class OpenGLImageOutput final : public CudaImageOutput {
+  public:
+    explicit OpenGLImageOutput(int deviceId) : CudaImageOutput(deviceId) {
+        unsigned int count = 0;
+        int current = -1;
+        checkCudaInterop(cudaGLGetDevices(&count, &current, 1, cudaGLDeviceListCurrentFrame),
+                         "cudaGLGetDevices");
+        if (!count || current != deviceId)
+            throw std::invalid_argument("Camera tensors must be on the OpenGL GPU");
+        glGenBuffers(1, &_pbo);
+        if (!_pbo)
+            throw std::runtime_error("Could not create camera pixel pack buffer");
+    }
+
+    ~OpenGLImageOutput() override {
+        if (_resource)
+            cudaGraphicsUnregisterResource(_resource);
+        glDeleteBuffers(1, &_pbo);
+    }
+
+    void capture(const CudaImageBatch& batch, size_t view, Framebuffer* color,
+                 RenderTarget* surfaces, CommandEncoder*) override {
+        const auto capacity = cudaImageCapacity(batch);
+        const size_t slot = view % capacity;
+        const size_t planeBytes = size_t(batch.width) * batch.height * 4;
+        const size_t imageBytes = planeBytes * batch.planes();
+        const auto target = surfaces ? static_cast<OpenGLRenderTarget*>(surfaces)->getHandle() : 0;
+        const auto frame = color ? static_cast<OpenGLFramebuffer*>(color)->getHandle() : target;
+        {
+            ImagePack state(frame, GL_COLOR_ATTACHMENT0, _pbo);
+            if (imageBytes * capacity > _bytes)
+                reserve(imageBytes * capacity);
+            size_t offset = slot * imageBytes;
+            auto read = [&] {
+                glReadPixels(0, 0, batch.width, batch.height, GL_RGBA, GL_UNSIGNED_BYTE,
+                             reinterpret_cast<void*>(offset));
+                offset += planeBytes;
+            };
+            if (color)
+                read();
+            if (surfaces) {
+                if (color)
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, target);
+                for (size_t i = 0; i < surfaces->getDesc().colorAttachments.size(); ++i) {
+                    glReadBuffer(GL_COLOR_ATTACHMENT0 + i);
+                    read();
+                }
+            }
+        }
+        if (slot + 1 != capacity && view + 1 != batch.count)
+            return;
+        const auto stream = reinterpret_cast<cudaStream_t>(batch.stream);
+        checkCudaInterop(cudaGraphicsMapResources(1, &_resource, stream), "map camera PBO");
+        try {
+            void* source = nullptr;
+            size_t bytes = 0;
+            checkCudaInterop(cudaGraphicsResourceGetMappedPointer(&source, &bytes, _resource),
+                             "camera PBO pointer");
+            if (bytes < (slot + 1) * imageBytes)
+                throw std::runtime_error("Mapped camera PBO is too small");
+            unpackCudaImages(batch, view - slot, slot + 1, source);
+        } catch (...) {
+            cudaGraphicsUnmapResources(1, &_resource, stream);
+            throw;
+        }
+        checkCudaInterop(cudaGraphicsUnmapResources(1, &_resource, stream), "unmap camera PBO");
+    }
+
+  private:
+    void reserve(size_t bytes) {
+        if (_resource) {
+            checkCudaInterop(cudaGraphicsUnregisterResource(_resource), "unregister camera PBO");
+            _resource = nullptr;
+            _bytes = 0;
+        }
+        glBufferData(GL_PIXEL_PACK_BUFFER, bytes, nullptr, GL_STREAM_COPY);
+        GLint64 allocated = 0;
+        glGetBufferParameteri64v(GL_PIXEL_PACK_BUFFER, GL_BUFFER_SIZE, &allocated);
+        if (size_t(allocated) != bytes)
+            throw std::runtime_error("Camera PBO allocation failed");
+        checkCudaInterop(cudaGraphicsGLRegisterBuffer(&_resource, _pbo, cudaGraphicsRegisterFlagsReadOnly),
+                         "register camera PBO");
+        _bytes = bytes;
+    }
+
+    GLuint _pbo = 0;
+    size_t _bytes = 0;
+    cudaGraphicsResource* _resource = nullptr;
+};
 
 } // namespace
+
+bool OpenGLDevice::supportsCudaImageBatch() const {
+    const auto* vendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+    return vendor && std::strstr(vendor, "NVIDIA");
+}
+
+std::unique_ptr<CudaImageOutput> OpenGLDevice::createCudaImageOutput(int deviceId) {
+    return std::make_unique<OpenGLImageOutput>(deviceId);
+}
 
 cudaGraphicsResource* OpenGLBuffer::cudaResource() {
     if (!_cudaResource) {
@@ -767,6 +894,8 @@ OpenGLTexture::~OpenGLTexture() {
 void OpenGLTexture::release() {
     if (!_textureID)
         return;
+    if (_packBuffer)
+        glDeleteBuffers(1, &_packBuffer);
     glDeleteTextures(1, &_textureID);
     _textureID = 0;
 }
@@ -2977,29 +3106,73 @@ void OpenGLFramebuffer::blitToScreen(int scrWidth, int scrHeight) {
 std::vector<uint8_t> OpenGLFramebuffer::readColorPixels(bool flipY, bool withAlpha) {
     if (_desc.width <= 0 || _desc.height <= 0)
         return {};
-    const size_t stride = size_t(_desc.width) * colorChannels(withAlpha);
-    std::vector<uint8_t> pixels(stride * _desc.height);
-    if (_desc.depthOnly)
-        return pixels;
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, _fbo);
-    glReadBuffer(GL_COLOR_ATTACHMENT0);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, _desc.width, _desc.height, withAlpha ? GL_RGBA : GL_RGB,
-                 GL_UNSIGNED_BYTE, pixels.data());
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-    glPixelStorei(GL_PACK_ALIGNMENT, 4);
-
-    if (flipY) {
-        for (int y = 0; y < _desc.height / 2; ++y) {
-            auto row = pixels.begin() + y * stride;
-            std::swap_ranges(row, row + stride,
-                             pixels.begin() + (_desc.height - y - 1) * stride);
-        }
-    }
+    std::vector<uint8_t> pixels(size_t(_desc.width) * _desc.height *
+                                colorChannels(withAlpha));
+    if (!_desc.depthOnly)
+        readColorPixelsInto(pixels.data(), pixels.size(), flipY, withAlpha);
     return pixels;
 }
 
-// TODO: Add ping-pong PBO readback
+void OpenGLFramebuffer::readColorChunk(const ColorReadback& readback) {
+    _colorTexObj->readBatch(_fbo, GL_COLOR_ATTACHMENT0, readback);
+}
+
+void OpenGLRenderTarget::readAttachment(uint32_t attachment, const ColorReadback& readback) {
+    auto* texture = _desc.colorAttachments[attachment].view->getTexture();
+    static_cast<OpenGLTexture*>(texture)->readBatch(_fbo, GL_COLOR_ATTACHMENT0 + attachment,
+                                                    readback);
+}
+
+void OpenGLTexture::readBatch(GLuint fbo, GLenum attachment, const ColorReadback& readback) {
+    const auto [pixels, flipY, withAlpha, imageIdx, count, lastHeight] = readback;
+    const int width = _width, height = _height;
+    const GLenum format = withAlpha ? GL_RGBA : GL_RGB;
+    const size_t pitch = size_t(width) * colorChannels(withAlpha);
+    if (count == 1) {
+        ImagePack state(fbo, attachment, 0);
+        const int rows = lastHeight ? lastHeight : height;
+        glReadPixels(0, flipY ? height - rows : 0, width, rows, format, GL_UNSIGNED_BYTE, pixels);
+        if (flipY) {
+            for (int y = 0; y < rows / 2; ++y) {
+                auto row = pixels + y * pitch;
+                std::swap_ranges(row, row + pitch, pixels + (rows - y - 1) * pitch);
+            }
+        }
+        return;
+    }
+
+    // Let the driver pack RGB so the CPU only copies completed rows.
+    if (!_packBuffer) {
+        glGenBuffers(1, &_packBuffer);
+        if (!_packBuffer)
+            throw std::runtime_error("OpenGL could not create a pixel pack buffer");
+    }
+    ImagePack state(fbo, attachment, _packBuffer);
+    const size_t imageBytes = pitch * height;
+    const size_t bytes = count * imageBytes;
+    if (bytes > _packCapacity) {
+        glBufferData(GL_PIXEL_PACK_BUFFER, bytes, nullptr, GL_STREAM_READ);
+        GLint capacity = 0;
+        glGetBufferParameteriv(GL_PIXEL_PACK_BUFFER, GL_BUFFER_SIZE, &capacity);
+        if (size_t(capacity) != bytes)
+            throw std::runtime_error("OpenGL pixel pack buffer allocation failed");
+        _packCapacity = bytes;
+    }
+    glReadPixels(0, 0, width, height, format, GL_UNSIGNED_BYTE,
+                 reinterpret_cast<void*>(imageIdx * imageBytes));
+    if (!readback.last())
+        return;
+
+    const auto* mapped = static_cast<const uint8_t*>(
+        glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, bytes, GL_MAP_READ_BIT));
+    if (!mapped)
+        throw std::runtime_error("OpenGL image readback map failed");
+    copyColorRows(mapped, pixels, width, height, pitch, count, flipY,
+                  ReadbackLayout::Packed, withAlpha, lastHeight);
+    if (!glUnmapBuffer(GL_PIXEL_PACK_BUFFER))
+        throw std::runtime_error("OpenGL image readback buffer was invalidated");
+}
+
 std::vector<uint8_t>
 OpenGLFramebuffer::readColorPixelsResized(int width, int height, bool flipY) {
     if (width <= 0 || height <= 0)

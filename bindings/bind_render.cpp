@@ -584,6 +584,13 @@ void bind_render(py::module& m) {
                 result["screen_picking"] = caps.screenPicking;
                 result["cuda_image_output"] = caps.cudaImageOutput;
                 result["async_image_readback"] = caps.asyncImageReadback;
+                result["multi_view_rgb"] = caps.multiViewRgb;
+                result["multi_view_rgba"] = caps.multiViewRgba;
+                result["view_surfaces"] = caps.viewSurfaces;
+                result["view_cuda"] = caps.viewCuda;
+                result["view_environments"] = caps.viewEnvironments;
+                result["view_shadows"] = caps.viewShadows;
+                result["view_tiles"] = caps.viewTiles;
                 result["native_extensions"] = renderer.rasterizer() != nullptr;
                 return result;
             },

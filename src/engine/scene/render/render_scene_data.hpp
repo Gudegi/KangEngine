@@ -18,6 +18,22 @@ namespace Scene {
 
 using RenderInstanceId = uint64_t;
 constexpr RenderInstanceId InvalidRenderInstance = 0;
+// Scene owners and sensor-only external rows share the same ID space.
+RenderInstanceId allocateRenderInstanceIds(size_t count);
+
+// Runs refer to original transform and color rows. Shared rows have envId -1.
+struct RenderEnvironmentRows {
+    struct Run {
+        int envId, first, count;
+        bool operator==(const Run& other) const {
+            return envId == other.envId && first == other.first && count == other.count;
+        }
+    };
+    std::vector<Run> runs;
+    int size = 0;
+    void append(int envId, int count = 1);
+    void index();
+};
 
 // CPU scene values shared with render adapters; no Prim or GPU resource
 // pointers.
@@ -29,6 +45,8 @@ struct RenderInstanceData {
     std::vector<uint8_t> pickable;
     // Increment when transforms, colors, or IDs change; zero disables reuse.
     uint64_t version = 0;
+    // Only collected for filtered views. ExternalBuffer parts can share a map.
+    std::shared_ptr<const RenderEnvironmentRows> environments;
 };
 
 // Shared source mesh and its scene-local resource identity.

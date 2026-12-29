@@ -12,19 +12,7 @@ in float TangentHandedness;
 in vec2 TexCoord;
 in vec4 vColor;
 
-layout(std140) uniform ke_g0_b1 {
-    vec4 lightDir;
-    vec4 lightColor;
-    vec4 ambient;
-};
-layout(std140) uniform ke_g0_b2 {
-    mat4 lightSpaceMatrices[4];
-    vec4 cascadeSplits;
-    vec4 cascadeOrthoHalfSizes;
-    vec4 cascadeMapSizes;
-    vec4 shadowParams;
-    vec4 shadowInfo; // x: PCF samples, y: cascade count, z: use CSM
-};
+#import "forward_lights.glsl"
 uniform sampler2D ke_g1_b0;
 uniform sampler2D ke_g1_b1;
 uniform sampler2D ke_g1_b2;
@@ -71,7 +59,7 @@ void main() {
     }
     if (!gl_FrontFacing)
         N = -N;
-    vec3 L = normalize(lightDir.xyz);
+    vec3 L = normalize(lightInView(lights.lightDir.xyz, 0.0));
     vec3 V = normalize(-FragPos);
     vec3 H = normalize(L + V);
     vec3 baseDiffuse = materialDiffuseAlphaCutoff.rgb * diffuseTexel.rgb * vColor.rgb;
@@ -83,9 +71,9 @@ void main() {
     float spec = pow(max(dot(N, H), 0.0),
                      max(materialAmbientShininess.w, 1.0));
     float shadow = ShadowCalculation();
-    vec3 lit = ambient.rgb * baseAmbient +
+    vec3 lit = lights.ambient.rgb * baseAmbient +
                (1.0 - shadow) *
-                   (diff * lightColor.rgb * baseDiffuse +
-                    spec * lightColor.rgb * baseSpecular);
+                   (diff * lights.lightColor.rgb * baseDiffuse +
+                    spec * lights.lightColor.rgb * baseSpecular);
     writeForwardColor(vec4(lit * ShadowCascadeTint(), alpha));
 }

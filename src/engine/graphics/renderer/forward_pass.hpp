@@ -30,9 +30,13 @@ class ForwardPass : public RenderPassBase {
                              Backend::Buffer* shadowBuffer,
                              Backend::BindGroupLayout* shadowSamplingLayout,
                              ShaderLibrary& shaderLibrary);
+    void initializeTileFrame(Backend::Buffer* cameras, Backend::Buffer* lights,
+                             Backend::Buffer* shadows);
     void setBackgroundSettings(const BackgroundSettings& settings);
     Backend::BindGroupLayout* frameLayout() const { return _groupLayouts[0]; }
-    Backend::BindGroup* frameBindGroup() const { return _frameBindGroup; }
+    Backend::BindGroup* frameBindGroup(bool tiled = false) const {
+        return tiled ? _tileFrame : _frameBindGroup;
+    }
     Backend::Texture* whiteTexture() const { return _whiteTexture; }
     enum class DrawKind {
         Forward,
@@ -50,6 +54,7 @@ class ForwardPass : public RenderPassBase {
     };
     struct PreparedDraws {
         std::vector<PreparedDraw> draws;
+        Backend::BindGroup* frame = nullptr;
     };
 
     Backend::BindGroupLayout*
@@ -67,7 +72,8 @@ class ForwardPass : public RenderPassBase {
     Backend::GraphicsPipeline*
     pipelineFor(const MeshInstancer& inst, bool transparent,
                 const Scene::RenderMaterialData& input,
-                bool wireframeEdges, bool captureAlpha);
+                bool wireframeEdges, bool captureAlpha, bool tiled,
+                         const Backend::RenderTarget& target);
     void configureMaterialBindings(
         Backend::BindGroupLayout* texturedColorLayout,
         Backend::BindGroupLayout* phongLayout,
@@ -83,9 +89,9 @@ class ForwardPass : public RenderPassBase {
     Backend::BindGroup*
     updateUnlitMaterial(const MeshInstancer& inst,
                         const Scene::RenderMaterialData& input);
-    PreparedDraws prepare(const std::vector<MeshInstancer*>& drawables,
-                          bool transparent, bool wireframeEdges = false,
-                          bool captureAlpha = false);
+    const PreparedDraws& prepare(const std::vector<MeshInstancer*>& drawables,
+                          bool transparent, bool wireframeEdges, bool captureAlpha,
+                          bool tiled, const Backend::RenderTarget& target);
     // Drop cached bindings before a batch's material or textures are destroyed.
     void releaseBatch(const MeshInstancer& inst);
     void record(Backend::RenderPassEncoder& pass, const PreparedDraws& prepared,
@@ -131,6 +137,8 @@ class ForwardPass : public RenderPassBase {
     std::array<Backend::BindGroupLayout*, 3> _groupLayouts{};
     Backend::PipelineLayout* _forwardPipelineLayout = nullptr;
     Backend::BindGroup* _frameBindGroup = nullptr;
+    Backend::BindGroup* _tileFrame = nullptr;
+    PreparedDraws _prepared;
     Backend::BindGroupLayout* _skinGroupLayout = nullptr;
     Backend::PipelineLayout* _skinPipelineLayout = nullptr;
     Backend::BindGroupLayout* _unlitGroupLayout = nullptr;

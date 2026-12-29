@@ -1,8 +1,13 @@
 #include "native_render_system.hpp"
+#include "engine/graphics/renderer/camera_tiles.hpp"
 #include "engine/graphics/renderer/rasterizer.hpp"
 #include "engine/graphics/renderer/selection_outline_processor.hpp"
 #include "engine/graphics/renderer/render_backend/native/native_render_extension.hpp"
 #include "engine/scene/scene_resource_manager.hpp"
+#include "engine/scene/types/camera.hpp"
+#ifdef KANGENGINE_USE_CUDA
+#include "engine/graphics/backend/base/cuda_image_utils.hpp"
+#endif
 
 #include <stdexcept>
 #include <set>
@@ -27,7 +32,15 @@ NativeRenderSystem::NativeRenderSystem(Backend::GraphicsDevice& device,
                                        Renderer& renderer)
     : _device(device), _renderer(renderer) {}
 
-NativeRenderSystem::~NativeRenderSystem() = default;
+NativeRenderSystem::~NativeRenderSystem() {
+#ifdef KANGENGINE_USE_CUDA
+    // Torch may have restored a different current device since the last capture.
+    if (_cudaOutput) {
+        Backend::CudaImageDevice device(_cudaOutput->deviceId);
+        _cudaOutput.reset();
+    }
+#endif
+}
 
 void NativeRenderSystem::setBackgroundColor(const glm::vec4& color) {
     _renderer.settings().background.backgroundColor = color;
@@ -113,6 +126,11 @@ void NativeRenderSystem::setViewSettings(const RenderViewSettings& settings) {
 
 void NativeRenderSystem::syncFrame(const glm::mat4& view,
                                    const glm::mat4& projection) {
+    syncMaterials();
+    _rasterizer->updateViewData(view, projection);
+}
+
+void NativeRenderSystem::syncMaterials() {
     // Streaming updates may replace textures shared by several materials.
     // Retire them only after every material has rebound its texture pointers.
     for (auto& [definition, texture] : _materialTextures)
@@ -125,7 +143,6 @@ void NativeRenderSystem::syncFrame(const glm::mat4& view,
         else
             ++it;
     }
-    _rasterizer->updateFrameData(view, projection);
 }
 
 void NativeRenderSystem::bindLegacyMaterial(
@@ -529,10 +546,12 @@ void NativeRenderSystem::syncLights(const Scene::RenderLightData& lighting) {
 }
 
 void NativeRenderSystem::beginFrame() {
-    // Reuse full-resolution targets across consecutive exports only.
-    if (!_capturedLastFrame)
-        _capture.reset();
-    _capturedLastFrame = false;
+    // Exports are transient. A sensor may skip several viewport frames.
+    if (_captureUse == CaptureUse::Idle)
+        for (auto& capture : _captures)
+            capture.reset();
+    else if (_captureUse == CaptureUse::Export)
+        _captureUse = CaptureUse::Idle;
 
     const glm::vec4& color = _renderer.settings().background.backgroundColor;
     rebuildSceneClearTarget(color);
@@ -656,51 +675,171 @@ void NativeRenderSystem::present() {
 
 void NativeRenderSystem::postProcess(PostProcessor& post,
                                      Backend::Texture* source,
-                                     bool straightAlpha) {
+                                     bool straightAlpha, int tileRows,
+                                     Backend::CommandEncoder* shared) {
     const auto& settings = _renderer.settings();
     post.process(source, settings.gamma, settings.toneMapMode,
                  settings.toneMapExposure, settings.bloom, settings.exposure,
-                 straightAlpha);
+                 straightAlpha, tileRows, shared);
+}
+
+NativeRenderSystem::CameraTarget&
+NativeRenderSystem::cameraTarget(int width, int height, bool capture,
+                                 bool msaa, bool postprocess) {
+    _renderer.applyBackgroundSettings();
+    syncMaterials();
+    auto& slot = _captures[int(msaa) + 2 * int(postprocess)];
+    if (capture && !slot) {
+        slot = std::make_unique<CameraTarget>();
+        slot->resources = std::make_unique<OffscreenTarget>(_device, msaa, !postprocess);
+    }
+    auto& target = capture ? *slot : _preview;
+    if (!target.scene) {
+        Backend::FramebufferDesc desc;
+        desc.width = width;
+        desc.height = height;
+        desc.stencil = true;
+        desc.colorFormat = postprocess ? Backend::FramebufferColorFormat::RGBA16F
+                                       : Backend::FramebufferColorFormat::RGBA8;
+        auto scene = _device.createFramebuffer(desc);
+        if (postprocess) {
+            target.post = std::make_unique<PostProcessor>();
+            target.post->init(&_device, width, height);
+        }
+        target.scene = std::move(scene);
+    } else {
+        const auto* color = target.scene->getColorTexture();
+        if (color->getWidth() != width || color->getHeight() != height) {
+            target.scene->resize(width, height);
+            if (target.post)
+                target.post->resize(width, height);
+        }
+    }
+
+    return target;
+}
+
+void NativeRenderSystem::drawCamera(CameraTarget& target, const glm::mat4& view,
+                                    const glm::mat4& projection, int width,
+                                    int height, Backend::CommandEncoder* shared) {
+    if (!_rasterizer->_tileRows)
+        _rasterizer->updateViewData(view, projection);
+    _renderer.native().renderSceneToFramebuffer(
+        view, projection, target.scene.get(), width, height, true,
+        target.resources.get(), shared);
+    if (target.post)
+        postProcess(*target.post, target.scene->getColorTexture(),
+                    _rasterizer->transparentBackground(), std::max(1, _rasterizer->_tileRows), shared);
 }
 
 Backend::Texture*
 NativeRenderSystem::renderCameraPreview(const glm::mat4& view,
                                         const glm::mat4& projection, int width,
                                         int height, RenderImage* capture) {
-    if (capture && !_capture) {
-        _capture = std::make_unique<CameraTarget>();
-        _capture->resources = std::make_unique<OffscreenTarget>(_device);
-    }
-    auto& target = capture ? *_capture : _preview;
-    if (!target.scene) {
-        Backend::FramebufferDesc desc;
-        desc.width = width;
-        desc.height = height;
-        desc.stencil = true;
-        desc.colorFormat = Backend::FramebufferColorFormat::RGBA16F;
-        auto scene = _device.createFramebuffer(desc);
-        target.post = std::make_unique<PostProcessor>();
-        target.post->init(&_device, width, height);
-        target.scene = std::move(scene);
-    } else {
-        const auto* color = target.scene->getColorTexture();
-        if (color->getWidth() != width || color->getHeight() != height) {
-            target.scene->resize(width, height);
-            target.post->resize(width, height);
-        }
-    }
-
-    _renderer.renderSceneToFramebuffer(view, projection, target.scene.get(),
-                                       width, height, true,
-                                       target.resources.get());
-    const bool transparent = _rasterizer->transparentBackground();
-    postProcess(*target.post, target.scene->getColorTexture(), transparent);
+    auto& target = cameraTarget(width, height, capture != nullptr);
+    drawCamera(target, view, projection, width, height);
     if (capture) {
         *capture = readFramebuffer(target.post->getOutputFramebuffer(), true,
-                                   transparent);
-        _capturedLastFrame = true;
+                                   _rasterizer->transparentBackground());
+        _captureUse = CaptureUse::Export;
     }
     return target.post->getResult();
+}
+
+void NativeRenderSystem::renderViews(const RenderViewBatch& batch) {
+    const bool bloom = batch.pixels && batch.postprocess && _renderer.settings().bloom.enabled;
+    const bool hooks = !_rasterizer->_renderHooks[0].empty() || !_rasterizer->_renderHooks[1].empty();
+    if (hooks && batch.pixels && (!batch.msaa || !batch.postprocess))
+        throw std::invalid_argument("Custom draws require the default camera color format and MSAA");
+    const CameraTiles tiles(batch, batch.tiled ? _rasterizer->tileLimit(batch) : 1,
+                            !batch.pixels || (!batch.shadows && !bloom),
+                            _tileReadback);
+    const int capacity = tiles.capacity;
+    const int width = batch.width * tiles.columns;
+    const int height = batch.height * tiles.rows;
+#ifdef KANGENGINE_USE_CUDA
+    const Backend::CudaImageBatch destination{
+        width, height, tiles.count, batch.count * batch.width * batch.height,
+        batch.pixels, batch.withAlpha,
+        batch.surfaces.depth, batch.surfaces.normals, batch.surfaces.segmentation,
+        batch.cuda.handle, batch.width, batch.height};
+    std::optional<Backend::CudaImageDevice> device;
+    if (batch.cuda) {
+        Backend::checkCudaInterop(device.emplace(batch.cuda.deviceId).status, "camera CUDA device");
+        Backend::validateCudaImages(destination, batch.cuda.deviceId);
+        if (_cudaOutput && _cudaOutput->deviceId != batch.cuda.deviceId)
+            throw std::invalid_argument("Camera outputs must remain on the rendering GPU");
+        if (!_cudaOutput)
+            _cudaOutput = _device.createCudaImageOutput(batch.cuda.deviceId);
+    }
+#endif
+    Rasterizer::CameraPass pass(*_rasterizer, false, batch.withAlpha);
+    auto* target = batch.pixels ? &cameraTarget(width, height, true, batch.msaa, batch.postprocess)
+                                : nullptr;
+    if (capacity > 1)
+        _rasterizer->beginTiles(capacity, target != nullptr);
+    if (!target)
+        syncMaterials();
+    auto* output = target ? (target->post ? target->post->getOutputFramebuffer() : target->scene.get())
+                          : nullptr;
+    auto* surfaces = batch.surfaces ? &_rasterizer->prepareSurfaces(batch, tiles) : nullptr;
+    const float aspect = float(batch.width) / batch.height;
+    if (_tileCameras.size() < size_t(capacity))
+        _tileCameras.resize(capacity);
+    Scene::CameraProjection lens;
+    for (size_t strip = 0; strip < tiles.count; ++strip) {
+        const size_t first = strip * capacity;
+        const int active = tiles.activeViews(strip);
+        for (int row = 0; row < active; ++row) {
+            const auto& source = batch.cameras[first + row];
+            lens.verticalFovDegrees = source.verticalFov;
+            lens.nearPlane = source.nearPlane;
+            lens.farPlane = source.farPlane;
+            _tileCameras[row].setSceneView(source.world, lens, aspect);
+        }
+
+        if (capacity > 1) {
+            _rasterizer->updateTiles(_tileCameras.data(), tiles, strip, batch);
+        } else if (batch.envIds) {
+            _rasterizer->selectEnvironment(batch.envIds[first]);
+        } else if (strip && target) {
+            _rasterizer->restoreCulledInstances();
+        }
+
+        auto* attachments = surfaces
+            ? surfaces->captureSurfaces(_tileCameras.data(), batch, tiles, strip)
+            : nullptr;
+        // Submit before the next group overwrites tile uniforms. Bloom
+        // reuses its blur parameters and needs its own submit boundaries.
+        auto encoder = target && !hooks && !bloom ? _device.createCommandEncoder() : nullptr;
+        if (target) {
+            auto& camera = _tileCameras.front();
+            if (capacity == 1)
+                _rasterizer->renderShadowMap(camera, batch.upAxis, batch.shadows);
+            drawCamera(*target, camera.getViewMatrix(), camera.getProjMatrix(),
+                       width, height, encoder.get());
+            if (encoder && (!batch.cuda || _device.getBackendType() != Backend::BackendType::WebGPU)) {
+                auto commands = encoder->finish();
+                _device.submit(*commands);
+                encoder.reset();
+            }
+        }
+
+#ifdef KANGENGINE_USE_CUDA
+        if (batch.cuda) {
+            _cudaOutput->capture(destination, strip, output, attachments, encoder.get());
+            continue;
+        }
+#endif
+        if (output)
+            tiles.read(batch.pixels, batch.imageBytes, strip,
+                       [&](uint8_t* dst, size_t bytes, size_t index, size_t count, int tail) {
+                           output->readColorPixelsInto(dst, bytes, true, batch.withAlpha,
+                                                       index, count, tail);
+                       });
+    }
+    if (target)
+        _captureUse = CaptureUse::Views;
 }
 
 Backend::Framebuffer* NativeRenderSystem::previewFramebuffer() const {

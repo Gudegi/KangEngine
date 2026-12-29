@@ -99,6 +99,9 @@ class Rasterizer : public RenderPipeline {
         }
     };
     std::map<InstancerKey, MeshInstancer> _instancers;
+    // Shadow, opaque and transparent passes consume this list sequentially.
+    std::vector<MeshInstancer*> _drawList;
+    std::vector<MeshInstancer*>& beginDrawList();
     // Native compatibility adapter; Prim access stays outside static GPU batches.
     std::unordered_map<const MeshInstancer*, Scene::SceneRenderBridge*>
         _sceneBridges;
@@ -148,6 +151,22 @@ class Rasterizer : public RenderPipeline {
     // =====================================================================
     // Shared Frame Data - camera and lighting
     // =====================================================================
+    struct LightUniforms;
+    struct ShadowUniforms;
+    ShadowUniforms shadowUniforms(float activeOrthoHalfSize, bool csm) const;
+    void computeShadowMatrices(Camera& camera, UpAxis upAxis);
+    void renderTileShadows(Camera* cameras, int active, UpAxis upAxis);
+    LightUniforms viewLights(const glm::mat4& view) const;
+    int _tileRows = 0, _activeTiles = 0;
+    bool _tileShadowsCleared = false;
+    TileInstances _tileInstances;
+    std::unique_ptr<Backend::Buffer> _tileCameraUBO, _tileLightUBO, _tileShadowUBO;
+    size_t tileLimit(const RenderViewBatch& batch) const;
+    void beginTiles(int rows, bool color);
+    void updateTiles(Camera* cameras, const CameraTiles& tiles, size_t strip,
+                     const RenderViewBatch& batch);
+    void endTiles();
+
     std::unique_ptr<Backend::Buffer> _cameraUBO;
     std::unique_ptr<Backend::Buffer> _lightUBO;
     std::unique_ptr<Backend::Buffer> _shadowUBO;
@@ -185,6 +204,7 @@ class Rasterizer : public RenderPipeline {
     SelectionMaskPass _selectionMaskPass;
     PickingPass _pickingPass;
     std::unique_ptr<PickingPass> _inspectionPass;
+    std::unique_ptr<PickingPass> _surfacePass;
 
     // Shadow configuration and per-frame cascade state.
     float _shadowRadius = 3.0f;
@@ -208,6 +228,7 @@ class Rasterizer : public RenderPipeline {
     // Frustum Culling / Renderer Diagnostics
     // =====================================================================
     Geometry::Frustum _viewFrustum;
+    int _viewEnvId = -1;
     bool _frustumCullingEnabled = true;
     bool _debugOverlayEnabled = true;
     bool _transparentBackground = false;
@@ -235,7 +256,7 @@ class Rasterizer : public RenderPipeline {
                              float activeOrthoHalfSize);
     void setShadowMap(Backend::Texture* tex, const glm::mat4& lightSpaceMat,
                       float radius, float distance);
-    void drawShadowCasters(Backend::RenderTarget* target, int mapSize);
+    void drawShadowCasters(Backend::RenderTarget* target, int width, int height);
 
     // =====================================================================
     // Scene / Skybox / Transparent / Debug Pipelines - private operations
@@ -243,11 +264,14 @@ class Rasterizer : public RenderPipeline {
     void updateDebugRenderAABB();
     Backend::Texture* activeShadowTexture() const;
     void renderOpaquePass(Backend::Texture* shadowTexture,
-                          Backend::RenderTarget* sceneDrawTarget);
+                          Backend::RenderTarget* sceneDrawTarget,
+                          Backend::RenderPassEncoder* shared = nullptr);
     void renderSkyboxPass(const glm::mat4& view, const glm::mat4& proj,
-                          Backend::RenderTarget* sceneDrawTarget);
+                          Backend::RenderTarget* sceneDrawTarget,
+                          Backend::RenderPassEncoder* shared = nullptr);
     void renderTransparentPass(Backend::Texture* shadowTexture,
-                               Backend::RenderTarget* sceneDrawTarget);
+                               Backend::RenderTarget* sceneDrawTarget,
+                          Backend::RenderPassEncoder* shared = nullptr);
     void renderDebugOverlayPass(Backend::RenderTarget* sceneDrawTarget);
     void recordRenderHooks(RenderHookPhase phase,
                            Backend::RenderTarget* sceneDrawTarget);
@@ -327,7 +351,7 @@ class Rasterizer : public RenderPipeline {
             return nullptr;
         return _cascadeFbos[static_cast<size_t>(index)].get();
     }
-    void renderShadowMap(Camera& camera, UpAxis upAxis);
+    void renderShadowMap(Camera& camera, UpAxis upAxis, bool enabled = true);
     glm::mat4 computeLightSpaceMatrix(Camera& camera, const UpAxis upAxis);
     std::array<float, MaxShadowCascades> computeCascadeSplits(Camera& camera);
     glm::mat4 computeLightSpaceMatrix(Camera& camera, const UpAxis upAxis,
@@ -357,6 +381,10 @@ class Rasterizer : public RenderPipeline {
             }
         }
         ~CameraPass() {
+            if (_renderer._tileRows)
+                _renderer.endTiles();
+            if (_renderer._viewEnvId >= 0)
+                _renderer.selectEnvironment(-1);
             _renderer._debugOverlayEnabled = _overlay;
             _renderer._wireframeEnabled = _wireframe;
             _renderer._debugCsmCascadeTint = _tint;
@@ -435,6 +463,8 @@ class Rasterizer : public RenderPipeline {
                                         const glm::mat4& projection, int width,
                                         int height, const RenderViewSettings& settings);
     void releaseInspection() { _inspectionPass.reset(); }
+    PickingPass& prepareSurfaces(const RenderViewBatch& batch, const CameraTiles& tiles);
+    int32_t segmentationId(RenderableHandle handle, Scene::Prim& prim, int row) const;
     bool getRenderableInstanceTransform(RenderableHandle handle,
                                         int instanceIndex,
                                         glm::mat4& outTransform) const;
@@ -509,8 +539,15 @@ class Rasterizer : public RenderPipeline {
     // Frame Rendering / Selection Pipeline API
     // =====================================================================
     void updateFrameData(const glm::mat4& view, const glm::mat4& proj);
+    // All views share one set of instance buffers, including shadow casters.
+    void updateInstanceData();
+    void restoreCulledInstances();
+    void selectEnvironment(int envId);
+    void updateViewData(const glm::mat4& view, const glm::mat4& proj);
     void render(const glm::mat4& view, const glm::mat4& proj,
                 Backend::RenderTarget* sceneDrawTarget) override;
+    void recordCamera(const glm::mat4& view, const glm::mat4& proj,
+                      Backend::RenderTarget* target, Backend::RenderPassEncoder& pass);
     bool buildPrimSelection(Scene::Prim* prim,
                             RayPickResult& outSelection) const;
     bool getPrimTransformSource(const Scene::Prim* prim,

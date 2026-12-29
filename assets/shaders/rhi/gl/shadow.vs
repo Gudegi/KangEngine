@@ -16,6 +16,7 @@ layout(std140) uniform ke_g0_b0 {
     vec4 shadowInfo; // x: PCF samples, y: cascade count, z: use CSM
 };
 
+#import "shadow_tiles.glsl"
 out vec2 vTexCoord;
 out float vAlpha;
 
@@ -24,7 +25,15 @@ void main() {
                       aInstanceTransform2, aInstanceTransform3);
 
     // Shadow pass uploads the current cascade matrix into slot 0.
-    gl_Position = lightSpaceMatrices[0] * model * vec4(aPos, 1.0);
+#ifdef KE_TILED
+    int row = int(aCameraRow);
+#else
+    int row = 0;
+#endif
+    gl_Position = lightSpaceMatrices[row] * model * vec4(aPos, 1.0);
+#ifdef KE_TILED
+    projectShadowTile(row);
+#endif
     vTexCoord = aTexCoord;
     vAlpha = aInstanceColor.a;
 }

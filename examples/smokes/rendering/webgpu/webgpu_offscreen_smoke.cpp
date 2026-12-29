@@ -1,5 +1,7 @@
 #include "engine/core/app/app.hpp"
 #include "engine/scene/component/mesh_component.hpp"
+#include "engine/scene/render/render_scene_data.hpp"
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -18,6 +20,110 @@ double difference(const RenderImage& a, const RenderImage& b) {
         sum += std::abs(int(a.pixels[i]) - int(b.pixels[i]));
     return sum / a.pixels.size();
 }
+void checkBatchShadows(App& app, Backend::BackendType backend) {
+    auto& renderer = app.getRenderer();
+    auto* rasterizer = app.getRasterizer();
+    auto profile = app.getGraphicsDevice()->profileContext();
+
+    std::vector<Scene::RenderCameraSource> cameras(2);
+    for (auto& source : cameras)
+        source.world[3].z = 4;
+    std::vector<uint8_t> rgb(cameras.size() * 64 * 48 * 3);
+    auto capture = [&](bool shadows) {
+        profile->beginFrame(1, 1, backend);
+        renderer.renderViews(nullptr, {cameras, 64, 48, UpAxis::Y, rgb.data(),
+                                       rgb.size(), {}, shadows});
+        return profile->endFrame()->counters;
+    };
+
+    // With shadow distance zero only the forward draws remain.
+    const auto noShadow = capture(true);
+    rasterizer->setShadowDistance(20);
+    for (bool csm : {false, true}) {
+        rasterizer->setUseCsm(csm);
+        const auto on = capture(true);
+        const auto off = capture(false);
+        const size_t passes = csm ? rasterizer->getCascadeCount() : 1;
+        require(off.indexedDrawCalls == noShadow.indexedDrawCalls &&
+                    on.indexedDrawCalls == off.indexedDrawCalls + cameras.size() * passes,
+                "batch shadow override did not skip all shadow draws");
+        require(off.bufferAllocations == 0 &&
+                    rasterizer->getShadowDistance() == 20 && rasterizer->getUseCsm() == csm,
+                "batch shadow override allocated buffers or changed viewport settings");
+        require(capture(true).indexedDrawCalls == on.indexedDrawCalls,
+                "shadows did not resume after a shadowless batch");
+    }
+    // Raw attachments share a single geometry pass, even with CSM enabled.
+    const size_t count = cameras.size() * 64 * 48;
+    std::vector<float> depth(count), normals(3 * count);
+    std::vector<int32_t> ids(count);
+    auto surfaces = [&](bool all) {
+        CameraSurfaces outputs{depth.data(), all ? normals.data() : nullptr,
+                               all ? ids.data() : nullptr, count};
+        profile->beginFrame(1, 1, backend);
+        renderer.renderViews(nullptr, {cameras, 64, 48, UpAxis::Y, nullptr, 0,
+                                       {}, true, false, outputs});
+        return profile->endFrame()->counters;
+    };
+    const auto depthOnly = surfaces(false);
+    surfaces(true);
+    const auto again = surfaces(false);
+    const auto combined = surfaces(true);
+    require(combined.indexedDrawCalls == cameras.size() &&
+                combined.drawCalls == depthOnly.drawCalls &&
+                combined.indexedDrawCalls == depthOnly.indexedDrawCalls,
+            "sensor-only batch drew shadows, color or repeated geometry");
+    require(again.bufferAllocations == 0 && combined.bufferAllocations == 0,
+            "switching camera outputs allocated buffers after warmup");
+    rasterizer->setUseCsm(false);
+
+    // One mesh, two cameras. Each enabled pass must draw the mesh once.
+    auto tiled = [&](bool shadows) {
+        CameraSurfaces outputs{depth.data(), normals.data(), ids.data(), count};
+        profile->beginFrame(1, 1, backend);
+        renderer.renderViews(nullptr, {cameras, 64, 48, UpAxis::Y, rgb.data(),
+                                       rgb.size(), {}, shadows, false, outputs, {}, true});
+        return profile->endFrame()->counters;
+    };
+    tiled(true);
+    const auto lit = tiled(true);
+    const auto unlit = tiled(false);
+    require(lit.indexedDrawCalls == 3 && unlit.indexedDrawCalls == 2 &&
+                lit.drawCalls == 4 && unlit.drawCalls == 3,
+            "camera tiles repeated geometry, shadows or tone mapping");
+    require(lit.bufferAllocations == 0 && unlit.bufferAllocations == 0,
+            "camera tiles allocated draw buffers after warmup");
+    rasterizer->setUseCsm(true);
+    require(tiled(true).indexedDrawCalls == 2 + rasterizer->getCascadeCount(),
+            "tiled cascades repeated shadow casters per camera");
+    rasterizer->setUseCsm(false);
+    require(capture(true).indexedDrawCalls == 2 * cameras.size(),
+            "tile instancing leaked into single camera rendering");
+    rasterizer->setShadowDistance(0);
+
+    // Check geometry batching independently of the CUDA unpack path.
+    const auto first = cameras.front();
+    for (size_t views : {4, 64, 65, 256, 1024}) {
+        cameras.resize(views, first);
+        rgb.resize(views * 64 * 48 * 3);
+        auto grid = [&](bool processed) {
+            profile->beginFrame(1, 1, backend);
+            renderer.renderViews(nullptr, {cameras, 64, 48, UpAxis::Y, rgb.data(), rgb.size(),
+                                           {}, false, false, {}, {}, true, processed, processed});
+            return profile->endFrame()->counters;
+        };
+        const size_t groups = (views + 63) / 64;
+        for (bool processed : {true, false}) {
+            grid(processed);
+            const auto frame = grid(processed);
+            require(frame.indexedDrawCalls == groups &&
+                        frame.drawCalls == groups * (processed ? 2 : 1),
+                    "camera grid repeated geometry or ran an unwanted post pass");
+            require(frame.bufferAllocations == 0, "camera grid failed to reuse draw buffers");
+        }
+    }
+}
+
 std::vector<RenderImage> render(Backend::BackendType backend) {
     App app;
     app.initialize(192, 128, true, UpAxis::Y, backend,
@@ -49,6 +155,7 @@ std::vector<RenderImage> render(Backend::BackendType backend) {
         return renderer.readImage(true);
     };
     const auto baseline = capture();
+    checkBatchShadows(app, backend);
     std::vector<RenderImage> images;
     for (const auto extent :
          {glm::ivec2(96, 64), glm::ivec2(81, 53), glm::ivec2(96, 64)}) {
@@ -69,6 +176,16 @@ std::vector<RenderImage> render(Backend::BackendType backend) {
                               target->readColorPixels(true)};
         require(difference(preview, offscreen) < .1,
                 "RGBA8 offscreen conversion changed colors/orientation");
+        // A viewport read between copies must not replace the first image.
+        const auto& pixels = offscreen.pixels;
+        std::vector<uint8_t> views(2 * pixels.size());
+        target->readColorPixelsInto(views.data(), views.size(), true, false, 0, 2);
+        require(difference(baseline, renderer.readImage(true)) == 0,
+                "offscreen capture affected the viewport");
+        target->readColorPixelsInto(views.data(), views.size(), true, false, 1, 2);
+        for (size_t offset : {size_t(0), pixels.size()})
+            require(std::equal(pixels.begin(), pixels.end(), views.begin() + offset),
+                    "viewport read overwrote a pending offscreen capture");
         images.push_back(std::move(offscreen));
     }
     camera.updateProjMatrix(192, 128);

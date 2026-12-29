@@ -15,6 +15,7 @@ struct MeshData;
 class Prim;
 class MeshComponent;
 class SceneRenderSystem;
+struct RenderEnvironmentRows;
 
 // Owns a Prim's render settings and display color; visibility is stored in Prim.
 // SceneRenderSystem manages registration and RenderableHandles.
@@ -40,6 +41,10 @@ class RenderComponent : public ComponentBase {
     TransformSource transformSource() const;
     void setTransformSource(TransformSource source);
 
+    const std::shared_ptr<const RenderEnvironmentRows>& viewEnvironments() const {
+        return _viewEnvironments;
+    }
+
     std::shared_ptr<MeshData> resolveMeshData() const;
 
   private:
@@ -64,6 +69,8 @@ class RenderComponent : public ComponentBase {
     float _alphaCutoff = 0.5f;
     TransformSource _transformSource = TransformSource::SceneGraph;
     bool _registered = false;
+    // Runtime camera membership follows this component across batch regrouping.
+    std::shared_ptr<const RenderEnvironmentRows> _viewEnvironments;
     std::function<void(RenderComponent&)> _detachCallback;
     std::function<void(RenderComponent&)> _changeCallback;
 };

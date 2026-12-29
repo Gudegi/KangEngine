@@ -1,5 +1,9 @@
 #version 410 core
 layout(location = 0) in vec3 aPos;
+#ifdef KE_SEGMENTATION
+layout(location = 1) in vec4 aLabel;
+flat out vec4 vLabel;
+#endif
 layout(location = 2) in vec2 aTexCoord;
 layout(location = 3) in vec4 aInstanceTransform0;
 layout(location = 4) in vec4 aInstanceTransform1;
@@ -11,6 +15,9 @@ layout(location = 8) in ivec4 aBoneIndices;
 layout(location = 9) in vec4 aBoneWeights;
 #endif
 
+#ifdef KE_TILED
+#import "camera_tiles.glsl"
+#else
 layout(std140) uniform ke_g0_b0 {
     mat4 viewProjection;
 #ifdef KE_INSPECTION
@@ -18,6 +25,7 @@ layout(std140) uniform ke_g0_b0 {
     vec4 depthRange;
 #endif
 };
+#endif
 layout(std140) uniform ke_g1_b0 {
     uvec4 ids;
     vec4 alphaParams;
@@ -31,8 +39,10 @@ layout(std140) uniform ke_g2_b0 {
 out vec2 vTexCoord;
 flat out uint vId;
 flat out float vOpacity;
-#ifdef KE_INSPECTION
+#ifdef KE_WORLD_POSITION
 out vec3 vWorldPosition;
+#endif
+#ifdef KE_INSPECTION
 out float vDepth;
 flat out uint vInstanceId;
 #endif
@@ -54,9 +64,20 @@ void main() {
 #endif
     mat4 model = mat4(aInstanceTransform0, aInstanceTransform1,
                       aInstanceTransform2, aInstanceTransform3);
+#ifdef KE_TILED
+    mat4 viewProjection = cameras[int(aCameraRow)].viewProjection;
+#endif
     gl_Position = viewProjection * model * position;
-#ifdef KE_INSPECTION
+#ifdef KE_TILED
+    projectTile();
+#endif
+#ifdef KE_WORLD_POSITION
     vWorldPosition = (model * position).xyz;
+#endif
+#ifdef KE_SEGMENTATION
+    vLabel = aLabel;
+#endif
+#ifdef KE_INSPECTION
     vDepth = -(view * model * position).z / depthRange.x;
     vInstanceId = uint(gl_InstanceID) + 1u;
 #endif

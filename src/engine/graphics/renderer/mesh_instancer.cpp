@@ -431,6 +431,8 @@ void MeshInstancer::_consumeExternalBuffer() {
         // Geometry-only edits reuse CPU poses without an upload.
         if (_worldBoundsDirty && view.isCpu())
             _updateWorldBounds(_transforms);
+        if (view.isCpu())
+            restoreCulledInstances();
         return;
     }
 
@@ -629,13 +631,191 @@ void MeshInstancer::updateRenderableSkinningMatrices(
                                   sizeof(glm::mat4) * _boneMatrices.size());
 }
 
+void MeshInstancer::restoreCulledInstances() {
+    if (_instanceDataCulled && !_usesGpuExternalTransforms)
+        _uploadInstanceData(transforms(), colors());
+}
+
+void MeshInstancer::selectEnvironment(int envId, const Geometry::Frustum* frustum) {
+    if ((envId < 0 && !frustum) || !_visibleCount) {
+        _viewCount = -1;
+        return;
+    }
+    // The color pass can reuse the shadow selection directly for GPU poses.
+    if (frustum && (_usesGpuExternalTransforms || _hasSkinning ||
+                    _worldBounds.size() != size_t(_visibleCount)))
+        return;
+    const auto* rows = envId >= 0 && _sceneInstances ? _sceneInstances->environments.get() : nullptr;
+    if (!rows && !frustum) {
+        _viewCount = -1;
+        return;
+    }
+    if (rows && rows->size != _visibleCount)
+        throw std::invalid_argument(
+            "Environment layout must match the number of instance transforms");
+
+    // A contiguous selection needs neither scratch storage nor a second lookup.
+    const bool contiguous = frustum && _viewCount > 0 && _extraViewRanges.empty();
+    _extraViewRanges.clear();
+    _viewCount = 0;
+    auto append = [&](int first, int count) {
+        auto& last = _extraViewRanges.empty() ? _firstViewRange : _extraViewRanges.back();
+        if (_viewCount == 0)
+            _firstViewRange = {first, count};
+        else if (last.first + last.count == first)
+            last.count += count;
+        else
+            _extraViewRanges.push_back({first, count});
+        _viewCount += count;
+    };
+    auto select = [&](int first, int count) {
+        if (!frustum) {
+            append(first, count);
+            return;
+        }
+        for (int i = first; i < first + count; ++i)
+            if (Geometry::intersects(*frustum, _worldBounds[i]))
+                append(i, 1);
+    };
+    if (contiguous) {
+        select(_firstViewRange.first, _firstViewRange.count);
+        return;
+    }
+    if (!rows) {
+        select(0, _visibleCount);
+        return;
+    }
+
+    // Merge shared and local runs in original draw order, including alpha draws.
+    const auto& runs = rows->runs;
+    auto shared = runs.begin();
+    auto local = std::lower_bound(
+        runs.begin(), runs.end(), envId,
+        [](const auto& run, int id) { return run.envId < id; });
+    while (local != runs.end() && local->envId == envId) {
+        while (shared != runs.end() && shared->envId < 0 &&
+               shared->first < local->first) {
+            select(shared->first, shared->count);
+            ++shared;
+        }
+        select(local->first, local->count);
+        ++local;
+    }
+    while (shared != runs.end() && shared->envId < 0) {
+        select(shared->first, shared->count);
+        ++shared;
+    }
+}
+
+void TileInstances::clear() {
+    attributes.clear();
+    poses.clear();
+    runs.clear();
+}
+
+void TileInstances::upload(Backend::GraphicsDevice& device) {
+    auto write = [&](auto& buffer, const auto& data, const char* name) {
+        if (data.empty())
+            return;
+        const size_t bytes = data.size() * sizeof(data.front());
+        if (!buffer || buffer->getSize() < bytes) {
+            Backend::BufferDesc desc;
+            desc.size = data.capacity() * sizeof(data.front());
+            desc.usage = Backend::BufferUsage::Vertex | Backend::BufferUsage::CopyDst;
+            desc.label = name;
+            buffer = device.createBuffer(desc);
+        }
+        buffer->setData(data.data(), bytes);
+    };
+    write(attributeBuffer, attributes, "camera_tile_attributes");
+    write(poseBuffer, poses, "camera_tile_transforms");
+}
+
+void TileInstances::setLayout(Backend::GraphicsPipelineDesc& desc, bool labels) {
+    using namespace Backend;
+    auto& stream = desc.vertexBuffers.at(vertexBufferSlot(MeshVertexBufferSlot::InstanceColor));
+    stream.arrayStride = sizeof(Attribute);
+    stream.stepMode = VertexStepMode::Instance;
+    stream.attributes.push_back(
+        {VertexFormat::Float32, offsetof(Attribute, row), RendererAttribute::CameraRow});
+    if (labels)
+        stream.attributes.push_back({VertexFormat::Unorm8x4, offsetof(Attribute, label), 1});
+}
+
+void MeshInstancer::selectTiles(TileInstances& tiles, int rows, const int* envIds,
+                                const int32_t* labels, const Geometry::Frustum* frusta) {
+    _tiles = &tiles;
+    _tileFirst = tiles.attributes.size();
+    _runFirst = tiles.runs.size();
+    if (_usesGpuExternalTransforms || _hasSkinning || _hasTransparent ||
+        _worldBounds.size() != size_t(_visibleCount))
+        frusta = nullptr;
+    const auto& tint = colors();
+    auto append = [&](int row, int first, int count) {
+        if (tiles.runs.size() > _runFirst &&
+            tiles.runs.back().first + tiles.runs.back().count == first)
+            tiles.runs.back().count += count;
+        else
+            tiles.runs.push_back({first, count});
+        for (int i = first; i < first + count; ++i)
+            tiles.attributes.push_back({i < int(tint.size()) ? tint[i] : glm::vec4(1),
+                                        float(row), labels ? labels[i] : 0});
+    };
+
+    // Keep source order within each view, including disjoint transparent runs.
+    for (int row = 0; row < rows; ++row) {
+        // Each camera starts with the full input, never the preceding selection.
+        _viewCount = -1;
+        selectEnvironment(envIds ? envIds[row] : -1, frusta ? &frusta[row] : nullptr);
+        if (_viewCount < 0) {
+            append(row, 0, _visibleCount);
+        } else if (_viewCount) {
+            append(row, _firstViewRange.first, _firstViewRange.count);
+            for (const auto& range : _extraViewRanges)
+                append(row, range.first, range.count);
+        }
+    }
+    if (tiles.attributes.size() - _tileFirst > size_t(std::numeric_limits<int>::max()))
+        throw std::overflow_error("Too many instances in a camera tile group");
+    _viewCount = int(tiles.attributes.size() - _tileFirst);
+    _runCount = tiles.runs.size() - _runFirst;
+    if (_runCount <= 1 || _usesGpuExternalTransforms)
+        return;
+
+    // Reordered or repeated host rows share one upload across all mesh batches.
+    const auto& source = transforms();
+    if (source.size() < size_t(_visibleCount))
+        throw std::logic_error("Missing CPU transforms for camera tiles");
+    const size_t first = tiles.poses.size();
+    for (size_t i = _runFirst; i < tiles.runs.size(); ++i) {
+        const auto& run = tiles.runs[i];
+        auto start = source.begin() + run.first;
+        tiles.poses.insert(tiles.poses.end(), start, start + run.count);
+    }
+    tiles.runs.resize(_runFirst);
+    _runCount = 0;
+    _runFirst = first;
+}
+
 void MeshInstancer::applyFrustumCulling(const Geometry::Frustum* frustum) {
     if (_usesGpuExternalTransforms)
         return;
     const auto& instanceTransforms = transforms();
     const auto& instanceColors = colors();
-    if (!frustum || _hasSkinning || _worldBounds.size() != instanceTransforms.size()) {
-        _uploadInstanceData(instanceTransforms, instanceColors);
+    if (!frustum || _hasSkinning ||
+        _worldBounds.size() != instanceTransforms.size()) {
+        restoreCulledInstances();
+        return;
+    }
+
+    // Fully visible batches already have the right buffers after update().
+    size_t firstCulled = 0;
+    while (firstCulled < _worldBounds.size() &&
+           Geometry::intersects(*frustum, _worldBounds[firstCulled]))
+        ++firstCulled;
+    if (firstCulled == _worldBounds.size() &&
+        instanceColors.size() == instanceTransforms.size()) {
+        restoreCulledInstances();
         return;
     }
 
@@ -647,7 +827,8 @@ void MeshInstancer::applyFrustumCulling(const Geometry::Frustum* frustum) {
         _culledColors.reserve(instanceColors.size());
 
     for (size_t i = 0; i < instanceTransforms.size(); ++i) {
-        if (!Geometry::intersects(*frustum, _worldBounds[i]))
+        if (i == firstCulled ||
+            (i > firstCulled && !Geometry::intersects(*frustum, _worldBounds[i])))
             continue;
         _culledTransforms.push_back(instanceTransforms[i]);
         _culledColors.push_back(i < instanceColors.size() ? instanceColors[i]
@@ -768,6 +949,16 @@ void MeshInstancer::_recordGeometry(Backend::RenderPassEncoder& pass,
                                     bool includeTexCoord,
                                     bool includeSkinning,
                                     uint64_t transformOffset) const {
+    if (!transformBuffer)
+        throw std::runtime_error("RHI mesh draw is missing transforms");
+    _bindGeometry(pass, includeTexCoord, includeSkinning);
+    pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::InstanceTransform),
+                         transformBuffer, transformOffset);
+    pass.drawIndexed(static_cast<uint32_t>(_numIndices), instanceCount);
+}
+
+void MeshInstancer::_bindGeometry(Backend::RenderPassEncoder& pass,
+                                  bool includeTexCoord, bool includeSkinning) const {
     Backend::Buffer* positionBuffer = nullptr;
     Backend::Buffer* texCoordBuffer = nullptr;
     Backend::Buffer* boneIndexBuffer = nullptr;
@@ -782,14 +973,11 @@ void MeshInstancer::_recordGeometry(Backend::RenderPassEncoder& pass,
         else if (binding.attribute.location == RendererAttribute::BoneWeights)
             boneWeightBuffer = binding.buffer;
     }
-    if (!positionBuffer || !transformBuffer || !_indexBuffer)
+    if (!positionBuffer || !_indexBuffer)
         throw std::runtime_error("RHI mesh draw is missing geometry buffers");
 
     pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::Position),
                          positionBuffer);
-    pass.setVertexBuffer(
-        vertexBufferSlot(MeshVertexBufferSlot::InstanceTransform),
-        transformBuffer, transformOffset);
     if (includeTexCoord) {
         if (!texCoordBuffer)
             throw std::runtime_error(
@@ -809,20 +997,58 @@ void MeshInstancer::_recordGeometry(Backend::RenderPassEncoder& pass,
             boneWeightBuffer);
     }
     pass.setIndexBuffer(_indexBuffer.get(), Backend::IndexFormat::Uint32);
-    pass.drawIndexed(static_cast<uint32_t>(_numIndices), instanceCount);
+}
+
+void MeshInstancer::_drawInstances(Backend::RenderPassEncoder& pass,
+                                   uint32_t indexCount, bool withColor,
+                                   Backend::Buffer* labels) const {
+    if (_tiles) {
+        size_t offset = _tileFirst;
+        auto drawTile = [&](Backend::Buffer* transforms, size_t first, int count) {
+            pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::InstanceTransform),
+                                 transforms, first * sizeof(glm::mat4));
+            pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::InstanceColor),
+                                 _tiles->attributeBuffer.get(), offset * sizeof(TileInstances::Attribute));
+            pass.drawIndexed(indexCount, uint32_t(count));
+            offset += count;
+        };
+        if (!_runCount)
+            drawTile(_tiles->poseBuffer.get(), _runFirst, _viewCount);
+        for (size_t i = 0; i < _runCount; ++i) {
+            const auto& run = _tiles->runs[_runFirst + i];
+            drawTile(_transformVBO.get(), run.first, run.count);
+        }
+        return;
+    }
+    // Vertex offsets work on both RHIs, including OpenGL without baseInstance.
+    auto draw = [&](int first, int count) {
+        pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::InstanceTransform),
+                             _transformVBO.get(), size_t(first) * sizeof(glm::mat4));
+        if (withColor)
+            pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::InstanceColor),
+                                 _colorVBO.get(), size_t(first) * sizeof(glm::vec4));
+        // Surface passes use face normals, leaving the normal slot for row IDs.
+        if (labels)
+            pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::Normal),
+                                 labels, size_t(first) * sizeof(int32_t));
+        pass.drawIndexed(indexCount, static_cast<uint32_t>(count));
+    };
+    if (_viewCount < 0)
+        draw(0, _visibleCount);
+    else if (_viewCount > 0) {
+        draw(_firstViewRange.first, _firstViewRange.count);
+        for (const auto& range : _extraViewRanges)
+            draw(range.first, range.count);
+    }
 }
 
 void MeshInstancer::recordDraw(Backend::RenderPassEncoder& pass,
                                bool includeTexCoord,
                                bool includeSkinning) const {
-    if (_visibleCount <= 0)
+    if (visibleCount() <= 0)
         return;
-    if (includeTexCoord)
-        pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::InstanceColor),
-                             _colorVBO.get());
-    _recordGeometry(pass, _transformVBO.get(),
-                    static_cast<uint32_t>(_visibleCount), includeTexCoord,
-                    includeSkinning);
+    _bindGeometry(pass, includeTexCoord, includeSkinning);
+    _drawInstances(pass, static_cast<uint32_t>(_numIndices), includeTexCoord);
 }
 
 void MeshInstancer::prepareWireframe() {
@@ -865,9 +1091,8 @@ void MeshInstancer::_recordForwardIndices(Backend::RenderPassEncoder& pass,
     if (!buffer)
         throw std::logic_error("forward index buffer was not prepared");
     pass.setIndexBuffer(buffer, Backend::IndexFormat::Uint32);
-    pass.drawIndexed(
-        static_cast<uint32_t>(buffer->getSize() / sizeof(unsigned int)),
-        static_cast<uint32_t>(_visibleCount));
+    _drawInstances(pass, static_cast<uint32_t>(buffer->getSize() / sizeof(unsigned int)),
+                   true);
 }
 
 void MeshInstancer::recordForwardDraw(Backend::RenderPassEncoder& pass,
@@ -889,11 +1114,7 @@ void MeshInstancer::recordForwardDraw(Backend::RenderPassEncoder& pass,
         throw std::runtime_error("RHI forward draw is missing mesh buffers");
     pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::Position),
                          position);
-    pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::InstanceTransform),
-                         _transformVBO.get());
     pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::Normal), normal);
-    pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::InstanceColor),
-                         _colorVBO.get());
     _recordForwardIndices(pass, wireframeEdges);
 }
 
@@ -921,11 +1142,7 @@ void MeshInstancer::recordSkinnedForwardDraw(Backend::RenderPassEncoder& pass,
         !_transformVBO || !_colorVBO || !_indexBuffer)
         throw std::runtime_error("RHI skinned forward draw is missing buffers");
     pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::Position), position);
-    pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::InstanceTransform),
-                         _transformVBO.get());
     pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::Normal), normal);
-    pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::InstanceColor),
-                         _colorVBO.get());
     pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::BoneIndices),
                          boneIndices);
     pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::BoneWeights),
@@ -988,14 +1205,10 @@ void MeshInstancer::recordMaterialDraw(Backend::RenderPassEncoder& pass,
 
     pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::Position),
                          position);
-    pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::InstanceTransform),
-                         _transformVBO.get());
     pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::Normal), normal);
     if (texCoord)
         pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::TexCoord),
                              texCoord);
-    pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::InstanceColor),
-                         _colorVBO.get());
     if (tangent)
         pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::Tangent),
                              tangent);
@@ -1083,6 +1296,12 @@ void MeshInstancer::recordPickDraw(Backend::RenderPassEncoder& pass,
     _recordGeometry(pass, instances.transforms ? instances.transforms.get()
                                                : _transformVBO.get(),
                     instances.count, textured, _hasSkinning);
+}
+
+void MeshInstancer::recordSurfaceDraw(Backend::RenderPassEncoder& pass, bool textured,
+                                       Backend::Buffer* labels) const {
+    _bindGeometry(pass, textured, _hasSkinning);
+    _drawInstances(pass, static_cast<uint32_t>(_numIndices), true, labels);
 }
 
 Scene::RenderInstanceId MeshInstancer::sceneInstanceId(int instanceIndex) const {

@@ -37,6 +37,7 @@ constexpr int BoneIndices = 8;
 constexpr int BoneWeights = 9;
 constexpr int Tangent = 10;
 constexpr int VertexColor = 11;
+constexpr int CameraRow = 12;
 
 } // namespace RendererAttribute
 
@@ -58,6 +59,25 @@ enum class MeshVertexBufferSlot : uint32_t {
 constexpr uint32_t vertexBufferSlot(MeshVertexBufferSlot slot) {
     return static_cast<uint32_t>(slot);
 }
+
+// Each view selects original instance rows. Only noncontiguous CPU poses
+// need gathering. GPU-owned transforms stay in their producer's buffer.
+struct TileInstances {
+    struct Attribute {
+        glm::vec4 color;
+        float row;
+        int32_t label;
+    };
+    struct Run { int first, count; };
+    std::vector<Attribute> attributes;
+    std::vector<glm::mat4> poses;
+    std::vector<Run> runs;
+    std::unique_ptr<Backend::Buffer> attributeBuffer, poseBuffer;
+
+    void clear();
+    void upload(Backend::GraphicsDevice& device);
+    static void setLayout(Backend::GraphicsPipelineDesc& desc, bool labels = false);
+};
 
 // Instanced renderer for one mesh/material combination.
 class MeshInstancer {
@@ -88,6 +108,13 @@ class MeshInstancer {
     std::unique_ptr<Backend::Buffer> _colorVBO;     // vec4 × N  (loc 7)
     int _allocatedInstances = 0;
     int _visibleCount = 0;
+    // A camera selects ranges of the original buffers. Picking keeps its own rows.
+    struct ViewRange { int first, count; };
+    ViewRange _firstViewRange{};
+    std::vector<ViewRange> _extraViewRanges;
+    int _viewCount = -1;
+    const TileInstances* _tiles = nullptr;
+    size_t _tileFirst = 0, _runFirst = 0, _runCount = 0;
     bool _hasTransparent = false;
     bool _colorsDirty = false;
     bool _worldBoundsDirty = true;
@@ -152,6 +179,10 @@ class MeshInstancer {
     // rejected until the active graphics backend provides explicit interop.
     void _consumeExternalBuffer();
     void _uploadOverrideTransform(const glm::mat4& transform);
+    void _bindGeometry(Backend::RenderPassEncoder& pass, bool includeTexCoord,
+                       bool includeSkinning) const;
+    void _drawInstances(Backend::RenderPassEncoder& pass, uint32_t indexCount,
+                        bool withColor, Backend::Buffer* labels = nullptr) const;
     void _updateTransparency();
     void _updateAlphaParamsBuffer();
     void _recordGeometry(Backend::RenderPassEncoder& pass,
@@ -215,6 +246,15 @@ class MeshInstancer {
         const std::vector<glm::mat4>& boneMatrices);
     // Compact instance buffers to objects intersecting the current frustum.
     void applyFrustumCulling(const Geometry::Frustum* frustum);
+    void restoreCulledInstances();
+    // Select before shadows, then narrow the same selection with the color frustum.
+    void selectEnvironment(int envId, const Geometry::Frustum* frustum = nullptr);
+    void selectTiles(TileInstances& tiles, int rows, const int* envIds,
+                     const int32_t* labels, const Geometry::Frustum* frusta);
+    void clearTiles() {
+        _tiles = nullptr;
+        _viewCount = -1;
+    }
     bool findRayIntersection(const Geometry::Ray& ray,
                              const Geometry::MeshBVH& mesh,
                              int& outInstanceIndex, float& outDistance,
@@ -234,6 +274,8 @@ class MeshInstancer {
     PickInstances preparePickInstances(bool pickableOnly = true) const;
     void recordPickDraw(Backend::RenderPassEncoder& pass,
                         const PickInstances& instances, bool textured) const;
+    void recordSurfaceDraw(Backend::RenderPassEncoder& pass, bool textured,
+                           Backend::Buffer* labels) const;
     RayPickResult pickInstance(int instanceIndex) const;
 
     // Record the currently visible instance batch without touching backend
@@ -320,7 +362,7 @@ class MeshInstancer {
     Material* material() const { return _material; }
     bool hasTransparent() const { return _hasTransparent; }
     int instanceCount() const { return static_cast<int>(transforms().size()); }
-    int visibleCount() const { return _visibleCount; }
+    int visibleCount() const { return _viewCount < 0 ? _visibleCount : _viewCount; }
 };
 
 } // namespace KE

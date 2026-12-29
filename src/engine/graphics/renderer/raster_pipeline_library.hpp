@@ -72,6 +72,7 @@ struct RasterPipelineKey {
     bool doubleSided = false;
     bool hasVertexColors = false;
     bool captureAlpha = false;
+    bool tiled = false;
     RasterPassSignature pass;
     uint64_t shaderGeneration = 0;
 
@@ -83,10 +84,10 @@ struct RasterPipelineKey {
 
     bool operator<(const RasterPipelineKey& other) const {
         return std::tie(family, skinned, transparent, doubleSided,
-                        hasVertexColors, captureAlpha, pass, shaderGeneration) <
+                        hasVertexColors, captureAlpha, tiled, pass, shaderGeneration) <
                std::tie(other.family, other.skinned, other.transparent,
                         other.doubleSided, other.hasVertexColors,
-                        other.captureAlpha, other.pass, other.shaderGeneration);
+                        other.captureAlpha, other.tiled, other.pass, other.shaderGeneration);
     }
 };
 

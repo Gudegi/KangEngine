@@ -47,6 +47,8 @@ class RenderSceneUpdateTracker {
 // Evaluates scene state; cached Prim pointers are non-owning and structure-scoped.
 class RenderSceneDataCollector {
   public:
+    static RenderCameraSource collectCamera(SceneBackend& scene,
+                                             const std::string& cameraPath);
     // Editors own a viewport camera even when the scene has no Camera prim.
     RenderSceneFrame collect(SceneBackend& scene,
                              const SceneResourceManager& resources) {

@@ -37,6 +37,18 @@ const char* forwardShaderName(RasterPipelineFamily family) {
     }
     throw std::logic_error("Unknown forward shader family");
 }
+
+Backend::BindGroupDesc frameBindings(Backend::BindGroupLayout* layout, const char* label,
+                                     Backend::Buffer* cameras, Backend::Buffer* lights,
+                                     Backend::Buffer* shadows) {
+    Backend::BindGroupDesc desc;
+    desc.layout = layout;
+    desc.label = label;
+    desc.entries = {{0, cameras, 0, cameras->getSize(), nullptr, nullptr},
+                    {1, lights, 0, lights->getSize(), nullptr, nullptr},
+                    {2, shadows, 0, shadows->getSize(), nullptr, nullptr}};
+    return desc;
+}
 } // namespace
 
 Backend::BindGroupLayout*
@@ -111,7 +123,8 @@ void ForwardPass::registerPipeline(RasterPipelineKey key,
 Backend::GraphicsPipeline*
 ForwardPass::pipelineFor(const MeshInstancer& inst, bool transparent,
                          const Scene::RenderMaterialData& input,
-                         bool wireframeEdges, bool captureAlpha) {
+                         bool wireframeEdges, bool captureAlpha, bool tiled,
+                         const Backend::RenderTarget& target) {
     RasterPipelineKey key;
     if (!_passSignature)
         throw std::logic_error(
@@ -151,14 +164,19 @@ ForwardPass::pipelineFor(const MeshInstancer& inst, bool transparent,
     }
 
     const auto descriptorKey = key;
+    key.pass.sampleCount = target.getSampleCount();
+    key.pass.colorFormats[0] = target.getColorFormat(0);
     if (wireframeEdges)
         key.pass.topology = Backend::PrimitiveTopology::LineList;
     key.hasVertexColors = inst.hasVertexColors();
     key.captureAlpha = captureAlpha;
+    key.tiled = tiled;
     if (auto* pipeline = _pipelines.find(key))
         return pipeline;
     return _pipelines.getOrCreate(key, [&] {
         auto desc = _pipelineDescs.at(descriptorKey);
+        desc.sampleCount = key.pass.sampleCount;
+        desc.colorTargets[0].format = key.pass.colorFormats[0];
         desc.primitive.topology = key.pass.topology;
         // Transparent PNGs need source-over coverage, not squared source alpha.
         if (key.captureAlpha && transparent && desc.colorTargets[0].blend)
@@ -176,6 +194,10 @@ ForwardPass::pipelineFor(const MeshInstancer& inst, bool transparent,
             desc.label += "_vertex_colors";
         }
         std::vector<std::string> defines;
+        if (tiled) {
+            defines.push_back("KE_TILED");
+            TileInstances::setLayout(desc);
+        }
         // Surviving masked and opaque samples have full coverage.
         if (key.captureAlpha && !transparent)
             defines.push_back("KE_OPAQUE_COVERAGE");
@@ -484,10 +506,13 @@ Backend::BindGroup* ForwardPass::updateUnlitMaterial(
     return resources.bindGroup.get();
 }
 
-ForwardPass::PreparedDraws
+const ForwardPass::PreparedDraws&
 ForwardPass::prepare(const std::vector<MeshInstancer*>& drawables,
-                     bool transparent, bool wireframeEdges, bool captureAlpha) {
-    PreparedDraws prepared;
+                     bool transparent, bool wireframeEdges, bool captureAlpha, bool tiled,
+                         const Backend::RenderTarget& target) {
+    auto& prepared = _prepared;
+    prepared.frame = frameBindGroup(tiled);
+    prepared.draws.clear();
     prepared.draws.reserve(drawables.size());
     for (MeshInstancer* inst : drawables) {
         if (wireframeEdges)
@@ -506,7 +531,7 @@ ForwardPass::prepare(const std::vector<MeshInstancer*>& drawables,
         PreparedDraw draw;
         draw.instancer = inst;
         draw.pipeline = pipelineFor(*inst, transparent, input, wireframeEdges,
-                                    captureAlpha);
+                                    captureAlpha, tiled, target);
 
         if (inst->hasSkinning()) {
             auto& group = _skinBindGroups[inst];
@@ -574,13 +599,23 @@ ForwardPass::prepare(const std::vector<MeshInstancer*>& drawables,
     return prepared;
 }
 
+void ForwardPass::initializeTileFrame(Backend::Buffer* cameras, Backend::Buffer* lights,
+                                      Backend::Buffer* shadows) {
+    _tileFrame = createBindGroup(frameBindings(_groupLayouts[0], "forward_tile_frame",
+                                                cameras, lights, shadows));
+}
+
 void ForwardPass::record(Backend::RenderPassEncoder& pass,
                          const PreparedDraws& prepared,
                          Backend::BindGroup* shadowBindGroup) const {
+    Backend::GraphicsPipeline* current = nullptr;
     for (const PreparedDraw& draw : prepared.draws) {
-        pass.setPipeline(draw.pipeline);
-        pass.setBindGroup(0, _frameBindGroup);
-        pass.setBindGroup(1, shadowBindGroup);
+        if (draw.pipeline != current) {
+            current = draw.pipeline;
+            pass.setPipeline(current);
+            pass.setBindGroup(0, prepared.frame);
+            pass.setBindGroup(1, shadowBindGroup);
+        }
         if (draw.skinBindGroup)
             pass.setBindGroup(2, draw.skinBindGroup);
         if (draw.materialBindGroup)
@@ -621,7 +656,7 @@ void ForwardPass::initializeResources(
     frameDesc.label = "forward_frame_group_layout";
     frameDesc.entries = {
         {0, Backend::BindingType::UniformBuffer,
-         Backend::ShaderStageVisibility::Vertex},
+         Backend::ShaderStageVisibility::Vertex | Backend::ShaderStageVisibility::Fragment},
         {1, Backend::BindingType::UniformBuffer,
          Backend::ShaderStageVisibility::Fragment},
         {2, Backend::BindingType::UniformBuffer,
@@ -652,15 +687,8 @@ void ForwardPass::initializeResources(
                           Backend::ShaderStageVisibility::Fragment}};
     _unlitGroupLayout = createBindGroupLayout(unlitDesc);
 
-    Backend::BindGroupDesc bindDesc;
-    bindDesc.layout = _groupLayouts[0];
-    bindDesc.label = "forward_frame_bind_group";
-    bindDesc.entries = {
-        {0, cameraBuffer, 0, cameraBuffer->getSize(), nullptr, nullptr},
-        {1, lightBuffer, 0, lightBuffer->getSize(), nullptr, nullptr},
-        {2, shadowBuffer, 0, shadowBuffer->getSize(), nullptr, nullptr},
-    };
-    _frameBindGroup = createBindGroup(bindDesc);
+    _frameBindGroup = createBindGroup(frameBindings(_groupLayouts[0], "forward_frame_bind_group",
+                                                    cameraBuffer, lightBuffer, shadowBuffer));
 
     Backend::VertexBufferLayout position;
     position.arrayStride = sizeof(glm::vec3);

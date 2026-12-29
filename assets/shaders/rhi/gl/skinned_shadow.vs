@@ -21,6 +21,7 @@ layout(std140) uniform ke_g2_b0 {
     mat4 boneMatrices[128];
 };
 
+#import "shadow_tiles.glsl"
 out vec2 vTexCoord;
 out float vAlpha;
 
@@ -34,7 +35,15 @@ void main() {
     skin += aBoneWeights.z * boneMatrices[aBoneIndices.z];
     skin += aBoneWeights.w * boneMatrices[aBoneIndices.w];
 
-    gl_Position = lightSpaceMatrices[0] * model * skin * vec4(aPos, 1.0);
+#ifdef KE_TILED
+    int row = int(aCameraRow);
+#else
+    int row = 0;
+#endif
+    gl_Position = lightSpaceMatrices[row] * model * skin * vec4(aPos, 1.0);
+#ifdef KE_TILED
+    projectShadowTile(row);
+#endif
     vTexCoord = aTexCoord;
     vAlpha = aInstanceColor.a;
 }

@@ -151,6 +151,7 @@ class App {
     glm::vec3 _pickRayOrigin{0.0f};
     std::atomic<bool> _automationRequested{false};
     void requireOwnerThread() const;
+    void requireFrameReady() const;
     void rebuildUIOutput();
     void requireRemoteUI() const;
     void processRemoteInput();
@@ -178,6 +179,7 @@ class App {
 
     Renderer _renderer;
     Scene::SceneRenderSystem _sceneRenderSystem;
+    std::vector<Scene::RenderCameraSource> _viewCameras;
     Scene::SceneResourceManager _sceneResourceManager;
     friend class TextureBatch;
     friend class Asset::SceneImport;
@@ -721,6 +723,13 @@ class App {
 
     // Record
     RenderImage readImage(bool flipY = true);
+    void renderViews(const std::vector<std::string>& cameraPaths, int width,
+                     int height, uint8_t* pixels, size_t bytes,
+                     const std::vector<int>& envIds = {}, bool shadows = true,
+                     bool withAlpha = false, CameraSurfaces surfaces = {},
+                     CameraCudaStream cuda = {}, bool tiled = false,
+                     const float* opticalPoses = nullptr,
+                     bool msaa = true, bool postprocess = true);
     std::vector<uint8_t> readRgbPixels(bool flipY = true);
     std::vector<uint8_t> readRgbPixelsResized(int width, int height,
                                               bool flipY = true);

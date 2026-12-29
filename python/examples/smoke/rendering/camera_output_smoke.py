@@ -78,7 +78,15 @@ def check_output(app, folder):
     large = save("large", 3840, 2160, True)
     # A partial material alpha must not brighten an opaque sample.
     np.testing.assert_array_equal(large[648, 1920, :3], rgb[324, 960])
-    save("square", 513, 513, True, 8)
+    square = save("square", 513, 513, True, 8)
+    prim = app.scene.define_prim("/capture", ke.scene.PrimType.CAMERA)
+    prim.set_local_translation(ke.Vec3(0, -5, 0))
+    prim.set_local_rotation_axis_angle(ke.Vec3(1, 0, 0), np.pi / 2)
+    prim.add_camera_component().set_perspective(45, 0.1, 100)
+    rgba = np.empty((2, *square.shape), dtype=np.uint8)
+    app.render_camera_batch(["/capture", "/capture"], out=rgba)
+    for image in rgba:
+        np.testing.assert_array_equal(image, square)
     assert output.format == "PNG Sequence"
     with ke.recording.VideoRecorder(retain_frames=True) as recorder:
         with np.testing.assert_raises_regex(ValueError, "even"):

@@ -3,6 +3,7 @@
 #include "engine/graphics/renderer/render_pass_base.hpp"
 #include "engine/graphics/renderer/renderer_types.hpp"
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -21,10 +22,12 @@ class SkyboxPass : public RenderPassBase {
     void setTexture(const std::vector<std::string>& paths, UpAxis upAxis);
     bool ready() const { return _pipeline && _textureBindGroup; }
     void record(Backend::RenderPassEncoder& pass,
-                Backend::BindGroup* frameBindGroup) const;
+                Backend::BindGroup* frameBindGroup, int tiles,
+                const Backend::RenderTarget& target);
 
   private:
     void rebuildBinding(UpAxis upAxis);
+    Backend::ShaderDesc shader(bool tiled);
 
     ShaderLibrary* _shaderLibrary = nullptr;
     std::unique_ptr<Backend::BindGroupLayout> _passGroupLayout;
@@ -32,6 +35,7 @@ class SkyboxPass : public RenderPassBase {
     std::unique_ptr<Backend::BindGroupLayout> _reservedGroupLayout;
     std::unique_ptr<Backend::PipelineLayout> _pipelineLayout;
     std::unique_ptr<Backend::GraphicsPipeline> _pipeline;
+    std::array<std::unique_ptr<Backend::GraphicsPipeline>, 8> _variants;
     std::unique_ptr<Backend::Buffer> _vertexBuffer;
     std::unique_ptr<Backend::Buffer> _indexBuffer;
     std::unique_ptr<Backend::Buffer> _paramsBuffer;

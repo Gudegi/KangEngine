@@ -86,6 +86,9 @@ class SceneRenderSystem {
                         const std::vector<glm::mat4>& boneMatrices);
 
     bool isRegistered(const RenderComponent& component) const;
+    void setViewEnvironments(
+        const std::vector<std::shared_ptr<RenderComponent>>& components,
+        const std::vector<int>& envIds);
     bool hasBatch(const RenderComponent& component) const;
     bool sharesBatch(const RenderComponent& first,
                      const RenderComponent& second) const;
@@ -94,6 +97,7 @@ class SceneRenderSystem {
     // Source-only registrations return InvalidHandle when a batch is optional.
     RenderableHandle handle(const RenderComponent& component,
                             bool requireBatch = true) const;
+    int32_t segmentationId(const RenderComponent& component, int instanceIdx) const;
 
   private:
     friend class ::KE::App;

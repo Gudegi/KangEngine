@@ -105,6 +105,7 @@ class Renderer {
     raycast(const Geometry::Ray& ray,
             const std::function<bool(uint64_t)>& filter = {}) const;
     void syncScene(const Scene::RenderSceneFrame& scene);
+    void renderViews(Scene::SceneBackend* scene, const RenderViewBatch& batch);
     void syncFrame(Scene::SceneBackend* scene, const glm::mat4& view,
                    const glm::mat4& projection);
     void prepareFrame(Camera& camera, UpAxis upAxis);
@@ -317,7 +318,7 @@ class Renderer {
                        TransformSource source,
                        const Scene::SkinnedMeshData* skinnedMesh);
     void releaseEmptyBatch(RenderableHandle handle, bool keepStatic = true);
-    void syncSceneInstances();
+    void syncSceneInstances(bool collectEnvironments = false);
 };
 
 } // namespace KE

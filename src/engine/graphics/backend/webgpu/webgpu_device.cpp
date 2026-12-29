@@ -1,7 +1,11 @@
 #include "webgpu_device.hpp"
 
 #ifdef KANGENGINE_USE_WEBGPU
+#include "../base/base_utils.hpp"
 #include <webgpu/webgpu_cpp.h>
+#if defined(KANGENGINE_USE_CUDA) && defined(__linux__)
+#include "vulkan_cuda_image.hpp"
+#endif
 #ifdef __EMSCRIPTEN__
 #include <emscripten/html5.h>
 #else
@@ -51,6 +55,9 @@ struct WebGPUContext {
         std::make_shared<WebGPUErrorState>();
     std::shared_ptr<ProfileContext> profile;
     bool validationEnabled = false;
+#if defined(KANGENGINE_USE_CUDA) && defined(__linux__)
+    bool cudaImages = false;
+#endif
     wgpu::Instance instance;
     wgpu::Adapter adapter;
     wgpu::Device device;
@@ -252,10 +259,15 @@ struct WebGPUBuffer final : Buffer {
     size_t getSize() const override { return desc.size; }
 };
 
+class WebGPUImageReadback;
+
 struct WebGPUTexture final : Texture {
     std::shared_ptr<WebGPUContext> context;
     TextureResourceDesc desc;
     wgpu::Texture handle;
+    // A partial camera batch must survive reads from other framebuffers.
+    std::unique_ptr<WebGPUImageReadback> batchReadback;
+    void readBatch(const ColorReadback& readback);
     WebGPUTexture(std::shared_ptr<WebGPUContext> ctx, TextureResourceDesc input,
                   wgpu::Texture texture)
         : context(std::move(ctx)), desc(std::move(input)),
@@ -390,6 +402,10 @@ struct WebGPURenderTarget final : RenderTarget {
     int getWidth() const override { return width; }
     int getHeight() const override { return height; }
     uint32_t getSampleCount() const override { return samples; }
+    void readAttachment(uint32_t attachment, const ColorReadback& readback) override {
+        auto* source = desc.colorAttachments[attachment].view->getTexture();
+        requireWebGPUObject<WebGPUTexture>(source, context).readBatch(readback);
+    }
 };
 
 struct WebGPUEncoderState {
@@ -670,14 +686,17 @@ struct WebGPUCommandEncoder final : CommandEncoder {
     }
 
     std::unique_ptr<CommandBuffer> finish() override {
-        check();
         auto result = std::make_unique<WebGPUCommandBuffer>();
         result->context = context;
-        {
-            auto scope = context->profile->cpuScope("webgpu/finish_commands");
-            result->handle = handle.Finish();
-        }
+        result->handle = finishNative();
         result->counters = state->counters;
+        return result;
+    }
+
+    wgpu::CommandBuffer finishNative() {
+        check();
+        auto scope = context->profile->cpuScope("webgpu/finish_commands");
+        auto result = handle.Finish();
         state->finished = true;
         context->check();
         recordScope.end();
@@ -827,11 +846,33 @@ class WebGPUImageReadback final : public ImageReadback {
     }
 
     bool request(Texture* source, uint64_t requestId, bool flipY) override {
+        auto& texture = requireWebGPUObject<WebGPUTexture>(source, _context);
+        return enqueue(texture, requestId, {nullptr, flipY, false});
+    }
+
+    std::optional<ImageReadbackResult> poll() override {
+        return collect(false, false);
+    }
+
+    void read(const WebGPUTexture& texture, const ColorReadback& readback) {
+#ifdef __EMSCRIPTEN__
+        throw std::runtime_error(
+            "Synchronous WebGPU readback is unavailable in the browser");
+#else
+        if (!enqueue(texture, 0, readback))
+            throw std::logic_error("WebGPU synchronous readback is already pending");
+        if (readback.last())
+            collect(true, readback.withAlpha, readback.pixels, readback.lastHeight);
+#endif
+    }
+
+  private:
+    bool enqueue(const WebGPUTexture& texture, uint64_t requestId,
+                 const ColorReadback& readback) {
         requireOwnerThread();
         _context->check();
         if (_pending == _slots.size())
             return false;
-        auto& texture = requireWebGPUObject<WebGPUTexture>(source, _context);
         const auto format = texture.getFormat();
         const bool bgra = format == TextureFormat::BGRA8Unorm ||
                           format == TextureFormat::BGRA8UnormSrgb;
@@ -849,19 +890,21 @@ class WebGPUImageReadback final : public ImageReadback {
             (uint64_t(texture.getWidth()) * 4 + 255) & ~uint64_t(255);
         if (pitch > UINT32_MAX)
             throw std::invalid_argument("Image readback row pitch overflow");
-        const uint64_t size = pitch * texture.getHeight();
-        if (!slot.buffer || slot.size != size) {
+        const uint64_t imageBytes = pitch * texture.getHeight();
+        const uint64_t size = imageBytes * readback.count;
+        if (!slot.buffer || slot.buffer.GetSize() < size) {
             wgpu::BufferDescriptor desc;
             desc.size = size;
             desc.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead;
             slot.buffer = _context->device.CreateBuffer(&desc);
-            slot.size = size;
         }
+        slot.size = size;
+        slot.count = readback.count;
         slot.width = texture.getWidth();
         slot.height = texture.getHeight();
         slot.pitch = static_cast<uint32_t>(pitch);
         slot.requestId = requestId;
-        slot.flipY = flipY;
+        slot.flipY = readback.flipY;
         slot.bgra = bgra;
         slot.completion->status = wgpu::MapAsyncStatus::Error;
         slot.completion->message.clear();
@@ -870,6 +913,7 @@ class WebGPUImageReadback final : public ImageReadback {
         origin.texture = texture.handle;
         wgpu::TexelCopyBufferInfo destination;
         destination.buffer = slot.buffer;
+        destination.layout.offset = readback.imageIdx * imageBytes;
         destination.layout.bytesPerRow = slot.pitch;
         destination.layout.rowsPerImage = slot.height;
         wgpu::Extent3D extent{uint32_t(slot.width), uint32_t(slot.height), 1};
@@ -877,6 +921,9 @@ class WebGPUImageReadback final : public ImageReadback {
         encoder.CopyTextureToBuffer(&origin, &destination, &extent);
         auto commands = encoder.Finish();
         _context->queue.Submit(1, &commands);
+        // Reuse the texture for the next view. Map the buffer only once.
+        if (!readback.last())
+            return true;
 #ifdef __EMSCRIPTEN__
         // The browser resolves maps between animation frames without WaitAny.
         slot.completion->done.store(false, std::memory_order_relaxed);
@@ -899,22 +946,9 @@ class WebGPUImageReadback final : public ImageReadback {
         return true;
     }
 
-    std::optional<ImageReadbackResult> poll() override {
-        return collect(false, false);
-    }
-
-    std::vector<uint8_t> read(Texture* source, bool flipY, bool withAlpha) {
-#ifdef __EMSCRIPTEN__
-        throw std::runtime_error(
-            "Synchronous WebGPU readback is unavailable in the browser");
-#else
-        request(source, 0, flipY);
-        return std::move(collect(true, withAlpha)->pixels);
-#endif
-    }
-
-  private:
-    std::optional<ImageReadbackResult> collect(bool wait, bool withAlpha) {
+    std::optional<ImageReadbackResult> collect(bool wait, bool withAlpha,
+                                                uint8_t* destination = nullptr,
+                                                int lastHeight = 0) {
         requireOwnerThread();
         _context->check();
         if (!_pending)
@@ -949,25 +983,15 @@ class WebGPUImageReadback final : public ImageReadback {
         result.requestId = slot.requestId;
         result.width = slot.width;
         result.height = slot.height;
-        const int channels = colorChannels(withAlpha);
-        const size_t stride = size_t(slot.width) * channels;
-        result.pixels.resize(stride * slot.height);
-        for (int y = 0; y < slot.height; ++y) {
-            const int sourceY = slot.flipY ? y : slot.height - 1 - y;
-            const auto* row = bytes + size_t(sourceY) * slot.pitch;
-            auto* output = result.pixels.data() + size_t(y) * stride;
-            if (withAlpha && !slot.bgra) {
-                std::memcpy(output, row, stride);
-                continue;
-            }
-            for (int x = 0; x < slot.width; ++x, row += 4, output += channels) {
-                output[0] = row[slot.bgra ? 2 : 0];
-                output[1] = row[1];
-                output[2] = row[slot.bgra ? 0 : 2];
-                if (withAlpha)
-                    output[3] = row[3];
-            }
+        if (!destination) {
+            result.pixels.resize(size_t(slot.width) * slot.height * slot.count *
+                                 colorChannels(withAlpha));
+            destination = result.pixels.data();
         }
+        copyColorRows(bytes, destination, slot.width, slot.height, slot.pitch,
+                      slot.count, !slot.flipY,
+                      slot.bgra ? ReadbackLayout::BGRA : ReadbackLayout::RGBA,
+                      withAlpha, lastHeight);
         consume(slot);
         return result;
     }
@@ -985,6 +1009,7 @@ class WebGPUImageReadback final : public ImageReadback {
         // Reuse after completion; pending callbacks retain it if the queue dies.
         std::shared_ptr<Completion> completion = std::make_shared<Completion>();
         uint64_t size = 0, requestId = 0;
+        size_t count = 1;
         int width = 0, height = 0;
         uint32_t pitch = 0;
         bool flipY = true, bgra = false;
@@ -1003,6 +1028,12 @@ class WebGPUImageReadback final : public ImageReadback {
     std::vector<Slot> _slots;
     size_t _read = 0, _write = 0, _pending = 0;
 };
+
+void WebGPUTexture::readBatch(const ColorReadback& readback) {
+    if (!batchReadback)
+        batchReadback = std::make_unique<WebGPUImageReadback>(context, 1);
+    batchReadback->read(*this, readback);
+}
 
 } // namespace
 
@@ -1099,6 +1130,16 @@ void WebGPUDevice::initialize(GLFWwindow* window) {
     // Error callbacks retain their storage for the entire native device
     // lifetime.
     wgpu::DeviceDescriptor deviceDesc;
+#if defined(KANGENGINE_USE_CUDA) && defined(__linux__)
+    const wgpu::FeatureName sharing[] = {wgpu::FeatureName::SharedTextureMemoryOpaqueFD,
+                                        wgpu::FeatureName::SharedFenceVkSemaphoreOpaqueFD};
+    ctx->cudaImages = info.vendorID == 0x10de && ctx->adapter.HasFeature(sharing[0]) &&
+                      ctx->adapter.HasFeature(sharing[1]);
+    if (ctx->cudaImages) {
+        deviceDesc.requiredFeatures = sharing;
+        deviceDesc.requiredFeatureCount = std::size(sharing);
+    }
+#endif
     deviceDesc.SetUncapturedErrorCallback(
         [](const wgpu::Device&, wgpu::ErrorType, wgpu::StringView message,
            WebGPUErrorState* state) {
@@ -1237,6 +1278,112 @@ WebGPUDevice::createPresentationTarget(LoadOp loadOp, ClearColor clearValue) {
 }
 
 bool WebGPUDevice::supportsCompute() const { return true; }
+
+#if defined(KANGENGINE_USE_CUDA) && defined(__linux__)
+namespace {
+class WebGPUImageOutput final : public CudaImageOutput {
+  public:
+    WebGPUImageOutput(std::shared_ptr<WebGPUContext> context, int deviceId)
+        : CudaImageOutput(deviceId), _context(std::move(context)) {
+        wgpu::Limits limits{};
+        _context->device.GetLimits(&limits);
+        _limit = limits.maxTextureDimension2D;
+    }
+
+    void capture(const CudaImageBatch& batch, size_t view, Framebuffer* color,
+                 RenderTarget* surfaces, CommandEncoder* shared) override {
+        if (!view)
+            prepare(batch);
+        const size_t slot = view % _capacity;
+        const size_t count = std::min(_capacity, batch.count - (view - slot));
+        const bool flush = slot + 1 == count;
+        // Dawn exports a semaphore on every submit touching a shared texture.
+        // Keep intermediate copies local and transfer ownership once per chunk.
+        const wgpu::Extent3D extent{uint32_t(batch.width), uint32_t(batch.height), 1};
+        auto* group = shared ? &requireWebGPUObject<WebGPUCommandEncoder>(shared, _context) : nullptr;
+        auto encoder = group ? group->handle : _context->device.CreateCommandEncoder();
+        uint32_t tile = uint32_t(slot * batch.planes());
+        wgpu::TexelCopyTextureInfo target;
+        target.texture = count == 1 ? _image->texture : _local;
+        auto copy = [&](Texture* source) {
+            wgpu::TexelCopyTextureInfo origin;
+            origin.texture = requireWebGPUObject<WebGPUTexture>(source, _context).handle;
+            target.origin = {(tile % _columns) * extent.width, (tile / _columns) * extent.height, 0};
+            encoder.CopyTextureToTexture(&origin, &target, &extent);
+            ++tile;
+        };
+        if (color)
+            copy(color->getColorTexture());
+        if (surfaces)
+            for (const auto& attachment : surfaces->getDesc().colorAttachments)
+                copy(attachment.view->getTexture());
+        if (flush && count > 1) {
+            wgpu::TexelCopyTextureInfo src, dst;
+            src.texture = _local;
+            dst.texture = _image->texture;
+            const wgpu::Extent3D used{std::min(tile, _columns) * extent.width,
+                                      ((tile + _columns - 1) / _columns) * extent.height, 1};
+            encoder.CopyTextureToTexture(&src, &dst, &used);
+        }
+        auto commands = group ? group->finishNative() : encoder.Finish();
+        if (group)
+            _context->profile->recordDrawCounters(group->state->counters);
+        if (flush)
+            _image->begin();
+        _context->queue.Submit(1, &commands);
+        _context->check();
+        if (flush)
+            _image->finish(batch, view - slot, count, _columns);
+    }
+
+  private:
+    void prepare(const CudaImageBatch& batch) {
+        const uint32_t width = batch.width, height = batch.height;
+        const uint32_t planes = batch.planes();
+        const uint32_t columns = _limit / width;
+        _capacity = std::min(cudaImageCapacity(batch),
+                             size_t(columns) * (_limit / height) / planes);
+        if (!_capacity)
+            throw std::invalid_argument("Camera outputs exceed the WebGPU shared texture limit");
+        // Grow only if the existing allocation cannot hold the new tile grid.
+        _columns = _image ? _image->texture.GetWidth() / width : 0;
+        const uint32_t tiles = uint32_t(_capacity) * planes;
+        if (!_columns || size_t(_columns) * (_image->texture.GetHeight() / height) < tiles) {
+            const uint32_t rows = (tiles + columns - 1) / columns;
+            _columns = (tiles + rows - 1) / rows;
+            auto image = std::make_unique<VulkanCudaImage>();
+            image->initialize(_context->device, _context->adapter, deviceId,
+                              width * _columns, height * rows);
+            _context->check();
+            _image = std::move(image);
+            _local = nullptr;
+        }
+        if (_capacity > 1 && !_local) {
+            wgpu::TextureDescriptor desc;
+            desc.size = {_image->texture.GetWidth(), _image->texture.GetHeight(), 1};
+            desc.format = wgpu::TextureFormat::RGBA8Unorm;
+            desc.usage = wgpu::TextureUsage::CopyDst | wgpu::TextureUsage::CopySrc;
+            _local = _context->device.CreateTexture(&desc);
+            _context->check();
+        }
+    }
+
+    std::shared_ptr<WebGPUContext> _context;
+    std::unique_ptr<VulkanCudaImage> _image;
+    uint32_t _limit = 0, _columns = 0;
+    size_t _capacity = 0;
+    wgpu::Texture _local;
+};
+} // namespace
+
+bool WebGPUDevice::supportsCudaImageBatch() const {
+    return _impl && _impl->context->cudaImages;
+}
+
+std::unique_ptr<CudaImageOutput> WebGPUDevice::createCudaImageOutput(int deviceId) {
+    return std::make_unique<WebGPUImageOutput>(_impl->context, deviceId);
+}
+#endif
 bool WebGPUDevice::supportsImageReadback() const { return true; }
 std::unique_ptr<ImageReadback> WebGPUDevice::createImageReadback() {
     checkError();
@@ -1909,13 +2056,15 @@ WebGPUDevice::requestPixelReadback(TextureView* view) {
     return std::make_unique<WebGPUPixelReadback>(_impl->context, view);
 }
 
-std::vector<uint8_t> WebGPUDevice::readColorBytes(Texture* source, bool flipY,
-                                                  bool withAlpha) {
+void WebGPUDevice::readColorBytes(Texture* source, const ColorReadback& readback) {
     // Synchronous camera captures must never consume pending recording frames.
-    if (!_impl->syncReadback)
-        _impl->syncReadback =
-            std::make_unique<WebGPUImageReadback>(_impl->context, 1);
-    return _impl->syncReadback->read(source, flipY, withAlpha);
+    auto& texture = requireWebGPUObject<WebGPUTexture>(source, _impl->context);
+    if (readback.count > 1 || texture.batchReadback)
+        return texture.readBatch(readback);
+    auto& queue = _impl->syncReadback;
+    if (!queue)
+        queue = std::make_unique<WebGPUImageReadback>(_impl->context, 1);
+    queue->read(texture, readback);
 }
 
 TextureReadback WebGPUDevice::readTexture(TextureView* view) {

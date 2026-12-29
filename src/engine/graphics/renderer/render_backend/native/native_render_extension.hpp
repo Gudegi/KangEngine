@@ -11,19 +11,20 @@ namespace KE {
 // views.
 class OffscreenTarget {
   public:
-    explicit OffscreenTarget(Backend::GraphicsDevice& device)
-        : _device(&device) {}
+    explicit OffscreenTarget(Backend::GraphicsDevice& device, bool msaa = true, bool raw = false)
+        : _device(&device), _msaa(msaa), _raw(raw) {}
     void render(Rasterizer& rasterizer, const glm::mat4& view,
                 const glm::mat4& proj, Backend::Framebuffer* target, int width,
-                int height, const glm::vec4* clearColor);
+                int height, const glm::vec4* clearColor, Backend::CommandEncoder* encoder);
 
   private:
     ShaderLibrary _shaders;
     void ensureSceneTarget(Backend::Framebuffer* target, int width, int height);
-    void ensureClearTarget(const glm::vec4& clearColor);
+    void ensureClearTarget(const glm::vec4& clearColor, bool combined);
     void ensureFormatConversion(Backend::Texture* targetColor);
     void recordFormatConversion(int width, int height);
     Backend::GraphicsDevice* _device;
+    const bool _msaa, _raw;
     uint64_t _resolvedColorId = 0;
     int _width = 0;
     int _height = 0;
@@ -67,7 +68,8 @@ class NativeRenderExtension {
                                   const glm::mat4& projection,
                                   Backend::Framebuffer* target, int width,
                                   int height, bool clear,
-                                  OffscreenTarget* resources = nullptr);
+                                  OffscreenTarget* resources = nullptr,
+                                  Backend::CommandEncoder* encoder = nullptr);
 
   private:
     Backend::GraphicsDevice* _device;

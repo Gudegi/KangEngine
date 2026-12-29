@@ -136,14 +136,15 @@ void OffscreenTarget::ensureSceneTarget(Backend::Framebuffer* target, int width,
     Backend::TextureResourceDesc colorDesc;
     colorDesc.extent = {static_cast<uint32_t>(width),
                         static_cast<uint32_t>(height), 1};
-    colorDesc.format = Backend::TextureFormat::RGBA16Float;
+    colorDesc.format = _raw ? resolvedColor->getFormat() : Backend::TextureFormat::RGBA16Float;
     colorDesc.usage = Backend::TextureUsage::RenderAttachment;
-    colorDesc.sampleCount = 4;
+    colorDesc.sampleCount = _msaa ? 4 : 1;
     colorDesc.label = "offscreen_scene_msaa_color";
-    _msaaColor = _device->createTexture(colorDesc);
+    if (_msaa)
+        _msaaColor = _device->createTexture(colorDesc);
 
     Backend::Texture* resolveColor = resolvedColor;
-    if (resolvedColor->getFormat() != Backend::TextureFormat::RGBA16Float) {
+    if (resolvedColor->getFormat() != colorDesc.format) {
         Backend::TextureResourceDesc intermediateDesc = colorDesc;
         intermediateDesc.sampleCount = 1;
         intermediateDesc.usage = Backend::TextureUsage::RenderAttachment |
@@ -157,14 +158,16 @@ void OffscreenTarget::ensureSceneTarget(Backend::Framebuffer* target, int width,
     depthDesc.extent = colorDesc.extent;
     depthDesc.format = Backend::TextureFormat::Depth24Stencil8;
     depthDesc.usage = Backend::TextureUsage::RenderAttachment;
-    depthDesc.sampleCount = 4;
+    depthDesc.sampleCount = colorDesc.sampleCount;
     depthDesc.label = "offscreen_scene_msaa_depth_stencil";
     _msaaDepthStencil = _device->createTexture(depthDesc);
 
     Backend::TextureViewDesc viewDesc;
-    viewDesc.format = Backend::TextureFormat::RGBA16Float;
-    viewDesc.label = "offscreen_scene_msaa_color_view";
-    _msaaColorView = _device->createTextureView(_msaaColor.get(), viewDesc);
+    viewDesc.format = colorDesc.format;
+    if (_msaa) {
+        viewDesc.label = "offscreen_scene_msaa_color_view";
+        _msaaColorView = _device->createTextureView(_msaaColor.get(), viewDesc);
+    }
     viewDesc.label = "offscreen_scene_resolve_color_view";
     _resolveColorView = _device->createTextureView(resolveColor, viewDesc);
     viewDesc.format = Backend::TextureFormat::Depth24Stencil8;
@@ -175,8 +178,8 @@ void OffscreenTarget::ensureSceneTarget(Backend::Framebuffer* target, int width,
 
     Backend::RenderPassDesc passDesc;
     passDesc.label = "offscreen_scene_resolve_pass";
-    passDesc.colorAttachments = {{_msaaColorView.get(),
-                                  _resolveColorView.get(),
+    passDesc.colorAttachments = {{_msaa ? _msaaColorView.get() : _resolveColorView.get(),
+                                  _msaa ? _resolveColorView.get() : nullptr,
                                   Backend::LoadOp::Load,
                                   Backend::StoreOp::Store,
                                   {}}};
@@ -188,7 +191,8 @@ void OffscreenTarget::ensureSceneTarget(Backend::Framebuffer* target, int width,
                                             Backend::LoadOp::Load,
                                             Backend::StoreOp::Store,
                                             0};
-    _resolveTarget = _device->createRenderTarget(passDesc);
+    if (_msaa)
+        _resolveTarget = _device->createRenderTarget(passDesc);
     passDesc.label = "offscreen_scene_draw_pass";
     passDesc.colorAttachments[0].resolveTarget = nullptr;
     _drawTarget = _device->createRenderTarget(passDesc);
@@ -201,8 +205,9 @@ void OffscreenTarget::ensureSceneTarget(Backend::Framebuffer* target, int width,
     _height = height;
 }
 
-void OffscreenTarget::ensureClearTarget(const glm::vec4& clearColor) {
-    if (_clearTarget) {
+void OffscreenTarget::ensureClearTarget(const glm::vec4& clearColor, bool combined) {
+    auto* resolve = combined && _msaa ? _resolveColorView.get() : nullptr;
+    if (_clearTarget && _clearTarget->getDesc().colorAttachments[0].resolveTarget == resolve) {
         const auto& current =
             _clearTarget->getDesc().colorAttachments.front().clearValue;
         if (current.r == clearColor.r && current.g == clearColor.g &&
@@ -213,8 +218,8 @@ void OffscreenTarget::ensureClearTarget(const glm::vec4& clearColor) {
     Backend::RenderPassDesc passDesc;
     passDesc.label = "offscreen_scene_clear_pass";
     passDesc.colorAttachments = {
-        {_msaaColorView.get(),
-         nullptr,
+        {_msaa ? _msaaColorView.get() : _resolveColorView.get(),
+         resolve,
          Backend::LoadOp::Clear,
          Backend::StoreOp::Store,
          {clearColor.r, clearColor.g, clearColor.b, clearColor.a}}};
@@ -323,7 +328,8 @@ void OffscreenTarget::recordFormatConversion(int width, int height) {
 
 void NativeRenderExtension::renderSceneToFramebuffer(
     const glm::mat4& view, const glm::mat4& proj, Backend::Framebuffer* target,
-    int width, int height, bool clear, OffscreenTarget* resources) {
+    int width, int height, bool clear, OffscreenTarget* resources,
+    Backend::CommandEncoder* encoder) {
     if (!_rasterizer || !_device || !target || width <= 0 || height <= 0)
         return;
 
@@ -338,16 +344,23 @@ void NativeRenderExtension::renderSceneToFramebuffer(
                            : _settings.background.backgroundColor;
     auto& output = resources ? *resources : _offscreen;
     output.render(*_rasterizer, view, proj, target, width, height,
-                  clear ? &color : nullptr);
+                  clear ? &color : nullptr, encoder);
 }
 
 void OffscreenTarget::render(Rasterizer& rasterizer, const glm::mat4& view,
                              const glm::mat4& proj,
                              Backend::Framebuffer* target, int width,
-                             int height, const glm::vec4* clearColor) {
+                             int height, const glm::vec4* clearColor, Backend::CommandEncoder* shared) {
     ensureSceneTarget(target, width, height);
     if (clearColor) {
-        ensureClearTarget(*clearColor);
+        ensureClearTarget(*clearColor, shared != nullptr);
+        if (shared) {
+            auto pass = shared->beginRenderPass(
+                _clearTarget.get(), _device->profilePass("render/offscreen/camera"));
+            rasterizer.recordCamera(view, proj, _clearTarget.get(), *pass);
+            pass->end();
+            return;
+        }
         auto encoder = _device->createCommandEncoder();
         auto pass = encoder->beginRenderPass(
             _clearTarget.get(), _device->profilePass("render/offscreen/clear"));
@@ -356,7 +369,7 @@ void OffscreenTarget::render(Rasterizer& rasterizer, const glm::mat4& view,
         _device->submit(*commands);
     }
     rasterizer.render(view, proj, _drawTarget.get());
-    {
+    if (_resolveTarget) {
         auto encoder = _device->createCommandEncoder();
         auto pass = encoder->beginRenderPass(
             _resolveTarget.get(),

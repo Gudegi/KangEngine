@@ -9,33 +9,7 @@ in vec3 WorldNormal;
 in vec2 TexCoord;
 in vec4 vColor;
 
-const int MAX_POINT_LIGHTS = 4;
-const int MAX_SPOT_LIGHTS = 2;
-const int MAX_RECT_LIGHTS = 16;
-
-layout(std140) uniform ke_g0_b1 {
-    vec4 lightDir;
-    vec4 lightColor;
-    vec4 ambient;
-    vec4 pointPositionRange[MAX_POINT_LIGHTS];
-    vec4 pointColorIntensity[MAX_POINT_LIGHTS];
-    vec4 spotPositionRange[MAX_SPOT_LIGHTS];
-    vec4 spotDirectionInner[MAX_SPOT_LIGHTS];
-    vec4 spotColorOuter[MAX_SPOT_LIGHTS];
-    ivec4 lightCounts;
-    vec4 rectCenter[MAX_RECT_LIGHTS];
-    vec4 rectEdgeX[MAX_RECT_LIGHTS];
-    vec4 rectEdgeY[MAX_RECT_LIGHTS];
-    vec4 rectRadiance[MAX_RECT_LIGHTS];
-};
-layout(std140) uniform ke_g0_b2 {
-    mat4 lightSpaceMatrices[4];
-    vec4 cascadeSplits;
-    vec4 cascadeOrthoHalfSizes;
-    vec4 cascadeMapSizes;
-    vec4 shadowParams;
-    vec4 shadowInfo;
-};
+#import "forward_lights.glsl"
 uniform sampler2D ke_g1_b0;
 uniform sampler2D ke_g1_b1;
 uniform sampler2D ke_g1_b2;
@@ -128,29 +102,29 @@ void main() {
     float roughness = clamp(groundFactors.z, 0.04, 1.0);
     float shadow = ShadowCalculation();
     vec3 direct = (1.0 - shadow) * evaluateLight(
-        N, V, normalize(lightDir.xyz), lightColor.rgb,
+        N, V, normalize(lightInView(lights.lightDir.xyz, 0.0)), lights.lightColor.rgb,
         albedo, metallic, roughness);
-    for (int i = 0; i < min(lightCounts.x, MAX_POINT_LIGHTS); ++i) {
-        vec3 d = pointPositionRange[i].xyz - FragPos;
+    for (int i = 0; i < min(lights.lightCounts.x, MAX_POINT_LIGHTS); ++i) {
+        vec3 d = lightInView(lights.pointPositionRange[i].xyz, 1.0) - FragPos;
         float len = length(d);
         direct += evaluateLight(N, V, d / max(len, 0.0001),
-            pointColorIntensity[i].rgb *
-                attenuation(len, pointPositionRange[i].w),
+            lights.pointColorIntensity[i].rgb *
+                attenuation(len, lights.pointPositionRange[i].w),
             albedo, metallic, roughness);
     }
-    for (int i = 0; i < min(lightCounts.y, MAX_SPOT_LIGHTS); ++i) {
-        vec3 d = spotPositionRange[i].xyz - FragPos;
+    for (int i = 0; i < min(lights.lightCounts.y, MAX_SPOT_LIGHTS); ++i) {
+        vec3 d = lightInView(lights.spotPositionRange[i].xyz, 1.0) - FragPos;
         float len = length(d);
         vec3 L = d / max(len, 0.0001);
-        float cone = smoothstep(spotColorOuter[i].w, spotDirectionInner[i].w,
+        float cone = smoothstep(lights.spotColorOuter[i].w, lights.spotDirectionInner[i].w,
                                 dot(normalize(-L),
-                                    normalize(spotDirectionInner[i].xyz)));
-        direct += evaluateLight(N, V, L, spotColorOuter[i].rgb * cone *
-            attenuation(len, spotPositionRange[i].w),
+                                    normalize(lightInView(lights.spotDirectionInner[i].xyz, 0.0))));
+        direct += evaluateLight(N, V, L, lights.spotColorOuter[i].rgb * cone *
+            attenuation(len, lights.spotPositionRange[i].w),
             albedo, metallic, roughness);
     }
     direct += evaluateRectLights(N, V, FragPos, albedo, metallic, roughness);
     vec3 gridEmission = gridColor.rgb * gridFactors.y * gridMask;
-    writeForwardColor(vec4((ambient.rgb * albedo + direct + gridEmission) *
+    writeForwardColor(vec4((lights.ambient.rgb * albedo + direct + gridEmission) *
                     ShadowCascadeTint(), base.a));
 }

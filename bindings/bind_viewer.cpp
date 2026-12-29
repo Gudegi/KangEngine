@@ -39,6 +39,7 @@
 #include <imgui_internal.h>
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <cmath>
 #include <cstring>
 #include <iomanip>
@@ -47,6 +48,77 @@
 
 namespace py = pybind11;
 using namespace KE;
+
+namespace {
+// Validate caller-owned destinations once, without coercion or temporary arrays.
+struct CameraOutputs {
+    size_t count;
+    int width = 0, height = 0;
+    bool withAlpha = false;
+    CameraCudaStream cuda;
+    py::object torch, stream;
+
+    template <class T>
+    T* get(const py::object& output, const char* name, const char* dtype, int channels) {
+        if (output.is_none())
+            return nullptr;
+        const bool host = py::isinstance<py::array>(output);
+        if (width && host == bool(cuda))
+            throw py::type_error("Camera outputs must be all NumPy or all CUDA tensors");
+        T* data;
+        py::ssize_t shape[4]{};
+        const int rank = channels == 1 ? 3 : 4;
+        if (host) {
+            using Array = py::array_t<T, py::array::c_style>;
+            if (!Array::check_(output))
+                throw py::type_error(std::string(name) + " must be C-contiguous " + dtype);
+            auto array = py::reinterpret_borrow<Array>(output);
+            if (array.ndim() != rank)
+                throw std::invalid_argument(std::string("Invalid camera output rank for ") + name);
+            std::copy_n(array.shape(), rank, shape);
+            data = array.mutable_data();
+        } else {
+            if (!torch)
+                torch = py::module_::import("torch");
+            if (!py::isinstance(output, torch.attr("Tensor")) ||
+                !output.attr("is_cuda").cast<bool>() ||
+                !output.attr("dtype").is(torch.attr(dtype)) ||
+                !output.attr("is_contiguous")().cast<bool>())
+                throw py::type_error(std::string(name) + " must be a contiguous CUDA " + dtype + " tensor");
+            if (output.attr("requires_grad").cast<bool>() || output.attr("is_neg")().cast<bool>())
+                throw std::invalid_argument("Camera outputs require writable tensors without gradients or negation");
+            const auto dims = output.attr("shape").cast<py::tuple>();
+            if (py::len(dims) != size_t(rank))
+                throw std::invalid_argument(std::string("Invalid camera output rank for ") + name);
+            for (int i = 0; i < rank; ++i)
+                shape[i] = dims[i].cast<py::ssize_t>();
+            const int device = output.attr("get_device")().cast<int>();
+            if (!stream) {
+                stream = torch.attr("cuda").attr("current_stream")(device);
+                cuda = {device, stream.attr("cuda_stream").cast<uint64_t>()};
+            } else if (cuda.deviceId != device) {
+                throw std::invalid_argument("Camera tensors must use one CUDA device");
+            }
+            data = reinterpret_cast<T*>(output.attr("data_ptr")().cast<uintptr_t>());
+            // Retain allocator ownership until all writes on this stream finish.
+            output.attr("record_stream")(stream);
+        }
+        if (channels == 4) {
+            withAlpha = shape[3] == 4;
+            channels = withAlpha ? 4 : 3;
+        }
+        if ((rank == 4 && shape[3] != channels) || size_t(shape[0]) != count ||
+            shape[1] <= 0 || shape[1] > INT_MAX || shape[2] <= 0 || shape[2] > INT_MAX ||
+            (width && (width != shape[2] || height != shape[1])))
+            throw std::invalid_argument(std::string("Invalid camera output shape for ") + name);
+        width = int(shape[2]);
+        height = int(shape[1]);
+        if (!data || uintptr_t(data) % alignof(T))
+            throw std::invalid_argument(std::string("Invalid camera output pointer for ") + name);
+        return data;
+    }
+};
+} // namespace
 
 // Trampoline class for App - allows Python to override virtual methods
 class PyApp : public App {
@@ -1884,6 +1956,40 @@ void bind_viewer(py::module& m) {
              "Run pre_render/render/post_render, capture and present the "
              "current "
              "state without polling events or scheduling updates.")
+        .def(
+            "_render_views",
+            [](App& self, const std::vector<std::string>& paths, const py::object& out,
+               const std::optional<std::vector<int>>& envIds, bool shadows,
+               const py::object& depth, const py::object& normals, const py::object& segmentation,
+               bool tiled, const std::optional<py::array_t<float, py::array::c_style>>& opticalPoses,
+               bool msaa, bool postprocess) {
+                static const std::vector<int> emptyIds;
+                if (opticalPoses && (opticalPoses->ndim() != 2 || opticalPoses->shape(1) != 7 ||
+                                     size_t(opticalPoses->shape(0)) != paths.size()))
+                    throw std::invalid_argument("optical_poses must have shape [views, 7]");
+                const float* poses = opticalPoses ? opticalPoses->data() : nullptr;
+                if (envIds && envIds->empty())
+                    throw std::invalid_argument("env_ids must not be empty");
+                CameraOutputs outputs{paths.size()};
+                auto* pixels = outputs.get<uint8_t>(out, "out", "uint8", 4);
+                CameraSurfaces surfaces;
+                surfaces.depth = outputs.get<float>(depth, "depth", "float32", 1);
+                surfaces.normals = outputs.get<float>(normals, "normals", "float32", 3);
+                surfaces.segmentation = outputs.get<int32_t>(segmentation, "segmentation", "int32", 1);
+                surfaces.pixelCount = paths.size() * outputs.height * outputs.width;
+                const size_t bytes = pixels ? surfaces.pixelCount * (outputs.withAlpha ? 4 : 3) : 0;
+                py::gil_scoped_release release;
+                self.renderViews(paths, outputs.width, outputs.height, pixels, bytes,
+                                 envIds ? *envIds : emptyIds, shadows, outputs.withAlpha,
+                                 surfaces, outputs.cuda, tiled, poses, msaa, postprocess);
+            },
+            py::arg("camera_paths"), py::arg("out").noconvert(),
+            py::arg("env_ids") = py::none(), py::arg("shadows") = true,
+            py::arg("depth").noconvert() = py::none(),
+            py::arg("normals").noconvert() = py::none(),
+            py::arg("segmentation").noconvert() = py::none(), py::arg("tiled") = false,
+            py::arg("optical_poses").noconvert() = py::none(),
+            py::arg("msaa") = true, py::arg("postprocess") = true)
         .def(
             "read_rgb_pixels",
             [](App& self, bool flipY) {

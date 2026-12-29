@@ -19,6 +19,8 @@ namespace Backend {
 // Owns Dawn device/queue and an optional native surface behind the common RHI.
 class WebGPUDevice : public GraphicsDevice {
   private:
+    friend class WebGPUFramebuffer;
+    void readColorBytes(Texture* source, const ColorReadback& readback);
     struct Impl;
     std::unique_ptr<Impl> _impl;
     bool _validationEnabled = false;
@@ -40,6 +42,10 @@ class WebGPUDevice : public GraphicsDevice {
 #endif
     void shutdown() override;
     BackendType getBackendType() const override { return BackendType::WebGPU; }
+#if defined(KANGENGINE_USE_CUDA) && defined(KANGENGINE_USE_WEBGPU) && defined(__linux__)
+    bool supportsCudaImageBatch() const override;
+    std::unique_ptr<CudaImageOutput> createCudaImageOutput(int deviceId) override;
+#endif
     bool supportsCompute() const override;
     void setValidationEnabled(bool enabled) override;
     bool isValidationEnabled() const override { return _validationEnabled; }
@@ -113,7 +119,6 @@ class WebGPUDevice : public GraphicsDevice {
     std::unique_ptr<BindGroup>
     createBindGroup(const BindGroupDesc& desc) override;
     TextureReadback readTexture(TextureView* view) override;
-    std::vector<uint8_t> readColorBytes(Texture* source, bool flipY, bool withAlpha);
     std::unique_ptr<PixelReadback>
     requestPixelReadback(TextureView* view) override;
     bool supportsImageReadback() const override;

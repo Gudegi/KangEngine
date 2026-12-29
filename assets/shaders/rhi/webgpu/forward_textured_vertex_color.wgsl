@@ -14,6 +14,7 @@
     input: Vertex,
     @builtin(front_facing) front: bool
 ) -> @location(0) vec4f {
+    selectView(input);
     let color = input.color * textureSample(tex1, materialSampler, input.uv);
     if (i32(params.y + .5) == 1 && color.a < params.z) {
         discard;

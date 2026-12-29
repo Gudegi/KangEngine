@@ -27,8 +27,6 @@ class ShadowPass : public RenderPassBase {
     };
     struct PreparedDraws {
         std::vector<PreparedDraw> draws;
-        std::vector<std::unique_ptr<Backend::TextureView>> ownedViews;
-        std::vector<std::unique_ptr<Backend::BindGroup>> ownedBindGroups;
     };
 
     void createPipeline(bool skinned, bool alphaMask, bool doubleSided,
@@ -37,8 +35,12 @@ class ShadowPass : public RenderPassBase {
                                            bool doubleSided) const;
     void initializeResources(Backend::Buffer* shadowBuffer,
                              ShaderLibrary& shaderLibrary);
-    PreparedDraws prepare(const std::vector<MeshInstancer*>& casters,
-                          Backend::Texture* whiteTexture);
+    const PreparedDraws& prepare(const std::vector<MeshInstancer*>& casters,
+                          Backend::Texture* whiteTexture, bool tiled = false);
+    Backend::RenderTarget* tileDepthTarget(int cascade, int width, int height);
+    Backend::Texture* tileDepthTexture(int cascade) const {
+        return _tiles[cascade].framebuffer->getDepthTexture();
+    }
     void releaseBatch(const MeshInstancer& inst);
     void record(Backend::RenderPassEncoder& pass,
                 const PreparedDraws& prepared) const;
@@ -68,6 +70,25 @@ class ShadowPass : public RenderPassBase {
     static size_t index(bool skinned, bool alphaMask, bool doubleSided);
 
     std::array<std::unique_ptr<Backend::GraphicsPipeline>, 8> _pipelines;
+    void setShader(Backend::GraphicsPipelineDesc& desc, bool skin, bool alpha, bool tiled);
+    Backend::GraphicsPipeline* tilePipeline(bool skin, bool alpha, bool doubleSided);
+    void createDepthTarget(Backend::Framebuffer* framebuffer, const std::string& label,
+                           std::unique_ptr<Backend::TextureView>& view,
+                           std::unique_ptr<Backend::RenderTarget>& target);
+    struct AlphaBinding {
+        uint64_t textureId = 0;
+        std::unique_ptr<Backend::TextureView> view;
+        std::unique_ptr<Backend::BindGroup> group;
+    };
+    std::unordered_map<const MeshInstancer*, AlphaBinding> _alphaBindings;
+    PreparedDraws _prepared;
+    std::array<std::unique_ptr<Backend::GraphicsPipeline>, 8> _tilePipelines;
+    struct TileTarget {
+        std::unique_ptr<Backend::Framebuffer> framebuffer;
+        std::unique_ptr<Backend::TextureView> view;
+        std::unique_ptr<Backend::RenderTarget> target;
+    };
+    std::array<TileTarget, MaxCascades> _tiles;
     ShaderLibrary* _shaderLibrary = nullptr;
     std::array<std::unique_ptr<Backend::BindGroupLayout>, 4> _groupLayouts;
     std::unique_ptr<Backend::BindGroupLayout> _alphaGroupLayout;

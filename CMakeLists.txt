@@ -298,6 +298,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 if(KANGENGINE_HAS_CUDA)
     target_sources(engine_core PRIVATE
+        ${SRC_DIR}/engine/graphics/backend/base/cuda_image_kernels.cu
         ${SRC_DIR}/sim/gpu_transform_kernels.cu
         ${SRC_DIR}/physics/physics_gpu_system_kernels.cu
     )

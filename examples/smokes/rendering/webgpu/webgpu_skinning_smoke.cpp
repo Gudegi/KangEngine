@@ -59,6 +59,15 @@ std::vector<RenderImage> render(Backend::BackendType backend) {
     renderer.settings().background.backgroundColor = {0, 0, 0, 1};
     app.getRasterizer()->setShadowDistance(0);
 
+    std::vector<Scene::RenderCameraSource> cameras(1);
+    cameras[0].world[3].z = 4;
+    auto captureDepth = [&] {
+        std::vector<float> depth(64 * 64);
+        CameraSurfaces outputs{depth.data(), nullptr, nullptr, depth.size()};
+        renderer.renderViews(nullptr, {cameras, 64, 64, UpAxis::Y, nullptr, 0,
+                                       {}, false, false, outputs});
+        return depth;
+    };
     std::vector<RenderImage> images;
     for (int variant = 0; variant < 12; ++variant) {
         Scene::SkinnedMeshData skin;
@@ -89,6 +98,7 @@ std::vector<RenderImage> render(Backend::BackendType backend) {
                        glm::rotate(glm::mat4(1), .4f, glm::vec3(0, 1, 0));
         app.updateRenderableSkinningMatrices(handle, bones);
         const auto posed = capture(app);
+        const auto posedDepth = captureDepth();
         require(difference(initial, posed) > 1,
                 "bone update did not move rendered vertices");
         images.push_back(posed);
@@ -109,6 +119,11 @@ std::vector<RenderImage> render(Backend::BackendType backend) {
         app.addRenderable(owned, expected);
         require(difference(posed, capture(app)) < .15,
                 "GPU skinning differs from CPU-posed mesh");
+        const auto referenceDepth = captureDepth();
+        require(*std::max_element(posedDepth.begin(), posedDepth.end()) > 3 &&
+                    std::equal(posedDepth.begin(), posedDepth.end(), referenceDepth.begin(),
+                               [](float a, float b) { return std::abs(a - b) < 1e-4f; }),
+                "skinned camera depth differs from CPU-posed mesh");
         app.setWireframe(true);
         require(difference(wire, capture(app)) < .15,
                 "wireframe skinning differs from CPU-posed mesh");

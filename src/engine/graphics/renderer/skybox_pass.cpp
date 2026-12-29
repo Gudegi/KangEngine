@@ -74,10 +74,7 @@ void SkyboxPass::initializeResources(Backend::BindGroupLayout* frameLayout,
     vertexLayout.attributes = {{Backend::VertexFormat::Float32x3, 0, 0}};
     Backend::GraphicsPipelineDesc pipelineDesc;
     pipelineDesc.label = "skybox_pipeline";
-    pipelineDesc.shader = _shaderLibrary->loadGraphics(
-        _device->getBackendType(), KE::getAssetPath("shaders/rhi/gl/skybox.vs"),
-        KE::getAssetPath("shaders/rhi/gl/skybox.fs"),
-        KE::getAssetPath("shaders/rhi/webgpu/skybox.wgsl"));
+    pipelineDesc.shader = shader(false);
     pipelineDesc.pipelineLayout = _pipelineLayout.get();
     pipelineDesc.vertexBuffers = {vertexLayout};
     pipelineDesc.primitive.cullMode = Backend::CullMode::None;
@@ -128,17 +125,38 @@ void SkyboxPass::rebuildBinding(UpAxis upAxis) {
     _textureBindGroup = _device->createBindGroup(groupDesc);
 }
 
+Backend::ShaderDesc SkyboxPass::shader(bool tiled) {
+    std::vector<std::string> flags;
+    if (tiled)
+        flags.push_back("KE_TILED");
+    return _shaderLibrary->loadGraphics(
+        _device->getBackendType(), KE::getAssetPath("shaders/rhi/gl/skybox.vs"),
+        KE::getAssetPath("shaders/rhi/gl/skybox.fs"),
+        KE::getAssetPath("shaders/rhi/webgpu/skybox.wgsl"), flags);
+}
+
 void SkyboxPass::record(Backend::RenderPassEncoder& pass,
-                        Backend::BindGroup* frameBindGroup) const {
+                        Backend::BindGroup* frameBindGroup, int tiles,
+                        const Backend::RenderTarget& target) {
     if (!ready())
         return;
-    pass.setPipeline(_pipeline.get());
+    const auto format = target.getColorFormat(0);
+    const int variant = int(tiles != 0) + 2 * (target.getSampleCount() == 1) +
+                        4 * (format != Backend::TextureFormat::RGBA16Float);
+    if (variant && !_variants[variant]) {
+        auto desc = _pipeline->getDesc();
+        desc.shader = shader(tiles != 0);
+        desc.sampleCount = target.getSampleCount();
+        desc.colorTargets[0].format = format;
+        _variants[variant] = _device->createGraphicsPipeline(desc);
+    }
+    pass.setPipeline(variant ? _variants[variant].get() : _pipeline.get());
     pass.setBindGroup(0, frameBindGroup);
     pass.setBindGroup(1, _paramsBindGroup.get());
     pass.setBindGroup(3, _textureBindGroup.get());
     pass.setVertexBuffer(0, _vertexBuffer.get());
     pass.setIndexBuffer(_indexBuffer.get(), Backend::IndexFormat::Uint32);
-    pass.drawIndexed(36);
+    pass.drawIndexed(36, tiles ? tiles : 1);
 }
 
 } // namespace KE

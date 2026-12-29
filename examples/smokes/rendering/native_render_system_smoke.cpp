@@ -352,6 +352,10 @@ void checkSceneBatchReuse(Backend::GraphicsDevice& device) {
         camera.getProjMatrix() * camera.getViewMatrix());
     batch.applyFrustumCulling(&frustum);
     require(batch.visibleCount() == 1, "test camera did not cull one instance");
+    batch.restoreCulledInstances();
+    require(batch.visibleCount() == 2 && update() == 0,
+            "next camera lost a culled instance or synchronized it twice");
+    batch.applyFrustumCulling(&frustum);
     require(update() > 0 && batch.visibleCount() == 2,
             "cached batch did not restore culled instances before shadows");
     camera.init({200, 0, 4}, {200, 0, 0}, UpAxis::Y);
@@ -361,6 +365,16 @@ void checkSceneBatchReuse(Backend::GraphicsDevice& device) {
     require(batch.visibleCount() == 0 && update() > 0 &&
                 batch.visibleCount() == 2,
             "fully culled scene batch did not recover");
+
+    instances.transforms[1][3].x = 0.5f;
+    ++instances.version;
+    update();
+    auto profile = device.profileContext();
+    profile->beginFrame(1, 1, Backend::BackendType::OpenGL);
+    batch.applyFrustumCulling(&frustum);
+    require(profile->endFrame()->counters.bufferUploadBytes == 0 &&
+                batch.visibleCount() == 2,
+            "an all-visible camera uploaded unchanged instance data");
 
     instances.colors[1].a = 0.5f;
     ++instances.version;

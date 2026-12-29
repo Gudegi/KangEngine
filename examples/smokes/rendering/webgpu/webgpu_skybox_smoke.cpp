@@ -1,4 +1,5 @@
 #include "engine/core/app/app.hpp"
+#include "engine/scene/render/render_scene_data.hpp"
 #include <stb_image_write.h>
 #include <algorithm>
 #include <chrono>
@@ -89,6 +90,21 @@ std::vector<RenderImage> render(Backend::BackendType backend,
                      (layout == 1 ? "horizontal.png" : "vertical.png"))
                         .string(),
                     axis);
+            if (layout == 0) {
+                std::vector<Scene::RenderCameraSource> cameras(2);
+                cameras[1].world[0].x = cameras[1].world[2].z = -1.f;
+                std::vector<uint8_t> rgb(2 * 64 * 64 * 3);
+                auto capture = [&](bool tiled) {
+                    renderer.renderViews(nullptr, {cameras, 64, 64, axis, rgb.data(), rgb.size(),
+                                                   {}, false, false, {}, {}, tiled});
+                };
+                capture(false);
+                const auto reference = rgb;
+                capture(true);
+                for (size_t i = 0; i < rgb.size(); ++i)
+                    require(std::abs(int(rgb[i]) - reference[i]) <= 1,
+                            "skybox tile used the wrong orientation or viewport");
+            }
             const glm::vec3 directions[] = {{1, 0, 0},       {-1, 0, 0},
                                             {.02f, 1, .02f}, {.02f, -1, .02f},
                                             {0, 0, 1},       {0, 0, -1}};

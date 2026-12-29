@@ -24,6 +24,7 @@ struct Material {
     input: Vertex,
     @builtin(front_facing) front: bool
 ) -> @location(0) vec4f {
+    selectView(input);
     var texel = vec4f(1);
     if (material.flags.x > .5) {
         texel = textureSample(tex1, materialSampler, input.uv);
@@ -40,7 +41,7 @@ struct Material {
     let n = normalAt(input, front,
                      textureSample(tex4, materialSampler, input.uv).xyz,
                      material.flags.w > .5);
-    let l = normalize(lights.direction.xyz);
+    let l = normalize(lightInView(lights.direction.xyz, 0.0));
     let h = normalize(l + normalize(-input.viewPosition));
     var specular = material.specularMode.rgb;
     if (material.flags.y > .5) {

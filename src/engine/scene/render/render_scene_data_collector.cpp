@@ -213,21 +213,26 @@ RenderSceneDataCollector::resolve(RenderInstanceId id) const {
     return nullptr;
 }
 
-RenderSceneFrame
-RenderSceneDataCollector::collect(SceneBackend& scene,
-                                  const SceneResourceManager& resources,
-                                  const std::string& cameraPath) {
+RenderCameraSource RenderSceneDataCollector::collectCamera(
+    SceneBackend& scene, const std::string& cameraPath) {
     auto* camera = scene.getPrimAtPath(cameraPath);
     auto projection = camera ? camera->getCameraComponent() : nullptr;
     if (!projection || !camera->isActiveInHierarchy() ||
         projection->projectionType() != CameraProjectionType::Perspective)
         throw std::invalid_argument(
-            "SceneRenderer requires an active perspective camera");
+            "Expected an active perspective camera at " + cameraPath);
 
+    return {camera->computeModelMatrix(), projection->verticalFovDegrees(),
+            projection->nearPlane(), projection->farPlane()};
+}
+
+RenderSceneFrame
+RenderSceneDataCollector::collect(SceneBackend& scene,
+                                  const SceneResourceManager& resources,
+                                  const std::string& cameraPath) {
+    auto camera = collectCamera(scene, cameraPath);
     auto frame = collectScene(scene, resources, nullptr);
-    frame.camera = {camera->computeModelMatrix(),
-                    projection->verticalFovDegrees(), projection->nearPlane(),
-                    projection->farPlane()};
+    frame.camera = camera;
     return frame;
 }
 

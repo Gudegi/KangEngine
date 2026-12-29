@@ -20,6 +20,7 @@ namespace KE {
 
 class Camera;
 namespace Scene {
+struct RenderCameraSource;
 struct RenderSceneFrame;
 struct RenderLightData;
 struct RenderMeshData;
@@ -43,6 +44,71 @@ struct RenderBackendCapabilities {
     bool cpuInstanceTransformsInput = false;
     bool skinning = false;
     bool asyncImageReadback = false;
+    // Synchronous, same-scene perspective views with packed host RGB8 output.
+    bool multiViewRgb = false;
+    // Both color and shadow passes can restrict instance rows per view.
+    bool viewEnvironments = false;
+    // A capture can skip shadows without changing viewport settings.
+    bool viewShadows = false;
+    // Straight-alpha RGBA8 with a transparent background.
+    bool multiViewRgba = false;
+    // Raw first-surface depth, world normals and instance IDs.
+    bool viewSurfaces = false;
+    // Native camera batches can write caller-owned CUDA arrays.
+    bool viewCuda = false;
+    // Independent camera viewports can share a render target.
+    bool viewTiles = false;
+
+    void requireCameraOutputs(bool color, bool surfaces, bool cuda) const {
+        if (cuda && !viewCuda)
+            throw std::runtime_error("Render backend does not support CUDA camera output");
+        if (surfaces && !viewSurfaces)
+            throw std::runtime_error("Render backend does not support camera surface outputs");
+        if (color && !multiViewRgb)
+            throw std::runtime_error("Render backend does not support multi-view RGB");
+    }
+};
+
+struct CameraSurfaces {
+    float* depth = nullptr;
+    float* normals = nullptr;
+    int32_t* segmentation = nullptr;
+    // Total pixels across all cameras, with three floats per normal.
+    size_t pixelCount = 0;
+
+    explicit operator bool() const { return depth || normals || segmentation; }
+};
+
+struct CameraCudaStream {
+    int deviceId = -1;
+    uint64_t handle = 0;
+    explicit operator bool() const { return deviceId >= 0; }
+};
+
+// Host writes complete on return. CUDA destinations must live until their
+// stream finishes. Camera order determines the top-down output order.
+struct RenderViewBatch {
+    RenderViewBatch(const std::vector<Scene::RenderCameraSource>& cameras,
+                    int width, int height, UpAxis upAxis, uint8_t* pixels,
+                    size_t bytes, const std::vector<int>& envIds = {},
+                    bool shadows = true, bool withAlpha = false,
+                    CameraSurfaces surfaces = {}, CameraCudaStream cuda = {}, bool tiled = false,
+                    bool msaa = true, bool postprocess = true);
+    const Scene::RenderCameraSource* const cameras;
+    const size_t count;
+    const int width, height;
+    const UpAxis upAxis;
+    uint8_t* const pixels;
+    const size_t imageBytes;
+    // One nonnegative environment ID per camera, or null for the full scene.
+    const int* const envIds;
+    // True respects the renderer's configured shadow distance.
+    const bool shadows;
+    const bool withAlpha;
+    const CameraSurfaces surfaces;
+    const CameraCudaStream cuda;
+    const bool tiled;
+    const bool msaa, postprocess;
 };
 
 struct SceneBatchState {
@@ -168,6 +234,10 @@ class RenderBackend {
     virtual void syncFrame(const glm::mat4& view,
                            const glm::mat4& projection) = 0;
     virtual void prepareFrame(Camera& camera, UpAxis upAxis) = 0;
+    // One synchronized scene. Leave presentation, selection and picks alone.
+    virtual void renderViews(const RenderViewBatch&) {
+        throw std::runtime_error("Render backend does not support multi-view RGB");
+    }
     virtual void beginFrame() = 0;
     virtual void renderScene(const glm::mat4& view, const glm::mat4& projection,
                              bool wireframe) = 0;

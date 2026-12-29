@@ -9,7 +9,7 @@ without talking directly to the pybind class.
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import Future
 from functools import cached_property
 from pathlib import Path
@@ -30,6 +30,10 @@ from .capture import CaptureResult
 from .playback_controller import PlaybackController
 
 if TYPE_CHECKING:
+    import numpy as np
+    import torch
+    from numpy.typing import NDArray
+
     from ..asset import AssetJob, AssetManager
     from ..visual import SkinVisual
     from .mcp.scenario import McpScenarioTarget
@@ -222,6 +226,19 @@ class RenderablePrimView:
 
     def set_casts_shadow(self, enabled: bool = True):
         self._render_system.set_casts_shadow(self.component, bool(enabled))
+        return self
+
+    def segmentation_id(self, instance_idx: int = 0) -> int:
+        """Return the ID after capturing segmentation, using the original buffer row."""
+        return self._render_system.segmentation_id(self.component, instance_idx)
+
+    def set_view_environments(self, env_ids: Sequence[int]) -> RenderablePrimView:
+        """Set camera membership by original buffer row, or pass [] to share.
+
+        SceneGraph prims accept one ID. ExternalBuffer batches accept one
+        nonnegative ID per transform. IDs may repeat and need not be sorted.
+        """
+        self._render_system.set_view_environments([self.component], env_ids)
         return self
 
     def set_alpha_mode(self, mode, cutoff: float = 0.5):
@@ -2096,6 +2113,58 @@ class App(_NativeApp):
         if self._web_session is not None and not self.should_close():
             self._web_session.after_frame()
         return result
+
+    def render_camera_batch(
+        self, camera_paths: Sequence[str], *, out: NDArray[np.uint8] | torch.Tensor | None = None,
+        depth: NDArray[np.float32] | torch.Tensor | None = None,
+        normals: NDArray[np.float32] | torch.Tensor | None = None,
+        segmentation: NDArray[np.int32] | torch.Tensor | None = None,
+        env_ids: Sequence[int] | None = None, shadows: bool = True, tiled: bool = False,
+        optical_poses: NDArray[np.float32] | None = None,
+        msaa: bool = True, postprocess: bool = True,
+    ) -> None:
+        """Capture color and/or visible surfaces on the App thread between frames.
+
+        Supply writable C-contiguous NumPy arrays or contiguous CUDA tensors
+        on the rendering GPU. Supply at least one output. All outputs must have
+        the same [views, height, width] prefix, top-down rows and disjoint storage.
+        Surface outputs require ``view_surfaces`` and use zero for background.
+        NumPy writes complete on return. CUDA writes require ``view_cuda`` and
+        are ordered on the current Torch stream. Wait on that stream before
+        using the result on another stream. Use outside CUDA graph capture.
+        The call preserves the viewport and simulation clock.
+
+        Args:
+            camera_paths: Active perspective camera paths in output order.
+            optical_poses: Optional contiguous CPU float32 array [views, 7] of
+                world positions XYZ and unit quaternions XYZW. Local axes are
+                +X right, +Y down and +Z forward. Overrides poses for this call
+                only. Repeat a path to share its lens across multiple mounts.
+            out: Reusable uint8 color output with top-down rows.
+                Use [views, height, width, 3] for RGB or [views, height, width, 4]
+                for straight-alpha RGBA on a transparent background. RGBA
+                requires the ``multi_view_rgba`` capability.
+            depth: Float32 [views, height, width] positive optical-axis depth
+                in scene units (meters for a meter-scale scene).
+            normals: Float32 [views, height, width, 3] world-space unit face normals.
+            segmentation: Int32 [views, height, width] render instance IDs.
+            env_ids: One environment ID per camera. Include matching and shared
+                objects in both color and shadows. None renders the full scene.
+                Requires the ``view_environments`` capability.
+            shadows: Follow the renderer's shadow settings by default. False
+                skips the shadow pass for all views in this call and requires
+                the ``view_shadows`` capability.
+            msaa: Use 4× multisampling for color. False uses one sample.
+            postprocess: Apply viewer color processing. False writes clamped
+                linear RGB8 without exposure, tone mapping, gamma or bloom.
+                Straight-alpha RGBA requires postprocessing.
+            tiled: Share geometry draws across views on renderers with ``view_tiles``.
+                Shapes and order stay the same. Group sizes depend on resolution,
+                outputs and shadows. Tile placement can slightly change depth,
+                normals, edge coverage and shadow filtering.
+        """
+        self._render_views(camera_paths, out, env_ids, shadows, depth, normals, segmentation,
+                           tiled, optical_poses, msaa, postprocess)
 
     def close(self):
         """Finalize App services and release graphics resources on the owner thread.

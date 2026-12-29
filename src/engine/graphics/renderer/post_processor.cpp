@@ -87,8 +87,7 @@ void PostProcessor::rebuildToneMapOutputTarget() {
         _device->createTextureView(_outputFBO->getColorTexture(), viewDesc);
     Backend::RenderPassDesc passDesc;
     passDesc.label = "tone_map_pass";
-    passDesc.colorAttachments = {{_toneMapOutputView.get(), nullptr,
-                                  Backend::LoadOp::Clear,
+    passDesc.colorAttachments = {{_toneMapOutputView.get(), nullptr, Backend::LoadOp::Clear,
                                   Backend::StoreOp::Store,
                                   {0.0f, 0.0f, 0.0f, 1.0f}}};
     _toneMapOutputTarget = _device->createRenderTarget(passDesc);
@@ -405,10 +404,12 @@ void PostProcessor::ensureBloomCompositeBindings(Backend::Texture* scene,
 
 void PostProcessor::process(Backend::Texture* src, float gamma,
                             ToneMapMode toneMapMode, float tonemapExposure,
-                            const BloomConfig& bloom, float exposure, bool straightAlpha) {
+                            const BloomConfig& bloom, float exposure, bool straightAlpha, int tileRows,
+                            Backend::CommandEncoder* shared) {
     if (!src || _width <= 0 || _height <= 0)
         return;
 
+    _tileRows = tileRows;
     Backend::Texture* HDRSource = src;
     if (bloom.enabled) {
         ensureBloomBuffers(bloom);
@@ -422,13 +423,13 @@ void PostProcessor::process(Backend::Texture* src, float gamma,
     }
 
     renderToneMapPass(HDRSource, gamma, toneMapMode, tonemapExposure, exposure,
-                      straightAlpha);
+                      straightAlpha, shared);
 }
 
 void PostProcessor::ensureBloomBuffers(const BloomConfig& bloom) {
     const int downsample = std::max(1, bloom.downsample);
     const int width = std::max(1, _width / downsample);
-    const int height = std::max(1, _height / downsample);
+    const int height = std::max(1, _height / _tileRows / downsample) * _tileRows;
 
     if (!_bloomPingPongFBO[0] || !_bloomPingPongFBO[1] || !_bloomCompositeFBO) {
         Backend::FramebufferDesc bloomDesc;
@@ -521,6 +522,7 @@ Backend::Texture* PostProcessor::renderBloomBlurPass(Backend::Texture* src,
         const size_t targetIndex = horizontal ? 1 : 0;
         BlurParams params;
         params.values.x = horizontal ? 1.0f : 0.0f;
+        params.values.y = float(_tileRows);
         _blurParamsBuffer->setData(&params, sizeof(params));
         auto encoder = _device->createCommandEncoder();
         auto pass = encoder->beginRenderPass(
@@ -552,6 +554,7 @@ void PostProcessor::renderBloomCompositePass(Backend::Texture* scene,
         _device->profileContext()->cpuScope("render/post/bloom/composite");
     BloomCompositeParams params;
     params.values.x = intensity;
+    params.values.y = float(_tileRows);
     _bloomCompositeParamsBuffer->setData(&params, sizeof(params));
     auto encoder = _device->createCommandEncoder();
     auto pass = encoder->beginRenderPass(
@@ -569,7 +572,7 @@ void PostProcessor::renderBloomCompositePass(Backend::Texture* scene,
 void PostProcessor::renderToneMapPass(Backend::Texture* src, float gamma,
                                       ToneMapMode toneMapMode,
                                       float tonemapExposure, float exposure,
-                                      bool straightAlpha) {
+                                      bool straightAlpha, Backend::CommandEncoder* shared) {
     if (!src || !_toneMapOutputTarget || _width <= 0 || _height <= 0)
         return;
     ensureToneMapBindings(src);
@@ -581,7 +584,8 @@ void PostProcessor::renderToneMapPass(Backend::Texture* src, float gamma,
                   static_cast<float>(toneMapMode), tonemapExposure, exposure);
     _toneMapParamsBuffer->setData(&params, sizeof(params));
 
-    auto encoder = _device->createCommandEncoder();
+    auto local = shared ? nullptr : _device->createCommandEncoder();
+    auto* encoder = shared ? shared : local.get();
     auto pass =
         encoder->beginRenderPass(_toneMapOutputTarget.get(),
                                  _device->profilePass("render/post/tone_map"));
@@ -590,8 +594,10 @@ void PostProcessor::renderToneMapPass(Backend::Texture* src, float gamma,
                            static_cast<uint32_t>(_height),
                            _toneMapBindGroup.get());
     pass->end();
-    auto commands = encoder->finish();
-    _device->submit(*commands);
+    if (local) {
+        auto commands = encoder->finish();
+        _device->submit(*commands);
+    }
 }
 
 Backend::Texture* PostProcessor::getResult() {
@@ -638,6 +644,8 @@ void PostProcessor::resize(int width, int height) {
         _bloomCompositeOutputView.reset();
         return;
     }
+    _toneMapOutputTarget.reset();
+    _toneMapOutputView.reset();
     _outputFBO->resize(width, height);
     rebuildToneMapOutputTarget();
     if (_bloomCompositeFBO) {
@@ -645,22 +653,6 @@ void PostProcessor::resize(int width, int height) {
         _bloomCompositeOutputView.reset();
         _bloomCompositeFBO->resize(width, height);
         rebuildBloomCompositeOutputTarget();
-    }
-    if (_bloomPingPongFBO[0] && _bloomPingPongFBO[1]) {
-        const int width = std::max(1, _width / std::max(1, _bloomDownsample));
-        const int height = std::max(1, _height / std::max(1, _bloomDownsample));
-        _brightExtractOutputTarget.reset();
-        _brightExtractOutputView.reset();
-        for (auto& target : _blurOutputTargets)
-            target.reset();
-        for (auto& view : _blurOutputViews)
-            view.reset();
-        _bloomPingPongFBO[0]->resize(width, height);
-        _bloomPingPongFBO[1]->resize(width, height);
-        _bloomWidth = width;
-        _bloomHeight = height;
-        rebuildBrightExtractOutputTarget();
-        rebuildBlurOutputTargets();
     }
 }
 

@@ -86,6 +86,13 @@ def check_python_readback():
     ], dtype=np.uint8)
 
     class ImageAdapter:
+        def render_views(self, frame, out):
+            assert not {"camera", "selection", "pick"}.intersection(frame)
+            assert [camera["vertical_fov"] for camera in frame["cameras"]] == [40, 60]
+            assert "batches" in frame
+            out[0] = 10
+            out[1] = 20
+
         def render(self, frame):
             assert "_snapshot" not in frame
             return pixels
@@ -106,6 +113,34 @@ def check_python_readback():
         else:
             raise AssertionError("readback before a completed frame succeeded")
         app.draw_frame()
+        assert app.get_renderer().capabilities["multi_view_rgb"]
+        assert not app.get_renderer().capabilities["multi_view_rgba"]
+        assert not app.get_renderer().capabilities["view_surfaces"]
+        assert not app.get_renderer().capabilities["view_cuda"]
+        assert not app.get_renderer().capabilities["view_environments"]
+        assert not app.get_renderer().capabilities["view_shadows"]
+        for name, fov in (("/a", 40), ("/b", 60)):
+            camera = app.scene.define_prim(name, ke.scene.PrimType.CAMERA)
+            camera.add_camera_component().set_perspective(fov, 0.1, 100)
+        out = np.zeros((2, 4, 8, 3), dtype=np.uint8)
+        rgba = np.zeros((2, 4, 8, 4), dtype=np.uint8)
+        with np.testing.assert_raises_regex(RuntimeError, "multi-view RGBA"):
+            app.render_camera_batch(["/a", "/b"], out=rgba)
+        assert not rgba.any()
+        depth = np.zeros(out.shape[:3], np.float32)
+        with np.testing.assert_raises_regex(RuntimeError, "surface outputs"):
+            app.render_camera_batch(["/a", "/b"], out=out, depth=depth)
+        assert not depth.any()
+        with np.testing.assert_raises_regex(RuntimeError, "environment isolation"):
+            app.render_camera_batch(["/a", "/b"], env_ids=[1, 2], out=out)
+        assert not app.get_renderer().capabilities["view_tiles"]
+        with np.testing.assert_raises_regex(RuntimeError, "tiled camera"):
+            app.render_camera_batch(["/a", "/b"], out=out, tiled=True)
+        with np.testing.assert_raises_regex(RuntimeError, "disable shadows"):
+            app.render_camera_batch(["/a", "/b"], out=out, shadows=False)
+        assert not out.any()
+        app.render_camera_batch(["/a", "/b"], out=out)
+        assert (out[0] == 10).all() and (out[1] == 20).all()
         pixels[:] = 255
         for flip in (True, False):
             image = expected if flip else expected[::-1]
@@ -196,6 +231,22 @@ def main():
         assert hit.hit and hit.prim.get_path() == "/group/cube"
 
         if args.renderer == "ovrtx":
+            assert not app.get_renderer().capabilities["multi_view_rgb"]
+            assert not app.get_renderer().capabilities["multi_view_rgba"]
+            assert not app.get_renderer().capabilities["view_surfaces"]
+            assert not app.get_renderer().capabilities["view_cuda"]
+            with np.testing.assert_raises_regex(RuntimeError, "surface outputs"):
+                app.render_camera_batch(["/a"], depth=np.empty((1, 2, 2), np.float32))
+            assert not app.get_renderer().capabilities["view_environments"]
+            assert not app.get_renderer().capabilities["view_shadows"]
+            assert not app.get_renderer().capabilities["view_tiles"]
+            saved = app.read_rgb_pixels()
+            out = np.zeros((2, 4, 8, 3), np.uint8)
+            for shadows in (True, False):
+                with np.testing.assert_raises_regex(RuntimeError, "multi-view RGB"):
+                    app.render_camera_batch(["/a", "/b"], env_ids=[1, 2], out=out, shadows=shadows)
+            assert not out.any()
+            np.testing.assert_array_equal(app.read_rgb_pixels(), saved)
             try:
                 app.set_gamma(2.2)
             except RuntimeError as error:

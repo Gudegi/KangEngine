@@ -119,19 +119,7 @@ void ShadowPass::initializeResources(Backend::Buffer* shadowBuffer,
             for (bool doubleSided : {false, true}) {
                 Backend::GraphicsPipelineDesc desc;
                 desc.label = "shadow_rhi_pipeline";
-                std::vector<std::string> defines;
-                if (skin)
-                    defines.push_back("KE_SKINNED");
-                if (alpha)
-                    defines.push_back("KE_ALPHA_MASK");
-                desc.shader = _shaderLibrary->loadGraphics(
-                    _device->getBackendType(),
-                    KE::getAssetPath(skin ? "shaders/rhi/gl/skinned_shadow.vs"
-                                          : "shaders/rhi/gl/shadow.vs"),
-                    KE::getAssetPath(alpha ? "shaders/rhi/gl/shadow.fs"
-                                           : "shaders/rhi/gl/depth_only.fs"),
-                    KE::getAssetPath("shaders/rhi/webgpu/shadow.wgsl"),
-                    defines);
+                setShader(desc, skin, alpha, false);
                 desc.pipelineLayout =
                     _pipelineLayouts[(skin ? 2u : 0u) | (alpha ? 1u : 0u)]
                         .get();
@@ -173,40 +161,71 @@ void ShadowPass::initializeResources(Backend::Buffer* shadowBuffer,
     _frameBindGroup = _device->createBindGroup(frameGroupDesc);
 }
 
-ShadowPass::PreparedDraws
+void ShadowPass::setShader(Backend::GraphicsPipelineDesc& desc, bool skin,
+                           bool alpha, bool tiled) {
+    std::vector<std::string> defines;
+    if (skin)
+        defines.push_back("KE_SKINNED");
+    if (alpha)
+        defines.push_back("KE_ALPHA_MASK");
+    if (tiled)
+        defines.push_back("KE_TILED");
+    desc.shader = _shaderLibrary->loadGraphics(
+        _device->getBackendType(),
+        KE::getAssetPath(skin ? "shaders/rhi/gl/skinned_shadow.vs"
+                              : "shaders/rhi/gl/shadow.vs"),
+        KE::getAssetPath(alpha ? "shaders/rhi/gl/shadow.fs"
+                               : "shaders/rhi/gl/depth_only.fs"),
+        KE::getAssetPath("shaders/rhi/webgpu/shadow.wgsl"),
+        defines);
+}
+
+Backend::GraphicsPipeline* ShadowPass::tilePipeline(bool skin, bool alpha, bool doubleSided) {
+    auto& pipeline = _tilePipelines[index(skin, alpha, doubleSided)];
+    if (!pipeline) {
+        auto desc = pipelineFor(skin, alpha, doubleSided)->getDesc();
+        setShader(desc, skin, alpha, true);
+        TileInstances::setLayout(desc);
+        pipeline = _device->createGraphicsPipeline(desc);
+    }
+    return pipeline.get();
+}
+
+const ShadowPass::PreparedDraws&
 ShadowPass::prepare(const std::vector<MeshInstancer*>& casters,
-                     Backend::Texture* whiteTexture) {
-    PreparedDraws prepared;
+                     Backend::Texture* whiteTexture, bool tiled) {
+    auto& prepared = _prepared;
+    prepared.draws.clear();
     prepared.draws.reserve(casters.size());
-    prepared.ownedViews.reserve(casters.size());
-    prepared.ownedBindGroups.reserve(casters.size() * 2);
     for (MeshInstancer* inst : casters) {
         PreparedDraw draw;
         draw.instancer = inst;
         draw.skinned = inst->hasSkinning();
         draw.alphaMask = inst->alphaMode() == AlphaMode::Mask;
-        draw.pipeline =
-            pipelineFor(draw.skinned, draw.alphaMask, inst->isDoubleSided());
+        draw.pipeline = tiled
+            ? tilePipeline(draw.skinned, draw.alphaMask, inst->isDoubleSided())
+            : pipelineFor(draw.skinned, draw.alphaMask, inst->isDoubleSided());
         if (draw.alphaMask) {
             Backend::Texture* alphaTexture = inst->alphaMaskTexture();
             if (!alphaTexture)
                 alphaTexture = whiteTexture;
-            Backend::TextureViewDesc viewDesc;
-            viewDesc.format = alphaTexture->getFormat();
-            viewDesc.label = "shadow_alpha_view";
-            prepared.ownedViews.push_back(
-                _device->createTextureView(alphaTexture, viewDesc));
-            Backend::BindGroupDesc bindDesc;
-            bindDesc.layout = _alphaGroupLayout.get();
-            bindDesc.label = "shadow_alpha_bind_group";
-            bindDesc.entries = {
-                {0, nullptr, 0, 0, prepared.ownedViews.back().get(), nullptr},
-                {1, nullptr, 0, 0, nullptr, _alphaSampler.get()},
-                {2, inst->alphaParamsBuffer(), 0, sizeof(glm::vec4), nullptr,
-                 nullptr}};
-            prepared.ownedBindGroups.push_back(
-                _device->createBindGroup(bindDesc));
-            draw.alphaBindGroup = prepared.ownedBindGroups.back().get();
+            auto& binding = _alphaBindings[inst];
+            if (binding.textureId != alphaTexture->resourceId() || !binding.group) {
+                Backend::TextureViewDesc viewDesc;
+                viewDesc.format = alphaTexture->getFormat();
+                viewDesc.label = "shadow_alpha_view";
+                binding.view = _device->createTextureView(alphaTexture, viewDesc);
+                Backend::BindGroupDesc bindDesc;
+                bindDesc.layout = _alphaGroupLayout.get();
+                bindDesc.label = "shadow_alpha_bind_group";
+                bindDesc.entries = {
+                    {0, nullptr, 0, 0, binding.view.get(), nullptr},
+                    {1, nullptr, 0, 0, nullptr, _alphaSampler.get()},
+                    {2, inst->alphaParamsBuffer(), 0, sizeof(glm::vec4), nullptr, nullptr}};
+                binding.group = _device->createBindGroup(bindDesc);
+                binding.textureId = alphaTexture->resourceId();
+            }
+            draw.alphaBindGroup = binding.group.get();
         }
         if (draw.skinned) {
             auto& group = _skinBindGroups[inst];
@@ -228,13 +247,18 @@ ShadowPass::prepare(const std::vector<MeshInstancer*>& casters,
 
 void ShadowPass::releaseBatch(const MeshInstancer& inst) {
     _skinBindGroups.erase(&inst);
+    _alphaBindings.erase(&inst);
 }
 
 void ShadowPass::record(Backend::RenderPassEncoder& pass,
                         const PreparedDraws& prepared) const {
+    Backend::GraphicsPipeline* current = nullptr;
     for (const PreparedDraw& draw : prepared.draws) {
-        pass.setPipeline(draw.pipeline);
-        pass.setBindGroup(0, _frameBindGroup.get());
+        if (draw.pipeline != current) {
+            current = draw.pipeline;
+            pass.setPipeline(current);
+            pass.setBindGroup(0, _frameBindGroup.get());
+        }
         if (draw.skinBindGroup)
             pass.setBindGroup(2, draw.skinBindGroup);
         if (draw.alphaBindGroup)
@@ -275,37 +299,49 @@ void ShadowPass::initializeSampling() {
     _samplingParamsBuffer = _device->createBuffer(paramsDesc);
 }
 
+void ShadowPass::createDepthTarget(Backend::Framebuffer* framebuffer,
+                                   const std::string& label,
+                                   std::unique_ptr<Backend::TextureView>& view,
+                                   std::unique_ptr<Backend::RenderTarget>& target) {
+    Backend::Texture* depth =
+        framebuffer ? framebuffer->getDepthTexture() : nullptr;
+    if (!depth)
+        throw std::invalid_argument(
+            "ShadowPass depth target requires a depth texture");
+    Backend::TextureViewDesc viewDesc;
+    viewDesc.format = depth->getFormat();
+    viewDesc.aspect = Backend::TextureAspect::DepthOnly;
+    viewDesc.label = label + "_view";
+    view = _device->createTextureView(depth, viewDesc);
+    Backend::RenderPassDesc passDesc;
+    passDesc.label = label;
+    passDesc.depthStencilAttachment = Backend::DepthStencilAttachmentDesc{
+        view.get(), Backend::LoadOp::Clear, Backend::StoreOp::Store,
+        1.0f,       Backend::LoadOp::Load,  Backend::StoreOp::Store,
+        0};
+    target = _device->createRenderTarget(passDesc);
+}
+
+Backend::RenderTarget* ShadowPass::tileDepthTarget(int cascade, int width, int height) {
+    auto& tile = _tiles[cascade];
+    if (!tile.framebuffer || tile.framebuffer->getDepthTexture()->getWidth() != width ||
+        tile.framebuffer->getDepthTexture()->getHeight() != height) {
+        tile.target.reset();
+        tile.view.reset();
+        tile.framebuffer = _device->createFramebuffer({width, height, true, false, 0});
+        createDepthTarget(tile.framebuffer.get(), "shadow_tile_pass", tile.view, tile.target);
+    }
+    return tile.target.get();
+}
+
 void ShadowPass::initializeDepthTargets(
     Backend::Framebuffer* single,
     const std::array<Backend::Framebuffer*, MaxCascades>& cascades) {
     requireInitialized("initializing shadow depth targets");
-    auto createTarget = [&](Backend::Framebuffer* framebuffer,
-                            const std::string& label,
-                            std::unique_ptr<Backend::TextureView>& view,
-                            std::unique_ptr<Backend::RenderTarget>& target) {
-        Backend::Texture* depth =
-            framebuffer ? framebuffer->getDepthTexture() : nullptr;
-        if (!depth)
-            throw std::invalid_argument(
-                "ShadowPass depth target requires a depth texture");
-        Backend::TextureViewDesc viewDesc;
-        viewDesc.format = depth->getFormat();
-        viewDesc.aspect = Backend::TextureAspect::DepthOnly;
-        viewDesc.label = label + "_view";
-        view = _device->createTextureView(depth, viewDesc);
-        Backend::RenderPassDesc passDesc;
-        passDesc.label = label;
-        passDesc.depthStencilAttachment = Backend::DepthStencilAttachmentDesc{
-            view.get(), Backend::LoadOp::Clear, Backend::StoreOp::Store,
-            1.0f,       Backend::LoadOp::Load,  Backend::StoreOp::Store,
-            0};
-        target = _device->createRenderTarget(passDesc);
-    };
-
-    createTarget(single, "shadow_depth_pass", _singleDepthView,
+    createDepthTarget(single, "shadow_depth_pass", _singleDepthView,
                  _singleDepthTarget);
     for (size_t i = 0; i < cascades.size(); ++i)
-        createTarget(cascades[i], "shadow_cascade_pass_" + std::to_string(i),
+        createDepthTarget(cascades[i], "shadow_cascade_pass_" + std::to_string(i),
                      _cascadeDepthViews[i], _cascadeDepthTargets[i]);
 }
 

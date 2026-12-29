@@ -37,6 +37,7 @@ class SceneRenderBridge {
     size_t size() const { return _entries.size(); }
     bool contains(const Prim& prim) const;
     void collect();
+    void collectEnvironments(TransformSource source);
     // Queries may follow selection/visibility edits without a frame update.
     void refreshSelection();
     Prim* resolve(RenderInstanceId id) const;
@@ -52,6 +53,7 @@ class SceneRenderBridge {
     std::vector<Entry> _entries;
     std::unordered_set<const Prim*> _prims;
     std::vector<Prim*> _instancePrims;
+    std::shared_ptr<RenderEnvironmentRows> _environmentRows;
     RenderInstanceData _instances;
 };
 
