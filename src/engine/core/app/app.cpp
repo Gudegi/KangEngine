@@ -1014,6 +1014,35 @@ void App::updateAndDraw() { executeFrame(true); }
 
 void App::drawFrame() { executeFrame(false); }
 
+RenderImage App::captureUIFrame() {
+    requireFrameReady();
+    if (!_graphicsDevice || _hideUI)
+        throw std::runtime_error("Capture requires an initialized UI between frames");
+
+    // Windowless WebGPU already has a UI target. A hidden OpenGL context
+    // normally presents to its window, so redirect only the requested frame.
+    struct TemporaryTarget {
+        App* app;
+        ~TemporaryTarget() {
+            if (!app)
+                return;
+            app->_uiOutputTarget.reset();
+            app->_uiOutputView.reset();
+            app->_uiOutput.reset();
+        }
+    } temporary{_uiOutputTarget ? nullptr : this};
+    if (temporary.app)
+        rebuildUIOutput();
+    drawFrame();
+    if (!_uiOutputTarget)
+        throw std::runtime_error("UI closed during capture");
+    const int width = _uiOutputTarget->getWidth();
+    const int height = _uiOutputTarget->getHeight();
+    RenderImage image{width, height, std::vector<uint8_t>(size_t(width) * height * 4), 4};
+    _uiOutputTarget->readRgba8Into(0, image.pixels.data(), image.pixels.size(), 0, 1);
+    return image;
+}
+
 void App::requireFrameReady() const {
     requireOwnerThread();
     if (_closed || !_initialized)
@@ -1419,7 +1448,7 @@ void App::executeFrame(bool update, bool displayPaced) {
         }
     }
 
-    if (editorViewportMode && !_uiReadback) {
+    if (editorViewportMode && !_uiOutputTarget) {
         auto gpuClear =
             _graphicsDevice->profileExternalScope("render/ui_clear");
         auto target = _graphicsDevice->createPresentationTarget(
@@ -1441,7 +1470,7 @@ void App::executeFrame(bool update, bool displayPaced) {
     // Compose panels onto the window or the remote UI target.
     if (drawUI) {
         auto uiScope = profile.cpuScope("render/ui");
-        if (_uiReadback && !editorViewportMode) {
+        if (_uiOutputTarget && !editorViewportMode) {
             const bool topDown = presentedImageTopDown();
             ImGui::GetBackgroundDrawList()->AddImage(
                 uiTextureId(getPresentedTexture()), ImVec2(0, 0),

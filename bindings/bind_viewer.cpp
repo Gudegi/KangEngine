@@ -47,6 +47,7 @@
 #include <imgui_internal.h>
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -702,6 +703,15 @@ void bind_imgui(py::module& m) {
         if (hasImGuiFrame())
             EditorWidgets::propertyRow(label, value);
     }, py::arg("label"), py::arg("value"));
+    imgui.def("_plot_lines", [](const char* label, py::array_t<float, py::array::c_style> samples,
+                                int first) {
+        if (samples.ndim() != 1 || samples.size() > INT_MAX / 2 ||
+            first < 0 || first >= samples.size())
+            throw py::value_error("Expected a 1D sample ring and a valid first index");
+        if (hasImGuiFrame())
+            ImGui::PlotLines(label, samples.data(), static_cast<int>(samples.size()), first,
+                             nullptr, FLT_MAX, FLT_MAX, {-1.f, 3.f * ImGui::GetFontSize()});
+    }, py::arg("label"), py::arg("samples").noconvert(), py::arg("first") = 0);
     imgui.def("_key_summary", [](bool pose, const std::string& axes) {
         if (hasImGuiFrame())
             EditorWidgets::keySummary(pose, axes);
@@ -2541,6 +2551,15 @@ void bind_viewer(py::module& m) {
                 throw std::runtime_error("Render Result requires a UI graphics device");
             return device->createTexture(textureViewFromArray(pixels), Backend::SamplerDesc{});
         })
+        .def("_update_result_texture", [](App& app, Backend::Texture& texture, const py::array& pixels) {
+            auto* device = app.getGraphicsDevice();
+            if (!device)
+                throw std::runtime_error("Updating a preview requires a UI graphics device");
+            const auto image = textureViewFromArray(pixels);
+            if (image.channels != 4)
+                throw py::value_error("Preview updates require RGBA pixels");
+            device->uploadTextureRows(&texture, image, 0, image.height);
+        }, py::arg("texture"), py::arg("pixels").noconvert())
         .def("_capture_camera_output", [](App& app, const std::string& pngPath,
                                           bool transparent) -> py::object {
             auto* panel = cameraPanel(app);
@@ -3340,6 +3359,9 @@ void bind_viewer(py::module& m) {
              py::arg("width"), py::arg("height"),
              py::call_guard<py::gil_scoped_release>(),
              "Resize a windowless App between frames; update camera aspect.")
+        .def("_capture_ui_frame", [](App& app) {
+            return imageArray(app.captureUIFrame());
+        })
         .def("request_ui_image", &App::requestUIImage,
              py::call_guard<py::gil_scoped_release>(),
              "Capture a completed windowless UI frame, including panels. "

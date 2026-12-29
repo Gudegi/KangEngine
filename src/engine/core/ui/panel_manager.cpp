@@ -83,7 +83,9 @@ void PanelManager::scaleDPI(GLFWwindow* window) {
     if (width > 0 && pixels > 0)
         _fontDensity = float(pixels) / width;
 #elif defined(__linux__)
-    _dpiScale = getDPIScale(window);
+    // A hidden OpenGL context captures fixed-size images like windowless WebGPU.
+    if (glfwGetWindowAttrib(window, GLFW_VISIBLE))
+        _dpiScale = getDPIScale(window);
 #endif
 }
 

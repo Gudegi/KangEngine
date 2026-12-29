@@ -280,7 +280,9 @@ class NewtonInspectionSource:
         local_poses = model.shape_transform.numpy()
         flags = model.shape_flags.numpy()
         worlds = model.shape_world.numpy()
-        offsets = visualizer.world_offsets.numpy()
+        offsets = visualizer.world_offsets
+        if offsets is not None:
+            offsets = offsets.numpy()
         meshes = None
         mesh_payloads = {}
         shapes = {}
@@ -295,7 +297,7 @@ class NewtonInspectionSource:
                 continue
             local_pose = local_poses[idx].copy()
             actor = wp.transform_identity()
-            if worlds[idx] >= 0:
+            if offsets is not None and worlds[idx] >= 0:
                 actor = wp.transform(wp.vec3(*offsets[worlds[idx]]), wp.quat_identity())
             actor = wp.transform_multiply(visualizer.layer.xform, actor)
             shape = collision_shape(idx, kind, scales[idx], local_pose, model.shape_source)
@@ -459,7 +461,11 @@ class NewtonInspectionSource:
                         (i for i, ids in self.model.body_shapes.items() if shape_idx in ids),
                         -1,
                     )
-                return self._reference(body_idx, shape_idx), {}
+                # Camera-enabled batches already map render rows to worlds.
+                # For an ordinary viewport, resolve only the picked shape.
+                worlds = visualizer._view_environments.get(batch.name)
+                world = int(worlds[idx] if worlds is not None else wp.to_torch(self.model.shape_world)[shape_idx])
+                return self._reference(body_idx, shape_idx), {"env_id": world} if world >= 0 else {}
         return None, {}
 
     def pick(self, origin, direction, distance, statics, dynamics):

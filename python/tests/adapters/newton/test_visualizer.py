@@ -209,8 +209,8 @@ def test_inspector_colliders_com_and_state_swap(device):
         selection = SimpleNamespace(
             hit=True, prim=view.prim, instance_index=0, handle=0
         )
-        selected, _ = source.resolve_selection(selection)
-        assert selected.body_idx == root
+        selected, identity = source.resolve_selection(selection)
+        assert selected.body_idx == root and identity["env_id"] == 0
 
         # Ping-pong state buffers must not leave the inspector on the old pose.
         replacement = model.state()

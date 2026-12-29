@@ -423,6 +423,7 @@ class App {
     void processEvents();
     // Run render callbacks, capture, and present without polling or updating.
     void drawFrame();
+    RenderImage captureUIFrame();
     bool shouldClose();
     void requestClose();
     virtual void setup() {}     // 처음에 사용
