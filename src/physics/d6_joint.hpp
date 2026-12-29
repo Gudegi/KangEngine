@@ -81,6 +81,7 @@ class D6Joint {
         const D6JointConfig& config);
     bool valid() const;
     bool enabled() const { return valid() && _enabled && !broken(); }
+    const PhysicsWorld& world() const { requireValid(); return *_world; }
     bool broken() const;
     D6JointConfig config() const;
     void setMotion(D6Axis axis, D6Motion motion);

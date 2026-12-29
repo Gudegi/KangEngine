@@ -4,9 +4,10 @@ import torch as torch
 
 from .._public import set_public_module
 from .cloner import GridCloner
+from .joint_wrench import JointWrenchSensor, JointWrenchSensorData
 from .run_mode import SimulationPacer, SimulationRunConfig, SimulationRunMode
 from .runtime import ArticulationStateView, SimulationRuntime
-from .sensor import ContactPointData, ContactSensor, ContactSensorData, ForceSensor
+from .sensor import ContactPointData, ContactSensor, ContactSensorData
 from .timing import SimulationTimingConfig
 from .world import (
     ControlMode,
@@ -24,7 +25,8 @@ __all__ = [
     "ContactPointData",
     "ContactSensor",
     "ContactSensorData",
-    "ForceSensor",
+    "JointWrenchSensor",
+    "JointWrenchSensorData",
     "GridCloner",
     "KangSimWorld",
     "SimulationPacer",
@@ -45,7 +47,8 @@ for _type in (
     ContactPointData,
     ContactSensor,
     ContactSensorData,
-    ForceSensor,
+    JointWrenchSensor,
+    JointWrenchSensorData,
     GridCloner,
     KangSimWorld,
     SimulationPacer,

@@ -349,22 +349,26 @@ the external wrench should stop.
 Create sensors from rigid or articulation views:
 
 ```python
-sensor = rigid.add_contact_sensor(body_ids=body_ids, name="feet")
+sensor: ke.sim.ContactSensor = rigid.add_contact_sensor(
+    body_ids=body_ids, name="feet"
+)
 ```
 
 After each step, `ContactSensor` provides CUDA tensors:
 
 - `contact_count[env, body]`
 - `in_contact[env, body]`
-- `net_impulse[env, body, xyz]`
-- `net_force`, computed as `net_impulse / world.sim_dt`
+- `normal_impulse[env, body, xyz]` and `friction_impulse[env, body, xyz]` in N s
+- `net_impulse`, the sum of both impulse vectors
+- `net_force`, computed as `net_impulse / world.sim_dt` in N
+- `data.normal_force`, `data.friction_force`, `data.total_impulse` and `data.total_force`
+  in world XYZ, as described in [Contact Sensors](../simulation/CONTACT_SENSORS.md)
 
-`add_force_sensor(...)` returns a `ForceSensor` with `force` and `impulse`
-aliases. These are normal-force sensors, not six-axis wrench sensors.
+`add_contact_sensor()` includes friction by default. Read `data.normal_force` for the normal component. For force and torque at a joint, use a [joint wrench sensor](../simulation/ARTICULATION.md#joint-wrench-sensors).
 
-All sensors share one raw PhysX contact fetch per step and use world-owned
-packed CUDA storage. Aggregation does not create per-sensor Torch temporaries
-or synchronize through the CPU.
+The sensor allocates each total on first access and updates it in place on
+later steps and resets. Clone values you need to keep. Reading only the
+two raw components requires no total buffers.
 
 <details>
 <summary>Raw contact buffers, layouts, and capacity</summary>
@@ -399,9 +403,10 @@ position.xyz, normal.xyz, impulse.xyz, separation
 ```
 
 PhysX's `contactForces` scalar is treated as normal impulse for the completed
-step. Net impulse uses `+normal * impulse` for actor 0 and the opposite sign for
-actor 1. Tangential friction impulse is not included, so this is not a complete
-contact wrench.
+step. Normal impulse uses `+normal * impulse` for actor 0 and the opposite sign for
+actor 1. By default the sensor sums friction anchors once per shape pair
+and adds the resulting force to the normal force for `net_force` and
+`data.total_force`. Raw contact points carry only the normal impulse.
 
 GPU contact mirrors have fixed capacity. Defaults are 65,536 pairs and 262,144
 points, controlled by `GpuPhysicsConfig.max_contact_pairs` and

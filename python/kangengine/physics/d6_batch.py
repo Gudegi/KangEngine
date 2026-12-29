@@ -2,7 +2,7 @@ import numpy as np
 import torch
 
 from ..utils import to_gpu_array_view
-from .wrappers import D6Axis, D6JointConfig, JointBody
+from .wrappers import D6Axis, D6Joint, D6JointConfig, JointBody
 
 
 class D6Batch:
@@ -16,6 +16,7 @@ class D6Batch:
         self.joints = tuple(joints)
         self._gpu_system = None
         self._wrenches = None
+        self._wrench_view = None
 
     @classmethod
     def create_world_frames(cls, world, articulations, frame_names, *, world_frames, config=None):
@@ -250,8 +251,41 @@ class D6Batch:
 
     def get_wrenches(self, indices=None):
         """Return host float32 [N,6] wrenches; Direct GPU reads synchronize per joint."""
-        selected = self._select(range(self.size) if indices is None else indices)
-        return np.asarray([joint.get_wrench() for joint in selected], dtype=np.float32).reshape(-1, 6)
+        selected = self.joints if indices is None else tuple(self._select(indices))
+        result = np.empty((len(selected), 6), dtype=np.float32)
+        D6Joint._read_wrenches(selected, result)
+        return result
+
+    def add_joint_wrench_sensor(self, *, name="d6_wrench", gpu_system=None):
+        """Create a manually refreshed sensor. Pass the initialized system for CUDA."""
+        system = self._gpu_system if gpu_system is None else gpu_system
+        device = torch.device("cpu") if system is None else torch.device("cuda", system.rigid_data().device_id)
+        return self._wrench_sensor(name, device, system)
+
+    def _wrench_sensor(self, name, device, system=None, *, world=None):
+        from functools import partial
+
+        from ..sim.joint_wrench import JointWrenchSensor
+
+        owner = world.physics if world is not None else None
+        D6Joint._validate_wrench_batch(self.joints, owner, device.type == "cuda")
+        if device.type == "cuda":
+            output = self._wrench_output(device)
+
+            def read():
+                self.fetch_wrenches(gpu_system=world.gpu_system if world is not None else system)
+        else:
+            output = torch.zeros((self.size, 6), dtype=torch.float32)
+            read = partial(D6Joint._read_wrenches, self.joints, output.numpy())
+        return JointWrenchSensor(name, output, read, frame="world")
+
+    def _wrench_output(self, device):
+        if device.index is None:
+            device = torch.device("cuda", torch.cuda.current_device())
+        if self._wrenches is None or self._wrenches.device != device:
+            self._wrenches = torch.zeros((self.size, 6), dtype=torch.float32, device=device)
+            self._wrench_view = to_gpu_array_view(self._wrenches, name="d6_wrenches")
+        return self._wrenches
 
     def fetch_wrenches(self, *, gpu_system=None):
         """Refresh a reusable Torch CUDA [N,6] tensor without host force copies.
@@ -266,18 +300,18 @@ class D6Batch:
             raise RuntimeError("pass an initialized gpu_system on the first fetch_wrenches call")
         system.check_initialized()
         device = torch.device("cuda", system.rigid_data().device_id)
-        output = self._wrenches
-        if output is None or output.device != device or output.shape != (self.size, 6):
-            output = torch.empty((self.size, 6), dtype=torch.float32, device=device)
+        output = self._wrench_output(device)
         stream = torch.cuda.current_stream(device)
-        view = to_gpu_array_view(output, name="d6_wrenches")
+        view = self._wrench_view
         view.stream_handle = stream.cuda_stream
+        # The system orders its own writes. Its previous completion event
+        # can have been destroyed by invalidate() followed by init().
+        view.ready_event_handle = 0
         # Native work writes into Torch's allocation on this stream, so retained
         # tensors survive batch/system teardown and the allocator tracks reuse.
         output.record_stream(stream)
         system.fetch_d6_wrenches(self.joints, view)
         self._gpu_system = system
-        self._wrenches = output
 
     @property
     def wrenches(self):
@@ -294,4 +328,5 @@ class D6Batch:
         for joint in self.joints:
             joint.release()
         self._wrenches = None
+        self._wrench_view = None
         self._gpu_system = None

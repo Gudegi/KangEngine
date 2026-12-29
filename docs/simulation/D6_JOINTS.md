@@ -219,7 +219,32 @@ broken joints return zeros. A broken joint remains a valid handle but reports
 `enabled=False`; it cannot be re-enabled. Break thresholds use PhysX's reported
 wrench and are not force clamps. A sleeping constraint may retain its last solver result.
 
-In PhysX 5.8, TGS can report incorrect torque; PGS CPU produced the expected torque in the tested cases.
+### D6 wrench sensors
+
+For torque measurements, select **PGS** (`physics_config.solver_type = 0`)
+before creating the world. PhysX 5.8 TGS can report zero torque under a
+nonzero load on both CPU and GPU. In a TGS world, the first D6 wrench
+sensor registration or direct wrench read triggers a single warning for
+that world. KangEngine leaves the solver and reported values unchanged.
+
+With a `KangSimWorld`, pass a single D6 joint or a `D6Batch` created in
+that world. On CUDA, initialize the GPU system before stepping.
+
+```python
+grip: ke.sim.JointWrenchSensor = world.add_joint_wrench_sensor(joints, name="grip")
+world.step(refresh=False)
+force = grip.data.force    # [N, 3], N
+torque = grip.data.torque  # [N, 3], N·m
+```
+
+Each row follows the order of the D6 handles. Both vectors use **world
+axes** (`frame == "world"`) and act on endpoint 1 at its frame1 origin.
+On CUDA, `grip.data.wrench` shares the batch's `wrenches` buffer.
+Clone it to keep a sample.
+
+With a low-level `PhysicsWorld`, create the sensor using
+`joints.add_joint_wrench_sensor(name="grip")` on CPU, or pass
+`gpu_system=system` on CUDA. Call `grip.refresh()` after stepping.
 
 `joint.get_wrench()` and `D6Batch.get_wrenches()` return host data and synchronize
 on Direct GPU scenes. The batch getter returns a NumPy float32 `[N, 6]` array

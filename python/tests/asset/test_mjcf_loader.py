@@ -60,6 +60,21 @@ def test_mjcf_preserves_default_and_explicit_hinge(tmp_path, defaults, attrs):
     assert not result.diagnostics.warnings
 
 
+def test_mjcf_grouped_hinges_preserve_scaled_attachment(tmp_path):
+    path = tmp_path / "pivot.xml"
+    path.write_text("""<mujoco>
+      <default><joint pos=".125 0 0"/></default>
+      <worldbody><body name="base"><body name="wrist">
+        <joint name="roll" axis="1 0 0"/>
+        <joint name="yaw" axis="0 0 1" pos=".125 0 0"/>
+      </body></body></worldbody>
+    </mujoco>""", encoding="utf-8")
+    data = ke.asset.MJCFLoader.load(str(path), scale=2.)
+    assert len(data.joints[1]) == 2
+    for joint in data.joints[1]:
+        np.testing.assert_allclose(joint.joint_offset, [.25, 0., 0.])
+
+
 @pytest.mark.parametrize("joint", ['<freejoint/>', '<joint name="root" type="free"/>'])
 def test_mjcf_preserves_free_root(tmp_path, joint):
     path = tmp_path / "free_root.xml"

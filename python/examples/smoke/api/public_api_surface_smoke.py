@@ -131,9 +131,12 @@ def main() -> None:
     assert ke.sim.ContactSensor is sim_sensor.ContactSensor
     assert ke.sim.ContactSensor.__module__ == "kangengine.sim"
     assert ke.sim.ContactSensorData.__module__ == "kangengine.sim"
-    assert ke.sim.ForceSensor.__module__ == "kangengine.sim"
+    assert ke.sim.JointWrenchSensor.__module__ == "kangengine.sim"
+    assert ke.sim.JointWrenchSensorData.__module__ == "kangengine.sim"
+    assert not hasattr(ke.sim, "ForceSensor")
+    assert not hasattr(ke.sim.KangSimWorld, "add_force_sensor")
     assert "ContactSensor" not in ke.__all__
-    assert "ForceSensor" not in ke.__all__
+    assert "JointWrenchSensor" not in ke.__all__
     assert importlib.util.find_spec("kangengine.sensor") is None
 
     # The optional CUDA implementation belongs to the native physics module.

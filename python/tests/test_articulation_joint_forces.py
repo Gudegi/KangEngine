@@ -42,6 +42,34 @@ def load_model(scale=1.0):
     return builder.build()
 
 
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_joint_wrench_sensor(device):
+    if device != "cpu" and os.environ.get("KANGENGINE_TEST_PHYSX_GPU") != "1":
+        pytest.skip("set KANGENGINE_TEST_PHYSX_GPU=1 for Direct GPU checks")
+    world = ke.sim.KangSimWorld(num_envs=2, sim_device=device)
+    try:
+        for env in range(2):
+            robot = world.add_articulation(load_model(env + 1), env_id=env, config=p.ArticulationConfig.fixed_base())
+        batch = world.get_articulation_batch([1, 0], obj_id=0)
+        wrist = batch.add_joint_wrench_sensor(body_name="fixed")
+        single = robot.add_joint_wrench_sensor(body_name="fixed", name="single")
+        with pytest.raises(ValueError, match="root"):
+            robot.add_joint_wrench_sensor(body_name="root")
+        if device != "cpu":
+            world.init_gpu_system()
+        force, torque = wrist.data.force, wrist.data.torque
+        world.step(substeps=10, refresh=False)
+        expected = torch.tensor([0., 0., 19.62, 5.886, -7.848, 0.], device=device)
+        torch.testing.assert_close(wrist.data.wrench, torch.stack((2*expected, expected)), atol=.02, rtol=.001)
+        torch.testing.assert_close(single.data.wrench[0], wrist.data.wrench[0])
+        assert force is wrist.data.force and torque is wrist.data.torque
+        assert wrist.frame == "body" and world._contact_sensor_batch is None
+        world.clear_sensor_outputs()
+        assert not force.any() and not torque.any()
+    finally:
+        world.release()
+
+
 @pytest.mark.parametrize("backend", ["pgs", "tgs", "gpu"])
 def test_projected_gravity_loads(backend, monkeypatch):
     if backend == "gpu" and os.environ.get("KANGENGINE_TEST_PHYSX_GPU") != "1":

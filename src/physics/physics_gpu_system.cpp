@@ -825,8 +825,9 @@ void PhysicsGpuSystem::fetchD6Wrenches(
 
     // Validate all handles before writing anything. IDs are refreshed because
     // removal/recreation can reuse PhysX GPU slots. Only metadata lives on CPU.
-    std::vector<uint32_t> layout, rows;
-    layout.reserve(count); rows.reserve(count);
+    auto& layout = _d6PendingLayout;
+    layout.resize(size_t(count) * 2);
+    uint32_t active = 0;
     for (uint32_t row = 0; row < count; ++row) {
         const auto& joint = joints[row];
         if (!joint) throw std::invalid_argument("D6 handle cannot be null");
@@ -839,11 +840,17 @@ void PhysicsGpuSystem::fetchD6Wrenches(
         const auto index = joint->_joint->getGPUIndex();
         if (index == PX_INVALID_D6_JOINT_GPU_INDEX)
             throw std::runtime_error("D6 GPU index unavailable; complete a physics step first");
-        layout.push_back(index);
-        rows.push_back(row);
+        layout[active] = index;
+        layout[size_t(count) + active] = row;
+        ++active;
     }
-    const uint32_t active = static_cast<uint32_t>(rows.size());
-    layout.insert(layout.end(), rows.begin(), rows.end());
+    if (active)
+        _world->warnD6WrenchOnce();
+    if (active != count) {
+        for (size_t i = 0; i < active; ++i)
+            layout[active + i] = layout[count + i];
+        layout.resize(size_t(active) * 2);
+    }
     checkCuda(cudaSetDevice(_config.cudaDeviceId), "cudaSetDevice(D6)");
     auto stream = reinterpret_cast<cudaStream_t>(output.streamHandle);
     for (auto* storage : {&_d6StartEvent, &_d6CopyEvent, &_d6ReadyEvent}) {
@@ -875,7 +882,7 @@ void PhysicsGpuSystem::fetchD6Wrenches(
             _d6Scratch = replacement;
             _d6Capacity = active;
         }
-        _d6Layout = std::move(layout);
+        _d6Layout.swap(layout);
         if (!_d6Layout.empty())
             checkCuda(cudaMemcpyAsync(_d6Scratch, _d6Layout.data(),
                 _d6Layout.size() * sizeof(uint32_t), cudaMemcpyHostToDevice, stream),
@@ -2541,6 +2548,7 @@ void PhysicsGpuSystem::releaseGpuBuffers() {
     _d6Scratch = nullptr;
     _d6Capacity = 0;
     _d6Layout.clear();
+    _d6PendingLayout.clear();
     _d6StartEvent = _d6CopyEvent = _d6ReadyEvent = nullptr;
     _rigidCount = 0;
     _rigidIndexBuffer = nullptr;

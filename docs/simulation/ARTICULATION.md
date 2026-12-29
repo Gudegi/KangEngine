@@ -32,6 +32,11 @@ MJCF `ball` imports as a spherical joint with three free rotational DOFs;
 rotation-angle limits are not supported. MJCF `slide` and USD Spherical
 joint import are not supported.
 
+For MJCF hinges and ball joints, `pos` locates the pivot in the child link
+frame. Give hinges grouped on one link the same pivot. A nonzero pivot
+affects both link motion and moments. Keep such motion in
+`ArticulationMotion` because the skeleton mapper requires fixed translations.
+
 ## Create the articulation
 
 ```python
@@ -215,10 +220,36 @@ torque transmitted through the wrist to the hand. Contact and collision loads
 affect this reading, as do loads induced by gravity and acceleration; it does
 not isolate the wall's contact force.
 
+### Joint wrench sensors
+
+Register one child link by name on a single articulation or a batch. Use an
+existing non-root body from `robot.body_names`. Fixed joints also transmit loads.
+
+```python
+robot: ke.sim.SimArticulationBatch = world.get_articulation_batch(obj_id=0)
+wrist: ke.sim.JointWrenchSensor = robot.add_joint_wrench_sensor(body_name="wrist_link")
+world.step(refresh=False)
+sample: ke.sim.JointWrenchSensorData = wrist.data
+force = sample.force    # [N, 3], N
+torque = sample.torque  # [N, 3], N·m
+```
+
+The sensor reports the load from the parent on the child at the child joint
+origin, expressed in **child link axes** (`frame == "body"`). This removes
+the internal PhysX alignment of motion axes used by the raw query above.
+The sensor shares the solver's incoming joint loads across measurements.
+It works on CPU and CUDA without contact reporting.
+
+Both fields are views of `sample.wrench`, a float32 tensor shaped `[N, 6]`
+in batch order, with force first. The last completed substep overwrites
+the sample even with `refresh=False`. Clone it to retain a snapshot.
+For external attachments see [D6 wrench sensors](D6_JOINTS.md#d6-wrench-sensors).
+
 ### Choose a force API
 
 | API | Returns | Typical use |
 | --- | --- | --- |
+| `robot.add_joint_wrench_sensor(body_name=...)` | Parent load at one joint in child link axes | Reading a wrist sensor every step |
 | `world.state.get_link_incoming_joint_forces(obj_id=...)` | Force and torque transmitted from the parent joint to each link | Measuring wrist loads when a hand pushes against a wall, including through fixed joints |
 | `world.state.get_dof_projected_joint_forces(obj_id=...)` | Solver-computed force/torque transmitted through each articulation DOF | Joint effort observation, load monitoring, reward/penalty calculation |
 | `robot.get_dof_forces()` | Commanded force/torque buffer | Inspecting actuator commands sent to the articulation |

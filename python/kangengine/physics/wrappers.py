@@ -438,7 +438,7 @@ class PhysicsWorld(_NativeWrapper):
     def get_contact_forces(
         self, articulation: Articulation | NativeArticulation, ground_only: bool = False
     ) -> Any:
-        """Return contact-force data for an articulation.
+        """Return summed world-space normal and friction forces in N per link.
 
         The concrete return type is backend-dependent. Treat array-like results
         as borrowed or refreshable data unless you explicitly copy them; later

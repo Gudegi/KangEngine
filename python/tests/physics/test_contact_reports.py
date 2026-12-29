@@ -48,9 +48,12 @@ def simulation():
     return world, actors, config.dt
 
 
-def test_body_contacts_sum_to_reported_force_and_survive_clear(simulation):
+def test_body_contact_force_includes_sliding_friction_and_snapshots_survive_clear(simulation):
     world, actors, dt = simulation
+    for actor in actors.values():
+        actor.set_root_velocity([1., 0., 0.], [0., 0., 0.])
     for _ in range(120):
+        before = {name: actor.get_root_linear_velocity() for name, actor in actors.items()}
         world.step()
         samples = {name: world.get_contacts(rigid=actor) for name, actor in actors.items()}
         if all(any(np.linalg.norm(vec(c.impulse)) > 0 for c in contacts)
@@ -62,8 +65,16 @@ def test_body_contacts_sum_to_reported_force_and_survive_clear(simulation):
     assert len(world.get_contacts()) == sum(map(len, samples.values()))
     for name, contacts in samples.items():
         impulses = np.array([vec(contact.impulse) for contact in contacts])
-        net_force = world.get_rigid_contact_force(actors[name])
-        np.testing.assert_allclose(impulses.sum(axis=0) / dt, net_force, rtol=1e-5, atol=1e-5)
+        actor = actors[name]
+        net_force = world.get_rigid_contact_force(actor)
+        # On flat ground only friction changes horizontal momentum. Point impulses
+        # carry the normal load while friction anchors belong to the shape pair.
+        dv = np.subtract(actor.get_root_linear_velocity(), before[name])
+        expected = dv * (actor.get_mass() / dt)
+        expected[1] = impulses[:, 1].sum() / dt
+        np.testing.assert_allclose(net_force, expected, rtol=1e-5, atol=1e-4)
+        np.testing.assert_allclose(world.get_rigid_ground_contact_force(actor), net_force)
+        assert net_force[0] < 0
         assert net_force[1] > 0
         assert all(contact.normal.y > 0 for contact in contacts)
         assert all((contact.position.x < 0) == (name == "physx") for contact in contacts)
@@ -71,6 +82,8 @@ def test_body_contacts_sum_to_reported_force_and_survive_clear(simulation):
     positions = [[vec(c.position) for c in contacts] for contacts in samples.values()]
     world.clear_contacts()
     assert not world.get_contacts()
+    for actor in actors.values():
+        assert not world.get_rigid_contact_force(actor).any()
     for original, contacts in zip(positions, samples.values(), strict=True):
         np.testing.assert_array_equal([vec(c.position) for c in contacts], original)
 

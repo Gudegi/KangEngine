@@ -7,6 +7,8 @@
 #include "asset/articulation_desc.hpp"
 #include "asset/rigid_desc.hpp"
 #include "articulation.hpp"
+#include "articulation_contacts.hpp"
+#include "contact_friction.hpp"
 #include "collision_material_overrides.hpp"
 #include "physics/physx_compat.hpp"
 #include <cooking/PxCooking.h>
@@ -21,9 +23,11 @@
 #include <Eigen/Geometry>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 namespace KE {
 
@@ -263,8 +267,7 @@ glm::vec3 ContactPoint::relativeVelocity() const {
 
 class PhysicsWorld::ContactReportCallback : public PxSimulationEventCallback {
   public:
-    explicit ContactReportCallback(std::vector<ContactPoint>& contacts)
-        : _contacts(contacts) {}
+    explicit ContactReportCallback(PhysicsWorld& world) : _world(world) {}
 
     void onConstraintBreak(PxConstraintInfo* constraints,
                            PxU32 count) override {
@@ -292,18 +295,21 @@ class PhysicsWorld::ContactReportCallback : public PxSimulationEventCallback {
 
     void onContact(const PxContactPairHeader& pairHeader,
                    const PxContactPair* pairs, PxU32 nbPairs) override {
-        std::vector<PxContactPairPoint> contactPoints;
-
         for (PxU32 i = 0; i < nbPairs; ++i) {
             const PxU32 contactCount = pairs[i].contactCount;
             if (contactCount == 0)
                 continue;
 
-            contactPoints.resize(contactCount);
-            pairs[i].extractContacts(contactPoints.data(), contactCount);
+            const auto& pair = pairs[i];
+            auto& impulses = _world._pairImpulses.emplace_back(ContactPairImpulse{
+                pairHeader.actors[0], pairHeader.actors[1], PxVec3(0.f),
+                Physics::pairFrictionImpulse(pair.contactPatches, pair.frictionPatches, pair.patchCount)});
+            _points.resize(contactCount);
+            pair.extractContacts(_points.data(), contactCount);
 
             for (PxU32 j = 0; j < contactCount; ++j) {
-                const PxContactPairPoint& p = contactPoints[j];
+                const PxContactPairPoint& p = _points[j];
+                impulses.normal += p.impulse;
                 ContactPoint contact;
                 contact.position = pxToGlm(p.position);
                 contact.normal = pxToGlm(p.normal);
@@ -311,16 +317,17 @@ class PhysicsWorld::ContactReportCallback : public PxSimulationEventCallback {
                 contact.separation = p.separation;
                 contact.actor0 = pairHeader.actors[0];
                 contact.actor1 = pairHeader.actors[1];
-                _contacts.push_back(contact);
+                _world._contacts.push_back(contact);
             }
         }
     }
 
   private:
-    std::vector<ContactPoint>& _contacts;
+    PhysicsWorld& _world;
+    std::vector<PxContactPairPoint> _points;
 };
 
-PhysicsWorld::PhysicsWorld(PhysicsConfig config) {
+PhysicsWorld::PhysicsWorld(PhysicsConfig config, void (*warn)(const char*)) {
     Physics::validateMaterial({
         config.friction[0], config.friction[1], config.friction[2],
         config.frictionCombineMode, config.restitutionCombineMode});
@@ -355,7 +362,7 @@ PhysicsWorld::PhysicsWorld(PhysicsConfig config) {
     if (config.filterShader == PxDefaultSimulationFilterShader)
         sceneDesc.filterShader = kangFilterShader;
     if (config.enableContactReports) {
-        _contactCallback = std::make_unique<ContactReportCallback>(_contacts);
+        _contactCallback = std::make_unique<ContactReportCallback>(*this);
         sceneDesc.simulationEventCallback = _contactCallback.get();
         if (config.filterShader == PxDefaultSimulationFilterShader)
             sceneDesc.filterShader = contactReportFilterShader;
@@ -427,6 +434,11 @@ PhysicsWorld::PhysicsWorld(PhysicsConfig config) {
     }
 
     _scene = _physics->createScene(sceneDesc);
+    if (sceneDesc.solverType == PxSolverType::eTGS) {
+        _d6WrenchWarning = warn ? warn : [](const char* message) {
+            fmt::print(stderr, "Warning: {}\n", message);
+        };
+    }
 
     _material = _physics->createMaterial(
         _friction[0], _friction[1],
@@ -434,6 +446,14 @@ PhysicsWorld::PhysicsWorld(PhysicsConfig config) {
     _material->setFrictionCombineMode(Physics::toPhysX(config.frictionCombineMode));
     _material->setRestitutionCombineMode(Physics::toPhysX(config.restitutionCombineMode));
     fmt::print("PhysX is initialized.\n");
+}
+
+void PhysicsWorld::warnD6WrenchOnce() const {
+    if (!_d6WrenchWarning)
+        return;
+    auto warn = std::exchange(_d6WrenchWarning, nullptr);
+    warn("PhysX TGS can report zero D6 torque under nonzero load. "
+         "Use PGS (solver_type=0) for torque measurements.");
 }
 
 void PhysicsWorld::trackD6Joint(const std::shared_ptr<D6Joint>& joint) {
@@ -447,6 +467,7 @@ void PhysicsWorld::untrackD6Joint(const D6Joint* joint) noexcept {
 PhysicsWorld::~PhysicsWorld() {
     // No contact snapshot needs to survive teardown of the entire world.
     _contacts.clear();
+    _pairImpulses.clear();
     _scenePhysics.reset();
     // Remove each entry before release(), which also unregisters itself.
     while (!_d6Joints.empty()) {
@@ -808,6 +829,7 @@ std::shared_ptr<ContactDisplayData> PhysicsWorld::inspectContacts() {
 
 void PhysicsWorld::clearContacts() {
     _contacts.clear();
+    _pairImpulses.clear();
     ++_contactRevision;
     if (auto display = _contactDisplay.lock()) {
         display->points.clear();
@@ -820,9 +842,9 @@ void PhysicsWorld::discardContacts(
     if (actors.empty())
         return;
     // The reports borrow both actors. Compare addresses without reading them.
-    const auto discard = [&](std::vector<ContactPoint>& points) {
+    const auto discard = [&](auto& points) {
         const auto end = std::remove_if(
-            points.begin(), points.end(), [&](const ContactPoint& c) {
+            points.begin(), points.end(), [&](const auto& c) {
                 return actors.count(c.actor0) || actors.count(c.actor1);
             });
         const bool changed = end != points.end();
@@ -830,6 +852,7 @@ void PhysicsWorld::discardContacts(
         return changed;
     };
     bool changed = discard(_contacts);
+    discard(_pairImpulses);
     if (auto display = _contactDisplay.lock()) {
         if (discard(display->points)) {
             // The next inspection rebuilds the sleeping prefix.
@@ -844,6 +867,7 @@ void PhysicsWorld::discardContacts(
 void PhysicsWorld::step() {
     // Only explicit clears discard the viewport's last sleeping samples.
     _contacts.clear();
+    _pairImpulses.clear();
     ++_contactRevision;
     _contactDt = _dt;
     _scene->simulate(_dt); // _dt is already deltaTime (1/60)
@@ -1412,79 +1436,29 @@ int PhysicsWorld::setRigidCollisionMaterialOverrides(
 std::vector<float>
 PhysicsWorld::getContactForcesFlat(const Articulation& articulation,
                                    bool groundOnly) const {
-    std::vector<float> out;
     const auto& links = articulation.links();
-    out.assign(links.size() * 3, 0.0f);
-    if (_contacts.empty() || _dt <= 0.0f)
+    std::vector<float> out(links.size() * 3, 0.f);
+    if (_pairImpulses.empty())
         return out;
-
-    std::unordered_map<const PxActor*, std::size_t> linkIndices;
-    linkIndices.reserve(links.size());
-    for (std::size_t i = 0; i < links.size(); ++i) {
+    std::unordered_map<const PxActor*, std::ptrdiff_t> indices;
+    indices.reserve(links.size());
+    for (size_t i = 0; i < links.size(); ++i)
         if (links[i])
-            linkIndices.emplace(links[i], i);
-    }
-
-    auto addForce = [&out, &linkIndices](const PxActor* actor,
-                                         const glm::vec3& force) {
-        const auto it = linkIndices.find(actor);
-        if (it == linkIndices.end())
-            return;
-        const std::size_t i = it->second;
-        out[i * 3 + 0] += force.x;
-        out[i * 3 + 1] += force.y;
-        out[i * 3 + 2] += force.z;
-    };
-
-    for (const auto& contact : _contacts) {
-        const bool actor0IsGround = isGroundActor(contact.actor0);
-        const bool actor1IsGround = isGroundActor(contact.actor1);
-        if (groundOnly && !actor0IsGround && !actor1IsGround)
-            continue;
-
-        const glm::vec3 force0 = contact.impulse / _dt;
-        const glm::vec3 force1 = -force0;
-        if (!groundOnly || actor1IsGround)
-            addForce(contact.actor0, force0);
-        if (!groundOnly || actor0IsGround)
-            addForce(contact.actor1, force1);
-    }
+            indices.emplace(links[i], i);
+    Physics::accumulateContactForces(*this, groundOnly, [&](const PxActor* actor) {
+        const auto it = indices.find(actor);
+        return it == indices.end() ? -1 : it->second;
+    }, out.data());
     return out;
 }
 
 std::vector<float>
 PhysicsWorld::getRigidContactForceFlat(const PxRigidDynamic& rigid,
                                        bool groundOnly) const {
-    std::vector<float> out(3, 0.0f);
-    if (_contacts.empty() || _dt <= 0.0f)
-        return out;
-
-    const PxActor* rigidActor = &rigid;
-    auto addForce = [&out](const glm::vec3& force) {
-        out[0] += force.x;
-        out[1] += force.y;
-        out[2] += force.z;
-    };
-
-    for (const auto& contact : _contacts) {
-        const bool actor0IsRigid = contact.actor0 == rigidActor;
-        const bool actor1IsRigid = contact.actor1 == rigidActor;
-        if (!actor0IsRigid && !actor1IsRigid)
-            continue;
-
-        const bool actor0IsGround = isGroundActor(contact.actor0);
-        const bool actor1IsGround = isGroundActor(contact.actor1);
-        if (groundOnly && !actor0IsGround && !actor1IsGround)
-            continue;
-
-        const glm::vec3 force0 = contact.impulse / _dt;
-        const glm::vec3 force1 = -force0;
-        if (actor0IsRigid && (!groundOnly || actor1IsGround))
-            addForce(force0);
-        if (actor1IsRigid && (!groundOnly || actor0IsGround))
-            addForce(force1);
-    }
-
+    std::vector<float> out(3, 0.f);
+    Physics::accumulateContactForces(*this, groundOnly, [&](const PxActor* actor) {
+        return actor == &rigid ? 0 : -1;
+    }, out.data());
     return out;
 }
 

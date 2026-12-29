@@ -20,6 +20,7 @@ from ..utils.env_utils import (
     select_env_value,
     select_optional_env_value,
 )
+from .joint_wrench import JointWrenchSensor, _articulation_reader
 from .rigid_query import RigidQueryMixin
 from .collision_shape_query import CollisionShapeMixin, CollisionShapeBatchMixin
 
@@ -279,15 +280,13 @@ class SimArticulation(CollisionShapeMixin):
     def get_body_id(self, name: str) -> int:
         return self.articulation.get_body_id(name)
 
-    def add_contact_sensor(self, body_ids=None, *, name: str = ""):
+    def add_contact_sensor(self, body_ids=None, *, name: str = "", include_friction: bool = True):
         return self._require_world().add_contact_sensor(
-            self, body_ids=body_ids, name=name
+            self, body_ids=body_ids, name=name, include_friction=include_friction
         )
 
-    def add_force_sensor(self, body_ids=None, *, name: str = ""):
-        return self._require_world().add_force_sensor(
-            self, body_ids=body_ids, name=name
-        )
+    def add_joint_wrench_sensor(self, *, body_name: str, name: str = "") -> JointWrenchSensor:
+        return self._require_world().add_joint_wrench_sensor(self, body_name=body_name, name=name)
 
     def set_cmd(
         self,
@@ -498,14 +497,9 @@ class SimRigid(RigidQueryMixin, CollisionShapeMixin):
     def get_body_id(self, name: str) -> int:
         return _find_name(self.body_names, name, "body")
 
-    def add_contact_sensor(self, body_ids=None, *, name: str = ""):
+    def add_contact_sensor(self, body_ids=None, *, name: str = "", include_friction: bool = True):
         return self._require_world().add_contact_sensor(
-            self, body_ids=body_ids, name=name
-        )
-
-    def add_force_sensor(self, body_ids=None, *, name: str = ""):
-        return self._require_world().add_force_sensor(
-            self, body_ids=body_ids, name=name
+            self, body_ids=body_ids, name=name, include_friction=include_friction
         )
 
     def set_root_velocity(
@@ -662,7 +656,7 @@ class SimArticulationBatch(CollisionShapeBatchMixin):
 
     @property
     def first(self) -> SimArticulation:
-        return self.records[0]
+        return self.world.articulations[(self.env_ids[0], self.obj_id)]
 
     @property
     def articulation(self):
@@ -698,11 +692,13 @@ class SimArticulationBatch(CollisionShapeBatchMixin):
     def get_body_id(self, name: str) -> int:
         return self.first.get_body_id(name)
 
-    def add_contact_sensor(self, body_ids=None, *, name: str = ""):
-        return self.world.add_contact_sensor(self, body_ids=body_ids, name=name)
+    def add_contact_sensor(self, body_ids=None, *, name: str = "", include_friction: bool = True):
+        return self.world.add_contact_sensor(
+            self, body_ids=body_ids, name=name, include_friction=include_friction
+        )
 
-    def add_force_sensor(self, body_ids=None, *, name: str = ""):
-        return self.world.add_force_sensor(self, body_ids=body_ids, name=name)
+    def add_joint_wrench_sensor(self, *, body_name: str, name: str = "") -> JointWrenchSensor:
+        return self.world.add_joint_wrench_sensor(self, body_name=body_name, name=name)
 
     def set_cmd(
         self,
@@ -913,11 +909,10 @@ class SimRigidBatch(RigidQueryMixin, CollisionShapeBatchMixin):
     def get_body_id(self, name: str) -> int:
         return self.first.get_body_id(name)
 
-    def add_contact_sensor(self, body_ids=None, *, name: str = ""):
-        return self.world.add_contact_sensor(self, body_ids=body_ids, name=name)
-
-    def add_force_sensor(self, body_ids=None, *, name: str = ""):
-        return self.world.add_force_sensor(self, body_ids=body_ids, name=name)
+    def add_contact_sensor(self, body_ids=None, *, name: str = "", include_friction: bool = True):
+        return self.world.add_contact_sensor(
+            self, body_ids=body_ids, name=name, include_friction=include_friction
+        )
 
     def set_root_velocity(
         self, env_ids: EnvIdLike, linear_velocity: torch.Tensor, angular_velocity: torch.Tensor,
@@ -1173,69 +1168,79 @@ class KangSimWorld:
         self._dense_cuda_batch_command_obj_ids: dict[int, bool] = {}
         self.sensors: dict[str, object] = {}
         self._contact_sensor_batch = None
+        self._joint_wrench_time = None
         self._released = False
 
-    def add_contact_sensor(self, target, body_ids=None, *, name: str = ""):
-        """Attach a GPU contact sensor to a simulation object or object view."""
-        from .sensor import ContactSensor
-
-        return self._add_contact_sensor(
-            ContactSensor, target, body_ids, name=name, suffix="contact"
-        )
-
-    def add_force_sensor(self, target, body_ids=None, *, name: str = ""):
-        """Attach a normal-force sensor to a simulation object or view."""
-        from .sensor import ForceSensor
-
-        return self._add_contact_sensor(
-            ForceSensor, target, body_ids, name=name, suffix="force"
-        )
-
-    def _add_contact_sensor(
-        self, sensor_type, target, body_ids, *, name: str, suffix: str
+    def add_contact_sensor(
+        self, target, body_ids=None, *, name: str = "", include_friction: bool = True
     ):
-        from .sensor import _ContactSensorBatch
+        """Attach a GPU contact sensor with optional world-space friction impulses."""
+        from .sensor import ContactSensor, _ContactSensorBatch
 
-        if not name:
-            target_name = target.name or f"object_{target.obj_id}"
-            name = f"{target_name}_{suffix}"
-        name = str(name)
-        if name in self.sensors:
-            raise ValueError(f"sensor name already registered: {name!r}")
-        sensor = sensor_type(self, target, body_ids, name=name)
+        target_name = target.name or f"object_{target.obj_id}"
+        name = self._sensor_name(name or f"{target_name}_contact")
+        sensor = ContactSensor(self, target, body_ids, name=name, include_friction=include_friction)
         self.sensors[name] = sensor
         if self._contact_sensor_batch is None:
             self._contact_sensor_batch = _ContactSensorBatch(self)
-        self._contact_sensor_batch.mark_dirty()
+        self._contact_sensor_batch.add(sensor)
+        return sensor
+
+    def _sensor_name(self, name):
+        name = str(name)
+        if name in self.sensors:
+            raise ValueError(f"sensor name already registered: {name!r}")
+        return name
+
+    def add_joint_wrench_sensor(self, target, *, body_name: str | None = None, name: str = "") -> JointWrenchSensor:
+        """Read one incoming joint per articulation or each endpoint 1 in a D6 batch."""
+        from ..physics import D6Batch, D6Joint
+
+        if isinstance(target, (SimArticulation, SimArticulationBatch)):
+            if target.world is not self:
+                raise ValueError("articulation belongs to another world")
+            if body_name is None:
+                raise ValueError("select a child link with body_name")
+            body = target.body_names.index(body_name)
+            if body == 0:
+                raise ValueError("the root has no incoming joint")
+            name = self._sensor_name(name or f"{target.name or target.obj_id}_{body_name}_wrench")
+            count = 1 if isinstance(target, SimArticulation) else len(target.env_ids)
+            output = torch.zeros((count, 6), dtype=torch.float32, device=self.sim_device)
+            sensor = JointWrenchSensor(name, output, _articulation_reader(target, body, output))
+        else:
+            if isinstance(target, D6Joint):
+                target = D6Batch([target])
+            if not isinstance(target, D6Batch) or body_name is not None:
+                raise TypeError("expected an articulation with body_name or a D6 joint/batch")
+            name = self._sensor_name(name or "d6_wrench")
+            sensor = target._wrench_sensor(name, self.sim_device, world=self)
+        self.sensors[name] = sensor
         return sensor
 
     def refresh_sensors(self):
         """Refresh all sensor modules, sharing raw producer fetches per frame."""
         if not self.sensors:
             return {}
-        contact_sensors = tuple(
-            sensor for sensor in self.sensors.values() if sensor.requires_contact_data
-        )
-        if contact_sensors:
-            self.gpu_system.fetch_contact_pairs()
-            self._contact_sensor_batch.refresh(contact_sensors)
-        for sensor in self.sensors.values():
-            if not sensor.requires_contact_data:
-                sensor.refresh()
+        self._update_sensors()
         return {name: sensor.data for name, sensor in self.sensors.items()}
 
-    def clear_sensor_outputs(self):
-        if not self.sensors:
-            return {}
-        contact_sensors = tuple(
-            sensor for sensor in self.sensors.values() if sensor.requires_contact_data
-        )
-        if contact_sensors:
-            if self._contact_sensor_batch is None:
-                from .sensor import _ContactSensorBatch
+    def _update_sensors(self, *, reset=False, stepped=True):
+        if self._contact_sensor_batch is not None:
+            if reset:
+                self._contact_sensor_batch.clear_outputs()
+            else:
+                self.gpu_system.fetch_contact_pairs()
+                self._contact_sensor_batch.refresh()
+        for sensor in self.sensors.values():
+            if not sensor.requires_contact_data:
+                if reset:
+                    sensor.data.wrench.zero_()
+                elif stepped:
+                    sensor.refresh()
 
-                self._contact_sensor_batch = _ContactSensorBatch(self)
-            self._contact_sensor_batch.clear_outputs(contact_sensors)
+    def clear_sensor_outputs(self):
+        self._update_sensors(reset=True)
         return {name: sensor.data for name, sensor in self.sensors.items()}
 
     def add_articulation(
@@ -2907,10 +2912,8 @@ class KangSimWorld:
             if substep_count > 0:
                 self.state.gpu.invalidate_articulation_dynamics()
             self.state.mark_stale()
-        if reset_applied and substep_count == 0:
-            self.clear_sensor_outputs()
-        else:
-            self.refresh_sensors()
+        if self.sensors:
+            self._update_sensors(reset=reset_applied and substep_count == 0, stepped=substep_count > 0)
         if refresh:
             self.state.refresh()
         return self.state

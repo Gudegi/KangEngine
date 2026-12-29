@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import torch
 
@@ -101,22 +101,84 @@ class ContactPointData:
 class ContactSensorData:
     """Per-environment, per-body Torch contact state.
 
+    Impulses and total force borrow sensor buffers. Clone to retain a sample
+    across steps and resets.
+
     Shapes:
         contact_count: ``(N, B)``.
         in_contact: ``(N, B)``.
-        net_impulse: ``(N, B, 3)``.
-        net_force: ``(N, B, 3)``.
+        normal_impulse: World-space normal impulse in N s, ``(N, B, 3)``.
+        friction_impulse: Optional world-space tangential impulse in N s, ``(N, B, 3)``.
+        net_impulse: World-space normal plus friction impulse in N s, ``(N, B, 3)``.
+        net_force: World-space normal plus friction force in N, ``(N, B, 3)``.
     """
 
     contact_count: torch.Tensor
     in_contact: torch.Tensor
-    net_impulse: torch.Tensor
+    normal_impulse: torch.Tensor
     sim_dt: float
+    friction_impulse: torch.Tensor | None = None
+    _net_impulse: torch.Tensor | None = field(default=None, init=False, repr=False)
+    _net_force: torch.Tensor | None = field(default=None, init=False, repr=False)
+
+    def _sum_impulses(self, out):
+        return torch.add(self.normal_impulse, self.friction_impulse, out=out)
+
+    def _compute_force(self):
+        if self._net_impulse is None:
+            # Force-only readers can use the force output itself as scratch.
+            return self._sum_impulses(self._net_force).div_(self.sim_dt)
+        return torch.div(self._net_impulse, self.sim_dt, out=self._net_force)
+
+    def _refresh_totals(self):
+        # Component-only consumers do their own conversion into policy buffers.
+        if self._net_impulse is not None:
+            self._sum_impulses(self._net_impulse)
+        if self._net_force is not None:
+            self._compute_force()
+
+    @property
+    def net_impulse(self) -> torch.Tensor:
+        """Return the resultant contact impulse in N s, including friction."""
+        impulse = self.total_impulse
+        if impulse is None:
+            raise RuntimeError("net_impulse requires friction reporting. Use normal_impulse for normal-only sensors.")
+        return impulse
 
     @property
     def net_force(self) -> torch.Tensor:
-        """Shape: ``(N, B, 3)``."""
-        return self.net_impulse / self.sim_dt
+        """Return the resultant contact force in N, including friction."""
+        force = self.total_force
+        if force is None:
+            raise RuntimeError("net_force requires friction reporting. Use normal_force for normal-only sensors.")
+        return force
+
+    @property
+    def normal_force(self) -> torch.Tensor:
+        """World-space normal force in N, (N, B, 3)."""
+        return self.normal_impulse / self.sim_dt
+
+    @property
+    def friction_force(self) -> torch.Tensor | None:
+        """World-space tangential force in N when friction reporting is enabled."""
+        return None if self.friction_impulse is None else self.friction_impulse / self.sim_dt
+
+    @property
+    def total_impulse(self) -> torch.Tensor | None:
+        """World-space normal plus friction impulse in N s when available."""
+        if self._net_impulse is None and self.friction_impulse is not None:
+            # Later physics steps may write outside the caller's inference mode.
+            with torch.inference_mode(False):
+                self._net_impulse = self._sum_impulses(None)
+        return self._net_impulse
+
+    @property
+    def total_force(self) -> torch.Tensor | None:
+        """World-space normal plus friction force in N when available."""
+        if self._net_force is None and self.friction_impulse is not None:
+            with torch.inference_mode(False):
+                self._net_force = self._compute_force()
+        return self._net_force
 
 
 class ContactSensor:
@@ -124,7 +186,7 @@ class ContactSensor:
 
     requires_contact_data = True
 
-    def __init__(self, world, target, body_ids=None, *, name: str = ""):
+    def __init__(self, world, target, body_ids=None, *, name: str = "", include_friction: bool = True):
         if not getattr(world, "_uses_gpu_sim", False):
             raise RuntimeError("ContactSensor currently requires sim_device='cuda'")
         self.world = world
@@ -134,22 +196,16 @@ class ContactSensor:
         self.obj_id = int(target.obj_id)
         self.body_ids = self._normalize_body_ids(body_ids)
         self._kind = self._resolve_kind()
-        self._contact_count = None
-        self._in_contact = None
-        self._net_impulse = None
+        self._include_friction = include_friction
+        self._data: ContactSensorData | None = None
 
     @property
     def data(self) -> ContactSensorData:
-        if self._contact_count is None:
+        if self._data is None:
             raise RuntimeError(
                 f"contact sensor {self.name!r} has not been refreshed yet"
             )
-        return ContactSensorData(
-            self._contact_count,
-            self._in_contact,
-            self._net_impulse,
-            float(self.world.sim_dt),
-        )
+        return self._data
 
     @property
     def contact_count(self) -> torch.Tensor:
@@ -162,13 +218,23 @@ class ContactSensor:
         return self.data.in_contact
 
     @property
+    def normal_impulse(self) -> torch.Tensor:
+        """Borrow the world-space normal impulse in N s, (N, B, 3)."""
+        return self.data.normal_impulse
+
+    @property
+    def friction_impulse(self) -> torch.Tensor | None:
+        """Borrow the optional (N, B, 3) world friction impulse buffer in N s."""
+        return self.data.friction_impulse
+
+    @property
     def net_impulse(self) -> torch.Tensor:
-        """Shape: ``(N, B, 3)``."""
+        """Borrow the world-space normal plus friction impulse in N s, (N, B, 3)."""
         return self.data.net_impulse
 
     @property
     def net_force(self) -> torch.Tensor:
-        """Shape: ``(N, B, 3)``."""
+        """World-space normal plus friction force in N, (N, B, 3)."""
         return self.data.net_force
 
     def contact_points(self, *, refresh: bool = False) -> ContactPointData:
@@ -181,7 +247,7 @@ class ContactSensor:
         """
         if refresh:
             self.world.refresh_sensors()
-        elif self._contact_count is None:
+        elif self._data is None:
             raise RuntimeError(
                 f"contact sensor {self.name!r} has not been refreshed yet"
             )
@@ -195,15 +261,17 @@ class ContactSensor:
     def release(self):
         self.world = None
         self.target = None
-        self._contact_count = None
-        self._in_contact = None
-        self._net_impulse = None
+        self._data = None
 
-    def _bind_outputs(self, contact_count, in_contact, net_impulse):
+    def _bind_outputs(self, contact_count, in_contact, normal_impulse, friction_impulse):
         shape = (len(self.env_ids), len(self.body_ids))
-        self._contact_count = contact_count.reshape(shape)
-        self._in_contact = in_contact.reshape(shape)
-        self._net_impulse = net_impulse.reshape((*shape, 3))
+        self._data = ContactSensorData(
+            contact_count.reshape(shape),
+            in_contact.reshape(shape),
+            normal_impulse.reshape(*shape, 3),
+            self.world.sim_dt,
+            friction_impulse.reshape(*shape, 3) if friction_impulse is not None else None,
+        )
 
     def _gpu_rows(self):
         if self._kind == 0:
@@ -258,40 +326,25 @@ class ContactSensor:
         raise KeyError("ContactSensor target is not registered in its KangSimWorld")
 
 
-class ForceSensor(ContactSensor):
-    """Normal contact-force sensor backed by PhysX solver impulses.
-
-    This does not include tangential friction impulse or a complete wrench.
-    """
-
-    @property
-    def force(self) -> torch.Tensor:
-        """Shape: ``(N, B, 3)``."""
-        return self.net_force
-
-    @property
-    def impulse(self) -> torch.Tensor:
-        """Shape: ``(N, B, 3)``."""
-        return self.net_impulse
-
-
 class _ContactSensorBatch:
     """World-owned packed storage and one-pass CUDA contact aggregation."""
 
     def __init__(self, world):
         self.world = world
+        self._sensors = []
         self._dirty = True
         self._torch = None
         self._native_views = None
         self._storage = None
         self._descriptors = None
 
-    def mark_dirty(self):
+    def add(self, sensor):
+        self._sensors.append(sensor)
         self._dirty = True
 
-    def refresh(self, sensors) -> None:
+    def refresh(self) -> None:
         if self._dirty:
-            self._prepare(tuple(sensors))
+            self._prepare(self._sensors)
 
         stream = int(
             self._torch.cuda.current_stream(self._storage[3].device).cuda_stream
@@ -305,18 +358,25 @@ class _ContactSensorBatch:
             self.world.gpu_system.contact_point_count(),
             self.world.gpu_system.contact_point_pair_indices(),
             *self._native_views,
+            self._friction_source,
         )
+        for sensor in self._sensors:
+            sensor.data._refresh_totals()
 
-    def clear_outputs(self, sensors) -> None:
+    def clear_outputs(self) -> None:
         if self._dirty:
-            self._prepare(tuple(sensors))
+            self._prepare(self._sensors)
         self._storage[3].zero_()
         self._storage[4].zero_()
         self._storage[5].zero_()
+        for sensor in self._sensors:
+            sensor.data._refresh_totals()
 
     def release(self):
         self.world = None
+        self._sensors.clear()
         self._torch = None
+        self._friction_source = None
         self._native_views = None
         self._storage = None
         self._descriptors = None
@@ -423,6 +483,9 @@ class _ContactSensorBatch:
         row_maps = []
         body_maps = []
         output_offset = 0
+        # Pack the enabled sensors first so normal and friction share body maps.
+        sensors = sorted(sensors, key=lambda sensor: not sensor._include_friction)
+        friction_count = 0
         for sensor in sensors:
             rows = sensor._gpu_rows()
             row_map = [-1] * (max(rows) + 1)
@@ -448,6 +511,8 @@ class _ContactSensorBatch:
             row_maps.extend(row_map)
             body_maps.extend(body_map)
             output_offset += len(rows) * len(sensor.body_ids)
+            if sensor._include_friction:
+                friction_count = output_offset
 
         descriptor_tensor = torch.tensor(
             [descriptor.packed() for descriptor in descriptors],
@@ -458,9 +523,10 @@ class _ContactSensorBatch:
         body_map_tensor = torch.tensor(body_maps, dtype=torch.int32, device=device)
         contact_count = torch.zeros(output_offset, dtype=torch.int32, device=device)
         in_contact = torch.zeros(output_offset, dtype=torch.bool, device=device)
-        net_impulse = torch.zeros(
-            (output_offset, 3), dtype=torch.float32, device=device
+        impulses = torch.zeros(
+            (output_offset + friction_count, 3), dtype=torch.float32, device=device
         )
+        self._friction_source = self.world.gpu_system if friction_count else None
 
         for sensor, descriptor in zip(sensors, descriptors):
             begin = descriptor.output_offset
@@ -468,7 +534,9 @@ class _ContactSensorBatch:
             sensor._bind_outputs(
                 contact_count[begin:end],
                 in_contact[begin:end],
-                net_impulse[begin:end],
+                impulses[begin:end],
+                impulses[output_offset + begin : output_offset + end]
+                if sensor._include_friction else None,
             )
 
         self._torch = torch
@@ -478,7 +546,7 @@ class _ContactSensorBatch:
             body_map_tensor,
             contact_count,
             in_contact,
-            net_impulse,
+            impulses,
         )
         self._descriptors = {
             id(sensor): descriptor for sensor, descriptor in zip(sensors, descriptors)
@@ -493,7 +561,7 @@ class _ContactSensorBatch:
                     "contact_sensor_body_maps",
                     "contact_sensor_counts",
                     "contact_sensor_masks",
-                    "contact_sensor_net_impulses",
+                    "contact_sensor_packed_impulses",
                 ),
             )
         )

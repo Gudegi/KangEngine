@@ -366,6 +366,7 @@ class PhysicsGpuSystem {
     void* _d6Scratch = nullptr;
     uint32_t _d6Capacity = 0;
     std::vector<uint32_t> _d6Layout;
+    std::vector<uint32_t> _d6PendingLayout;
     void* _d6StartEvent = nullptr;
     void* _d6CopyEvent = nullptr;
     void* _d6ReadyEvent = nullptr;

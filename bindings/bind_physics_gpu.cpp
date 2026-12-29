@@ -396,8 +396,9 @@ void bind_physics_gpu(py::module& m) {
         py::arg("contact_points"), py::arg("contact_point_count"),
         py::arg("contact_point_pair_indices"), py::arg("sensor_descriptors"),
         py::arg("row_to_environment"), py::arg("body_to_slot"),
-        py::arg("contact_count"), py::arg("in_contact"), py::arg("net_impulse"),
-        "Aggregate contact-pair body refs into batched sensor outputs.");
+        py::arg("contact_count"), py::arg("in_contact"), py::arg("packed_impulses"),
+        py::arg("friction_source") = nullptr,
+        "Write normal impulse rows followed by optional friction impulse rows.");
 #endif
 #else
     (void)m;

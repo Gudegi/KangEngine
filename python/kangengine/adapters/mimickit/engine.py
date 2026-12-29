@@ -335,7 +335,6 @@ class KangEngineEngine(_BaseEngine):
         self._body_velocity_overrides: _BodyVelocityOverrideBuffers | None = None
         self._pending_state: _PendingStateBuffers | None = None
         self._contact_sensors = {}
-        self._contact_body_indices = {}
         self._debug_visual_pose = os.environ.get(
             "KANGENGINE_DEBUG_VISUAL_POSE"
         ) == "1" or _parse_bool(self._config.get("debug_visual_pose", False))
@@ -525,22 +524,14 @@ class KangEngineEngine(_BaseEngine):
             obj_type_name = str(getattr(first.obj_type, "name", first.obj_type)).lower()
             if obj_type_name == "articulated":
                 target = self._world.get_articulation_batch(obj_id=obj_id)
-                body_indices = tuple(
-                    int(value)
-                    for value in self._world.articulation(
-                        env_id=0, obj_id=obj_id
-                    ).get_link_indices()
-                )
             elif obj_type_name == "rigid":
                 target = self._world.get_rigid_batch(obj_id=obj_id)
-                body_indices = tuple(range(int(target.num_bodies)))
             else:
                 continue
-            self._contact_sensors[obj_id] = target.add_force_sensor(
+            self._contact_sensors[obj_id] = target.add_contact_sensor(
                 body_ids=None,
                 name=f"mimickit_obj_{obj_id}_contact_force",
             )
-            self._contact_body_indices[obj_id] = body_indices
 
     def _init_gpu_system_if_needed(self):
         if not self._auto_init_gpu_system:
@@ -782,26 +773,20 @@ class KangEngineEngine(_BaseEngine):
         return self._out(self._body_velocity_override_batch("ang_vel", obj_id, values))
 
     def get_contact_forces(self, obj_id):
+        sensor = self._contact_sensors.get(int(obj_id))
+        if sensor is not None:
+            # ContactSensor maps PhysX links into logical body order during registration.
+            return self._out(sensor.net_force)
         if self._is_static_obj(obj_id):
             shape = (self._num_envs, self.get_obj_num_bodies(obj_id), 3)
             return self._out(torch.zeros(shape, device=self._device))
         return self._out(self._world.state.get_contact_forces(obj_id))
 
     def get_ground_contact_forces(self, obj_id):
-        sensor = self._contact_sensors.get(int(obj_id))
-        if sensor is not None:
-            # MimicKit environments separate simulated objects spatially and
-            # disable articulation self-collision. Under that contract the
-            # per-body normal contact force is the ground-contact force.
-            forces = sensor.force
-            body_indices = self._contact_body_indices[int(obj_id)]
-            index = torch.as_tensor(
-                body_indices, dtype=torch.long, device=forces.device
-            )
-            return self._out(forces.index_select(1, index))
-        if self._is_static_obj(obj_id):
-            shape = (self._num_envs, self.get_obj_num_bodies(obj_id), 3)
-            return self._out(torch.zeros(shape, device=self._device))
+        # With spatially separated objects and self-collision disabled, all
+        # contacts in the MimicKit GPU scene are ground contacts.
+        if self._use_gpu_logical_state() or self._is_static_obj(obj_id):
+            return self.get_contact_forces(obj_id)
         return self._out(self._world.state.get_ground_contact_forces(obj_id))
 
     def set_root_pos(self, env_id: EnvIdLike, obj_id: int, root_pos: ArrayLike) -> None:

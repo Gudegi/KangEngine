@@ -1,4 +1,6 @@
 #include "physics/physics_gpu_system_kernels.hpp"
+#include "physics/physics_gpu_system.hpp"
+#include "physics/contact_friction.hpp"
 
 #include <PxContact.h>
 #include <cuda_runtime.h>
@@ -369,16 +371,34 @@ __device__ int32_t contactSensorOutput(const int32_t* ref, const int32_t* desc,
                                                                       : -1;
 }
 
+__device__ void addContactImpulse(float* buffer, int32_t output, uint32_t endpoint,
+                                  float x, float y, float z) {
+    float* target = buffer + static_cast<size_t>(output) * 3;
+    const float sign = endpoint == 0 ? 1.0f : -1.0f;
+    atomicAdd(target + 0, sign * x);
+    atomicAdd(target + 1, sign * y);
+    atomicAdd(target + 2, sign * z);
+}
+
+template <bool IncludeFriction>
 __global__ void aggregateContactSensorsKernel(
     const int32_t* pairBodyRefs, const uint32_t* pairCount,
     const int32_t* sensorDescriptors, uint32_t sensorCount,
     const int32_t* rowToEnvironment, const int32_t* bodyToSlot,
-    int32_t* contactCount, uint32_t outputCount, uint32_t maxPairs) {
+    int32_t* contactCount, uint32_t outputCount, uint32_t maxPairs,
+    const physx::PxGpuContactPair* pairs, float* friction, uint32_t frictionCount) {
     const uint32_t pairIndex = blockIdx.x * blockDim.x + threadIdx.x;
     const uint32_t count = pairCount ? min(*pairCount, maxPairs) : 0;
     if (pairIndex >= count)
         return;
 
+    // The native patch pointers are valid only for this contact report.
+    physx::PxVec3 impulse(0.f);
+    if constexpr (IncludeFriction) {
+        const auto& p = pairs[pairIndex];
+        impulse = Physics::pairFrictionImpulse(p.contactPatches, p.frictionPatches,
+                                               p.nbPatches);
+    }
     const int32_t* pair = pairBodyRefs + static_cast<size_t>(pairIndex) * 6;
     for (uint32_t endpoint = 0; endpoint < 2; ++endpoint) {
         const int32_t* ref = pair + endpoint * 3;
@@ -388,8 +408,12 @@ __global__ void aggregateContactSensorsKernel(
                 sensorDescriptors + sensorIndex * SensorDescriptorSize;
             const int32_t output = contactSensorOutput(
                 ref, desc, rowToEnvironment, bodyToSlot, outputCount);
-            if (output >= 0)
+            if (output >= 0) {
                 atomicAdd(contactCount + output, 1);
+                if (IncludeFriction && static_cast<uint32_t>(output) < frictionCount)
+                    addContactImpulse(friction, output, endpoint,
+                                      impulse.x, impulse.y, impulse.z);
+            }
         }
     }
 }
@@ -399,7 +423,7 @@ __global__ void aggregateContactSensorImpulseKernel(
     const float* contactPoints, const uint32_t* pointCount,
     const uint32_t* pointPairIndices, const int32_t* sensorDescriptors,
     uint32_t sensorCount, const int32_t* rowToEnvironment,
-    const int32_t* bodyToSlot, float* netImpulse, uint32_t outputCount,
+    const int32_t* bodyToSlot, float* normalImpulse, uint32_t outputCount,
     uint32_t maxPairs, uint32_t maxPoints) {
     const uint32_t pointIndex = blockIdx.x * blockDim.x + threadIdx.x;
     const uint32_t count = pointCount ? min(*pointCount, maxPoints) : 0;
@@ -415,7 +439,6 @@ __global__ void aggregateContactSensorImpulseKernel(
         contactPoints + static_cast<size_t>(pointIndex) * 10 + 6;
     for (uint32_t endpoint = 0; endpoint < 2; ++endpoint) {
         const int32_t* ref = pair + endpoint * 3;
-        const float sign = endpoint == 0 ? 1.0f : -1.0f;
         for (uint32_t sensorIndex = 0; sensorIndex < sensorCount;
              ++sensorIndex) {
             const int32_t* desc =
@@ -424,10 +447,8 @@ __global__ void aggregateContactSensorImpulseKernel(
                 ref, desc, rowToEnvironment, bodyToSlot, outputCount);
             if (output < 0)
                 continue;
-            float* target = netImpulse + static_cast<size_t>(output) * 3;
-            atomicAdd(target + 0, sign * impulse[0]);
-            atomicAdd(target + 1, sign * impulse[1]);
-            atomicAdd(target + 2, sign * impulse[2]);
+            addContactImpulse(normalImpulse, output, endpoint,
+                              impulse[0], impulse[1], impulse[2]);
         }
     }
 }
@@ -890,7 +911,8 @@ void aggregateContactSensorsCUDA(
     const Sim::GpuArrayView& sensorDescriptors,
     const Sim::GpuArrayView& rowToEnvironment,
     const Sim::GpuArrayView& bodyToSlot, Sim::GpuArrayView& contactCount,
-    Sim::GpuArrayView& inContact, Sim::GpuArrayView& netImpulse) {
+    Sim::GpuArrayView& inContact, Sim::GpuArrayView& packedImpulses,
+    const PhysicsGpuSystem* frictionSource) {
     validateContactSensorView(contactPairBodyRefs, Sim::SimDType::Int32, 2,
                               "contact pair body refs");
     validateContactSensorView(contactPairCount, Sim::SimDType::UInt32, 1,
@@ -911,7 +933,7 @@ void aggregateContactSensorsCUDA(
                               "contact sensor count output");
     validateContactSensorView(inContact, Sim::SimDType::Bool, 1,
                               "contact sensor mask output");
-    validateContactSensorView(netImpulse, Sim::SimDType::Float32, 2,
+    validateContactSensorView(packedImpulses, Sim::SimDType::Float32, 2,
                               "contact sensor impulse output");
     if (contactPairBodyRefs.shape[1] != 6 || contactPairCount.shape[0] < 1 ||
         contactPoints.shape[1] != 10 || contactPointCount.shape[0] < 1 ||
@@ -920,11 +942,24 @@ void aggregateContactSensorsCUDA(
         throw std::runtime_error("contact sensor input shape mismatch");
     if (contactCount.shape != inContact.shape || contactCount.shape[0] <= 0)
         throw std::runtime_error("contact sensor output shape mismatch");
-    if (netImpulse.shape[0] != contactCount.shape[0] ||
-        netImpulse.shape[1] != 3)
+    // Sensors requesting friction occupy the first rows of the body maps.
+    // Their additional impulse rows follow all normal rows in one allocation.
+    const auto frictionCount = packedImpulses.shape[0] - contactCount.shape[0];
+    if (packedImpulses.shape[1] != 3 || frictionCount < 0 ||
+        frictionCount > contactCount.shape[0] || (frictionCount > 0) != bool(frictionSource))
         throw std::runtime_error("contact sensor impulse shape mismatch");
+    const physx::PxGpuContactPair* pairs = nullptr;
+    if (frictionSource) {
+        const auto& raw = frictionSource->contactPairs();
+        if (!raw.data || raw.deviceId != contactCount.deviceId ||
+            raw.byteSize() != contactPairBodyRefs.shape[0] * sizeof(physx::PxGpuContactPair) ||
+            frictionSource->contactPairBodyRefs().data != contactPairBodyRefs.data ||
+            frictionSource->contactPairCount().data != contactPairCount.data)
+            throw std::runtime_error("Mismatched friction contact report");
+        pairs = static_cast<const physx::PxGpuContactPair*>(raw.data);
+    }
     if (contactCount.streamHandle != inContact.streamHandle ||
-        contactCount.streamHandle != netImpulse.streamHandle)
+        contactCount.streamHandle != packedImpulses.streamHandle)
         throw std::runtime_error(
             "contact sensor outputs must use the same CUDA stream");
 
@@ -945,7 +980,7 @@ void aggregateContactSensorsCUDA(
         cudaMemsetAsync(contactCount.data, 0, contactCount.byteSize(), stream),
         "cudaMemsetAsync(contact sensor count)");
     checkCUDA(
-        cudaMemsetAsync(netImpulse.data, 0, netImpulse.byteSize(), stream),
+        cudaMemsetAsync(packedImpulses.data, 0, packedImpulses.byteSize(), stream),
         "cudaMemsetAsync(contact sensor impulse)");
     const uint32_t maxPairs =
         static_cast<uint32_t>(contactPairBodyRefs.shape[0]);
@@ -953,14 +988,18 @@ void aggregateContactSensorsCUDA(
     const int blockSize = 128;
     const int gridSize =
         (static_cast<int>(maxPairs) + blockSize - 1) / blockSize;
-    aggregateContactSensorsKernel<<<gridSize, blockSize, 0, stream>>>(
+    const auto aggregatePairs = pairs ? aggregateContactSensorsKernel<true>
+                                      : aggregateContactSensorsKernel<false>;
+    aggregatePairs<<<gridSize, blockSize, 0, stream>>>(
         static_cast<const int32_t*>(contactPairBodyRefs.data),
         static_cast<const uint32_t*>(contactPairCount.data),
         static_cast<const int32_t*>(sensorDescriptors.data),
         static_cast<uint32_t>(sensorDescriptors.shape[0]),
         static_cast<const int32_t*>(rowToEnvironment.data),
         static_cast<const int32_t*>(bodyToSlot.data),
-        static_cast<int32_t*>(contactCount.data), outputCount, maxPairs);
+        static_cast<int32_t*>(contactCount.data), outputCount, maxPairs, pairs,
+        static_cast<float*>(packedImpulses.data) + size_t(outputCount) * 3,
+        static_cast<uint32_t>(frictionCount));
     checkCUDA(cudaGetLastError(), "aggregateContactSensorsKernel");
     const uint32_t maxPoints = static_cast<uint32_t>(contactPoints.shape[0]);
     const int pointGridSize =
@@ -976,7 +1015,7 @@ void aggregateContactSensorsCUDA(
         static_cast<uint32_t>(sensorDescriptors.shape[0]),
         static_cast<const int32_t*>(rowToEnvironment.data),
         static_cast<const int32_t*>(bodyToSlot.data),
-        static_cast<float*>(netImpulse.data), outputCount, maxPairs, maxPoints);
+        static_cast<float*>(packedImpulses.data), outputCount, maxPairs, maxPoints);
     checkCUDA(cudaGetLastError(), "aggregateContactSensorImpulseKernel");
     const int maskGridSize =
         (static_cast<int>(outputCount) + blockSize - 1) / blockSize;

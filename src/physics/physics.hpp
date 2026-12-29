@@ -102,6 +102,15 @@ struct PhysicsConfig {
     }
 };
 
+// One entry per reported shape pair. Friction anchors need not coincide
+// with normal contact points.
+struct ContactPairImpulse {
+    const PxActor* actor0;
+    const PxActor* actor1;
+    PxVec3 normal;
+    PxVec3 friction;
+};
+
 struct ContactPoint {
     glm::vec3 position = glm::vec3(0.0f);
     glm::vec3 normal = glm::vec3(0.0f);
@@ -188,12 +197,14 @@ class PhysicsWorld {
     PxVec3 _gravity;
     PxVec3 _friction;
     std::vector<ContactPoint> _contacts;
+    std::vector<ContactPairImpulse> _pairImpulses;
     std::weak_ptr<ContactDisplayData> _contactDisplay;
     std::unordered_set<const PxActor*> _groundActors;
     std::unordered_map<MaterialKey, PxMaterial*, MaterialKeyHash>
         _materialCache;
     std::unique_ptr<ContactReportCallback> _contactCallback;
     std::unordered_map<const D6Joint*, std::weak_ptr<D6Joint>> _d6Joints;
+    mutable void (*_d6WrenchWarning)(const char*) = nullptr;
     std::shared_ptr<bool> _jointLifetime = std::make_shared<bool>(true);
     std::unique_ptr<Scene::ScenePhysicsSystem> _scenePhysics;
     friend class D6Joint;
@@ -211,8 +222,9 @@ class PhysicsWorld {
         uint32_t numPrimsPerLeaf = 4, float weldTolerance = 0.0f);
 
   public:
-    PhysicsWorld(PhysicsConfig config);
+    PhysicsWorld(PhysicsConfig config, void (*warn)(const char*) = nullptr);
     ~PhysicsWorld();
+    void warnD6WrenchOnce() const;
     Scene::ScenePhysicsSystem& getScenePhysicsSystem();
     PxRigidActor* createRigidFromPrim(const Scene::Prim& prim);
     // Diagnostic count of registered D6 handles, not enabled constraints.
@@ -333,6 +345,7 @@ class PhysicsWorld {
     uint64_t contactRevision() const { return _contactRevision; }
     float contactDt() const { return _contactDt; }
     bool contactReportsEnabled() const { return bool(_contactCallback); }
+    const std::vector<ContactPairImpulse>& contactPairImpulses() const { return _pairImpulses; }
     std::vector<float> getContactForcesFlat(const Articulation& articulation,
                                             bool groundOnly = false) const;
     std::vector<float>

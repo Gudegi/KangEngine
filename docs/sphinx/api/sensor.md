@@ -9,5 +9,7 @@ Simulation sensor abstractions and their result data.
 
 .. autoclass:: ContactSensor
 
-.. autoclass:: ForceSensor
+.. autoclass:: JointWrenchSensorData
+
+.. autoclass:: JointWrenchSensor
 ```

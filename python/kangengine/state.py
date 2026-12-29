@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import numpy as np
 import torch
 
 from .utils.env_utils import (
@@ -1724,7 +1723,10 @@ class KangWorldState:
         return quat_xyzw_multiply(q, local_quat_xyzw.expand_as(q))
 
     def get_contact_forces(self, obj_id: int) -> torch.Tensor:
-        """Shape: ``(N, B, 3)``."""
+        """CPU snapshot of world normal plus friction forces in N, (N, B, 3).
+
+        For Direct GPU simulation, read the registered contact sensor instead.
+        """
         return self._read_backend().get_contact_forces(obj_id)
 
     def get_ground_contact_forces(self, obj_id: int) -> torch.Tensor:

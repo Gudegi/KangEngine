@@ -25,6 +25,8 @@
 #include "engine/scene/component/scene_physics_system.hpp"
 #include "physics/articulation.hpp"
 #include "physics/articulation_collision_query.hpp"
+#include "physics/articulation_contacts.hpp"
+#include "physics/articulation_touch.hpp"
 #include "physics/d6_joint.hpp"
 #include "physics/physics_material.hpp"
 #include "physics/mass_properties_utils.hpp"
@@ -703,6 +705,22 @@ void bind_physics(py::module& m) {
         "Map MJCF geom friction values to KangEngine's PhysX material "
         "descriptor.");
 
+    auto bindContactBatch = [&](auto cls) {
+        using Batch = typename decltype(cls)::type;
+        cls.def("sample", [](const Batch& batch, const PhysicsWorld& world,
+                             py::array_t<float, py::array::c_style> out) {
+            batch.sample(world, out.mutable_data(), out.size());
+        }, py::arg("world"), py::arg("out").noconvert());
+    };
+    bindContactBatch(py::class_<ArticulationTouchBatch>(physics, "_ArticulationTouchBatch"));
+    auto contactBatch = py::class_<ArticulationContactBatch>(physics, "_ArticulationContactBatch");
+    bindContactBatch(contactBatch);
+    contactBatch.def("sample_ground", [](const ArticulationContactBatch& batch,
+                                         const PhysicsWorld& world,
+                                         py::array_t<float, py::array::c_style> out) {
+        batch.sample(world, out.mutable_data(), out.size(), true);
+    }, py::arg("world"), py::arg("out").noconvert());
+
     py::class_<ContactPoint>(physics, "ContactPoint",
                              "Contact point reported by the PhysX world.")
         .def_readonly("position", &ContactPoint::position,
@@ -1131,6 +1149,28 @@ void bind_physics(py::module& m) {
              "Read [Fx,Fy,Fz,Tx,Ty,Tz] on endpoint 1 in world axes, torque about frame1. "
              "Call after a completed step. Disabled/broken joints return zero. "
              "Direct GPU reads synchronize. TGS torque reporting has backend limitations; see D6_JOINTS.md.")
+        .def_static("_validate_wrench_batch", [](py::tuple joints, const PhysicsWorld* owner, bool cuda) {
+            for (auto item : joints) {
+                const auto& world = item.cast<D6Joint&>().world();
+                if (!owner)
+                    owner = &world;
+                if (owner != &world)
+                    throw py::value_error("D6 joints must belong to the same physics world");
+            }
+            if (owner && owner->isGpuEnabled() != cuda)
+                throw py::value_error("pass gpu_system only for a GPU D6 sensor and always for Direct GPU reads");
+            if (joints.size())
+                owner->warnD6WrenchOnce();
+        })
+        .def_static("_read_wrenches", [](py::tuple joints, py::array_t<float, py::array::c_style> out) {
+            if (out.size() != 6 * py::ssize_t(joints.size()))
+                throw py::value_error("expected six wrench components per D6 joint");
+            float* dest = out.mutable_data();
+            for (auto joint : joints) {
+                const auto wrench = joint.cast<D6Joint&>().getWrench();
+                dest = std::copy(wrench.begin(), wrench.end(), dest);
+            }
+        }, py::arg("joints"), py::arg("out").noconvert())
         .def_property_readonly("frame0", &D6Joint::frame0)
         .def_property_readonly("frame1", &D6Joint::frame1)
         .def("set_enabled", &D6Joint::setEnabled, py::arg("enabled"))
@@ -1193,7 +1233,13 @@ void bind_physics(py::module& m) {
     py::class_<PhysicsWorld>(
         physics, "PhysicsWorld",
         "PhysX simulation world for rigid bodies and articulations.")
-        .def(py::init<PhysicsConfig>(), py::arg("config") = PhysicsConfig{},
+        .def(py::init([](PhysicsConfig config) {
+                 return std::make_unique<PhysicsWorld>(config, [](const char* message) {
+                     py::gil_scoped_acquire gil;
+                     if (PyErr_WarnEx(PyExc_RuntimeWarning, message, 1) < 0)
+                         throw py::error_already_set();
+                 });
+             }), py::arg("config") = PhysicsConfig{},
              "Create a physics world from configuration.")
         .def(
             "get_static_collision_geometry",
@@ -1219,6 +1265,17 @@ void bind_physics(py::module& m) {
             [](const PhysicsWorld& world) { return !world.isGpuEnabled(); })
         .def_property_readonly("_contact_reports_enabled",
                                &PhysicsWorld::contactReportsEnabled)
+        .def("_create_contact_batch", [](const PhysicsWorld& world,
+                                         const std::vector<Articulation*>& robots,
+                                         const std::vector<int>& bodies) {
+            return ArticulationContactBatch(world, robots, bodies);
+        })
+        .def("_create_touch_batch", [](const PhysicsWorld& world,
+                                       const std::vector<Articulation*>& robots,
+                                       const std::vector<int>& bodies,
+                                       const std::vector<std::array<float, 4>>& spheres) {
+            return ArticulationTouchBatch(world, robots, bodies, spheres);
+        })
         .def_property_readonly("_contact_dt", &PhysicsWorld::contactDt)
         .def_property_readonly(
             "_contact_revision",
@@ -2388,6 +2445,22 @@ void bind_physics(py::module& m) {
             result.resize({static_cast<py::ssize_t>(self.numLinks()), py::ssize_t(6)});
             return result;
         }, "Return parent-to-child joint-frame wrenches [force xyz, torque xyz] in logical link order, shape (B,6); root is zero. CPU scenes only.")
+        .def("_joint_wrench_rotation", [](const Articulation& self, int link) {
+            const auto* joint = self.links().at(link)->getInboundJoint();
+            if (!joint)
+                throw py::value_error("the root has no incoming joint");
+            const auto q = joint->getChildPose().q;
+            return std::array<float, 4>{q.x, q.y, q.z, q.w};
+        })
+        .def_static("_read_joint_wrenches", [](py::tuple actors, int link, py::array_t<float, py::array::c_style> out) {
+            if (out.size() != 6 * py::ssize_t(actors.size()))
+                throw py::value_error("expected six wrench components per articulation");
+            float* dest = out.mutable_data();
+            for (auto actor : actors) {
+                actor.cast<Articulation&>().copyLinkIncomingJointForces(dest, link, 1);
+                dest += 6;
+            }
+        }, py::arg("actors"), py::arg("link"), py::arg("out").noconvert())
         .def("get_dof_projected_joint_forces", [](const Articulation& self) {
             return floatArrayFromVector(self.getDofProjectedJointForces());
         }, "Return solver joint forces (N) / torques (Nm) along logical DOFs after a completed CPU step.")

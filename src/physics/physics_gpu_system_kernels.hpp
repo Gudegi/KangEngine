@@ -7,6 +7,7 @@
 #include <cstdint>
 
 namespace KE {
+class PhysicsGpuSystem;
 namespace PhysicsGpuKernels {
 
 // Scatter packed PhysX endpoint-0 force/torque into dense endpoint-1 wrenches.
@@ -88,7 +89,7 @@ void aggregateContactSensorsCUDA(
     const Sim::GpuArrayView& rowToEnvironment,
     const Sim::GpuArrayView& bodyToSlot,
     Sim::GpuArrayView& contactCount, Sim::GpuArrayView& inContact,
-    Sim::GpuArrayView& netImpulse);
+    Sim::GpuArrayView& packedImpulses, const PhysicsGpuSystem* frictionSource = nullptr);
 
 } // namespace PhysicsGpuKernels
 } // namespace KE

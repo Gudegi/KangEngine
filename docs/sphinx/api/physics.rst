@@ -119,7 +119,9 @@ PhysX/CUDA features and invalid lifecycle state raise ``RuntimeError``.
 
 .. py:function:: aggregate_contact_sensors_cuda(...)
 
-   Aggregates contact sensor outputs on the GPU. Available only in CUDA-enabled builds.
+   Aggregates contact sensor outputs on the GPU. The ``packed_impulses`` output
+   stores all normal impulse rows followed by the requested friction impulse
+   rows. Available only in CUDA-enabled builds.
 
 Collision visual notes
 ----------------------

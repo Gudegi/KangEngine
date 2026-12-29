@@ -281,6 +281,7 @@ void setCollisionFilterData(PxRigidActor* actor, PxU32 collisionGroup) {
 Articulation::Articulation(Articulation&& o) noexcept
     : _artic(o._artic), _aggregate(o._aggregate),
       _jointForceCache(std::exchange(o._jointForceCache, nullptr)),
+      _jointForceTimestamp(o._jointForceTimestamp),
       _links(std::move(o._links)),
       _template(std::move(o._template)), _KPs(std::move(o._KPs)),
       _KDs(std::move(o._KDs)), _effortLimits(std::move(o._effortLimits)),
@@ -295,6 +296,7 @@ Articulation& Articulation::operator=(Articulation&& o) noexcept {
         _artic = o._artic;
         _aggregate = o._aggregate;
         _jointForceCache = std::exchange(o._jointForceCache, nullptr);
+        _jointForceTimestamp = o._jointForceTimestamp;
         _links = std::move(o._links);
         _template = std::move(o._template);
         _KPs = std::move(o._KPs);
@@ -569,30 +571,43 @@ void Articulation::refreshJointForceCache() const {
     if (_artic->getScene()->getFlags() & PxSceneFlag::eENABLE_DIRECT_GPU_API)
         throw std::runtime_error(
             "use world.state GPU joint-force queries for Direct GPU scenes");
+    // All selected child links and DOF projections share the last completed solve.
+    const auto timestamp = _artic->getScene()->getTimestamp();
+    if (_jointForceCache && _jointForceTimestamp == timestamp)
+        return;
     if (!_jointForceCache)
         _jointForceCache = _artic->createCache();
     if (!_jointForceCache)
         throw std::runtime_error("failed to create articulation joint force cache");
     _artic->copyInternalStateToCache(
         *_jointForceCache, PxArticulationCacheFlag::eLINK_INCOMING_JOINT_FORCE);
+    _jointForceTimestamp = timestamp;
 #else
     throw std::runtime_error("joint force readback requires PhysX 5.2 or newer");
 #endif
 }
 
 std::vector<float> Articulation::getLinkIncomingJointForces() const {
+    std::vector<float> result(_links.size() * 6);
+    copyLinkIncomingJointForces(result.data(), 0, numLinks());
+    return result;
+}
+
+void Articulation::copyLinkIncomingJointForces(float* output, int firstLink, int count) const {
+    if (firstLink < 0 || count < 0 || firstLink > numLinks() - count || (!output && count))
+        throw std::invalid_argument("invalid joint wrench output or link range");
     refreshJointForceCache();
-    std::vector<float> result;
 #if KANGENGINE_PHYSX_VERSION_AT_LEAST(5, 2)
-    result.reserve(_links.size() * 6);
-    for (const auto* link : _links) {
+    for (int i = firstLink; i < firstLink + count; ++i) {
         const auto& wrench =
-            _jointForceCache->linkIncomingJointForce[link->getLinkIndex()];
-        result.insert(result.end(), {wrench.force.x, wrench.force.y, wrench.force.z,
-                                     wrench.torque.x, wrench.torque.y, wrench.torque.z});
+            _jointForceCache->linkIncomingJointForce[_links[i]->getLinkIndex()];
+        for (int axis = 0; axis < 3; ++axis) {
+            output[axis] = wrench.force[axis];
+            output[axis + 3] = wrench.torque[axis];
+        }
+        output += 6;
     }
 #endif
-    return result;
 }
 
 std::vector<float> Articulation::getDofProjectedJointForces() const {

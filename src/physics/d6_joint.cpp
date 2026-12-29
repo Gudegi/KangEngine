@@ -370,6 +370,7 @@ std::array<float, 6> D6Joint::getWrench() {
         if (activeDrive(item.second))
             throw std::runtime_error("Drive-inclusive D6 wrench requires PhysX 5.5 or newer");
 #endif
+    _world->warnD6WrenchOnce();
     PxVec3 force(0), torque(0);
     if (directGpu(*_world)) {
 #if defined(KANGENGINE_USE_CUDA) && KANGENGINE_PHYSX_VERSION_AT_LEAST(5, 6)

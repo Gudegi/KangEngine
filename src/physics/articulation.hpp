@@ -128,6 +128,7 @@ class Articulation {
     PxArticulationReducedCoordinate* _artic = nullptr;
     PxAggregate* _aggregate = nullptr;
     mutable PxArticulationCache* _jointForceCache = nullptr;
+    mutable PxU32 _jointForceTimestamp = 0;
     std::vector<PxArticulationLink*> _links;
     std::shared_ptr<ArticulationTemplate> _template;
     std::vector<float> _KPs;
@@ -238,6 +239,7 @@ class Articulation {
     // Child joint-frame wrench [force xyz, torque xyz] per logical link (CPU).
     // Requires PhysX 5.2+; older versions throw at readback.
     std::vector<float> getLinkIncomingJointForces() const;
+    void copyLinkIncomingJointForces(float* output, int firstLink, int count) const;
     // Logical DOF -> flattened PhysX link wrench [force xyz, torque xyz].
     std::vector<int> getDofJointForceIndices() const;
     std::vector<std::string> getDofNames() const;

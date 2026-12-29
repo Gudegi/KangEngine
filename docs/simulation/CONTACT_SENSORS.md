@@ -1,7 +1,7 @@
 # Contact Sensors
 
-Contact sensors attach to a rigid or articulation simulation view. The current
-GPU sensor reports contact count, contact mask, and accumulated normal impulse.
+Contact sensors attach to a rigid or articulation simulation view. They report
+contact count, contact mask, normal and friction impulses, and total force.
 
 The following snippet assumes a CUDA `world` with rigid bodies registered
 under `obj_id=0` and the GPU runtime initialized. See
@@ -10,25 +10,53 @@ for setup and [Object identifiers](INDEX.md#object-identifiers) for the
 environment, object, and body identifiers. These sensors require CUDA simulation.
 
 ```python
-rigids = world.get_rigid_batch(obj_id=0)
-contact = rigids.add_contact_sensor(body_ids=[0], name="contact")
-force = rigids.add_force_sensor(body_ids=[0], name="force")
+import kangengine as ke
+
+rigids: ke.sim.SimRigidBatch = world.get_rigid_batch(obj_id=0)
+sensor: ke.sim.ContactSensor = rigids.add_contact_sensor(body_ids=[0], name="contact")
 
 world.step()
 
-counts = contact.contact_count
-in_contact = contact.in_contact
-impulse = contact.net_impulse
-average_normal_force = force.force
+counts = sensor.contact_count
+in_contact = sensor.in_contact
+normal_impulse = sensor.normal_impulse
+friction_impulse = sensor.friction_impulse
+total_impulse = sensor.net_impulse
+total_force = sensor.net_force
+normal_force = sensor.data.normal_force
+friction_force = sensor.data.friction_force
 
-points = contact.contact_points()
+points = sensor.contact_points()
 positions_w = points.position_w
 normals_w = points.normal_w
 normal_impulses_w = points.normal_impulse_w
 ```
 
-`ForceSensor.force` is `net_impulse / world.sim_dt`. It is not a full six-axis
-wrench: tangential friction impulse and contact torque are not present.
+One registration provides contact points, total impulse and total force. Both totals include friction by default. The following world-space vectors have shape
+`[env, body, 3]` and refer to the last physics step.
+
+| Field | Quantity |
+| --- | --- |
+| `sensor.normal_impulse` | Normal impulse in N s |
+| `sensor.data.normal_force` | Normal force in N |
+| `sensor.friction_impulse` | Tangential impulse in N s |
+| `sensor.data.friction_force` | Tangential force in N |
+| `sensor.net_impulse`, `sensor.data.total_impulse` | Normal plus tangential impulse in N s |
+| `sensor.net_force`, `sensor.data.total_force` | Total impulse divided by `world.sim_dt`, in N |
+
+Use `normal_impulse` for the sum of the raw contact point impulses.
+`net_impulse` already includes friction, so `net_force = net_impulse / world.sim_dt`.
+Impulse and total force tensors are borrowed. Clone a value to retain it
+across simulation steps or resets.
+
+For normal-only measurements, use `rigids.add_contact_sensor(include_friction=False)`
+and read `normal_impulse` or `data.normal_force`. Friction fields, `data.total_impulse`
+and `data.total_force` are then `None`. Reading either `net_impulse` or `net_force`
+raises `RuntimeError`.
+
+PhysX reports friction at patch anchors, which can differ from individual
+contact points.
+Use the body totals for contact force measurements. For the six-axis load carried by a joint, see [Joint wrench sensors](ARTICULATION.md#joint-wrench-sensors).
 
 `ContactSensor.contact_points()` selects the current packed PhysX contacts for
 that sensor without copying them off CUDA. Its variable-length outputs include
@@ -55,8 +83,8 @@ normal_wrenches_w = points.normal_impulse_wrench_about(reference_positions_w)
 The high-level GPU example keeps all sensor outputs as Torch CUDA tensors:
 
 ```bash
-python ./python/examples/sim_gpu_contact_sensor.py --num-envs 8
-python ./python/examples/sim_gpu_contact_sensor.py --num-envs 8 --viewer
+python python/examples/sim_gpu_contact_sensor.py --num-envs 8
+python python/examples/sim_gpu_contact_sensor.py --num-envs 8 --viewer
 ```
 
 The second command requires Linux/NVIDIA CUDA/OpenGL interop.
@@ -80,14 +108,20 @@ each CPU physics step. Select a rigid body to get impulses acting on that body:
 
 ```python
 physics: ke.physics.PhysicsWorld = world.physics
+total_force = physics.get_rigid_contact_force(rigids.first.rigid)
 contacts = physics.get_contacts(rigid=rigids.first.rigid)
 for contact in contacts:
     position_w = contact.position  # meters, world frame
-    force_w = contact.impulse / world.sim_dt  # average force in N
+    normal_force_w = contact.impulse / world.sim_dt  # average normal force in N
 ```
 
-`get_contacts()` without a body returns all reported pairs, with each impulse
-oriented onto the pair's first actor. Results are snapshots. Sleeping bodies may
+`physics.get_rigid_contact_force(rigid)` and `physics.get_contact_forces(articulation)`
+include friction. The latter returns a flat array of world XYZ forces in N,
+one vector per link. Set `ground_only=True` to restrict either query to ground contacts.
+
+`get_contacts()` without a body returns all reported pairs, with each normal
+impulse oriented onto the pair's first actor. Friction anchors are separate
+from these individual points. Results are snapshots. Sleeping bodies may
 stop producing reports; `rigid.is_sleeping()` distinguishes sleeping state from
 an active body reporting no contacts. Saved pre-sleep contacts are historical
 samples, not new force measurements.

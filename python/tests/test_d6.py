@@ -5,6 +5,7 @@ Direct GPU simulation and Torch CUDA wrench tests.
 """
 import gc
 import os
+import warnings
 
 import numpy as np
 import pytest
@@ -242,6 +243,34 @@ def test_linear_and_angular_limits(solver):
         body.release()
 
 
+@pytest.mark.parametrize("solver", ["tgs", "pgs"])
+@pytest.mark.parametrize("sensor_first", [False, True])
+def test_d6_wrench_warning_once_per_world(solver, sensor_first, recwarn):
+    warnings.simplefilter("always", RuntimeWarning)
+    world = world_for(solver)
+    body = world.create_dynamic_box([.1]*3, [0., 0., 3.], density=1000.)
+    joint = world.create_d6_joint(None, body, config=fixed_config())
+    batch = p.D6Batch([joint])
+    try:
+        steps(world)
+        batch.get_wrenches([])
+        assert not recwarn
+        if sensor_first:
+            batch.add_joint_wrench_sensor()
+        else:
+            joint.get_wrench()
+        if solver == "tgs":
+            assert "TGS can report zero D6 torque" in str(recwarn.pop(RuntimeWarning).message)
+
+        batch.add_joint_wrench_sensor().refresh()
+        batch.get_wrenches()
+        joint.get_wrench()
+        assert not recwarn
+    finally:
+        batch.release()
+        body.release()
+
+
 def test_pgs_torque_is_about_attachment():
     world = world_for("pgs")
     body = world.create_dynamic_box([.1]*3, [-.2, 0., 3.], density=1000.)
@@ -250,10 +279,45 @@ def test_pgs_torque_is_about_attachment():
     joint = world.create_d6_joint(None, body, config=config)
     try:
         steps(world)
-        np.testing.assert_allclose(joint.get_wrench(), [0, 0, 78.48, 0, .2*78.48, 0], atol=.02)
+        sensor = p.D6Batch([joint]).add_joint_wrench_sensor(name="grip")
+        actual = sensor.refresh()
+        assert sensor.frame == "world"
+        np.testing.assert_allclose(actual.wrench[0], [0, 0, 78.48, 0, .2*78.48, 0], atol=.02)
+        np.testing.assert_allclose(actual.wrench[0], joint.get_wrench())
+        joint.set_enabled(False)
+        assert not sensor.refresh().wrench.any()
     finally:
         joint.release()
         body.release()
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_world_d6_wrench_sensor(device):
+    if device != "cpu" and os.environ.get("KANGENGINE_TEST_D6_GPU") != "1":
+        pytest.skip("set KANGENGINE_TEST_D6_GPU=1 for Direct GPU checks")
+    config = p.PhysicsConfig.z_up()
+    config.solver_type = 0
+    world = ke.sim.KangSimWorld(num_envs=1, physics_config=config, sim_device=device)
+    body = world.physics.create_dynamic_box([.1]*3, [-.2, 0., 3.], density=1000.)
+    attachment = fixed_config()
+    attachment.frame1 = [.2, 0, 0, 0, 0, 0, 1]
+    joint = world.physics.create_d6_joint(None, world.physics.joint_body(body), attachment)
+    try:
+        sensor = world.add_joint_wrench_sensor(joint, name="grip")
+        if device != "cpu":
+            with pytest.raises(ValueError, match="gpu_system"):
+                p.D6Batch([joint]).add_joint_wrench_sensor()
+            world.init_gpu_system()
+        world.step(substeps=12, refresh=False)
+        expected = torch.tensor([[0, 0, 78.48, 0, 15.696, 0]], device=device)
+        torch.testing.assert_close(sensor.data.wrench, expected, atol=.02, rtol=.001)
+        joint.set_enabled(False)
+        world.step(refresh=False)
+        assert not sensor.data.wrench.any()
+    finally:
+        joint.release()
+        body.release()
+        world.release()
 
 
 def test_batch_preserves_configuration_and_prevalidates():
@@ -379,7 +443,9 @@ def gpu_scene():
 @pytest.mark.parametrize("other_stream", [False, True])
 def test_cuda_batch_values_reuse_and_lifetime(gpu_scene, monkeypatch, other_stream):
     world, bodies, batch, gpu = gpu_scene
-    reference = torch.tensor(batch.get_wrenches(), device="cuda")
+    with pytest.warns(RuntimeWarning, match="TGS") as emitted:
+        reference = torch.tensor(batch.get_wrenches(), device="cuda")
+    assert len(emitted) == 1
     stream = torch.cuda.Stream() if other_stream else torch.cuda.current_stream()
     stream.wait_stream(torch.cuda.current_stream())
     with torch.cuda.stream(stream):
@@ -388,8 +454,11 @@ def test_cuda_batch_values_reuse_and_lifetime(gpu_scene, monkeypatch, other_stre
             raise AssertionError("scalar/host readback was called")
         monkeypatch.setattr(p.D6Joint, "get_wrench", forbidden)
         monkeypatch.setattr(p.D6Batch, "get_wrenches", forbidden)
-        batch.fetch_wrenches(gpu_system=gpu)
+        sensor = batch.add_joint_wrench_sensor(gpu_system=gpu)
+        sensor.refresh()
         tensor = batch.wrenches
+        assert tensor is sensor.data.wrench
+        torch.testing.assert_close(sensor.data.force[:, 2], torch.full((16,), 78.48, device="cuda"), atol=.03, rtol=.001)
         assert tensor.is_cuda and tensor.dtype == torch.float32 and tensor.shape == (16, 6)
         assert tensor.is_contiguous()
         torch.testing.assert_close(tensor, reference, atol=.02, rtol=1e-4)
@@ -414,13 +483,15 @@ def test_cuda_batch_values_reuse_and_lifetime(gpu_scene, monkeypatch, other_stre
     torch.cuda.current_stream().wait_stream(stream)
 
 
-def test_multiple_batches_streams_and_released_joint(gpu_scene):
+def test_multiple_batches_streams_and_released_joint(gpu_scene, recwarn):
     world, bodies, batch, gpu = gpu_scene
+    warnings.simplefilter("always", RuntimeWarning)
     first = p.D6Batch(batch.joints[:4])
     second = p.D6Batch(batch.joints[4:])
     streams = [torch.cuda.Stream(), torch.cuda.Stream()]
     with torch.cuda.stream(streams[0]):
         first.fetch_wrenches(gpu_system=gpu)
+        assert "TGS" in str(recwarn.pop(RuntimeWarning).message)
         saved = first.wrenches.clone()
     with torch.cuda.stream(streams[1]):
         second.fetch_wrenches(gpu_system=gpu)
@@ -428,6 +499,7 @@ def test_multiple_batches_streams_and_released_joint(gpu_scene):
     with torch.cuda.stream(streams[0]):
         first.fetch_wrenches()
         torch.testing.assert_close(first.wrenches, saved, atol=.02, rtol=1e-4)
+    assert not recwarn
     for stream in streams:
         torch.cuda.current_stream().wait_stream(stream)
     first.joints[0].release()

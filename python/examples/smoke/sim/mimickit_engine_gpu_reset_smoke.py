@@ -91,21 +91,9 @@ def main():
                 "MimicKit GPU ground-contact force remained zero after impact"
             )
         sensor = engine._contact_sensors[0]
-        body_indices = torch.as_tensor(
-            engine._contact_body_indices[0],
-            dtype=torch.long,
-            device=device,
-        )
-        expected_forces = sensor.force.index_select(1, body_indices)
-        if not torch.allclose(
-            engine.get_ground_contact_forces(0),
-            expected_forces,
-            atol=1e-6,
-            rtol=0.0,
-        ):
-            raise AssertionError(
-                "MimicKit ground-contact force did not follow logical body order"
-            )
+        expected_forces = sensor.data.normal_force + sensor.data.friction_force
+        torch.testing.assert_close(engine.get_contact_forces(0), expected_forces)
+        torch.testing.assert_close(engine.get_ground_contact_forces(0), expected_forces)
 
         print(
             f"PASS: MimicKit GPU reset pose and ground contact peak_force={peak_force:.6f}"

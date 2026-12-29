@@ -31,7 +31,7 @@ def main():
                     density=10.0,
                 )
                 if env_id == 0:
-                    velocity = [0.5 if obj_id == 0 else -0.5, 0.0, 0.0]
+                    velocity = [0.5, 0.4, 0.0] if obj_id == 0 else [-0.5, 0.0, 0.0]
                     record.rigid.set_root_state(
                         pos,
                         [0.0, 0.0, 0.0, 1.0],
@@ -41,9 +41,9 @@ def main():
 
         tracked = world.get_rigid_batch([0, 1], obj_id=0)
         sensor = tracked.add_contact_sensor(body_ids=[0], name="ball_contact")
-        force_sensor = tracked.add_force_sensor(body_ids=[0], name="ball_force")
+        normal_only = tracked.add_contact_sensor(body_ids=[0], name="normal_only", include_friction=False)
         other = world.get_rigid_batch([0, 1], obj_id=1)
-        other_sensor = other.add_contact_sensor(body_ids=[0], name="other_ball_contact")
+        other_sensor = other.add_contact_sensor(body_ids=[0], name="other_ball_contact", include_friction=True)
         world.init_gpu_system(cuda_device_id=0)
         world.step(refresh=False)
 
@@ -66,13 +66,25 @@ def main():
             raise AssertionError(
                 f"packed multi-sensor aggregation mismatch: {result} != {other_result}"
             )
-        impulse = sensor.net_impulse[0, 0]
-        other_impulse = other_sensor.net_impulse[0, 0]
-        if float(torch.linalg.vector_norm(impulse)) <= 0.0:
-            raise AssertionError("impacting env did not report net normal impulse")
-        if not torch.allclose(impulse, -other_impulse, rtol=1e-4, atol=1e-7):
-            raise AssertionError("contact sensor impulses violate action/reaction")
-        if torch.count_nonzero(sensor.net_impulse[1]).item() != 0:
+        normal = sensor.normal_impulse
+        impulse = sensor.net_impulse
+        force = sensor.net_force
+        if float(torch.linalg.vector_norm(normal[0, 0])) <= 0.0:
+            raise AssertionError("impacting env did not report normal impulse")
+        torch.testing.assert_close(normal, -other_sensor.normal_impulse)
+        torch.testing.assert_close(impulse, -other_sensor.net_impulse)
+        torch.testing.assert_close(impulse, normal + sensor.friction_impulse)
+        torch.testing.assert_close(force, impulse / world.sim_dt)
+        if normal_only.friction_impulse is not None:
+            raise AssertionError("normal-only sensor reserved friction storage")
+        torch.testing.assert_close(sensor.friction_impulse, -other_sensor.friction_impulse)
+        torch.testing.assert_close(force, -other_sensor.data.total_force)
+        torch.testing.assert_close(force, sensor.data.normal_force + sensor.data.friction_force)
+        torch.testing.assert_close(normal_only.normal_impulse, normal)
+        torch.testing.assert_close(normal_only.data.normal_force, sensor.data.normal_force)
+        if not sensor.friction_impulse[0, 0, 1] < 0:
+            raise AssertionError("friction did not oppose relative sliding")
+        if torch.count_nonzero(impulse[1]).item() != 0:
             raise AssertionError("separated env reported a false impulse")
         points = sensor.contact_points()
         if points.position_w.device.type != "cuda":
@@ -80,8 +92,8 @@ def main():
         if points.count <= 0 or torch.any(points.environment != 0):
             raise AssertionError("sensor contact-point selection mismatch")
         point_impulse = points.normal_impulse_w.sum(dim=0)
-        if not torch.allclose(point_impulse, impulse, rtol=1e-4, atol=1e-7):
-            raise AssertionError("packed contact points do not sum to net impulse")
+        if not torch.allclose(point_impulse, normal[0, 0], rtol=1e-4, atol=1e-7):
+            raise AssertionError("packed contact points do not sum to the normal impulse")
         if not torch.isfinite(points.position_w).all():
             raise AssertionError("packed contact positions contain non-finite values")
         wrench = points.normal_impulse_wrench_about(torch.zeros(3, device="cuda:0"))
@@ -99,11 +111,8 @@ def main():
             atol=1e-4,
         ):
             raise AssertionError("packed contact normals are not unit length")
-        if not torch.allclose(force_sensor.impulse, sensor.net_impulse):
-            raise AssertionError("ForceSensor impulse does not share contact semantics")
-        expected_force = force_sensor.impulse / world.sim_dt
-        if not torch.allclose(force_sensor.force, expected_force):
-            raise AssertionError("ForceSensor did not convert impulse using sim_dt")
+        assert impulse is sensor.net_impulse is sensor.data.total_impulse
+        assert force is sensor.net_force is sensor.data.total_force
 
         rotations = torch.zeros((2, 4), dtype=torch.float32, device="cuda:0")
         rotations[:, 3] = 1.0
@@ -136,8 +145,10 @@ def main():
         torch.cuda.synchronize(0)
         if torch.count_nonzero(sensor.contact_count).item() != 0:
             raise AssertionError("GPU reset left stale contact counts")
-        if torch.count_nonzero(sensor.net_impulse).item() != 0:
+        if normal.any() or impulse.any() or force.any():
             raise AssertionError("GPU reset left stale contact impulses")
+        if torch.count_nonzero(sensor.friction_impulse).item() != 0:
+            raise AssertionError("GPU reset left stale friction impulses")
 
         impact_left = torch.tensor(
             [[0.0, 0.0, 1.0], [5.0, 0.0, 1.0]],
@@ -174,7 +185,10 @@ def main():
         world.step(refresh=False)
         torch.cuda.synchronize(0)
         reset_counts = sensor.contact_count.detach().cpu().tolist()
-        reset_impulse = sensor.net_impulse[:, 0]
+        assert normal is sensor.normal_impulse and impulse is sensor.net_impulse and force is sensor.net_force
+        torch.testing.assert_close(impulse, normal + sensor.friction_impulse)
+        torch.testing.assert_close(force, impulse / world.sim_dt)
+        reset_impulse = impulse[:, 0]
         if min(row[0] for row in reset_counts) <= 0:
             raise AssertionError(
                 f"Direct GPU reset impact did not report contacts: {reset_counts}"
@@ -184,7 +198,7 @@ def main():
 
         print(
             "PASS: ContactSensor packed GPU aggregation "
-            f"counts={result}, impulse={impulse.detach().cpu().tolist()}, "
+            f"counts={result}, reset_impulse={reset_impulse[0].detach().cpu().tolist()}, "
             f"reset_counts={reset_counts}"
         )
     finally:

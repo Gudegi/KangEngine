@@ -1,10 +1,10 @@
-"""High-level PhysX GPU rigid batch with CUDA contact/force sensors.
+"""High-level PhysX GPU rigid batch with CUDA contact sensors.
 
 This example keeps the public path small:
 
 - create a batched ``KangSimWorld`` on CUDA,
 - spawn two rigid views across many environments,
-- attach ``ContactSensor`` and ``ForceSensor`` to the views,
+- attach ``ContactSensor`` to the views,
 - read the sensor outputs as Torch CUDA tensors,
 - optionally draw both rigid batches through GPU ExternalBuffer visuals.
 """
@@ -112,12 +112,9 @@ class GpuContactSensorDemo:
 
         self.left = self.world.get_rigid_batch(obj_id=LEFT_OBJ_ID)
         self.right = self.world.get_rigid_batch(obj_id=RIGHT_OBJ_ID)
-        self.left_contact = self.left.add_contact_sensor(
-            body_ids=[0], name="left_contact"
-        )
-        self.left_force = self.left.add_force_sensor(body_ids=[0], name="left_force")
+        self.left_contact = self.left.add_contact_sensor(body_ids=[0], name="left_contact")
         self.right_contact = self.right.add_contact_sensor(
-            body_ids=[0], name="right_contact"
+            body_ids=[0], name="right_contact", include_friction=False
         )
 
         self._build_reset_tensors()
@@ -171,10 +168,8 @@ class GpuContactSensorDemo:
 
     def _current_metrics(self):
         impulse = self.left_contact.net_impulse[:, 0]
-        force = self.left_force.force[:, 0]
         max_impulse = float(torch.linalg.vector_norm(impulse, dim=1).max().item())
-        max_force = float(torch.linalg.vector_norm(force, dim=1).max().item())
-        return max_impulse, max_force
+        return max_impulse, max_impulse / self.world.sim_dt
 
     def _update_peak_metrics(self):
         max_impulse, max_force = self._current_metrics()
@@ -205,7 +200,7 @@ def run_headless(args):
         print("KangSimWorld high-level GPU contact sensor example")
         print(f"  envs       : {args.num_envs}")
         print(f"  device     : cuda:{args.cuda_device}")
-        print("  tensors    : ContactSensor/ForceSensor outputs stay on CUDA")
+        print("  tensors    : ContactSensor outputs stay on CUDA")
         for step in range(args.steps):
             if args.reset_every and step and step % args.reset_every == 0:
                 demo.reset()
@@ -471,7 +466,7 @@ class GpuContactSensorViewer(ke.App):
 
     def render(self):
         counts = self.demo.left_contact.contact_count[:, 0]
-        force = self.demo.left_force.force[:, 0]
+        force = self.demo.left_contact.net_force[:, 0]
         hit_count = int(torch.count_nonzero(counts).item())
         max_force = float(torch.linalg.vector_norm(force, dim=1).max().item())
 
@@ -480,10 +475,10 @@ class GpuContactSensorViewer(ke.App):
         imgui.text(f"State: {state}")
         imgui.text(f"Envs: {self.args.num_envs}")
         imgui.text(f"Contacts: {hit_count}/{self.args.num_envs}")
-        imgui.text(f"Max normal force: {max_force:.2f}")
-        imgui.text(f"Peak normal force: {self.demo.peak_force:.2f}")
+        imgui.text(f"Max contact force: {max_force:.2f} N")
+        imgui.text(f"Peak contact force: {self.demo.peak_force:.2f} N")
         imgui.text(f"Contact debug: {'on' if self.show_contact_debug else 'off'}")
-        imgui.text("Raw contacts: cyan crosses / yellow force")
+        imgui.text("Raw contacts: cyan crosses / yellow normal force")
         imgui.text(f"Left sensor: blue ({self.left_sensor_point_count} points)")
         imgui.text(f"Right sensor: red ({self.right_sensor_point_count} points)")
         imgui.separator()

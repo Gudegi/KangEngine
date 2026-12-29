@@ -1036,6 +1036,14 @@ void MJCFLoader::parseIntoData(const std::string& mjcfPath, float scale,
                 jElem->QueryFloatAttribute("damping", &jd.kd);
                 jElem->QueryFloatAttribute("armature", &jd.armature);
 
+                // Hinge and ball moments both use the authored child-local pivot.
+                const auto pos = jElem->Attribute("pos")
+                                     ? splitFloats(jElem->Attribute("pos"))
+                                     : defaults.pos;
+                if (pos.size() >= 3)
+                    jd.jointOffset =
+                        scale * Eigen::Vector3f(pos[0], pos[1], pos[2]);
+
                 if (jointType == "ball") {
                     // Reuse the three-axis articulation representation used by
                     // ArticulationBuilder.SphericalJoint. MJCF ball has no
@@ -1061,12 +1069,6 @@ void MJCFLoader::parseIntoData(const std::string& mjcfPath, float scale,
                             "other "
                             "joints on the same body in a PhysX articulation",
                             jd.name));
-                    const auto pos = jElem->Attribute("pos")
-                                         ? splitFloats(jElem->Attribute("pos"))
-                                         : defaults.pos;
-                    if (pos.size() >= 3)
-                        jd.jointOffset =
-                            scale * Eigen::Vector3f(pos[0], pos[1], pos[2]);
                     jd.loLimit = -FLT_MAX;
                     jd.hiLimit = FLT_MAX;
                     const std::string name = jd.name;
