@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -122,17 +123,26 @@ class RayTarget:
     poses: Callable
     _queries: dict = field(default_factory=lambda: defaultdict(dict), init=False, repr=False, compare=False)
 
-    def _mesh_query(self, index, device):
+    def _mesh_query(self, index, device, *, tiled=False):
         from ._collision_geometry import mesh_data, validate_triangle_mesh
         from ._raycast import MeshRaycaster
 
         shape = self.shapes[index]
         queries = self._queries[_mesh_key(shape)]
-        if device not in queries:
+        query = queries.get(device)
+        if query is None or (tiled and query.local_sphere is None):
             vertices, triangles = mesh_data(shape)
-            validate_triangle_mesh(vertices, triangles)
-            queries[device] = MeshRaycaster(vertices, triangles, device)
-        return queries[device]
+            if query is None:
+                validate_triangle_mesh(vertices, triangles)
+                query = MeshRaycaster(vertices, triangles, device)
+                query.local_sphere = None
+                queries[device] = query
+            if tiled:
+                # A LiDAR may already own this BVH. Enclose the same scaled
+                # vertices for the first camera without reading back device data.
+                lo, hi = vertices.min(axis=0), vertices.max(axis=0)
+                query.local_sphere = (*((lo + hi) * 0.5), math.dist(lo, hi) * 0.5)
+        return query
 
     @classmethod
     def from_visual(cls, obj_id, asset, poses, *, body_names=None):

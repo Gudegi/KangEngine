@@ -3,6 +3,8 @@
 import torch
 import warp as wp
 
+from ._ray_tiles import TILE, RayTiles
+
 
 @wp.struct
 class Shape:
@@ -17,6 +19,8 @@ class Shape:
 class Targets:
     shapes: wp.array[Shape]
     poses: wp.array2d[wp.transform]
+    tiles: wp.array3d[wp.uint32]
+    width: int
 
 
 @wp.kernel(enable_backward=False)
@@ -104,11 +108,32 @@ def _round(p: wp.vec3, d: wp.vec3, radius: float, half: float, flat: bool):
 
 
 @wp.func
-def closest(targets: Targets, env: int, start: wp.vec3, direction: wp.vec3, limit: float):
+def closest(targets: Targets, env: int, ray: int, start: wp.vec3, direction: wp.vec3, limit: float):
     best = limit
     ids = wp.vec3i(-1)
     normal = wp.vec3()
-    for idx in range(targets.shapes.shape[0]):
+    tile = int(-1)
+    if targets.width != 0:
+        col = (ray % targets.width) // TILE
+        row = (ray // targets.width) // TILE
+        tile = row * ((targets.width + TILE - 1) // TILE) + col
+
+    # Keep registration order for equal-distance hits. Skip empty groups of 32.
+    idx = int(0)
+    bits = wp.uint32(0)
+    while idx < targets.shapes.shape[0]:
+        if tile >= 0:
+            if idx % 32 == 0:
+                bits = targets.tiles[env, idx // 32, tile]
+            if bits == wp.uint32(0):
+                idx = (idx // 32 + 1) * 32
+                continue
+            active = bits & wp.uint32(1)
+            bits = bits >> wp.uint32(1)
+            if active == wp.uint32(0):
+                idx += 1
+                continue
+
         pose = targets.poses[env, idx]
         q = wp.transform_get_rotation(pose)
         p = wp.quat_rotate_inv(q, start - wp.transform_get_translation(pose))
@@ -129,6 +154,7 @@ def closest(targets: Targets, env: int, start: wp.vec3, direction: wp.vec3, limi
             best = t
             normal = wp.quat_rotate(q, n)
             ids = shape.ids
+        idx += 1
     return best, normal, ids
 
 
@@ -164,7 +190,7 @@ class TargetFrames:
 
 
 class ShapeBatch:
-    def __init__(self, targets, count, device):
+    def __init__(self, targets, count, device, camera=None):
         self.device = device
         self.count = count
         self.meshes = []
@@ -196,7 +222,7 @@ class ShapeBatch:
                         )
                 elif kind in ("convex_mesh", "triangle_mesh", "heightfield"):
                     shape.kind = 2
-                    mesh = target._mesh_query(index, device)
+                    mesh = target._mesh_query(index, device, tiled=camera is not None)
                     self.meshes.append(mesh)
                     if device.type == "cuda":
                         torch.cuda.current_stream(device).wait_event(mesh.ready)
@@ -209,7 +235,10 @@ class ShapeBatch:
 
         self.data.shapes = wp.array(shapes, dtype=Shape, device=str(device))
         self.data.poses = wp.empty((count, len(shapes)), dtype=wp.transform, device=str(device))
+        self.tiles = RayTiles(self.data, shapes, self.meshes, *camera) if camera else None
 
-    def update(self, stream):
+    def update(self, stream, mask):
         for frames, dim in self.groups:
             wp.launch(_compose, dim=dim, inputs=frames.inputs(), device=str(self.device), stream=stream)
+        if self.tiles is not None:
+            self.tiles.update(mask, stream)

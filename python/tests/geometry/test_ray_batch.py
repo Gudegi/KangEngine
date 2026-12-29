@@ -212,6 +212,95 @@ def test_visual_mesh_ray_target(poses):
     torch.testing.assert_close(batch.cast().distance, pos.new_full((2, 1, 1), 1.5))
 
 
+@pytest.mark.parametrize("ortho", [False, True])
+def test_camera_tiles_match_full_scan(poses, ortho, monkeypatch):
+    from kangengine.geometry import _ray_batch
+
+    pos, rot = poses
+    pattern = RayPattern.camera(35, 19, horizontal_fov=130., ortho_width=4. if ortho else None)
+    scale = pos.new_tensor([1., .7])
+    centers = pos.new_zeros((2, 66, 3))
+    centers[..., 2] = -10.
+    centers[:, 31:33, 2] = 2.
+    centers[:, 63] = pos.new_tensor([.35, .1, .8])
+    centers[:, 64] = pos.new_tensor([-.65, .1, 1.2])
+    rotations = rot[:, None].expand(-1, 66, -1)
+    shapes = [dict(type="sphere", radius=.15, body_idx=i) for i in range(66)]
+    shapes[63] = dict(type="box", half_extents=(.12, .12, .1), body_idx=63)
+    shapes[64] = dict(type="capsule", radius=.1, half_height=.2, axis="z", body_idx=64)
+    # The local mesh origin is outside the image but its scaled vertices are visible.
+    centers[:, 65] = pos.new_tensor([10., 0., 1.])
+    shapes[65] = dict(type="triangle_mesh", body_idx=65, triangles=[[0, 1, 2]],
+                      vertices=[[-4.9, -.7, 0.], [-3., -.7, 0.], [-3., -.3, 0.]],
+                      mesh_scale=(2., 1., 1.), mesh_scale_rotation_xyzw=(0., 0., 0., 1.))
+    target = RayTarget(3, tuple(shapes), lambda: (centers, rotations))
+    scan = RaycastBatch(None, RayPattern.lidar(64, 8), pos, rot, targets=(target,))
+    assert scan._query.targets.tiles is None
+    mesh = scan._query.targets.meshes[0]
+    assert mesh.local_sphere is None
+    args = plane(5.), pattern, pos, rot
+    options = dict(near=.05, fields=geometry.RaycastData.__slots__, targets=(target,), fov_scale=scale)
+    tiled = RaycastBatch(*args, **options)
+    assert tiled._query.targets.meshes[0] is mesh
+    storage = tiled._query.targets.data.tiles
+    assert storage.shape == (2, 3, 6)
+    monkeypatch.setattr(_ray_batch, "use_tiles", lambda *_: False)
+    reference = RaycastBatch(*args, **options)
+
+    def compare(mask=None):
+        data = tiled.cast(mask=mask)
+        expected = reference.cast(mask=mask)
+        for name in data.__slots__:
+            assert torch.equal(getattr(data, name), getattr(expected, name)), name
+        assert tiled._query.targets.data.tiles is storage
+        return data
+
+    data = compare()
+    # Shapes 31 and 32 tie across a word boundary. The earlier one wins.
+    assert data.body_id[:, 9, 17].tolist() == [31, 31]
+    assert (data.body_id == 65).any()
+    centers[:, 31, 2] = -1.
+    scale[:] = 1.3
+    compare(pos.new_tensor([True, False], dtype=torch.bool))
+    assert data.body_id[:, 9, 17].tolist() == [32, 31]
+    # A near occluder must still hide the more distant target and ground.
+    centers[:, 32, 2] = .17
+    compare()
+    assert not data.valid[:, 9, 17].any()
+
+    # Move one target onto the last pixel of a partial tile.
+    pos[:, 0] = 50.
+    direction = pattern.directions[-1, -1]
+    edge = pattern.origins[-1, -1] if ortho else direction / direction[2]
+    centers[0, 1, :2] = pos[0, :2] + 1.3 * pos.new_tensor(edge[:2])
+    centers[0, 1, 2] = 1.
+    compare()
+    assert data.body_id[:, -1, -1].tolist() == [1, -1]
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_camera_tile_graph_reads_moving_targets():
+    pos = torch.zeros((1, 3), device="cuda")
+    rot = pos.new_tensor([[0., 0., 0., 1.]])
+    center = pos.new_tensor([[10., 0., 2.]])
+    shapes = tuple(dict(type="sphere", radius=.3) for _ in range(8))
+    target = RayTarget(1, shapes, lambda: (center, rot))
+    batch = RaycastBatch(None, RayPattern.camera(33, 17), pos, rot, targets=(target,))
+    stream = torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(stream):
+        data = batch.cast()
+        assert not data.valid.any()
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph, stream=stream):
+            batch.cast()
+        center[:, 0] = 0.
+        graph.replay()
+    torch.cuda.current_stream().wait_stream(stream)
+    assert data.valid[0, 8, 16]
+    assert not data.valid[0, 0, 0]
+
+
 def test_invalid_mesh_rejected_before_bvh_build():
     spec = dict(type="heightfield", vertices=[[0., 0., 0.]], triangles=[[0, 1, 2]])
     target = RayTarget(0, (spec,), lambda: None)

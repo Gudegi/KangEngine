@@ -1,5 +1,6 @@
 """Warp kernels for posed ray patterns. Only imported when creating a batch."""
 
+from contextlib import nullcontext
 from functools import lru_cache
 
 import numpy as np
@@ -9,6 +10,7 @@ import warp as wp
 from ..terrain.terrain_mesh import TerrainInstance
 from ..utils.warp import stream_from_torch
 from ._ray_shapes import ShapeBatch, Targets, closest
+from ._ray_tiles import use_tiles
 
 
 @wp.struct
@@ -97,7 +99,7 @@ def _cast_kernel(has_terrain, dynamic, moving, calibrated):
                 distance = hit.t
                 normal = hit.normal
         if wp.static(dynamic):
-            t, n, ids = closest(targets, env, start, direction, distance)
+            t, n, ids = closest(targets, env, ray, start, direction, distance)
             if t < distance:
                 distance = t
                 normal = n
@@ -145,14 +147,23 @@ class RayQuery:
         if isinstance(terrain, TerrainInstance):
             terrain, offset = terrain.asset, terrain.position
         self.terrain = terrain._get_query(self.device) if terrain is not None else None
+        positions = wp.from_torch(position, dtype=wp.vec3)
+        orientations = wp.from_torch(orientation, dtype=wp.quat)
+        scale = wp.from_torch(fov_scale) if fov_scale is not None else None
+        self.dim = (len(position), pattern.directions.size // 3)
         self.targets = None
         if targets:
+            camera = None
+            # Timed scans move between rays. A single tile frustum only covers a snapshot.
+            if pattern.axial and motion is None and use_tiles(
+                pattern, self.device, len(position), sum(len(target.shapes) for target in targets)
+            ):
+                camera = (pattern, positions, orientations, scale)
+            scope = nullcontext()
             if self.device.type == "cuda":
-                with wp.ScopedStream(stream_from_torch(torch.cuda.current_stream(self.device))):
-                    self.targets = ShapeBatch(targets, len(position), self.device)
-            else:
-                self.targets = ShapeBatch(targets, len(position), self.device)
-        self.dim = (len(position), pattern.directions.size // 3)
+                scope = wp.ScopedStream(stream_from_torch(torch.cuda.current_stream(self.device)))
+            with scope:
+                self.targets = ShapeBatch(targets, len(position), self.device, camera)
 
         def vectors(grid):
             if grid is None:
@@ -170,9 +181,9 @@ class RayQuery:
         self.inputs = [
             self.terrain.mesh.id if self.terrain else 0, wp.vec3(*offset),
             vectors(pattern.directions), vectors(pattern.origins),
-            pattern.axial, wp.from_torch(position, dtype=wp.vec3), wp.from_torch(orientation, dtype=wp.quat),
+            pattern.axial, positions, orientations,
             near, far, self.targets.data if targets else Targets(), out, self.motion or 0,
-            wp.from_torch(fov_scale) if fov_scale is not None else None, None,
+            scale, None,
         ]
         self.ready = None
         self.stream = None
@@ -208,5 +219,5 @@ class RayQuery:
             self.stream = stream_from_torch(current)
         self.inputs[-1] = wp.from_torch(mask) if mask is not None else None
         if self.targets is not None:
-            self.targets.update(self.stream)
+            self.targets.update(self.stream, self.inputs[-1])
         wp.launch(self.kernel, dim=dim, inputs=self.inputs, device=str(self.device), stream=self.stream)
