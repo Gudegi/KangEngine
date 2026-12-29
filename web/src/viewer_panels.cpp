@@ -7,6 +7,7 @@
 #include "engine/core/ui/renderer_widgets.hpp"
 #include "engine/scene/component/camera_component.hpp"
 #include "engine/scene/component/resource_component.hpp"
+#include "engine/scene/component/selection_component.hpp"
 #include "engine/scene/types/camera.hpp"
 #include <imgui_internal.h>
 #include <emscripten.h>
@@ -70,7 +71,7 @@ class BrowserWindow final : public Panel {
         : Panel(name), _draw(std::move(draw)) {}
 
     void buildPanel() override {
-        if (ImGui::Begin(name().c_str(), openPtr()))
+        if (EditorWidgets::beginPanel(windowName(), openPtr()))
             _draw();
         ImGui::End();
     }
@@ -90,10 +91,12 @@ ViewerPanels::ViewerPanels(Backend::GraphicsDevice& device, Renderer& renderer,
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
     io.IniFilename = nullptr;
+    io.UserData = &_theme;
     io.ConfigFlags |=
         ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
     io.BackendPlatformName = "kangengine_browser";
     _ui = std::make_unique<ImGuiRhiRenderer>(device);
+    _logo = device.createTexture(getAssetPath("branding/favicon-512.png"));
 
     _layout.addPanel(std::make_unique<BrowserWindow>(
         PanelLayout::PANEL_VIEWPORT, [this] { buildViewport(); }));
@@ -109,6 +112,7 @@ ViewerPanels::ViewerPanels(Backend::GraphicsDevice& device, Renderer& renderer,
         PanelLayout::PANEL_CAMERA_VIEW, [this] { buildCameraView(); });
     preview->setOpen(false);
     _layout.addPanel(std::move(preview));
+    _layout.addToolPanel("Controls", [this] { buildSimulation(); });
 }
 
 ViewerPanels::~ViewerPanels() {
@@ -151,17 +155,12 @@ void ViewerPanels::draw(int width, int height, float delta, float scale) {
         _scale = scale;
         auto& style = ImGui::GetStyle();
         style = ImGuiStyle{};
-        applyDraculaTheme(style);
+        applyBrandStyle(style);
+        applyGizmoColors(_theme);
         style.ScaleAllSizes(scale);
-        io.Fonts->Clear();
-        const float textSize = panelFontSize * scale;
-        if (!addPanelFont(*io.Fonts, "/assets/fonts/godoFont/GodoM.ttf",
-                          textSize, true))
-            throw std::runtime_error("Could not load the ImGui font");
-        if (!mergeFontAwesome(
-                *io.Fonts, "/assets/fonts/IconFont/fa-solid-900.ttf", textSize))
-            throw std::runtime_error("Could not load the ImGui icon font");
         _ui->invalidateFontAtlas();
+        if (!loadPanelFonts(*io.Fonts, _theme, panelFontSize * scale, 1.f))
+            throw std::runtime_error("Could not build the UI font atlas");
     }
     // Use framebuffer pixels throughout input and clipping, including HiDPI.
     io.DisplaySize = ImVec2(float(width), float(height));
@@ -221,18 +220,38 @@ void ViewerPanels::drawAssetChoices() {
     ImGui::EndPopup();
 }
 
+// Selection and gizmo ownership can differ. Resolve both once per selection
+// or replacement of the row storage, including a fresh server response.
+void ViewerPanels::updateSelection() {
+    const auto find = [&](const std::string& path) -> Node* {
+        if (!path.empty())
+            for (auto& node : _nodes)
+                if (node.path == path)
+                    return &node;
+        return nullptr;
+    };
+    _selectedNode = find(_selected);
+    _gizmoNode = nullptr;
+    if (!_selectedNode || SceneTree::isResource(_selected))
+        return;
+    if (!_local) {
+        _gizmoNode = _target == _selected ? _selectedNode : find(_target);
+    } else if (auto* prim = _selectedNode->prim) {
+        if (_physics || !Scene::isManipulatablePrim(prim) || !prim->isActiveInHierarchy())
+            return;
+        auto* target = prim->resolveManipulationTarget();
+        if (Scene::isManipulatablePrim(target))
+            _gizmoNode = target == prim ? _selectedNode : find(target->getPath());
+    } else if (!_selectedNode->batch) {
+        _gizmoNode = _selectedNode;
+    }
+}
+
 const ViewerPanels::Node* ViewerPanels::gizmoTarget() const {
-    const auto& path = _local ? _selected : _target;
-    if (simulating() || path.empty() || SceneTree::isResource(_selected) ||
-        (!_local && _mode != ControlState::Owned))
+    if (!_gizmoNode || simulating() || (!_local && _mode != ControlState::Owned) ||
+        !(_gizmoNode->flags & NodeFlag::Effective) || (_gizmoNode->flags & NodeFlag::External))
         return nullptr;
-    const auto found =
-        std::find_if(_nodes.begin(), _nodes.end(),
-                     [&](const Node& node) { return node.path == path; });
-    if (found == _nodes.end() || !(found->flags & NodeFlag::Effective) ||
-        (found->flags & NodeFlag::External) || (_local && found->batch))
-        return nullptr;
-    return &*found;
+    return _gizmoNode;
 }
 
 void ViewerPanels::drawGizmo(ImDrawList* drawList) {
@@ -253,7 +272,7 @@ void ViewerPanels::drawGizmo(ImDrawList* drawList) {
     if (_interaction != InteractionMode::Edit || _overView)
         return;
     if (!_gizmo.isUsing())
-        _dragWorld = target->world;
+        _dragWorld = target->prim ? target->prim->computeWorldMatrix() : target->world;
     if (_gizmo.manipulateTransform(_camera, _dragWorld, _imageMin.x,
                                    _imageMin.y, _imageSize.x, _imageSize.y,
                                    drawList)) {
@@ -279,11 +298,12 @@ void ViewerPanels::command(const char* action, const std::string& path,
 
 void ViewerPanels::resetLocal() {
     cancelPointer();
+    _nodes.clear();
     _previewPath.clear();
     _trackPath.clear();
     selectPath("");
     _error.clear();
-    _panelRevision = 0;
+    _panelRevision.reset();
     _truncated = false;
     _editPath.clear();
     _tree = {};
@@ -297,16 +317,15 @@ bool ViewerPanels::takeNewSceneRequest() {
     return requested;
 }
 
-void ViewerPanels::collectEditorNodes(SceneEditor& editor) {
+void ViewerPanels::collectSceneNodes(AssetScene& assets) {
     _truncated = false;
-    auto append = [&](auto& self, Scene::Prim* prim, int depth) -> void {
+    auto append = [&](auto& self, Scene::Prim* prim, int depth, bool parentVisible) -> void {
         if (_nodes.size() == SceneEditor::maxItems ||
             depth >= SceneEditor::maxDepth) {
             _truncated = true;
             return;
         }
-        const bool visible =
-            prim->isVisibleInHierarchy() && prim->isActiveInHierarchy();
+        const bool visible = parentVisible && prim->isVisible() && prim->isActive();
         const auto& path = prim->getPath();
         const bool mirror = SceneTree::isResource(path);
         const bool removable = path != "/camera" && !mirror;
@@ -319,46 +338,39 @@ void ViewerPanels::collectEditorNodes(SceneEditor& editor) {
             flags |= NodeFlag::Effective;
         if (removable)
             flags |= NodeFlag::Removable;
-        // Resource mirrors have no transform component.
-        Node node{path,
-                  SceneWidgets::primTypeLabel(prim->getType()),
-                  depth,
-                  flags,
-                  mirror ? glm::mat4(1) : prim->computeLocalMatrix(),
-                  mirror ? glm::mat4(1) : prim->computeWorldMatrix(),
-                  0,
-                  0};
+        // Read changing poses and properties only for the inspected object.
+        Node node{path, SceneWidgets::primTypeLabel(prim->getType()), depth,
+                  flags, glm::mat4(1), glm::mat4(1), 0, 0};
+        node.prim = prim;
+        node.role = SceneWidgets::sceneRole(*prim);
+        node.manipulation = static_cast<int>(prim->getManipulationPolicy());
         if (auto resource = prim->getResourceComponent()) {
             const auto count =
-                editor.assets.resources.usageCount(resource->handle());
+                assets.resources.usageCount(resource->handle());
             if (!count)
                 node.flags |= NodeFlag::UnusedResource;
             node.details = "Usage: " + std::to_string(count);
         }
-        if (prim->hasCameraComponent()) {
+        if (prim->hasCameraComponent())
             node.flags |= NodeFlag::HasCamera;
-            const auto projection = SceneEditor::projection(*prim);
-            node.properties.camera = {projection.x, projection.y, projection.z};
-        }
-        if (prim->hasLightComponent()) {
+        if (prim->hasLightComponent())
             node.flags |= NodeFlag::HasLight;
-            const auto emission = SceneEditor::emission(*prim);
-            node.properties.light = {emission.x, emission.y, emission.z,
-                                     emission.w};
-        }
         _nodes.push_back(std::move(node));
-        for (auto* child : prim->getChildren())
-            self(self, child, depth + 1);
+        prim->forEachChild([&](Scene::Prim& child) {
+            self(self, &child, depth + 1, visible);
+        });
     };
     // Diagnostic mirrors must not displace authored objects or exhaust the Add
     // budget.
-    auto* root = editor.assets.scene.getRootPrim();
-    for (auto* prim : root->getChildren())
-        if (prim->getPath() != "/.Resources")
-            append(append, prim, 0);
+    auto* root = assets.scene.getRootPrim();
+    const bool visible = root->isActive() && root->isVisible();
+    root->forEachChild([&](Scene::Prim& prim) {
+        if (prim.getPath() != "/.Resources")
+            append(append, &prim, 0, visible);
+    });
     _canAdd = _nodes.size() < SceneEditor::maxItems;
     if (auto* resources = root->getChild(".Resources"))
-        append(append, resources, 0);
+        append(append, resources, 0, visible);
     EM_ASM(
         {
             viewer.objects = $0;
@@ -367,13 +379,86 @@ void ViewerPanels::collectEditorNodes(SceneEditor& editor) {
         _scene.objectCount());
 }
 
+void ViewerPanels::buildMenus(SceneEditor* editor, bool& newScene) {
+    if (_local && ImGui::BeginMenu("File")) {
+        if (ImGui::MenuItem("Open files..."))
+            EM_ASM({ sceneInput.chooseFiles(false); });
+        if (ImGui::MenuItem("Open folder..."))
+            EM_ASM({ sceneInput.chooseFiles(true); });
+        if (!_physics)
+            newScene = ImGui::MenuItem("New scene...");
+        if (editor && ImGui::MenuItem("Save scene...", nullptr, false,
+                                      !editor->simulating())) {
+            try {
+                const auto bytes = editor->save(
+                    {_camera.getCameraPos(), _camera.getTargetPos(),
+                     _camera.getFarPlane() / 100.f, _camera.getFoV(),
+                     _camera.getNearPlane(), _camera.getFarPlane()});
+                EM_ASM(
+                    { sceneInput.saveEditor($0, $1); }, bytes.data(),
+                    bytes.size());
+            } catch (const std::exception& error) {
+                EM_ASM(
+                    {
+                        viewer.showStatus(UTF8ToString($0), true);
+                    },
+                    error.what());
+            }
+        }
+        ImGui::EndMenu();
+    }
+    if (editor) {
+        if (const char* kind =
+                SceneWidgets::addMenu(_canAdd && !editor->simulating(), true)) {
+            auto* added = editor->create(kind, _camera.getTargetPos(),
+                                         _camera.getInvViewMatrix());
+            if (added->hasCameraComponent())
+                _previewPath = added->getPath();
+            _tree.clearFilter();
+            selectPath(added->getPath());
+        }
+    } else if (!_local) {
+        if (const char* kind = SceneWidgets::addMenu(
+                _mode == ControlState::Owned && !_pending)) {
+            _tree.clearFilter();
+            if (SceneTree::isResource(_selected))
+                selectPath("");
+            command("add", kind);
+        }
+    }
+    _layout.viewMenu();
+    if (editor && ImGui::MenuItem("Timeline", nullptr, &_timeline) &&
+        !_timeline)
+        editor->playing = false;
+    if (ImGui::BeginMenu("Help")) {
+        ImGui::MenuItem("Keyboard & Mouse Help", "?", &_help);
+        if (_physics)
+            ImGui::TextUnformatted("Shift + drag to pull a body.");
+        if (_local)
+            ImGui::TextUnformatted(
+                _physics
+                    ? "Open MJCF or URDF with its meshes."
+                    : "Drop a model and its dependencies or use File.");
+        ImGui::EndMenu();
+    }
+}
+
 void ViewerPanels::buildPanel() {
     auto* editor = _scene.editor();
-    if ((editor || _local) && _panelRevision != _scene.revision()) {
-        _panelRevision = _scene.revision();
+    auto* assets = editor ? &editor->assets : nullptr;
+#ifdef KANGENGINE_USE_PHYSX
+    if (_physics && _physics->hasRobot())
+        assets = &_physics->assets();
+#endif
+    // Timeline and physics poses change independently of the hierarchy.
+    // Imported scenes and visibility edits explicitly invalidate the rows.
+    const auto revision = assets ? assets->scene.getRootPrim()->structureVersion()
+                                 : _physics ? _scene.objectCount() : _scene.revision();
+    if (_local && _panelRevision != revision) {
+        _panelRevision = revision;
         _nodes.clear();
-        if (editor) {
-            collectEditorNodes(*editor);
+        if (assets) {
+            collectSceneNodes(*assets);
         } else {
             const size_t count = _scene.objectCount() + _scene.batchCount();
             _truncated = count > SceneEditor::maxItems;
@@ -388,8 +473,17 @@ void ViewerPanels::buildPanel() {
                     _nodes.push_back(
                         {row.path, row.skinned ? "Skinned" : "Mesh", 0, flags,
                          row.world, row.world, row.batch, row.owner});
+#ifdef KANGENGINE_USE_PHYSX
+                    if (_physics) {
+                        auto& node = _nodes.back();
+                        node.prim = _physics->assets().scene.getPrimAtPath(row.path);
+                        if (node.prim)
+                            node.manipulation = static_cast<int>(node.prim->getManipulationPolicy());
+                    }
+#endif
                 });
         }
+        updateSelection();
     }
     // DockSpace updates tab selection before the panel windows are drawn.
     // Queue the tab directly so a scene click cannot take focus back first.
@@ -401,80 +495,26 @@ void ViewerPanels::buildPanel() {
             ImGui::SetWindowFocus(PanelLayout::PANEL_INSPECTOR);
     }
     _focusInspector = false;
+    _layout.setStandaloneLeftTool("Controls", _physics || _playback.loaded() || !_local);
     _layout.beginDockSpace(_scale);
     bool newScene = false;
-    if (ImGui::BeginMainMenuBar()) {
-        if (_local && ImGui::BeginMenu("File")) {
-            if (ImGui::MenuItem("Open files..."))
-                EM_ASM({ sceneInput.chooseFiles(false); });
-            if (ImGui::MenuItem("Open folder..."))
-                EM_ASM({ sceneInput.chooseFiles(true); });
-            if (!_physics)
-                newScene = ImGui::MenuItem("New scene...");
-            if (editor && ImGui::MenuItem("Save scene...", nullptr, false,
-                                          !editor->simulating())) {
-                try {
-                    const auto bytes = editor->save(
-                        {_camera.getCameraPos(), _camera.getTargetPos(),
-                         _camera.getFarPlane() / 100.f, _camera.getFoV(),
-                         _camera.getNearPlane(), _camera.getFarPlane()});
-                    EM_ASM(
-                        { sceneInput.saveEditor($0, $1); }, bytes.data(),
-                        bytes.size());
-                } catch (const std::exception& error) {
-                    EM_ASM(
-                        {
-                            document.getElementById('status').textContent =
-                                UTF8ToString($0);
-                        },
-                        error.what());
-                }
-            }
-            ImGui::EndMenu();
-        }
-        if (editor) {
-            if (const char* kind =
-                    SceneWidgets::addMenu(_canAdd && !editor->simulating(), true)) {
-                auto* added = editor->create(kind, _camera.getTargetPos(),
-                                             _camera.getInvViewMatrix());
-                if (added->hasCameraComponent())
-                    _previewPath = added->getPath();
-                _tree.clearFilter();
-                selectPath(added->getPath());
-            }
-        } else if (!_local) {
-            if (const char* kind = SceneWidgets::addMenu(
-                    _mode == ControlState::Owned && !_pending)) {
-                _tree.clearFilter();
-                if (SceneTree::isResource(_selected))
-                    selectPath("");
-                command("add", kind);
-            }
-        }
-        _layout.viewMenu();
-        if (editor && ImGui::MenuItem("Timeline", nullptr, &_timeline) &&
-            !_timeline)
-            editor->playing = false;
-        if (ImGui::BeginMenu("Help")) {
-            ImGui::MenuItem("Keyboard & Mouse Help", "?", &_help);
-            if (_physics)
-                ImGui::TextUnformatted("Shift + drag to pull a body.");
-            if (_local)
-                ImGui::TextUnformatted(
-                    _physics
-                        ? "Open MJCF or URDF with its meshes."
-                        : "Drop a model and its dependencies or use File.");
-            ImGui::EndMenu();
+    if (EditorWidgets::beginToolbar(_theme.brand)) {
+        if (EditorWidgets::beginApplicationMenu(_ui->textureId(_logo.get()))) {
+            buildMenus(editor, newScene);
+            ImGui::EndPopup();
         }
         if (!editorViewport() && gizmoTarget())
             _interaction =
                 RendererWidgets::transformMenuBar(_interaction, _gizmo);
+        const bool controlled = !_local && _mode == ControlState::Owned;
+        const bool previewAvailable = physicsPreviewAvailable();
         _layout.layoutButtons([&](float right) {
+            auto* gap = &_layout.toolbarGaps.playback;
             using Action = Scene::ScenePhysicsPreview::Action;
-            if (!_local && _mode == ControlState::Owned) {
+            if (controlled) {
                 ImGui::BeginDisabled(_pending);
                 const auto action =
-                    SceneWidgets::physicsControls(right, !_paused, _reset);
+                    SceneWidgets::physicsControls(right, !_paused, _reset, nullptr, gap);
                 ImGui::EndDisabled();
                 if (action == Action::Toggle)
                     command(_paused ? "resume" : "pause");
@@ -486,22 +526,22 @@ void ViewerPanels::buildPanel() {
 #ifdef KANGENGINE_USE_PHYSX
             else if (_physics) {
                 const auto action = SceneWidgets::physicsControls(
-                    right, !_physics->paused(), true);
+                    right, !_physics->paused(), true, nullptr, gap);
                 if (action == Action::Toggle)
                     _physics->togglePause();
                 else if (action == Action::Step)
                     _physics->step();
                 else if (action == Action::Reset || action == Action::Stop)
                     _physics->reset(action == Action::Stop);
-            } else if (physicsPreviewAvailable()) {
+            } else if (previewAvailable) {
                 auto& preview = editor->physics;
                 if (auto action = SceneWidgets::physicsControls(
                         right, preview.running(), preview.active(),
-                        preview.error().c_str()))
+                        preview.error().c_str(), gap))
                     applyPreviewAction(*action);
             }
 #endif
-        });
+        }, true, controlled || _physics || previewAvailable);
         ImGui::EndMainMenuBar();
     }
     if (newScene)
@@ -529,40 +569,28 @@ void ViewerPanels::buildPanel() {
             });
         if (node != _nodes.end() && !deleteReason(*node)) {
             if (editor) {
-                if (editor->remove(deletion) &&
-                    (_selected == deletion ||
-                     _selected.rfind(deletion + "/", 0) == 0))
-                    selectPath("");
+                if (editor->remove(deletion)) {
+                    // Rows borrow prims, including all descendants of the deleted item.
+                    _nodes.clear();
+                    _panelRevision.reset();
+                    if (_selected == deletion || _selected.rfind(deletion + "/", 0) == 0)
+                        selectPath("");
+                    else
+                        updateSelection();
+                }
             } else
                 command("delete", deletion);
         }
     }
     if (editor && _timeline && !simulating())
         buildTimeline(*editor);
-
-    if (_physics || _playback.loaded() || !_local) {
-        ImGui::SetNextWindowPos(
-            {12 * _scale, ImGui::GetFrameHeight() + 12 * _scale},
-            ImGuiCond_FirstUseEver);
-        // Keep the frame slider from shrinking the auto-sized window each
-        // frame.
-        ImGui::SetNextWindowSizeConstraints({290 * _scale, 0},
-                                            {FLT_MAX, FLT_MAX});
-        if (ImGui::Begin("Controls", nullptr,
-                         ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::PushItemWidth(185 * _scale);
-            buildSimulation();
-            ImGui::PopItemWidth();
-        }
-        ImGui::End();
-    }
 }
 
 void ViewerPanels::buildTimeline(SceneEditor& editor) {
     ImGui::SetNextWindowPos({12 * _scale, 58 * _scale}, ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Timeline", &_timeline,
-                     ImGuiWindowFlags_AlwaysAutoResize)) {
-        auto* prim = editor.find(_selected);
+    if (EditorWidgets::beginPanel("Timeline", &_timeline,
+                                  ImGuiWindowFlags_AlwaysAutoResize)) {
+        auto* prim = _selectedNode ? _selectedNode->prim : nullptr;
         const auto* keys = editor.track(prim);
         auto seek = [&](int frame) {
             editor.playing = false;
@@ -675,9 +703,8 @@ void ViewerPanels::buildSimulation() {
         _physics->drawPanel(_selected);
 #endif
     if (_playback.loaded() &&
-        ImGui::CollapsingHeader(_playback.isFbx() ? "FBX animation"
-                                                  : "Recorded motion",
-                                ImGuiTreeNodeFlags_DefaultOpen)) {
+        EditorWidgets::disclosure(_playback.isFbx() ? "FBX animation" : "Recorded motion",
+                                  "", true)) {
         const auto action =
             UI::playbackButtons(_playback.playing, _playback.loop, 0, true);
         if (action == UI::PlaybackAction::Toggle) {
@@ -699,11 +726,11 @@ void ViewerPanels::buildSimulation() {
         ImGui::Text("%.2f / %.2f s (%.0f Hz)",
                     _playback.frame() / _playback.fps(),
                     _playback.count() / _playback.fps(), _playback.fps());
-        ImGui::SliderFloat("Speed", &_playback.speed, 0.1f, 4, "%.2fx",
+        ImGui::SliderFloat(EditorWidgets::fieldId("##Speed"), &_playback.speed, 0.1f, 4, "%.2fx",
                            ImGuiSliderFlags_AlwaysClamp);
     }
     if (!_local &&
-        ImGui::CollapsingHeader("Simulation", ImGuiTreeNodeFlags_DefaultOpen)) {
+        EditorWidgets::disclosure("Simulation", "", true)) {
         if (_mode == ControlState::Disconnected)
             ImGui::TextUnformatted("No server control session");
         else if (_mode == ControlState::ReadOnly)
@@ -715,9 +742,9 @@ void ViewerPanels::buildSimulation() {
         ImGui::BeginDisabled(_pending || (_mode != ControlState::Available &&
                                           _mode != ControlState::Owned));
         if (_mode == ControlState::Owned) {
-            if (ImGui::Button("Release control"))
+            if (EditorWidgets::button("Release control"))
                 command("release");
-        } else if (ImGui::Button("Take control"))
+        } else if (EditorWidgets::button("Take control", "primary"))
             command("claim");
         ImGui::EndDisabled();
     }
@@ -736,12 +763,13 @@ void ViewerPanels::buildViewport() {
     if (_physics)
         _physics->drawInspection(
             _colliders, _camera.getProjMatrix() * _camera.getViewMatrix(),
-            _imageMin, _imageSize, _selected);
+            _imageMin, _imageSize, _selectedNode ? _selectedNode->prim : nullptr);
     else if (editor)
         world = editor->physics.world();
 #endif
     if (root && !_physics)
-        SceneWidgets::drawColliders(_colliders, *root, editor->find(_selected),
+        SceneWidgets::drawColliders(_colliders, *root,
+                                    _selectedNode ? _selectedNode->prim : nullptr,
                                     _camera.getProjMatrix() *
                                         _camera.getViewMatrix(),
                                     _imageMin, _imageSize, world);
@@ -760,10 +788,15 @@ void ViewerPanels::buildViewport() {
             origin.y = rect.Max.y;
         }
     }
-    _interaction = RendererWidgets::viewportToolbox(
-        origin, size, _interaction, _gizmo,
-        {true, !simulating() && (_local || _mode == ControlState::Owned),
-         simulating()});
+    RendererWidgets::ViewportTools tools{
+        true, !simulating() && (_local || _mode == ControlState::Owned), simulating()};
+    if (_physics)
+        tools.editRestriction = "PhysX controls poses. Pause to edit a body or apply a joint pose.";
+    else if (!_local)
+        tools.editRestriction = _mode == ControlState::Available
+            ? "Choose Take control in the Controls panel to edit transforms."
+            : "Editing requires control of the live App.";
+    _interaction = RendererWidgets::viewportToolbox(origin, size, _interaction, _gizmo, tools);
     if (_physics || (root && !_colliders.bodies(*root).empty()))
         RendererWidgets::viewMenu(origin, size, true, &_colliders);
     _overView =
@@ -832,8 +865,7 @@ void ViewerPanels::buildCameraView() {
         if (resolution.x > 4096 || resolution.y > 4096 ||
             resolution.x * resolution.y > 3840 * 2160) {
             EM_ASM({
-                document.getElementById('status').textContent =
-                    'Capture exceeds 4K pixel budget';
+                viewer.showStatus('Capture exceeds 4K pixel budget', true);
             });
         } else {
             auto* texture = render(resolution);
@@ -874,8 +906,8 @@ void ViewerPanels::buildRendererDebug() {
                 ImGui::TextWrapped("Shift + drag a body to pull.");
             else {
                 bool editing = _interaction == InteractionMode::Edit;
-                ImGui::BeginDisabled(!_local && _mode != ControlState::Owned);
-                if (ImGui::Checkbox("Edit transform", &editing))
+                ImGui::BeginDisabled(previewActive() || (!_local && _mode != ControlState::Owned));
+                if (EditorWidgets::option("Edit transform", &editing))
                     _interaction = editing ? InteractionMode::Edit
                                            : InteractionMode::Inspect;
                 ImGui::EndDisabled();
@@ -900,21 +932,40 @@ void ViewerPanels::buildScene() {
         _truncated ? "Showing the first 200 prims (up to 16 levels)."
         : row == _nodes.size() ? "No scene objects are available."
                                : nullptr;
-    if (_tree.begin(notice)) {
+    auto* editor = _scene.editor();
+    const bool movable = editor && !editor->simulating();
+    if (_tree.begin(notice, movable, _theme.brand)) {
+        _tree.revealSelection(_selected);
         while (row < _nodes.size())
             drawSceneRow(row);
         ImGui::EndTable();
     }
+    auto [source, parent] = _tree.takeMove();
+    if (!source.empty() && movable)
+        movePrim(*editor, source, parent);
+}
+
+void ViewerPanels::movePrim(SceneEditor& editor, const std::string& path,
+                            const std::string& parent) {
+    auto* prim = editor.find(path);
+    if (!editor.move(path, parent)) {
+        _error = "Choose a group and check the name, parent scale and 16-level limit.";
+        return;
+    }
+    if (_previewPath == path || _previewPath.rfind(path + "/", 0) == 0)
+        _previewPath = prim->getPath() + _previewPath.substr(path.size());
+    _tree.revealParent(parent);
+    selectPath(prim->getPath());
 }
 
 void ViewerPanels::buildParentMenu(const Node& node, SceneEditor& editor) {
-    if (editor.track(editor.find(node.path))) {
+    if (editor.track(node.prim)) {
         ImGui::TextDisabled("Remove keys to change parent.");
         return;
     }
     const auto slash = node.path.rfind('/');
     const auto current = slash == 0 ? "/" : node.path.substr(0, slash);
-    if (!ImGui::BeginCombo("Parent", current.c_str()))
+    if (!ImGui::BeginCombo(EditorWidgets::fieldId("##Parent"), current.c_str()))
         return;
     const auto option = [&](const std::string& path) {
         if (path == node.path || path.rfind(node.path + "/", 0) == 0)
@@ -922,19 +973,7 @@ void ViewerPanels::buildParentMenu(const Node& node, SceneEditor& editor) {
         if (!ImGui::Selectable(path.c_str(), path == current) ||
             path == current)
             return;
-        auto* prim = editor.find(node.path);
-        if (editor.move(node.path, path)) {
-            if (_previewPath == node.path ||
-                _previewPath.rfind(node.path + "/", 0) == 0)
-                _previewPath =
-                    prim->getPath() + _previewPath.substr(node.path.size());
-            _tree.clearFilter();
-            _error.clear();
-            selectPath(prim->getPath());
-        } else {
-            _error =
-                "Cannot move. Check the name, parent scale and 16-level limit.";
-        }
+        movePrim(editor, node.path, path);
     };
     option("/");
     for (const auto& candidate : _nodes)
@@ -944,54 +983,67 @@ void ViewerPanels::buildParentMenu(const Node& node, SceneEditor& editor) {
 }
 
 void ViewerPanels::buildInspector() {
-    const auto found =
-        std::find_if(_nodes.begin(), _nodes.end(),
-                     [&](const auto& node) { return node.path == _selected; });
-    if (found == _nodes.end()) {
-        ImGui::TextDisabled("No selection");
+    const auto* found = _selectedNode;
+    if (!found) {
+        EditorWidgets::heading("No selection", EditorTheme::sectionScale);
+        ImGui::TextWrapped("Select an object in the viewport or Scene Graph to inspect it.");
     } else {
-        const auto slash = found->path.rfind('/');
-        const auto parent = slash == 0 ? "/" : found->path.substr(0, slash);
-        const auto label = found->path.substr(slash + 1);
-        SceneWidgets::primSummary(
-            label.c_str(), found->path.c_str(), found->type.c_str(),
-            found->flags & NodeFlag::External, parent.c_str(),
-            (_local && found->type == "Mesh") || found->batch ||
-                    (found->flags & NodeFlag::HasRender)
-                ? "Yes"
-                : "No");
-        if (SceneTree::isResource(found->path)) {
-            ImGui::TextWrapped("%s", found->details.c_str());
+        const auto& path = found->path;
+        const auto slash = path.rfind('/');
+        const char* label = path.c_str() + (slash + 1);
+        const bool resource = SceneTree::isResource(path);
+        SceneWidgets::inspectorHeader(label, path.c_str(), found->caption(), resource);
+        const auto details = [&] {
+            const auto parent = slash == 0 ? "/" : path.substr(0, slash);
+            const bool renderable = (_local && found->type == "Mesh") || found->batch ||
+                                    (found->flags & NodeFlag::HasRender);
+            SceneWidgets::primSummary(label, path.c_str(), found->type.c_str(),
+                                      found->flags & NodeFlag::External, parent.c_str(),
+                                      renderable ? "Yes" : "No");
+            if (!found->details.empty()) {
+                EditorWidgets::section("Resources and components");
+                ImGui::TextWrapped("%s", found->details.c_str());
+            }
+        };
+        if (resource) {
+            details();
             return;
         }
-        ImGui::SeparatorText("State");
-        ImGui::Text("Active: %s",
-                    found->flags & NodeFlag::Active ? "Yes" : "No");
-        if (_physics)
-            ImGui::TextUnformatted("Transform owner: PhysX");
-        if (found->flags & NodeFlag::External)
-            ImGui::TextWrapped(
-                "These are owner Prim coordinates, not instance poses.");
-        ImGui::Text("World: %.3f, %.3f, %.3f", found->world[3][0],
-                    found->world[3][1], found->world[3][2]);
-        if (!simulating())
-            buildTransformEditor(*found);
+        bool editingBody = false;
 #ifdef KANGENGINE_USE_PHYSX
-        else if (_physics)
-            _physics->drawInspector(found->path, _colliders);
+        if (_physics)
+            editingBody = _physics->drawBodyEditor(path);
 #endif
-        if (!found->details.empty()) {
-            ImGui::SeparatorText("Resources and components");
-            ImGui::TextWrapped("%s", found->details.c_str());
+        if (!editingBody)
+            buildTransformEditor(*found);
+        if (EditorWidgets::disclosure("State", "", true)) {
+            bool active = found->flags & NodeFlag::Active;
+            SceneWidgets::activeOption(active, false);
+            bool visible = found->flags & NodeFlag::Visible;
+            ImGui::BeginDisabled(!canSetVisible());
+            if (SceneWidgets::visibleOption(visible))
+                setVisible(*found, visible);
+            ImGui::EndDisabled();
+            if (found->manipulation >= 0) {
+                int policy = found->manipulation;
+                SceneWidgets::manipulationOption(policy, false);
+            }
         }
-        if (found->flags & NodeFlag::HasRender) {
+#ifdef KANGENGINE_USE_PHYSX
+        if (_physics && found->prim)
+            _physics->drawInspector(*found->prim, _colliders);
+#endif
+        if (EditorWidgets::disclosure("Object details"))
+            details();
+        if ((found->flags & NodeFlag::HasRender) &&
+            EditorWidgets::disclosure("Rendering", "", true)) {
             ImGui::BeginDisabled(_mode != ControlState::Owned || _pending ||
                                  (found->flags & NodeFlag::External));
             bool twoSided = found->flags & NodeFlag::DoubleSided,
                  shadow = found->flags & NodeFlag::CastsShadow;
-            if (ImGui::Checkbox("Double sided", &twoSided))
+            if (EditorWidgets::option("Double sided", &twoSided))
                 command("double_sided", found->path, twoSided);
-            if (ImGui::Checkbox("Casts shadow", &shadow))
+            if (EditorWidgets::option("Casts shadow", &shadow))
                 command("casts_shadow", found->path, shadow);
             ImGui::EndDisabled();
         }
@@ -1001,13 +1053,13 @@ void ViewerPanels::buildInspector() {
             buildParentMenu(*found, *editor);
         if (editor && !_error.empty())
             ImGui::TextWrapped("%s", _error.c_str());
-        if (!deleteReason(*found) && ImGui::Button("Delete..."))
+        if (!deleteReason(*found) && EditorWidgets::button("Delete...", "quiet"))
             _tree.requestDelete(found->path);
     }
     if (_local && !SceneTree::isResource(_selected))
         buildLocalInspector();
     if (auto* editor = _scene.editor()) {
-        if (auto* prim = editor->find(_selected)) {
+        if (auto* prim = found ? found->prim : nullptr) {
             PhysicsWorld* world = nullptr;
 #ifdef KANGENGINE_USE_PHYSX
             world = editor->physics.world();
@@ -1040,6 +1092,25 @@ const char* ViewerPanels::deleteReason(const Node& node) const {
     return nullptr;
 }
 
+bool ViewerPanels::canSetVisible() const {
+    return _local ? !previewActive() : !_pending && _mode == ControlState::Owned;
+}
+
+void ViewerPanels::setVisible(const Node& node, bool visible) {
+    if (_local)
+        _panelRevision.reset();
+#ifdef KANGENGINE_USE_PHYSX
+    if (_physics && _physics->hasRobot() && node.prim) {
+        _physics->setVisible(*node.prim, visible);
+        return;
+    }
+#endif
+    if (_local)
+        _scene.editVisibility(node.path, visible);
+    else
+        command("visibility", node.path, visible);
+}
+
 void ViewerPanels::drawSceneRow(size_t& row) {
     const auto& node = _nodes[row++];
     if (!_tree.matches(node.path))
@@ -1048,20 +1119,26 @@ void ViewerPanels::drawSceneRow(size_t& row) {
         return row < _nodes.size() && _nodes[row].depth > node.depth;
     };
     const bool visible = node.flags & NodeFlag::Visible;
+    auto* editor = _scene.editor();
+    const char* lock = nullptr;
+    if (SceneTree::isResource(node.path))
+        lock = "The scene manages this resource.";
+    else if (_physics)
+        lock = "The simulation manages this object.";
+    else if (editor || _local || !(node.flags & NodeFlag::Removable))
+        lock = deleteReason(node);
+    const bool canMove = editor && !lock;
+    const bool movable = canMove && !editor->track(node.prim);
+    const bool parent = canMove && node.prim->getType() == Scene::PrimType::Xform;
     const auto action = SceneWidgets::drawRow(
         _tree,
-        {node.path, node.type.c_str(), hasChild(), _selected == node.path,
-         visible, bool(node.flags & NodeFlag::Effective),
-         _local ? !previewActive() : !_pending && _mode == ControlState::Owned,
-         bool(node.flags & NodeFlag::External),
-         bool(node.flags & NodeFlag::UnusedResource)},
-        [&] { return deleteReason(node); });
-    if (action.toggleVisibility) {
-        if (_local)
-            _scene.editVisibility(node.path, !visible);
-        else
-            command("visibility", node.path, !visible);
-    }
+        {node.path, node.caption(), hasChild(),
+         _selected == node.path, visible, bool(node.flags & NodeFlag::Effective),
+         canSetVisible(), bool(node.flags & NodeFlag::External),
+         bool(node.flags & NodeFlag::UnusedResource), 0, movable, nullptr, parent},
+        [&] { return deleteReason(node); }, lock);
+    if (action.toggleVisibility)
+        setVisible(node, !visible);
     if (action.select) {
         selectPath(node.path);
         if (!SceneTree::isResource(node.path))
@@ -1079,8 +1156,7 @@ void ViewerPanels::drawSceneRow(size_t& row) {
 
 void ViewerPanels::buildLocalInspector() {
     const auto node = _scene.selectedMesh();
-    if (node &&
-        ImGui::CollapsingHeader("Material", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (node && EditorWidgets::disclosure("Material", "PBR")) {
         auto material = node->material;
         ImGui::BeginDisabled(previewActive());
         const bool changed =
@@ -1091,29 +1167,29 @@ void ViewerPanels::buildLocalInspector() {
             material.emissiveStrength = 1;
             _scene.editMaterial(_selected, material);
         }
-        ImGui::TextWrapped("Edits affect objects sharing this material.");
+        EditorWidgets::hint("Edits affect objects sharing this material.");
     }
-    if (!simulating() && ImGui::Button("Reset local edits")) {
+    if (!simulating() && EditorWidgets::button("Reset local edits", "quiet")) {
         _scene.resetEdits();
+        _panelRevision.reset();
         _editPath.clear();
     }
-    if (!node)
+    if (!node || !EditorWidgets::disclosure("Mesh"))
         return;
-    ImGui::SeparatorText("Mesh");
     ImGui::Text("Vertices: %zu   Triangles: %zu", node->vertices,
                 node->triangles);
     if (node->bones)
         ImGui::Text("Skin bones: %zu", node->bones);
     ImGui::BeginDisabled(_scene.selected().batch != 0 || simulating());
     bool twoSided = node->doubleSided, shadow = node->castsShadow;
-    const bool changed = ImGui::Checkbox("Double sided", &twoSided);
-    if (ImGui::Checkbox("Casts shadow", &shadow) || changed)
+    const bool changed = EditorWidgets::option("Double sided", &twoSided);
+    if (EditorWidgets::option("Casts shadow", &shadow) || changed)
         _scene.editRenderState(_selected, twoSided, shadow);
     ImGui::EndDisabled();
 }
 
 void ViewerPanels::buildLighting() {
-    if (ImGui::CollapsingHeader("Lighting")) {
+    if (EditorWidgets::disclosure("Lighting")) {
         const auto lights = _scene.localLights();
         ImGui::BeginDisabled(previewActive());
         for (size_t i = 0; i < lights.lights.size(); ++i) {
@@ -1147,48 +1223,92 @@ void ViewerPanels::edit(const char* action, const float* values, size_t count) {
 void ViewerPanels::buildTransformEditor(const Node& node) {
     if (node.path == "/" || SceneTree::isResource(node.path))
         return;
-    if (_editPath != node.path || ImGui::Button("Reload values")) {
-        _editPath = node.path;
-        _decomposed = SceneWidgets::decomposeTransform(node.local, _translation,
-                                                       _rotation, _scaleEdit);
-        _properties = node.properties;
-    }
+    const bool locked = simulating() || (node.flags & NodeFlag::External) ||
+                        (_local && node.batch);
+    const bool snapshot = _local && !_scene.editor();
+    const bool owned = _local || _mode == ControlState::Owned;
+    const bool editable = !locked && owned;
     auto* editor = _scene.editor();
-    auto* prim = editor ? editor->find(node.path) : nullptr;
-    ImGui::BeginDisabled(!_local && (_mode != ControlState::Owned || _pending));
-    if (!(node.flags & NodeFlag::External) && !(_local && node.batch) &&
-        _decomposed) {
-        ImGui::TextUnformatted(_local && !editor ? "Snapshot world transform"
-                                                 : "Local-to-parent transform");
-        SceneWidgets::transform(_translation, _rotation, _scaleEdit);
-        if (ImGui::Button("Apply TRS")) {
-            const glm::mat4 matrix =
-                glm::translate(glm::mat4(1), _translation) *
-                glm::mat4_cast(glm::quat(glm::radians(_rotation))) *
-                glm::scale(glm::mat4(1), _scaleEdit);
-            if (prim)
-                editor->edit(*prim).setLocalMatrix(matrix);
-            else if (_local)
-                _scene.editTransform(node.path, matrix);
-            else
-                edit("transform", &matrix[0][0], 16);
+    auto* prim = node.prim;
+    if (editable && !snapshot)
+        SceneWidgets::transformSpace(_showWorld);
+
+    const auto reload = [&] {
+        _editPath = node.path;
+        const auto local = prim ? prim->computeLocalMatrix() : node.local;
+        _decomposed = SceneWidgets::decomposeTransform(local, _translation, _rotation, _scaleEdit);
+        _properties = node.properties;
+        if (prim && (node.flags & NodeFlag::HasCamera)) {
+            const auto lens = SceneEditor::projection(*prim);
+            _properties.camera = {lens.x, lens.y, lens.z};
+        }
+        if (prim && (node.flags & NodeFlag::HasLight)) {
+            const auto light = SceneEditor::emission(*prim);
+            _properties.light = {light.x, light.y, light.z, light.w};
+        }
+    };
+    if (_editPath != node.path && !simulating())
+        reload();
+    if (!editable || (!snapshot && _showWorld)) {
+        SceneWidgets::worldTransformHeader();
+        if (_physics)
+            EditorWidgets::hint("PhysX controls this transform.");
+        if (node.flags & NodeFlag::External)
+            EditorWidgets::hint("Owner prim coordinates only. Instance poses are external.");
+        glm::vec3 translation, rotation, scale;
+        const auto world = prim ? prim->computeWorldMatrix() : node.world;
+        if (SceneWidgets::decomposeTransform(world, translation, rotation, scale))
+            SceneWidgets::transformFields(translation, rotation, scale, true);
+        else
+            EditorWidgets::hint("Transform decomposition unavailable");
+    } else {
+        EditorWidgets::section(snapshot ? "Snapshot world transform" : "Local transform");
+        if (_decomposed) {
+            ImGui::BeginDisabled(_pending);
+            SceneWidgets::transformFields(_translation, _rotation, _scaleEdit, false);
+            if (EditorWidgets::button("Apply TRS", "primary")) {
+                const glm::mat4 matrix =
+                    glm::translate(glm::mat4(1), _translation) *
+                    glm::mat4_cast(glm::quat(glm::radians(_rotation))) *
+                    glm::scale(glm::mat4(1), _scaleEdit);
+                if (prim)
+                    editor->edit(*prim).setLocalMatrix(matrix);
+                else if (_local)
+                    _scene.editTransform(node.path, matrix);
+                else
+                    edit("transform", &matrix[0][0], 16);
+            }
+            ImGui::EndDisabled();
+        } else {
+            EditorWidgets::hint("Transform decomposition unavailable");
         }
     }
-    if (node.flags & NodeFlag::HasCamera) {
-        ImGui::SeparatorText("Camera");
+    if (simulating())
+        return;
+    constexpr unsigned properties = NodeFlag::HasCamera | NodeFlag::HasLight | NodeFlag::HasMaterial;
+    if (editable || (node.flags & properties)) {
+        if (editable && _decomposed && (snapshot || !_showWorld))
+            EditorWidgets::alignEnd(ImGui::CalcTextSize("Reload values").x +
+                                    2 * ImGui::GetStyle().FramePadding.x);
+        if (EditorWidgets::button("Reload values", "quiet"))
+            reload();
+    }
+    ImGui::BeginDisabled(!owned || _pending);
+    if ((node.flags & NodeFlag::HasCamera) &&
+        EditorWidgets::disclosure("Camera", "", true)) {
         auto& camera = _properties.camera;
         auto& [sizeOrFov, nearPlane, farPlane] = camera;
-        ImGui::DragFloat(node.flags & NodeFlag::Orthographic ? "Size"
-                                                             : "FOV (deg)",
+        ImGui::DragFloat(EditorWidgets::fieldId(node.flags & NodeFlag::Orthographic
+                                                   ? "##Size" : "##FOV (deg)"),
                          &sizeOrFov, 0.1f);
-        ImGui::DragFloat("Near", &nearPlane, 0.01f);
-        ImGui::DragFloat("Far", &farPlane, 1.0f);
+        ImGui::DragFloat(EditorWidgets::fieldId("##Near"), &nearPlane, 0.01f);
+        ImGui::DragFloat(EditorWidgets::fieldId("##Far"), &farPlane, 1.0f);
         const bool valid =
             sizeOrFov > 0 &&
             ((node.flags & NodeFlag::Orthographic) || sizeOrFov < 180) &&
             nearPlane > 0 && farPlane > nearPlane;
         ImGui::BeginDisabled(!valid);
-        if (ImGui::Button("Apply camera")) {
+        if (EditorWidgets::button("Apply camera", "primary")) {
             if (prim) {
                 editor->edit(*prim).getCameraComponent()->setPerspective(
                     sizeOrFov, nearPlane, farPlane);
@@ -1198,21 +1318,23 @@ void ViewerPanels::buildTransformEditor(const Node& node) {
         }
         ImGui::EndDisabled();
     }
-    if (!_local && (node.flags & NodeFlag::HasMaterial)) {
+    if (!_local && (node.flags & NodeFlag::HasMaterial) &&
+        EditorWidgets::disclosure("Material", "PBR")) {
         auto& material = _properties.material;
         // The wire layout is base RGBA, metallic, roughness, emissive RGB.
         constexpr size_t metallic = 4, roughness = 5, emissive = 6;
         SceneWidgets::pbr(material.data(), material[metallic],
                           material[roughness], &material[emissive]);
-        if (ImGui::Button("Apply material"))
+        if (EditorWidgets::button("Apply material", "primary"))
             edit("material", material.data(), material.size());
         ImGui::TextWrapped("Shared material: all its users change together.");
     }
-    if (node.flags & NodeFlag::HasLight) {
+    if ((node.flags & NodeFlag::HasLight) &&
+        EditorWidgets::disclosure("Light", "", true)) {
         auto& light = _properties.light;
         auto& [red, green, blue, intensity] = light;
         SceneWidgets::light(light.data(), intensity, 0.02f);
-        if (ImGui::Button("Apply light")) {
+        if (EditorWidgets::button("Apply light", "primary")) {
             if (prim)
                 SceneEditor::setEmission(editor->edit(*prim),
                                          {red, green, blue, intensity});
@@ -1574,7 +1696,8 @@ void ViewerPanels::beginState(int mode, bool paused, bool reset, bool hotkeys,
 void ViewerPanels::addNode(std::string path, std::string type, int depth,
                            unsigned flags, const float* local,
                            const float* world, uint64_t batch, uint64_t owner,
-                           const float* properties, const char* details) {
+                           const float* properties, const char* details,
+                           const char* role) {
     Node node{std::move(path), std::move(type), depth, flags,
               glm::mat4(1),    glm::mat4(1),    batch, owner};
     auto& fields = node.properties;
@@ -1584,7 +1707,9 @@ void ViewerPanels::addNode(std::string path, std::string type, int depth,
     properties += fields.light.size();
     std::copy_n(properties, fields.camera.size(), fields.camera.begin());
 
+    node.manipulation = static_cast<int>(properties[fields.camera.size()]);
     node.details = details;
+    node.role = role;
     // Inspector JSON is row-major. GLM indexes matrices by column first.
     for (int row = 0; row < 4; ++row)
         for (int col = 0; col < 4; ++col) {
@@ -1598,11 +1723,10 @@ void ViewerPanels::endState(const char* selected, const char* target) {
     if (_pending && _interaction == InteractionMode::Edit)
         _editPath.clear();
     _target = target;
+    updateSelection();
     // Resource inspection is local. Status polling echoes the last editable
     // server selection even while the browser is inspecting a resource.
-    if (SceneTree::isResource(_selected) &&
-        std::any_of(_nodes.begin(), _nodes.end(),
-                    [&](const Node& node) { return node.path == _selected; }))
+    if (SceneTree::isResource(_selected) && _selectedNode)
         return;
     if (_mode == ControlState::Owned && !_queuedSelection &&
         (_selected != selected || _scene.selectedPath() != selected))
@@ -1616,13 +1740,11 @@ void ViewerPanels::selectPath(const std::string& path, int pickedShapeIdx) {
     if (_selected != path && !path.empty())
         _focusInspector = true;
     _selected = path;
+    updateSelection();
     SceneInput::Selection selection{path};
-    for (const auto& node : _nodes) {
-        if (node.path != path)
-            continue;
-        selection.batch = node.batch;
-        selection.owner = node.owner;
-        break;
+    if (_selectedNode) {
+        selection.batch = _selectedNode->batch;
+        selection.owner = _selectedNode->owner;
     }
     _scene.select(std::move(selection));
 }
@@ -1640,9 +1762,11 @@ void ViewerPanels::picked(SceneInput::Selection selection) {
     }
     _focusInspector = !selection.path.empty();
     _selected = selection.path;
-    _scene.select(selection);
-    if (!selection.batch || !selection.path.empty())
-        requestSelection(selection.path);
+    updateSelection();
+    const bool notify = !selection.batch || !selection.path.empty();
+    _scene.select(std::move(selection));
+    if (notify)
+        requestSelection(_selected);
 }
 void ViewerPanels::requestSelection(const std::string& path) {
     if (_mode != ControlState::Owned)
@@ -1664,6 +1788,7 @@ void ViewerPanels::disconnected() {
     _tree = {};
     _interaction = InteractionMode::Inspect;
     _target.clear();
+    _gizmoNode = nullptr;
     _editPath.clear();
     _mode = ControlState::Disconnected;
     _pending = false;

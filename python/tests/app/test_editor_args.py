@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import sys
+from unittest.mock import Mock
 
 import pytest
 
@@ -14,9 +15,37 @@ def test_welcome_only_for_interactive_launch_without_a_target():
     assert parse_args([]).welcome
     assert not parse_args(["--workspace", "Layout"]).welcome
     assert not parse_args(["robot.kscene"]).welcome
+    assert not parse_args(["walk.kproj"]).welcome
     assert not parse_args(["--edit"]).welcome
     assert not parse_args(["--frames", "1"]).welcome
     assert not parse_args(["--studio"]).welcome
+
+
+@pytest.mark.parametrize(
+    "options, maximized",
+    [
+        ([], True),
+        (["robot.kscene"], True),
+        (["--workspace", "Retarget"], True),
+        (["--studio"], True),
+        (["--width", "1280"], False),
+        (["--height", "800"], False),
+        (["--width", "1920", "--height", "1080"], False),
+        (["--viewer", "web"], False),
+        (["--frames", "1"], False),
+        (["--screenshot", "frame.png"], False),
+        (["--headless", "--frames", "2"], False),
+    ],
+)
+def test_maximize_only_interactive_desktop_by_default(monkeypatch, options, maximized):
+    maximize = Mock()
+    monkeypatch.setattr(editor.Editor, "_maximize_on_start", maximize)
+
+    def check_launch(app, args):
+        assert maximize.called == maximized
+
+    monkeypatch.setattr(editor, "run_editor", check_launch)
+    editor.main(options)
 
 
 def test_animation_workspace_and_viewer_keep_their_own_defaults():
@@ -51,6 +80,10 @@ def test_tool_launch_preserves_the_scene_axis_and_selects_the_tool_workspace():
     "options",
     [
         ["--edit", "--motion", "walk.bvh"],
+        ["walk.kproj", "--edit"],
+        ["walk.kproj", "--motion", "walk.bvh"],
+        ["walk.kproj", "--articulation", "robot.npz"],
+        ["walk.kproj", "--retarget", "angle"],
         ["--edit", "--renderer", "ovrtx"],
         ["--studio", "robot.kscene"],
         ["--studio", "--edit"],

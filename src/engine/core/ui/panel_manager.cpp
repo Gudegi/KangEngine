@@ -16,6 +16,9 @@ PanelManager::PanelManager() : _fontSize(panelFontSize) {}
 PanelManager::~PanelManager() { shutdown(); }
 
 void PanelManager::shutdown() {
+#ifdef __APPLE__
+    macEditor.reset();
+#endif
     if (_initialized) {
         _renderer.reset();
         if (ImGui::GetIO().BackendPlatformUserData)
@@ -27,6 +30,15 @@ void PanelManager::shutdown() {
     }
     clearPanels();
 }
+
+#ifdef __APPLE__
+void PanelManager::syncMacWindow(GLFWwindow* window, bool projectMenus) {
+    if (!_theme.brand || !window)
+        macEditor.reset();
+    else if (!macEditor && glfwGetWindowAttrib(window, GLFW_VISIBLE))
+        macEditor = std::make_unique<MacEditor>(window, projectMenus, *this);
+}
+#endif
 
 void PanelManager::init(GLFWwindow* window, Backend::GraphicsDevice* device) {
     IMGUI_CHECKVERSION();
@@ -78,33 +90,34 @@ void PanelManager::scaleDPI(GLFWwindow* window) {
 void PanelManager::applyAppearance(int theme, float scale, float fontSize) {
     if (theme < 0 || theme >= IM_ARRAYSIZE(editorThemes))
         throw std::out_of_range("Unknown editor theme");
-    _theme = editorThemes[theme];
+    const bool fontChanged = _theme.brand != editorThemes[theme].brand;
+    // A scale-only change keeps both the atlas and its weight variants.
+    if (fontChanged || !_theme.brand)
+        _theme = editorThemes[theme];
 
     // Rebuild from unscaled metrics so repeated changes do not compound.
     auto& style = ImGui::GetStyle();
     style = ImGuiStyle();
-    applyDraculaTheme(style);
-    if (_theme.baseColors)
-        _theme.baseColors(&style);
-    if (hasWorkspace())
-        applyWorkspaceStyle(style);
-
-    auto& gizmo = ImGuizmo::GetStyle();
-    for (int i = 0; i < 3; ++i) {
-        gizmo.Colors[ImGuizmo::DIRECTION_X + i] = _theme.axes[i];
-        auto& plane = gizmo.Colors[ImGuizmo::PLANE_X + i];
-        const float alpha = plane.w;
-        plane = _theme.axes[i];
-        plane.w = alpha;
+    if (_theme.brand) {
+        applyBrandStyle(style);
+    } else {
+        applyDraculaTheme(style);
+        if (_theme.baseColors)
+            _theme.baseColors(&style);
+        if (hasWorkspace())
+            applyWorkspaceStyle(style);
     }
+
+    applyGizmoColors(_theme);
 
     auto& io = ImGui::GetIO();
     io.FontGlobalScale = _dpiScale * scale;
     style.ScaleAllSizes(io.FontGlobalScale * (fontSize / panelFontSize));
-    if (_fontSize != fontSize || io.Fonts->Fonts.empty()) {
+    if (fontChanged || _fontSize != fontSize || io.Fonts->Fonts.empty()) {
         _fontSize = fontSize;
-        loadFont(getAssetPath("fonts/godoFont/GodoM.ttf"), true);
-        mergeIconFont(getAssetPath("fonts/IconFont/fa-solid-900.ttf"));
+        _renderer->invalidateFontAtlas();
+        if (!loadPanelFonts(*io.Fonts, _theme, fontSize, _fontDensity))
+            std::cerr << "Failed to build the UI font atlas" << std::endl;
     }
 }
 
@@ -116,6 +129,7 @@ bool PanelManager::loadFont(const std::string& fontPath, float fontSize,
                             bool loadKorean) {
     ImGuiIO& io = ImGui::GetIO();
     _renderer->invalidateFontAtlas();
+    _theme.medium = _theme.bold = nullptr;
     io.Fonts->Clear();
 
     // Build once after merging icons. Text-only atlases build on first upload.
@@ -133,13 +147,10 @@ bool PanelManager::loadFont(const std::string& fontPath, float fontSize,
 
 bool PanelManager::mergeIconFont(const std::string& fontPath) {
     ImGuiIO& io = ImGui::GetIO();
-    if (!mergeFontAwesome(*io.Fonts, fontPath.c_str(), _fontSize,
-                          _fontDensity)) {
+    if (!addPanelIcons(*io.Fonts, _theme, fontPath, _fontSize, _fontDensity)) {
         std::cerr << "Failed to load icon font: " << fontPath << std::endl;
         return false;
     }
-
-    io.Fonts->Build();
     _renderer->invalidateFontAtlas();
     return true;
 }

@@ -18,21 +18,21 @@ def validate(page, output, url):
     page.evaluate("Module._viewer_camera(0, 0, 5)")
 
     click = page.gesture
-    click(1103, 71)  # Performance tab
-    click(991, 136)  # Enable profiling
+    click(1120, 49)  # Performance tab
+    click(988, 128)  # Enable profiling
     page.screenshot(output / "performance.png")
     assert page.evaluate("!viewer.pickCompleted")
 
     # The left cube covers this point only in the docked Editor viewport.
-    click(1178, 52)
+    page.layout("Editor")
     click(370, 420)
     page.wait("viewer.selectionVisible && viewer.pickCompleted === 1", timeout=4)
     region = (330, 350, 472, 492)
     selected = page.screenshot(output / "editor.png")
-    inspect = (37, 183)
-    edit = (37, 215)
-    scale_button = (130, 215)
-    space = (166, 215)
+    inspect = (48, 163)
+    edit = (48, 198)
+    scale_button = (463, 687)
+    space = (499, 687)
     click(*edit)
     editing = page.screenshot(output / "gizmo.png").crop(region)
     assert editing.tobytes() != selected.crop(region).tobytes(), (
@@ -47,7 +47,7 @@ def validate(page, output, url):
     # A visible handle can still miss input if its draw list belongs to another window.
     camera = page.camera()
     click(*edit)
-    page.gesture(445, 422, -65)  # Drag the X handle to the left.
+    page.gesture(438, 426, -65)  # Drag the X handle to the left.
     click(*inspect)
     moved = page.screenshot(output / "translated.png")
     assert page.camera() == camera, "Dragging the Editor handle moved the camera"
@@ -67,7 +67,7 @@ def validate(page, output, url):
     local = page.screenshot(output / "local.png").crop(space_icon).tobytes()
     assert local != world
     click(*scale_button)
-    page.gesture(344, 422, -35)
+    page.gesture(332, 426, -35)
     click(*edit)
     restored = page.screenshot(output / "scaled.png")
     assert restored.crop(space_icon).tobytes() == local
@@ -79,10 +79,12 @@ def validate(page, output, url):
     click(240, 125)  # Letterbox above the image
     assert page.evaluate("viewer.selectionVisible && viewer.pickCompleted === 1")
 
-    click(1204, 52)  # Overlay
+    page.layout("Overlay")
     page.screenshot(output / "overlay.png")
-    click(1150, 52)  # Viewer
-    click(243, 52)  # Inspect in the menu bar
+    # Overlay has no dock buttons to the right of the selector.
+    click(1214, 17)
+    click(1214, 51)
+    click(80, 17)  # Inspect in the menu bar
     click(240, 420)  # Empty space to the left of the translated cube
     page.wait("!viewer.selectionVisible && viewer.pickCompleted === 2", timeout=4)
     page.screenshot(output / "viewer.png")
@@ -118,12 +120,12 @@ def validate(page, output, url):
             x for x in range(width // 2, width) if max(image.getpixel((x, 334))) < 65
         )
 
-    for width, expected in ((960, 280), (1600, 384), (2560, 480), (1280, 307)):
+    for width, expected in ((960, 280), (1600, 400), (2560, 480), (1280, 320)):
         assert abs(sidebar_width(width) - expected) <= 2
     # A manually widened split should survive a trip through the upper clamp.
     for kind, x in (
-        ("mouseMoved", 972),
-        ("mousePressed", 972),
+        ("mouseMoved", 959),
+        ("mousePressed", 959),
         ("mouseMoved", 910),
         ("mouseReleased", 910),
     ):

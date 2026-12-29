@@ -25,6 +25,7 @@
 #include <functional>
 #include <vector>
 #include <unordered_set>
+#include <unordered_map>
 
 #include "engine/scene/types/camera.hpp"
 #include "engine/core/tasks/task_types.hpp"
@@ -49,7 +50,9 @@
 #include "engine/graphics/renderer/light.hpp"
 #include "engine/scene/scene_backend.hpp"
 #include "engine/scene/scene_resource_manager.hpp"
+#include "engine/scene/render/render_material_data.hpp"
 #include "engine/scene/component/scene_render_system.hpp"
+#include "engine/scene/io/scene_document.hpp"
 #include "engine/scene/native/prim.hpp"
 namespace KE {
 
@@ -67,10 +70,6 @@ struct SkeletalVisualConfig;
 
 class ViewportPanel;
 class Preferences;
-namespace Scene {
-struct SceneDocument;
-struct SceneViewport;
-}
 namespace Backend {
 class OpenGLImagePresenter;
 }
@@ -172,6 +171,15 @@ class App {
     // Scene output pixels; external Editor output follows the viewport.
     int _renderWidth = 0, _renderHeight = 0;
     std::shared_ptr<Scene::SceneBackend> _scene;
+    std::function<void(const Scene::Prim&)> _editObserver;
+    std::unordered_set<std::string> _sceneEdits;
+    // Materials expose editable values directly and can be shared by many prims.
+    struct EditorMaterial {
+        Scene::RenderMaterialData values;
+        std::vector<Scene::ResourceHandle> textures;
+    };
+    std::unordered_map<Scene::ResourceHandle, EditorMaterial> _editorMaterials;
+    void trackMaterial(const Scene::Prim& prim);
     std::shared_ptr<Scene::SceneDocument> _sceneDocument;
     std::vector<std::unique_ptr<Backend::Texture>> _sceneDocumentTextures;
     std::string _scenePath, _pendingScenePath, _sceneFileError;
@@ -203,6 +211,11 @@ class App {
     std::string _activeSceneCameraPath;
 
     Scene::SceneViewport prepareSceneSave();
+    const Scene::SceneEditorState* viewportEditor() const;
+    void requireSceneInstall() const;
+    struct SceneUpload;
+    void replaceScene(std::shared_ptr<Scene::SceneDocument> next,
+                      std::string scenePath, std::shared_ptr<SceneUpload> upload = {});
     void releaseSceneDocumentTextures();
     virtual bool isTextureBorrowed(const Backend::Texture*) const {
         return false;
@@ -461,14 +474,44 @@ class App {
     double getMaxFrameDelta() const;
     // Scene tools opt in independently of the viewport layout.
     using EditorAction = std::function<bool(const std::string&, const std::string&)>;
-    void setEditorAction(EditorAction callback) { _editorAction = std::move(callback); }
-    void enableSceneAuthoring() { _sceneAuthoring = true; }
+    using EditorReparent = std::function<std::string(const std::string&, const std::string&)>;
+    void setEditorAction(EditorAction callback, EditorReparent reparent = {}) {
+        _editorAction = std::move(callback);
+        _editorReparent = std::move(reparent);
+    }
+    bool editorNavigation() const { return bool(_editorAction); }
+    void requestProjectStep() { _projectStep = true; }
+    void trackSceneEdits();
+    std::unordered_set<std::string> takeSceneEdits();
+    void acceptSceneEdit(const std::string& path) { _sceneEdits.erase(path); }
+    void enableSceneAuthoring(bool defaultLight = true) {
+        _sceneAuthoring = true;
+        _createDefaultLight = defaultLight;
+    }
+    std::pair<double, bool> sceneViewportInfo() const;
+    Geometry::AABB sceneBounds(bool selection) const;
+    void setViewportLighting(bool automatic, const DirectionalLight* key,
+                             const std::vector<PointLight>& points);
+    void viewSceneCamera(const std::string& path);
     PanelLayout& panelLayout() { return _panelManager; }
     Preferences& preferences();
     bool physicsPreviewActive() const { return _physicsPreview.active(); }
     std::string motionPreviewRoot();
     bool isPreviewPrim(const Scene::Prim* prim) const;
     Scene::Prim& editablePrim(const std::string& path);
+    struct EditorSubtree {
+        std::shared_ptr<Scene::SceneDocument> document;
+        std::weak_ptr<Scene::TransformComponent> identity;
+        std::string path, parent, selected, camera;
+        size_t index = 0;
+        std::unique_ptr<Scene::Prim> root;
+        Scene::SceneEditorState metadata;
+        std::vector<std::shared_ptr<Scene::RenderComponent>> renders;
+    };
+    std::shared_ptr<EditorSubtree> editorSubtree(const std::string& path);
+    void setSubtreePresent(EditorSubtree& tree, bool present);
+    size_t reparentScenePrim(const std::string& path, const std::string& parent,
+                             std::optional<size_t> index);
     bool drawPhysicsInspector();
     void setPhysicsPreviewFactory(Scene::ScenePhysicsPreview::Factory factory) {
         requireOwnerThread();
@@ -517,7 +560,12 @@ class App {
     float _renderHz = 0.0f;
     FixedStepClock _fixedStepClock;
     bool _sceneAuthoring = false;
+    bool _sceneAutoKey = false;
+    bool _timelineFromKeys = false;
+    bool _createDefaultLight = true;
     EditorAction _editorAction;
+    EditorReparent _editorReparent;
+    bool _projectStep = false;
     bool _simulationHotkeysEnabled = false;
     std::function<void()> _playbackToggle;
     bool _simulationPauseKeyWasDown = false;
@@ -545,8 +593,40 @@ class App {
     const std::string& scenePath() const { return _scenePath; }
     // Capture YAML for the destination directory without committing a save.
     std::string captureScene(const std::string& directory);
+
+    // Decode independently and install once on the App's owner thread.
+    struct PreparedScene {
+        std::unique_ptr<Scene::SceneDocument> document;
+        // After the first upload, release or install on the App thread.
+        std::shared_ptr<SceneUpload> upload;
+    };
+    static PreparedScene prepareScene(const std::string& text,
+                                      const std::string& directory);
+    static PreparedScene prepareUsdScene(
+        const std::string& path, const std::optional<std::string>& edits,
+        const std::optional<Scene::SceneViewport>& viewport);
+    bool hasLinkedStage() const;
+    const Scene::SceneTimeline* sceneTimeline() const;
+    std::optional<Scene::TransformKey> editableLocalTRS(
+        const Scene::Prim& prim, const glm::mat4& local, bool& sampled) const;
+    bool sceneAutoKey() const { return _sceneAutoKey; }
+    void setSceneAutoKey(bool enabled) { _sceneAutoKey = enabled; }
+    void restoreSceneTrack(Scene::Prim& prim, const Scene::SceneTimeline::SharedTrack& keys);
+    bool hasSceneTransformKeys(const std::string& path) const;
+    bool canEditScenePrim(const std::string& path, bool transform) const;
+#ifdef KANGENGINE_USE_USD
+    Scene::USDSceneIO::LinkedStage& linkedStage();
+    std::tuple<std::string, std::string, Scene::SceneViewport> captureUsd();
+    void exportUsdLayer(const std::string& path);
+#endif
+    // Advance between frames until no work remains, then call installScene.
+    std::optional<TaskProgress> advanceScene(PreparedScene& candidate,
+                                             BackgroundTasks& tasks);
+    void installScene(PreparedScene& candidate);
+
     void loadScene(const std::string& path);
     void saveScene(const std::string& path);
+    void exportScene(const std::string& path);
     void bakeMotion(
         const std::string& path, const Animation::SkeletonMotion& motion,
         const std::vector<std::shared_ptr<Scene::RenderComponent>>& parts,

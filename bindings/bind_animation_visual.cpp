@@ -223,6 +223,7 @@ void bind_animation_visual(py::module& m) {
                        "Radius used for bone line geometry.")
         .def_readwrite("joint_radius", &SkeletalVisualConfig::jointRadius,
                        "Radius used for joint point geometry.")
+        .def_readwrite("_display_scale", &SkeletalVisualConfig::displayScale)
         .def_readwrite("segments", &SkeletalVisualConfig::segments,
                        "Segment count for generated round geometry.")
         .def_readwrite("visible", &SkeletalVisualConfig::visible,
@@ -274,6 +275,7 @@ void bind_animation_visual(py::module& m) {
         .def("apply_motion", &SkeletalVisualBridge::applyMotion,
              py::arg("motion"), py::arg("time"), py::arg("loop") = true,
              "Update visuals by sampling a SkeletonMotion.")
+        .def("_set_preview_opacity", &SkeletalVisualBridge::setPreviewOpacity)
         .def("set_visible", &SkeletalVisualBridge::setVisible,
              py::arg("visible"), "Set visibility for all skeleton visuals.")
         .def("set_show_joints", &SkeletalVisualBridge::setShowJoints,

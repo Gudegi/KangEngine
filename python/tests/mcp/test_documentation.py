@@ -24,6 +24,23 @@ def test_pages_search_pagination_and_symlink_confinement(tmp_path, monkeypatch):
             documentation.get_doc(path=path)
 
 
+def test_public_guide_wrapper_uses_matching_source_only(tmp_path, monkeypatch):
+    docs = tmp_path / "docs"
+    guide = docs / "sphinx/guide"
+    guide.mkdir(parents=True)
+    monkeypatch.setattr(documentation, "DOCS_ROOT", docs)
+    monkeypatch.setattr(documentation, "GUIDE_ROOT", guide)
+    (guide / "editor.md").write_text("```{include} ../../editor.md\n```\n")
+    (docs / "editor.md").write_text("Editor\nSave Project\n")
+    (guide / "other.md").write_text("```{include} ../../editor.md\n```\n")
+    hits = documentation.search_docs(query="Save Project")["results"]
+    assert hits == [dict(path="editor.md", line=2, excerpt="Save Project")]
+    assert documentation.get_doc(path="editor.md", start_line=2)["text"] == "Save Project"
+    (docs / "editor.md").rename(tmp_path / "private.md")
+    (docs / "editor.md").symlink_to(tmp_path / "private.md")
+    assert not documentation.search_docs(query="Save Project")["results"]
+
+
 def test_wheel_without_guide_still_has_public_api_docs(tmp_path, monkeypatch):
     monkeypatch.setattr(documentation, "GUIDE_ROOT", tmp_path / "missing")
     with pytest.raises(AutomationError, match="source checkout"):

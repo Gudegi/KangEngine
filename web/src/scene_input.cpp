@@ -603,6 +603,7 @@ void SceneInput::updateSimulation(Scene::RenderSceneFrame frame) {
     // through loadLocal so old picks and resource identities cannot survive.
     for (auto& object : frame.objects)
         _objects[object.id] = std::move(object);
+    _lighting = std::move(frame.lighting);
     _localDirty = true;
 }
 
@@ -856,12 +857,17 @@ void SceneInput::refreshLocal(Renderer& renderer) {
         auto frame = _editor->assets.collect();
         renderer.syncScene(frame);
         _objects.clear();
-        for (auto& object : frame.objects)
+        // A reparent can change object IDs. Rebind during collection instead
+        // of copying the selected path and scanning the finished map again.
+        _selection.owner = 0;
+        for (auto& object : frame.objects) {
+            if (object.path == _selection.path)
+                _selection.owner = object.id;
             _objects.emplace(object.id, std::move(object));
+        }
         _lighting = std::move(frame.lighting);
         _editor->dirty = false;
         ++_revision;
-        select({_selection.path});
         return;
     }
     if (!_localDirty)

@@ -146,13 +146,14 @@ RenderPickHit Renderer::raycast(
 }
 
 void Renderer::syncFrame(Scene::SceneBackend* scene, const glm::mat4& view,
-                         const glm::mat4& projection) {
+                         const glm::mat4& projection,
+                         const Scene::SceneEditorState* editor) {
     if (_pickView.view != view || _pickView.projection != projection)
         cancelPick();
     _pickView.view = view;
     _pickView.projection = projection;
     ++_pickView.frame;
-    syncSceneLights(scene);
+    syncSceneLights(scene, editor);
     syncSceneInstances();
     if (_renderBackend)
         _renderBackend->syncFrame(view, projection);
@@ -504,14 +505,15 @@ const std::vector<SpotLight>& Renderer::spotLights() const {
     return _rasterizer->getSpotLights();
 }
 
-void Renderer::syncSceneLights(Scene::SceneBackend* scene) {
+void Renderer::syncSceneLights(Scene::SceneBackend* scene,
+                               const Scene::SceneEditorState* editor) {
     if (_snapshotLighting ||
         (_renderBackend ? !capabilities().sceneBatches : !_rasterizer))
         return;
     auto lights =
-        _lightCollector.collect(scene ? scene->getRootPrim() : nullptr);
+        _lightCollector.collect(scene ? scene->getRootPrim() : nullptr, editor);
     // Preserve explicit Native light setters until a scene takes ownership.
-    if (!lights.authored && !_sceneLighting)
+    if (!editor && !lights.authored && !_sceneLighting)
         return;
     if (_renderBackend)
         _renderBackend->syncLights(lights);

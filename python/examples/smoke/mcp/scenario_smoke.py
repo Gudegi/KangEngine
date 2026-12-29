@@ -165,7 +165,7 @@ def main():
     app.set_vsync(enabled=False)
     app.set_render_hz(hz=120)
     with tempfile.TemporaryDirectory() as directory:
-        app.automation.output_dir = Path(directory)
+        app.automation.output_dir = Path(directory).resolve()
         server = app.enable_mcp(port=0)
 
         def worker():

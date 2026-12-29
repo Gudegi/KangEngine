@@ -75,6 +75,54 @@ def read_scene(path):
         app.close()
 
 
+def check_group_gizmo(page, folder, drop, save):
+    path = folder / "group.kscene"
+    app = ke.App()
+    try:
+        app.initialize(width=256, height=192, hide_ui=True, headless=True)
+        app.set_camera_view(position=[0, 0, 5], target=[0, 0, 0])
+        group = app.scene.define_prim("/group", ke.scene.PrimType.XFORM)
+        group.set_manipulation_policy(ke.scene.ManipulationPolicy.ROOT)
+        material = app.create_pbr_material()
+        mesh = ke.geometry.create_cube_data(0.7)
+        first = app.scene.add_mesh("/group/first", mesh, material).prim
+        second = app.scene.add_mesh("/group/second", mesh, material).prim
+        second.set_local_translation(ke.Vec3(1.25, 0, 0))
+        assert first.resolve_manipulation_target() == group
+        app.save_scene(path)
+    finally:
+        app.close()
+
+    page.call(
+        "Emulation.setDeviceMetricsOverride",
+        width=1280, height=790, deviceScaleFactor=1, mobile=False,
+    )
+    drop(path)
+    page.wait("viewer.asset === 'group.kscene'")
+    page.evaluate("Module._viewer_camera(0, 0, 5)")
+    page.settle()
+    page.gesture(640, 395)
+    page.wait("viewer.selectionVisible")
+    page.gesture(115, 17)  # Translate the group via its first member.
+    page.gesture(690, 395, dx=65)
+    edited = save().rename(folder / "moved.kscene")
+
+    app = ke.App()
+    try:
+        app.initialize(width=256, height=192, hide_ui=True, headless=True)
+        app.load_scene(edited)
+        group = app.scene.get_prim_at_path("/group")
+        offset = group.get_world_translation().x
+        assert offset > 0.5
+        for name, x in (("first", 0), ("second", 1.25)):
+            child = app.scene.get_prim_at_path(f"/group/{name}")
+            assert child.resolve_manipulation_target() == group
+            assert child.get_local_translation().x == x
+            np.testing.assert_allclose(child.get_world_translation().x, offset + x, atol=1e-5)
+    finally:
+        app.close()
+
+
 def add_robot(path):
     app = ke.App()
     try:
@@ -102,7 +150,7 @@ def add_robot(path):
 def check_preview(page, output):
     # The right mesh is dynamic. Measure its pixels inside the viewport,
     # independent of the toolbar and the changing performance display.
-    page.gesture(897, 52)  # Editor
+    page.layout("Editor")
     page.settle()
 
     def right_mesh(name):
@@ -118,12 +166,12 @@ def check_preview(page, output):
             page.settle()
 
     original = right_mesh("before")
-    page.gesture(456, 52)  # Play Physics
+    page.gesture(448, 17)  # Play Physics
     page.settle()
     key("Space")
     paused = right_mesh("paused")
     assert np.count_nonzero(paused != original) > 500
-    page.gesture(737, 168)  # /right visibility is locked until Stop.
+    page.gesture(970, 151)  # /right visibility is locked until Stop.
     page.settle()
     np.testing.assert_array_equal(right_mesh("held"), paused)
     key("Space")
@@ -134,15 +182,15 @@ def check_preview(page, output):
     key("Enter")
     key("Enter")
     assert np.any(right_mesh("resumed") != stepped)
-    page.gesture(515, 52)  # Reset
+    page.gesture(528, 17)  # Reset
     np.testing.assert_array_equal(right_mesh("reset"), original)
-    page.gesture(544, 52)  # Stop
+    page.gesture(568, 17)  # Stop
     np.testing.assert_array_equal(right_mesh("stopped"), original)
-    page.gesture(737, 168)
+    page.gesture(970, 151)
     assert np.any(right_mesh("hidden-after-stop") != original)
-    page.gesture(737, 168)
+    page.gesture(970, 151)
     np.testing.assert_array_equal(right_mesh("visible-after-stop"), original)
-    page.gesture(156, 52)  # Close the timeline to give physics the shortcuts.
+    page.menu("Timeline")  # Close the timeline to give physics the shortcuts.
     key("Enter")
     key("Space")
     assert np.any(right_mesh("started") != original)
@@ -154,13 +202,13 @@ def check_preview(page, output):
     key("Enter")
     page.settle()
     assert np.any(right_mesh("restarted") != original)
-    page.gesture(544, 52)
+    page.gesture(568, 17)
     np.testing.assert_array_equal(right_mesh("restored"), original)
 
     # No selection is required. Each switch should affect only its own group.
     def open_inspector():
-        page.gesture(30, 352)
-        page.gesture(92, 369)
+        page.gesture(40, 336)
+        page.gesture(92, 353)
 
     def outlines(name):
         # Close the popup so it cannot hide the static collider.
@@ -174,19 +222,20 @@ def check_preview(page, output):
         return bool(pink.any()), bool(green.any())
 
     open_inspector()
+    page.screenshot(output / "collider-controls.png")
     assert outlines("collider-menu") == (False, False)
-    page.gesture(233, 370)
+    page.gesture(223, 362)
     assert outlines("static") == (True, False)
-    page.gesture(233, 394)
+    page.gesture(223, 396)
     assert outlines("both") == (True, True)
-    page.gesture(233, 370)
+    page.gesture(223, 362)
     assert outlines("dynamic") == (False, True)
-    page.gesture(233, 394)
-    page.gesture(233, 418)
+    page.gesture(223, 396)
+    page.gesture(223, 430)
     assert outlines("simple-static") == (True, False)
-    page.gesture(233, 442)
+    page.gesture(223, 464)
     assert outlines("simple-both") == (True, True)
-    page.gesture(233, 418)
+    page.gesture(223, 430)
     assert outlines("simple-dynamic") == (False, True)
     # Enter must not start physics while a menu owns the keyboard.
     visible = right_mesh("menu-open")
@@ -213,8 +262,7 @@ def validate(page, output, url):
             page.call("Input.dispatchDragEvent", type=event, x=480, y=490, data=data)
 
     def save():
-        page.gesture(23, 52)
-        page.gesture(72, 131)
+        page.menu("File", 116)
         return wait_file(folder / "scene.kscene")
 
     with TemporaryDirectory(dir=output) as tmp:
@@ -228,15 +276,20 @@ def validate(page, output, url):
         drop(path, image)
         page.wait("viewer.asset === 'native.kscene'")
         page.settle()
-        page.gesture(795, 168)
-        page.gesture(899, 858)  # Parent
-        page.gesture(797, 921)  # /group
-        page.gesture(754, 763, dx=60)
-        page.gesture(753, 836)
-        page.gesture(768, 931, dx=-37)  # Stay inside the red channel field.
-        page.gesture(810, 953)  # Metallic
+        page.gesture(795, 151)
+        page.screenshot(output / "before-parent.png")
+        page.gesture(899, 987)  # Parent
+        page.screenshot(output / "parent.png")
+        page.gesture(857, 1061)  # /group
+        page.gesture(775, 639, dx=60)
+        page.gesture(753, 779)
+        page.gesture(775, 1058)  # Material
+        page.scroll(841, 947, 800)
+        page.screenshot(output / "material.png")
+        page.gesture(845, 883, dx=-37)  # Stay inside the red channel field.
+        page.gesture(906, 917)  # Metallic
         page.screenshot(output / "selected.png")
-        page.gesture(156, 52)
+        page.menu("Timeline")
         page.gesture(48, 211)
         edited = save().rename(folder / "edited.kscene")
         read_scene(edited)
@@ -249,7 +302,7 @@ def validate(page, output, url):
         view = page.evaluate("viewer.setOrbit(0, 0, 5); viewer.getCamera()")
         offset = np.subtract(view["position"], view["target"])
         assert offset[1] < 0 and abs(offset[2]) < 1e-5
-        text = save().read_text()
+        text = save().rename(folder / "robot.kscene").read_text()
         assert "parent: base" in text and "child: arm" in text and "lowerLimit: -0.5" in text
 
         assert "position: 0.125" in text and "velocity: -0.25" in text
@@ -257,6 +310,10 @@ def validate(page, output, url):
         if page.evaluate("typeof Module._viewer_physics_start === 'function'"):
             check_preview(page, output)
             checks.append("scene physics preview")
+        page.call("Page.navigate", url=url + "?editor=1")
+        page.wait("window.viewer?.objects === 2 && viewer.frames > 6")
+        check_group_gizmo(page, folder, drop, save)
+        checks.append("native group gizmo")
         assert not page.errors, page.errors
     return {"checks": checks}
 

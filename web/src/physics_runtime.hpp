@@ -12,6 +12,7 @@ class SceneColliders;
 
 namespace KE::Web {
 
+class AssetScene;
 struct ImportedAsset;
 
 // One PhysX foundation per page. Scene actors and bridge bindings die first.
@@ -24,11 +25,15 @@ class PhysicsRuntime {
                  RenderBackend& backend);
     void drawInspection(SceneColliders& display, const glm::mat4& vp,
                         ImVec2 origin, ImVec2 size,
-                        const std::string& selection) const;
+                        const Scene::Prim* selection) const;
     std::string pickCollider(SceneColliders& display, const glm::mat4& vp,
                              glm::vec2 ndc) const;
+    AssetScene& assets() const;
+    bool hasRobot() const;
+    void setVisible(Scene::Prim& prim, bool visible);
     void drawPanel(const std::string& selection);
-    void drawInspector(const std::string& selection, SceneColliders& display);
+    void drawInspector(Scene::Prim& prim, SceneColliders& display);
+    bool drawBodyEditor(const std::string& selection);
     void pause();
     void reset(bool stop) {
         if (stop)
@@ -46,7 +51,6 @@ class PhysicsRuntime {
               const glm::mat4& viewProjection);
 
   private:
-    void drawBodyEditor(const std::string& selection);
     struct State;
     std::unique_ptr<PhysicsWorld> _world;
     std::unique_ptr<State> _state;

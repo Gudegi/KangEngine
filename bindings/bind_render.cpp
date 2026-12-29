@@ -726,7 +726,9 @@ void bind_render(py::module& m) {
         .def("spot_lights", &Renderer::spotLights,
              py::return_value_policy::reference_internal,
              "Return stored spot lights.")
-        .def("sync_scene_lights", &Renderer::syncSceneLights, py::arg("scene"),
+        .def("sync_scene_lights", [](Renderer& renderer, Scene::SceneBackend* scene) {
+            renderer.syncSceneLights(scene);
+        }, py::arg("scene"),
              "Sync renderer lights from /lights scene prims. Intended for "
              "diagnostics and tests.")
         .def(

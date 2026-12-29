@@ -62,6 +62,7 @@ void TransformComponent::restoreLocalOps(LocalOps ops) {
 
 void TransformComponent::markLocalTransformDirty() {
     requireAttached();
+    _owner->notifyEdit();
     _localDirty = true;
     if (!_suppressLocalDirtyVersion)
         markChanged();
@@ -211,6 +212,7 @@ void TransformComponent::setLocalMatrix(const glm::mat4& matrix) {
     _localDirty = false;
     markWorldTransformDirtyRecursive(false);
     markChanged();
+    _owner->notifyEdit();
 }
 
 void TransformComponent::setWorldTranslation(glm::vec3 translation) {

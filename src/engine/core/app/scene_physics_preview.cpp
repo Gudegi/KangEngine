@@ -140,6 +140,7 @@ void ScenePhysicsPreview::play(Prim& root, UpAxis axis) {
     if (axis != UpAxis::Z && axis != UpAxis::Y)
         throw std::invalid_argument("Scene physics requires Z-up or Y-up");
     constexpr double dt = 1.0 / 240;
+    _changingSession = true;
     if (_factory) {
         _session = _factory(root, axis, dt);
         if (!_session)
@@ -152,6 +153,7 @@ void ScenePhysicsPreview::play(Prim& root, UpAxis axis) {
         config.dt = float(dt);
         _session = std::make_unique<PhysXPreview>(root, config);
     }
+    _changingSession = false;
     _clock.setStepHz(1.0 / dt);
     _clock.setPaused(false);
 }
@@ -173,7 +175,10 @@ void ScenePhysicsPreview::reset() {
 
 void ScenePhysicsPreview::stop() {
     _error.clear();
+    // The session destructor restores authored transforms after reset clears the pointer.
+    _changingSession = true;
     _session.reset();
+    _changingSession = false;
     _clock.reset();
 }
 

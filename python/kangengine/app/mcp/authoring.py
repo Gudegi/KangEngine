@@ -74,8 +74,12 @@ def _static_ancestry(prim):
         current = current.get_parent()
 
 
-def _update_transform(matrix, translation, rotation_wxyz, scale):
+def _update_transform(prim, matrix, translation, rotation_wxyz, scale):
     """Preserve omitted affine components; never silently discard shear/reflection."""
+    if scale is not None and prim.has_rigid_body_component() and not np.array_equal(scale, [1, 1, 1]):
+        raise AutomationError(
+            "UNSUPPORTED", "Rigid bodies require unit scale. Scale a visual child instead."
+        )
     matrix = np.array(matrix, dtype=np.float64, copy=True)
     if not np.isfinite(matrix).all() or not np.allclose(matrix[3], [0, 0, 0, 1]):
         raise AutomationError("UNSUPPORTED", "Transform must be finite and affine")
@@ -219,7 +223,7 @@ class SceneAuthoring:
                 "UNSUPPORTED", "Transform editing requires a leaf with a transform"
             )
         matrix = _update_transform(
-            prim.compute_local_matrix(), translation, rotation_wxyz, scale
+            prim, prim.compute_local_matrix(), translation, rotation_wxyz, scale
         )
         prim.set_local_matrix(matrix)
         return self.object_inspect(app, path=path)
@@ -278,11 +282,28 @@ class SceneAuthoring:
         result["color_multiplier"] = (
             None if color is None else [color.x, color.y, color.z, color.w]
         )
+        body = prim.get_rigid_body_component()
         result["physics_metadata"] = {
+            "rigid_body": body is not None,
             "articulation": prim.has_articulation_component(),
             "articulation_binding": prim.has_articulation_binding_component(),
             "collision_shape": prim.has_collision_shape_component(),
         }
+        if body is not None:
+            # A rigid body owns its shapes independently of the debug component.
+            shapes = body.data.collision_geoms
+            colliders = []
+            for shape in shapes[:16]:
+                collider = dict(type=shape.type.name)
+                if shape.type.name == "BOX":
+                    collider["half_extents"] = shape.size
+                elif shape.type.name == "SPHERE":
+                    collider["radius"] = shape.size[0]
+                colliders.append(collider)
+            result["physics_metadata"].update(
+                dynamic=body.dynamic, collider_count=len(shapes), colliders=colliders,
+                colliders_truncated=len(shapes) > len(colliders),
+            )
         return result
 
     def resource_inspect(self, app, *, handle, max_paths=100):

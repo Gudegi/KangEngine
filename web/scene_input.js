@@ -36,10 +36,36 @@ window.sceneInput = (() => {
     UnusedResource: 1 << 12,
   };
   const matrixBytes = 16 * Float32Array.BYTES_PER_ELEMENT;
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const defaultMaterial = [1, 1, 1, 1, 0, 0.5, 0, 0, 0];
+  const defaultLight = [1, 1, 1, 1];
+  const defaultCamera = [45, 0.1, 100];
+  // addNode copies the matrices, properties and UTF-8 strings synchronously.
+  const materialOffset = 2 * identity.length;
+  const lightOffset = materialOffset + defaultMaterial.length;
+  const cameraOffset = lightOffset + defaultLight.length;
+  const policyOffset = cameraOffset + defaultCamera.length;
+  const values = new Float32Array(policyOffset + 1);
+  const valueBytes = new Uint8Array(values.buffer);
+  let panelBuffer = 0, panelCapacity = 0;
+
+  function writeMatrix(matrix, offset) {
+    if (!matrix) return values.set(identity, offset);
+    for (let row = 0; row < 4; ++row) values.set(matrix[row], offset + row * 4);
+  }
 
   function panelState(state) {
+    let cursor;
+    function writeText(text) {
+      const pointer = cursor;
+      const heap = Module.HEAPU8;
+      const {written} = encoder.encodeInto(text, heap.subarray(pointer));
+      cursor += written;
+      heap[cursor++] = 0;
+      return pointer;
+    }
+
     Module._viewer_ui_state(state.mode, state.paused, state.reset, state.hotkeys, state.truncated);
-    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
     for (const node of state.prims) {
       const flags =
         (node.visible ? nodeFlag.Visible : 0) |
@@ -61,18 +87,32 @@ window.sceneInput = (() => {
         node.resources.material != null && `Material #${node.resources.material}`,
         ...node.physics,
       ].filter(Boolean).join('\n');
-      // Two row-major matrices followed by material, light and camera values.
-      // addNode copies each group before withBytes releases the WASM buffer.
-      const values = new Float32Array([
-        ...(node.local_matrix?.flat() || identity), ...(node.world_matrix?.flat() || identity),
-        ...(node.material || [1, 1, 1, 1, 0, 0.5, 0, 0, 0]), ...(node.light || [1, 1, 1, 1]),
-        ...(node.camera || [45, 0.1, 100])]);
+      writeMatrix(node.local_matrix, 0);
+      writeMatrix(node.world_matrix, 16);
+      values.set(node.material || defaultMaterial, materialOffset);
+      values.set(node.light || defaultLight, lightOffset);
+      values.set(node.camera || defaultCamera, cameraOffset);
+      values[policyOffset] = node.manipulation ?? -1;
+
       const label = primLabels[node.type] || node.type;
-      withText(node.path, path => withText(label, type => withBytes(values, data =>
-        withText(node.batch_id, batch => withText(node.instance_id, owner =>
-          withText(details, info => Module._viewer_ui_node(
-            path, type, node.depth, flags, data, data + matrixBytes,
-            batch, owner, data + 2 * matrixBytes, info)))))));
+      const role = node.role || label;
+      // UTF-8 uses at most three bytes per UTF-16 code unit, plus one NUL per string.
+      const units = node.path.length + label.length + node.batch_id.length +
+        node.instance_id.length + details.length + role.length;
+      const required = values.byteLength + 3 * units + 6;
+      if (required > panelCapacity) {
+        const capacity = Math.max(required, 2 * panelCapacity);
+        const buffer = Module._malloc(capacity);
+        if (!buffer) throw new Error('Could not allocate panel input.');
+        Module._free(panelBuffer);
+        panelBuffer = buffer;
+        panelCapacity = capacity;
+      }
+      Module.HEAPU8.set(valueBytes, panelBuffer);
+      cursor = panelBuffer + values.byteLength;
+      Module._viewer_ui_node(writeText(node.path), writeText(label), node.depth, flags,
+        panelBuffer, panelBuffer + matrixBytes, writeText(node.batch_id), writeText(node.instance_id),
+        panelBuffer + 2 * matrixBytes, writeText(details), writeText(role));
     }
     withText(state.selected, selected => withText(state.target, target =>
       Module._viewer_ui_end_state(selected, target)));
@@ -126,7 +166,6 @@ window.sceneInput = (() => {
         controlRetry = setTimeout(() => connectControls(address), 1000);
     };
   }
-  const message = text => { document.getElementById('status').textContent = text; };
   function apply(buffer) {
     const bytes = new Uint8Array(buffer);
     if (bytes.length < 68 || bytes.length > 64 * 1024 * 1024)
@@ -157,24 +196,23 @@ window.sceneInput = (() => {
     if (stopped) return;
     socket = new WebSocket(address);
     socket.binaryType = 'arraybuffer';
-    socket.onopen = () => message('Connected');
+    socket.onopen = () => viewer.showStatus('Connected');
     socket.onmessage = event => {
       try {
         if (!(event.data instanceof ArrayBuffer)) throw new Error('Expected a binary scene packet.');
         apply(event.data);
         // Echo the exact uint64 sequence bytes; never round identities through Number.
         socket.send(event.data.slice(12, 20));
-        message('Connected');
       } catch (error) {
         stopped = true;
         viewer.inputError = String(error);
-        message(viewer.inputError);
+        viewer.showStatus(viewer.inputError, true);
         socket.close(1003, 'Scene input rejected');
       }
     };
     socket.onclose = () => {
       if (!stopped && viewer.state !== 'failed') {
-        message('Reconnecting…');
+        viewer.showStatus('Reconnecting…', true);
         retry = setTimeout(() => connect(address), 1000);
       }
     };
@@ -208,7 +246,7 @@ window.sceneInput = (() => {
       image.data[i + 3] = 255;
     }
     context.putImageData(image, 0, 0);
-    canvas.toBlob(blob => blob ? download(blob, name) : message('PNG encoding failed'));
+    canvas.toBlob(blob => blob ? download(blob, name) : viewer.showStatus('PNG encoding failed', true));
   }
   function chooseFiles(folder) {
     if (!localReady || importing || stopped) return;
@@ -254,7 +292,7 @@ window.sceneInput = (() => {
         if (choice < 0) return;
         model = roots[choice];
       }
-      message('Opening ' + model);
+      viewer.showStatus('Opening ' + model, true);
       // MEMFS is private to this page. The collector owns decoded data after import.
       for (const [index, file] of files.entries()) {
         const path = '/import/' + paths[index];
@@ -270,10 +308,10 @@ window.sceneInput = (() => {
         throw new Error(viewer.inputError || 'Asset could not be opened.');
       }
       viewer.asset = model;
-      message(status);
+      viewer.showStatus(status);
     } catch (error) {
       viewer.inputError = String(error);
-      message(viewer.inputError);
+      viewer.showStatus(viewer.inputError, true);
     } finally {
       importing = false;
       removeDirectory(fs, '/import');
@@ -298,7 +336,7 @@ window.sceneInput = (() => {
         if (!Module._viewer_physics_start)
           throw new Error('This build has no PhysX. Use the PhysX-enabled viewer.');
         if (!Module._viewer_physics_start()) throw new Error(viewer.inputError || 'PhysX startup failed.');
-        message('PhysX CPU · Shift + drag to pull');
+        viewer.showStatus('PhysX CPU · Shift + drag to pull');
       } else if (parameters.has('stream')) {
         const url = new URL(parameters.get('stream'), location.href);
         if (url.protocol === 'http:') url.protocol = 'ws:';
@@ -315,17 +353,17 @@ window.sceneInput = (() => {
         withBytes(bytes, pointer => {
           if (!Module._viewer_load_clip(pointer, bytes.length)) throw new Error(viewer.inputError);
         });
-        message('Recorded motion loaded');
+        viewer.showStatus('Recorded motion loaded');
       } else if (parameters.has('scene')) {
         const response = await fetch(new URL(parameters.get('scene'), location.href));
         if (!response.ok) throw new Error(`Scene download failed (${response.status}).`);
-        message(openScene(new Uint8Array(await response.arrayBuffer())));
+        viewer.showStatus(openScene(new Uint8Array(await response.arrayBuffer())));
       } else {
         Module._viewer_demo();
       }
     } catch (error) {
       viewer.inputError = String(error);
-      message(viewer.inputError);
+      viewer.showStatus(viewer.inputError, true);
     } finally {
       localReady = !parameters.has('stream') && !(localPhysics && viewer.inputError);
     }
@@ -338,6 +376,8 @@ window.sceneInput = (() => {
     clearTimeout(poll);
     socket?.close();
     controls?.close();
+    if (panelBuffer) Module._free(panelBuffer);
+    panelBuffer = panelCapacity = 0;
   }
   return {start, apply, close, command, withText, chooseFiles, selectModel, savePNG, saveEditor};
 })();

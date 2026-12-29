@@ -14,23 +14,35 @@ import torch
 
 import kangengine as ke
 from kangengine import animation, asset, imgui, scene, visual
+from kangengine.animation.retarget.angle_processor import _load_skeleton
 from kangengine.animation.retarget.io import load_retarget_dataset_motion
 from kangengine.exports import save_motion_bvh
 from kangengine.utils.batched_rotations import (
+    quat_wxyz_conjugate,
     quat_wxyz_from_angle_axis,
     quat_wxyz_multiply,
 )
 
 from .. import ui
-from .clip_loading import default_scale
-from .preview_stage import PreviewStage
+from .clip_loading import LoadedClip, default_scale
+from .preview_stage import PreviewStage, joint_bounds
 from .retarget_commands import Calibration
+from .retarget_joints import auto_map_joints
+from .retarget_pose import pose_rotations, same_rotation
+from .motion_units import MotionUnits, bind_height
 from .retarget_editor_common import (
     JOINT_RADIUS,
     PREVIEW_FRAMES,
     PREVIEW_OFFSET,
+    SOURCE_BONE,
+    SOURCE_JOINT,
+    TARGET_BONE,
+    TARGET_COLOR_INDEX,
+    TARGET_JOINT,
+    TARGET_SURFACE_ALPHA,
     RetargetFileDialogs,
     RetargetMotionPreview,
+    RetargetReview,
     RetargetSourceLoader,
     RetargetSourcePanel,
     RetargetSourceSettings,
@@ -64,23 +76,8 @@ class EditMode(Enum):
     INSPECT = auto()
     FACING = auto()
     SCALE = auto()
-    BIND_POSE = auto()
+    RETARGET_POSE = auto()
     MAPPING = auto()
-
-
-def _load_skeleton(path: Path, scale: float) -> animation.SkeletonTree:
-    if path.suffix.lower() == ".bvh":
-        return asset.BVHLoader.load_skeleton(bvh_path=str(path), scale=scale)
-    if path.suffix.lower() == ".fbx":
-        return asset.FBXLoader.load_skeleton(fbx_path=str(path), scale=scale)
-    if path.suffix.lower() == ".xml":
-        return asset.MJCFLoader.load(
-            str(path),
-            scale=scale,
-            order="DFS",
-            target_coordinate_system=ke.utils.CoordinateSystem.Y_UP_Z_FORWARD,
-        ).skeleton_tree
-    raise ValueError("target skeleton must be BVH, FBX, or MJCF XML")
 
 
 def _motion_output_path(path: Path) -> Path:
@@ -100,17 +97,6 @@ def _safe_name(name: str) -> str:
     return value or "joint"
 
 
-def _joint_name_key(name: str) -> str:
-    """Return a conservative key for matching common joint-name styles."""
-    leaf = re.split(r"[:|/\\]", name)[-1].lower()
-    leaf = re.sub(r"^(mixamorig|bip\d*|bone)[_\-. ]*", "", leaf)
-    leaf = re.sub(r"left", "l", leaf)
-    leaf = re.sub(r"right", "r", leaf)
-    leaf = re.sub(r"[^a-z0-9]", "", leaf)
-    leaf = re.sub(r"(joint|bone)$", "", leaf)
-    return {"hips": "pelvis", "hip": "pelvis"}.get(leaf, leaf)
-
-
 def _slice_motion(
     motion: animation.SkeletonMotion, frame_count: int
 ) -> animation.SkeletonMotion:
@@ -121,7 +107,7 @@ def _slice_motion(
 
 
 class EditableSkeleton:
-    """SceneGraph joint handles whose local transforms represent a bind pose."""
+    """Keep the imported bind tree separate from the editable retarget pose."""
 
     def __init__(
         self,
@@ -136,15 +122,21 @@ class EditableSkeleton:
         initial_local_rotations: np.ndarray | None = None,
         *,
         meshes=None,
+        import_scale=None,
     ) -> None:
         self.app = app = editor.app
         self.label = label
         self.tree = tree
         self.names = tree.node_names()
+        # Both pose layers are keyed by joint name. A collision would shift
+        # subsequent edits onto the wrong joints when saving the pose.
+        if len(set(self.names)) != len(self.names):
+            raise ValueError(f"Rig {label} has duplicate joint names")
         self.bind_root = bind_root
         self.color = np.asarray(color, dtype=np.float32)
         self.joint_color = np.asarray(joint_color, dtype=np.float32)
         self.asset_path = asset_path
+        self.import_scale = default_scale(asset_path) if import_scale is None else import_scale
         self.root_path = f"{editor.stage.path}/Calibration/{label}"
         if app.scene.native.get_prim_at_path(self.root_path) is not None:
             self.root_path += "_1"
@@ -160,18 +152,13 @@ class EditableSkeleton:
         self.surface: visual.ArticulatedSurface | None = None
         self.bvh_overlay: visual.SkeletalVisual | None = None
         sphere = scene.Prim.create_sphere_data(JOINT_RADIUS, 12, 8)
-        self.default_local_rotations = (
-            np.asarray(initial_local_rotations, dtype=np.float32).copy()
-            if initial_local_rotations is not None
-            else np.asarray(
-                [_quat_tuple(tree.local_rotation(i)) for i in range(tree.num_joints())],
-                dtype=np.float32,
-            )
-        )
-        if self.default_local_rotations.shape != (tree.num_joints(), 4):
-            raise ValueError("initial_local_rotations must have shape [joints, 4]")
+        self.bind_local_wxyz = {
+            name: _quat_tuple(tree.local_rotation(idx)) for idx, name in enumerate(self.names)
+        }
+        if label == "A":
+            self.units = MotionUnits(bind_height(tree, ke.UpAxis.Y, list(self.bind_local_wxyz.values())))
 
-        for joint, name in enumerate(tree.node_names()):
+        for joint, name in enumerate(self.names):
             parent = tree.parent_index(joint)
             parent_path = (
                 self.root_path if parent < 0 else self.joint_prims[parent].get_path()
@@ -180,10 +167,12 @@ class EditableSkeleton:
             prim = scene.Prim.define_manipulation_group(app.scene.native, path)
             translation = bind_root if joint == 0 else tree.local_translation(joint)
             prim.set_local_translation(translation)
-            prim.set_local_quat_wxyz(ke.Quat(*self.default_local_rotations[joint]))
-            handle = app.scene.add_mesh(
-                f"{path}/handle", sphere, editor.materials.common
+            rotation = (
+                self.bind_local_wxyz[name]
+                if initial_local_rotations is None else initial_local_rotations[joint]
             )
+            prim.set_local_quat_wxyz(ke.Quat(*rotation))
+            handle = app.scene.add_mesh(f"{path}/handle", sphere, app.control_material())
             handle.set_base_color(joint_color)
             handle.set_casts_shadow(False)
             self.joint_prims.append(prim)
@@ -192,11 +181,6 @@ class EditableSkeleton:
 
         if asset_path.suffix.lower() == ".fbx":
             try:
-                if meshes is None:
-                    meshes = asset.FBXLoader.load_skinned_meshes(
-                        str(asset_path), scale=default_scale(asset_path),
-                        skeleton_tree=tree,
-                    )
                 if meshes:
                     self.skin = visual.SkinnedSurface._from_fbx_meshes(
                         app, f"{self.root_path}/skin", tree, meshes, material=editor.materials.common,
@@ -223,7 +207,6 @@ class EditableSkeleton:
                     target_coordinate_system=ke.utils.CoordinateSystem.Y_UP_Z_FORWARD,
                 )
                 self.surface.set_pickable(False)
-                self.sync_skin()
             except Exception as error:
                 editor.status = f"Skeleton loaded; MJCF surface unavailable: {error}"
         elif asset_path.suffix.lower() == ".bvh":
@@ -231,12 +214,13 @@ class EditableSkeleton:
                 config = visual.SkeletalVisualConfig(
                     bone_color=ke.Vec4(*color),
                     joint_color=ke.Vec4(*joint_color),
-                    bone_radius=0.018,
+                    bone_radius=0.008,
                     joint_radius=0.0,
                     segments=8,
                     visible=True,
                     show_joints=False,
                 )
+                config._display_scale = app.preview_units_per_meter
                 state = self._world_position_state()
                 self.bvh_overlay = visual.SkeletalVisual.define(
                     app=app,
@@ -282,11 +266,14 @@ class EditableSkeleton:
         if self.bvh_overlay is not None:
             self.bvh_overlay.apply_state(self._world_position_state())
 
-    def _world_position_state(self) -> animation.SkeletonState:
-        positions = np.asarray(
+    def world_points(self):
+        return np.asarray(
             [_vec3_tuple(prim.get_world_translation()) for prim in self.joint_prims],
             dtype=np.float32,
         )
+
+    def _world_position_state(self) -> animation.SkeletonState:
+        positions = self.world_points() / self.app.preview_units_per_meter
         parents = self.tree.parent_indices()
         translations = positions.copy()
         for joint, parent in enumerate(parents):
@@ -307,20 +294,39 @@ class EditableSkeleton:
     def set_local_rotations(
         self, rotations: dict[str, tuple[float, float, float, float]]
     ) -> None:
-        indices = {name: i for i, name in enumerate(self.tree.node_names())}
-        for name, value in rotations.items():
-            joint = indices.get(name)
-            if joint is not None:
-                self.joint_prims[joint].set_local_quat_wxyz(ke.Quat(*value))
+        for name, prim in zip(self.names, self.joint_prims):
+            if name in rotations:
+                prim.set_local_quat_wxyz(ke.Quat(*rotations[name]))
+
+    def load_retarget_pose(self, bind, pose):
+        if not pose:
+            # A v2 pair stores absolute calibration rotations in its bind map.
+            self.set_local_rotations(bind)
+            return False
+
+        # Carry local edits across a change of bind frame: P' = B' (B^-1 P).
+        changed = [
+            name for name, value in self.bind_local_wxyz.items()
+            if name in bind and not same_rotation(value, bind[name])
+        ]
+        if changed:
+            previous_bind = torch.tensor([bind[name] for name in changed], dtype=torch.float64)
+            current_bind = torch.tensor([self.bind_local_wxyz[name] for name in changed], dtype=torch.float64)
+            saved_pose = torch.tensor([pose.get(name, bind[name]) for name in changed], dtype=torch.float64)
+            edits = quat_wxyz_multiply(quat_wxyz_conjugate(previous_bind), saved_pose)
+            pose = pose | dict(zip(changed, quat_wxyz_multiply(current_bind, edits).tolist()))
+        self.set_local_rotations(bind | pose)
+        return bool(changed)
 
     def set_bind_root(self, value: tuple[float, float, float]) -> None:
         self.bind_root = value
         self.joint_prims[0].set_local_translation(value)
 
     def reset_joint(self, joint: int) -> None:
-        self.joint_prims[joint].set_local_quat_wxyz(
-            ke.Quat(*self.default_local_rotations[joint])
-        )
+        self.joint_prims[joint].set_local_quat_wxyz(self.tree.local_rotation(joint))
+        if joint == 0:
+            # Facing is folded into the calibrated root rotation on export.
+            self.root_prim.set_local_quat_wxyz(ke.Quat(1, 0, 0, 0))
 
     def reset_all(self) -> None:
         for joint in range(self.tree.num_joints()):
@@ -344,10 +350,12 @@ class EditableSkeleton:
             self.app.clear_debug_lines(f"{self.root_path}/axis/{joint}")
 
     def align_floor(self, *, center=False):
-        points = np.asarray(
-            [_vec3_tuple(j.get_world_translation()) for j in self.joint_prims]
-        )
-        path = f"{self.root_path}/surface" if self.surface else None
+        points = self.world_points() / self.app.preview_units_per_meter
+        path = None
+        if self.surface is not None:
+            # Loading a pair or undoing a pose edit can precede the next render.
+            self.sync_skin()
+            path = f"{self.root_path}/surface"
         delta = floor_delta(self.app, points, path)
         # Translate only the display group. Bind height remains an explicit edit.
         t = self.root_prim.get_local_translation()
@@ -424,13 +432,17 @@ class _Inputs:
     source: Path | None
     target: Path | None
     settings: RetargetSourceSettings
-    axes: ke.utils.CoordinateSystem
-    pair: animation.AngleRetargetConfig | None
-    config_path: Path | None
-    motion: animation.SkeletonMotion | None
-    tree: animation.SkeletonTree | None = None
-    source_meshes: list | None = None
+    target_axes: ke.utils.CoordinateSystem
+    pair: animation.AngleRetargetConfig | None = None
+    config_path: Path | None = None
+    clip: LoadedClip | None = None
+    target_tree: animation.SkeletonTree | None = None
     target_meshes: list | None = None
+
+    def source_loader(self):
+        return RetargetSourceLoader(
+            self.settings.profile(self.source), ke.utils.CoordinateSystem.Y_UP_Z_FORWARD
+        )
 
 
 class RetargetEditor:
@@ -465,9 +477,9 @@ class RetargetEditor:
         self.ascend_translation_key = ascend_translation_key
         self.ascend_fps = ascend_fps
         self.config: animation.AngleRetargetConfig | None = None
+        self._pending_config: animation.AngleRetargetConfig | None = None
         self._saved_config = None
         self.editing = None
-        self._calibration_dirty = False
         self._result_config = None
 
     def setup(self, *, background=False) -> None:
@@ -492,18 +504,21 @@ class RetargetEditor:
         self.dialogs = RetargetFileDialogs()
         self.browser = PairBrowser()
         self.frame_requested = False
+        self.review = None
         self.preview_overlay = False
         self.saved_motion = None
         self.view_mode = RetargetViewMode.EDIT_MAPPING
         self.preview_needs_rebuild = True
         self.confirm_clear_all = False
         self.scale_side = "B"
+        self.pose_scope = "Both"
+        self.pose_error = ""
         self.overlapped = False
         self.target_position_before_overlap: tuple[float, float] | None = None
         self.status = ""
 
         if self.config_path_text:
-            self._load_config(background=background)
+            self.open_config(self.config_path_text, background=background)
         elif background and (self.source_path_text or self.target_path_text):
             self._replace_inputs(
                 source=self._path(self.source_path_text) if self.source_path_text else None,
@@ -516,7 +531,7 @@ class RetargetEditor:
             if self.target_path_text:
                 self._load_target()
 
-    def _path(self, value: str) -> Path:
+    def _path(self, value: str | Path) -> Path:
         return Path(value).expanduser().resolve()
 
     @property
@@ -569,21 +584,27 @@ class RetargetEditor:
                 else "Reload the asset to apply the new axes."
             )
 
-    def _read_source(self, path, settings, config):
+    def _read_source(self, inputs: _Inputs) -> LoadedClip:
+        path, settings = inputs.source, inputs.settings
         if not path.is_file():
             raise FileNotFoundError(path)
-        coordinates = ke.utils.CoordinateSystem.Y_UP_Z_FORWARD
         if animation.datasets.detect_dataset_type(path) is None:
-            return RetargetSourceLoader(settings.profile(path), coordinates).load(path)
+            return inputs.source_loader().load(path, skin=True)
+
+        config = inputs.pair or self.config
+        coordinates = ke.utils.CoordinateSystem.Y_UP_Z_FORWARD
         if config is None or config.source_profile.reference_skeleton is None:
             raise ValueError("Open an Angle config with a reference skeleton first.")
         reference = Path(config.source_profile.reference_skeleton)
         skeleton = animation.convert_skeleton_coordinates(
-            _load_skeleton(reference, default_scale(reference)),
+            _load_skeleton(
+                reference, scale=settings.translation_unit_scale,
+                has_armature_joint=settings.has_armature_joint,
+            ),
             source=settings.coordinate_system,
             target=coordinates,
         )
-        return load_retarget_dataset_motion(
+        motion = load_retarget_dataset_motion(
             path,
             skeleton,
             target_coordinate_system=coordinates,
@@ -593,73 +614,142 @@ class RetargetEditor:
             ascend_translation_key=self.ascend_translation_key,
             ascend_fps=self.ascend_fps,
         )
+        return LoadedClip(motion)
 
-    def _replace_inputs(self, *, source=None, target=None, pair=None, background=False, config_path=None):
-        inputs = _Inputs(
-            source, target, replace(self.source_settings), self.target_coordinates,
-            pair, config_path, self.source_motion,
-        )
-        if pair is not None:
-            inputs.settings.apply_profile(pair.source_profile)
-            inputs.axes = ke.utils.CoordinateSystem(pair.target_profile.coordinate_system)
+    def _replace_inputs(self, *, source=None, target=None, background=False, unit_scale=None):
+        # A reference BVH can have fewer helper joints than the FBX. Use the
+        # pair's mapped joints for the initial clip in either loading order.
+        if source and (self._pending_config is not None or self._replacing_reference(source)):
+            return self.open_config(self.config_path_text, source=source, background=background)
+
+        settings = self.source_settings
+        if source:
+            current = self.source_edit is not None and source == self.source_edit.asset_path
+            settings = settings.for_file(source, unit_scale=unit_scale, keep_scale=current or self.config is not None)
+        inputs = _Inputs(source, target, settings, self.target_coordinates)
+        return self._load_inputs(inputs, background=background)
+
+    def _load_inputs(self, inputs: _Inputs, *, background):
+        source, target = inputs.source, inputs.target
+        if target and target.suffix.lower() == ".xml":
+            # The MJCF loader returns Z-up. Save the same basis for headless jobs.
+            inputs.target_axes = ke.utils.CoordinateSystem.Z_UP_X_FORWARD
         if background:
             return self.app.loading.start(
-                (config_path or source or target).name, self._read_inputs(inputs),
+                (inputs.config_path or source or target).name, self._read_inputs(inputs),
                 document=self.editing and self.editing.doc,
             )
         if source:
-            inputs.motion = self._read_source(source, inputs.settings, pair or self.config)
+            inputs.clip = self._read_source(inputs)
         if target:
-            inputs.tree = _load_skeleton(target, default_scale(target))
+            if target.suffix.lower() == ".fbx":
+                result = asset.FBXLoader._parse_clip(str(target), default_scale(target), clip_index=None)
+                inputs.target_tree, inputs.target_meshes = result.bind_tree, result.meshes
+            else:
+                inputs.target_tree = _load_skeleton(target, scale=default_scale(target))
         self._install_inputs(inputs)
 
     def _read_inputs(self, inputs):
         tasks = self.app.loading.tasks
         source, target = inputs.source, inputs.target
         if source and source.suffix.lower() in (".bvh", ".fbx"):
-            loader = RetargetSourceLoader(
-                inputs.settings.profile(source), ke.utils.CoordinateSystem.Y_UP_Z_FORWARD
-            )
-            inputs.motion, inputs.source_meshes = yield from loader.load_async(tasks, source, skin=True)
+            inputs.clip = yield from inputs.source_loader().load_async(tasks, source, skin=True)
         elif source:
-            inputs.motion = self._read_source(source, inputs.settings, inputs.pair or self.config)
+            inputs.clip = self._read_source(inputs)
+
         if target:
             scale = default_scale(target)
             if target.suffix.lower() == ".fbx":
-                # A bind-only FBX may have no animation clip.
-                inputs.tree = yield asset.FBXLoader.load_skeleton_async(tasks, str(target), scale=scale)
-                inputs.target_meshes = yield asset.FBXLoader.load_skinned_meshes_async(
-                    tasks, str(target), scale=scale, skeleton_tree=inputs.tree
-                )
+                result = yield asset.FBXLoader._parse_clip_async(tasks, str(target), scale, clip_index=None)
+                inputs.target_tree, inputs.target_meshes = result.bind_tree, result.meshes
             elif target.suffix.lower() == ".bvh":
-                inputs.tree = yield asset.BVHLoader.load_skeleton_async(tasks, str(target), scale=scale)
+                inputs.target_tree = yield asset.BVHLoader.load_skeleton_async(tasks, str(target), scale=scale)
             else:
-                inputs.tree = _load_skeleton(target, scale)
+                inputs.target_tree = _load_skeleton(target, scale=scale)
         self._install_inputs(inputs)
 
     def _install_inputs(self, inputs: _Inputs):
-        source, target, pair = inputs.source, inputs.target, inputs.pair
-        motion, tree = inputs.motion, inputs.tree
-        if pair is not None:
-            output = ke.utils.CoordinateSystem(pair.output_coordinate_system)
-        if target and target.suffix.lower() != ".xml":
-            tree = animation.convert_skeleton_coordinates(
-                tree, source=inputs.axes, target=ke.utils.CoordinateSystem.Y_UP_Z_FORWARD
+        source, target = inputs.source, inputs.target
+        if inputs.pair is not None:
+            output = ke.utils.CoordinateSystem(inputs.pair.output_coordinate_system)
+        if target:
+            inputs.target_tree = animation.convert_skeleton_coordinates(
+                inputs.target_tree, source=inputs.target_axes, target=ke.utils.CoordinateSystem.Y_UP_Z_FORWARD
             )
+        pair = self._prepare_calibration(inputs)
+        source_rig, target_rig, rebased = self._stage_rigs(inputs, pair)
 
+        self._clear_preview()
+        if self.overlapped:
+            self._toggle_overlap()
+        self.selected_source_joint = self.selected_target_joint = self.selected_side = None
+        if source is not None:
+            if self.source_edit is not None:
+                self.source_edit.remove()
+            self.source_motion = inputs.clip.motion
+            self.source_edit = source_rig
+            source_rig.align_floor(center=True)
+            self.source_panel.settings = inputs.settings
+            self.source_path_text = str(source)
+        if target is not None:
+            if self.target_edit is not None:
+                self.target_edit.remove()
+            self.target_edit = target_rig
+            target_rig.align_floor(center=True)
+            self.target_coordinates = inputs.target_axes
+            self.target_path_text = str(target)
+
+        self.status = ""
+        self.browser = PairBrowser()
+        self.frame_requested = True
+        if inputs.pair is not None:
+            self._pending_config = None
+            self.config_path_text = str(inputs.config_path)
+            self.output_coordinates = output
+        if pair is None:
+            self._check_loaded()
+        else:
+            self.config = pair
+            self.config = self._working_config()
+            self._set_edit_mode(EditMode.MAPPING)
+        if inputs.pair is not None:
+            self._saved_config = self._copy_config(self.config)
+            self.status = f"Loaded {inputs.config_path.name}"
+        if rebased:
+            self.status = f"Using the bind pose from {source.name}. Save config to reuse this calibration."
+        if self.editing:
+            self.editing.reopen()
+
+    def _prepare_calibration(self, inputs: _Inputs):
+        source, target, pair = inputs.source, inputs.target, inputs.pair
+        motion = inputs.clip.motion if source is not None else self.source_motion
         # Keep calibration when changing clips, including unsaved manual mappings.
-        if pair is None and self.config is not None and self.config.joint_map:
+        rescaling = (
+            source is not None and self.source_edit is not None
+            and source == self.source_edit.asset_path
+            and inputs.settings.translation_unit_scale != self.source_translation_unit_scale
+        )
+        if pair is None and self.config is not None and (
+            self.config.joint_map or rescaling or self.has_unsaved_edits()
+        ):
             if source is not None:
                 validate_same_skeleton(self.source_motion, motion)
             if target is not None:
-                validate_same_skeleton(self.target_edit.tree, tree)
+                validate_same_skeleton(self.target_edit.tree, inputs.target_tree)
             pair = self._working_config()
+            if rescaling:
+                # The bind root is in source coordinates. Pair and target scales stay fixed.
+                factor = inputs.settings.translation_unit_scale / self.source_translation_unit_scale
+                pair.source_bind_root = tuple(v * factor for v in pair.source_bind_root)
+                pair.source_profile = replace(
+                    pair.source_profile, translation_unit_scale=inputs.settings.translation_unit_scale
+                )
             if target is not None:
                 pair.target_profile = replace(
                     pair.target_profile, skeleton=target, name=target.stem
                 )
         if pair is not None:
-            target_tree = tree if target is not None else self.target_edit.tree
+            target_tree = inputs.target_tree if target is not None else self.target_edit.tree
             for side, mapped, names in (
                 ("source", pair.joint_map, motion.node_names()),
                 ("target", pair.joint_map.values(), target_tree.node_names()),
@@ -669,92 +759,73 @@ class RetargetEditor:
                     raise ValueError(
                         f"Missing {side} joints: " + ", ".join(sorted(missing))
                     )
+        return pair
 
+    def _stage_rigs(self, inputs: _Inputs, pair):
+        source, target = inputs.source, inputs.target
         # Build replacements alongside the live rigs until both are ready.
+        source_rig = target_rig = None
+        rebased = False
         with ExitStack() as pending:
             if source is not None:
-                rig_a = EditableSkeleton(
+                clip = inputs.clip
+                motion = clip.motion
+                source_rig = EditableSkeleton(
                     self,
                     "A",
-                    motion.skeleton_tree,
+                    clip.rest_tree,
                     source,
-                    tuple(float(v) for v in motion.root_translations()[0]),
+                    _vec3_tuple(clip.bind_tree.local_translation(0))
+                    if clip.bind_tree is not None
+                    else tuple(float(v) for v in motion.root_translations()[0]),
                     -PREVIEW_OFFSET,
-                    (0.25, 0.65, 1.0, 1.0),
-                    (1.0, 0.82, 0.2, 1.0),
+                    SOURCE_BONE,
+                    SOURCE_JOINT,
                     motion.local_rotations_wxyz()[0]
-                    if inputs.settings.has_armature_joint
+                    if inputs.settings.has_armature_joint and source.suffix.lower() == ".bvh"
                     else None,
-                    meshes=inputs.source_meshes,
+                    meshes=clip.meshes,
+                    import_scale=inputs.settings.translation_unit_scale,
                 )
-                pending.callback(rig_a.remove)
+                pending.callback(source_rig.remove)
                 if pair is not None:
-                    rig_a.set_local_rotations(pair.source_bind_local_wxyz)
-                    rig_a.set_bind_root(pair.source_bind_root)
+                    rebased = source_rig.load_retarget_pose(
+                        pair.source_bind_local_wxyz, pair.source_retarget_local_wxyz
+                    )
+                    if rebased and source.suffix.lower() in (".bvh", ".fbx"):
+                        pair.source_profile = inputs.settings.profile(source)
+                    source_rig.set_bind_root(pair.source_bind_root)
                     scale = pair.translation_scale
                     if target is None:
                         scale *= self.target_edit.uniform_root_scale()
-                    rig_a.root_prim.set_local_scale(ke.Vec3(scale, scale, scale))
+                    source_rig.root_prim.set_local_scale(ke.Vec3(scale, scale, scale))
             if target is not None:
-                rig_b = EditableSkeleton(
+                tree = inputs.target_tree
+                target_rig = EditableSkeleton(
                     self,
                     "B",
                     tree,
                     target,
                     _vec3_tuple(tree.local_translation(0)),
                     PREVIEW_OFFSET,
-                    (1.0, 0.55, 0.2, 1.0),
-                    (1.0, 0.85, 0.3, 1.0),
+                    TARGET_BONE,
+                    TARGET_JOINT,
                     meshes=inputs.target_meshes,
                 )
-                pending.callback(rig_b.remove)
+                pending.callback(target_rig.remove)
                 if pair is not None:
-                    rig_b.set_local_rotations(pair.target_bind_local_wxyz)
-                    rig_b.set_bind_root(pair.target_bind_root)
+                    target_rig.load_retarget_pose(
+                        pair.target_bind_local_wxyz, pair.target_retarget_local_wxyz
+                    )
+                    target_rig.set_bind_root(pair.target_bind_root)
                     if source is None:
                         scale = (
                             self.source_edit.uniform_root_scale()
                             / pair.translation_scale
                         )
-                        rig_b.root_prim.set_local_scale(ke.Vec3(scale, scale, scale))
+                        target_rig.root_prim.set_local_scale(ke.Vec3(scale, scale, scale))
             pending.pop_all()
-
-        self._clear_preview()
-        if self.overlapped:
-            self._toggle_overlap()
-        self.selected_source_joint = self.selected_target_joint = self.selected_side = (
-            None
-        )
-        if source is not None:
-            if self.source_edit is not None:
-                self.source_edit.remove()
-            self.source_motion = motion
-            self.source_edit = rig_a
-            rig_a.align_floor(center=True)
-            self.source_panel.settings = inputs.settings
-            self.source_path_text = str(source)
-        if target is not None:
-            if self.target_edit is not None:
-                self.target_edit.remove()
-            self.target_edit = rig_b
-            rig_b.align_floor(center=True)
-            self.target_coordinates = inputs.axes
-            self.target_path_text = str(target)
-        self.status = ""
-        self.browser = PairBrowser()
-        self.frame_requested = True
-        if pair is None:
-            self._check_loaded()
-        else:
-            self.config = pair
-            self._set_edit_mode(EditMode.MAPPING)
-        if inputs.pair is not None:
-            self.output_coordinates = output
-            self._saved_config = self._working_config()
-            self._calibration_dirty = False
-            self.status = f"Loaded {inputs.config_path.name}"
-        if self.editing:
-            self.editing.reopen()
+        return source_rig, target_rig, rebased
 
     def _load_source(self) -> None:
         try:
@@ -789,10 +860,16 @@ class RetargetEditor:
         )
         self._set_edit_mode(EditMode.MAPPING)
         self.frame_requested = True
-        self._saved_config = self._working_config()
-        self._calibration_dirty = False
+        self.config = self._working_config()
+        self._saved_config = self._copy_config(self.config)
+
+    def _end_review(self):
+        if self.review:
+            self.review.close()
+            self.review = None
 
     def _show_calibration(self) -> None:
+        self._end_review()
         if self.showing_result:
             self.frame_requested = True
         self.sequencer.set_playing(False)
@@ -809,6 +886,8 @@ class RetargetEditor:
             self.target_preview.set_visible(False)
 
     def _clear_preview(self) -> None:
+        if self.showing_result:
+            self.edit_mode = EditMode.MAPPING
         self._show_calibration()
         self.app.clear_selection()
         self._remove_preview_visuals()
@@ -842,6 +921,7 @@ class RetargetEditor:
         self.source_edit = None
         self.target_edit = None
         self.config = self._saved_config = None
+        self._pending_config = None
         if self.editing:
             self.editing.reopen()
         self.selected_source_joint = None
@@ -855,12 +935,14 @@ class RetargetEditor:
         self.motion_path_text = "retargeted_motion.bvh"
         self.edit_mode = EditMode.INSPECT
         self.scale_side = "B"
+        self.pose_scope = "Both"
         self.app.set_interaction_mode(ke.InteractionMode.INSPECT)
         self.confirm_clear_all = False
         self.status = ""
 
     def _set_edit_mode(self, mode: EditMode) -> None:
-        if mode in (EditMode.FACING, EditMode.SCALE, EditMode.BIND_POSE):
+        self.pose_error = ""
+        if mode in (EditMode.FACING, EditMode.SCALE, EditMode.RETARGET_POSE):
             self._invalidate_result()
         self.edit_mode = mode
         self._show_calibration()
@@ -881,10 +963,13 @@ class RetargetEditor:
             self.app.select_prim(self.target_edit.root_prim)
         elif mode == EditMode.SCALE and self.target_edit is not None:
             self._select_scale_root(self.scale_side)
-        elif mode == EditMode.BIND_POSE:
+        elif mode == EditMode.RETARGET_POSE:
             self.app.set_gizmo_operation(ke.GizmoOperation.ROTATE)
             self.app.set_gizmo_space(ke.GizmoSpace.LOCAL)
-            self.status = "Click any A/B joint handle and rotate it in local space."
+            if self.has_joint_selection():
+                rig, idx = self._selected_joint()
+                self.app.select_prim(rig.joint_prims[idx])
+            self.status = ""
         else:
             self.status = ""
 
@@ -912,8 +997,9 @@ class RetargetEditor:
         a = self.source_edit.joint_prims[0].get_world_translation()
         b = self.target_edit.joint_prims[0].get_world_translation()
         depth = b.y - a.y if self.app.up_axis == ke.UpAxis.Z else a.z - b.z
+        scale = self.stage.units_per_meter
         target_root.set_local_translation(
-            (current.x + a.x - b.x, current.y, current.z + depth)
+            (current.x + (a.x - b.x) / scale, current.y, current.z + depth / scale)
         )
         self.overlapped = True
 
@@ -992,14 +1078,14 @@ class RetargetEditor:
         target_rotations[0] = quat_wxyz_multiply(
             torch.tensor(facing, dtype=torch.float32), torch.from_numpy(target_rotations[0])
         ).numpy()
-        config.source_bind_local_wxyz = {
-            name: tuple(float(v) for v in source_rotations[i])
-            for i, name in enumerate(self.source_edit.tree.node_names())
-        }
-        config.target_bind_local_wxyz = {
-            name: tuple(float(v) for v in target_rotations[i])
-            for i, name in enumerate(self.target_edit.tree.node_names())
-        }
+        config.source_bind_local_wxyz = self.source_edit.bind_local_wxyz
+        config.target_bind_local_wxyz = self.target_edit.bind_local_wxyz
+        config.source_retarget_local_wxyz = pose_rotations(
+            self.source_edit, source_rotations, config.source_retarget_local_wxyz
+        )
+        config.target_retarget_local_wxyz = pose_rotations(
+            self.target_edit, target_rotations, config.target_retarget_local_wxyz
+        )
         source_scale = self.source_edit.uniform_root_scale()
         target_scale = self.target_edit.uniform_root_scale()
         # The gizmo scales are the factors needed to display A and B at the
@@ -1025,37 +1111,46 @@ class RetargetEditor:
         config.output_coordinate_system = self.output_coordinates.value
         return Calibration(config, facing, root_rotation, source_scale, target_scale)
 
-    def _load_config(self, *, background=False) -> None:
-        try:
-            config_path = self._path(self.config_path_text)
-            config = animation.AngleRetargetConfig.load(config_path)
-            source_profile = config.source_profile
-            target_profile = config.target_profile
-            if source_profile is None or source_profile.reference_skeleton is None:
-                raise ValueError("config requires a source reference skeleton")
-            if target_profile is None:
-                raise ValueError("config requires a target profile")
+    def _replacing_reference(self, source: Path) -> bool:
+        return (
+            self.config is not None and bool(self.config_path_text)
+            and source.suffix.lower() == ".fbx"
+            and self.source_edit.asset_path.suffix.lower() == ".bvh"
+            and self.source_edit.asset_path == self.config.source_profile.reference_skeleton
+            and not self.has_unsaved_edits()
+        )
 
-            reference = config_path.parent / source_profile.reference_skeleton
-            target = config_path.parent / target_profile.skeleton
-            if self.source_edit is not None:
-                source = self.source_edit.asset_path
-            elif self.source_path_text:
-                source = self._path(self.source_path_text)
-            else:
-                source = reference
-            self._replace_inputs(
-                source=source, target=target, pair=config, background=background, config_path=config_path
+    def open_config(self, path: str | Path, *, source: Path | None = None, background=False) -> None:
+        try:
+            config_path = self._path(path)
+            if source is None:
+                source = self.source_edit.asset_path if self.source_edit else (
+                    self._path(self.source_path_text) if self.source_path_text else None
+                )
+            pair = animation.AngleRetargetConfig._load_for_clip(config_path, source)
+            source = source or pair.source_profile.reference_skeleton
+            target = pair.target_profile.skeleton
+            if source is None:
+                if not target.is_file():
+                    raise FileNotFoundError(target)
+                self._pending_config = pair
+                self.config_path_text = str(config_path)
+                self.status = ""
+                return
+
+            settings = RetargetSourceSettings()
+            settings.apply_profile(pair.source_profile)
+            inputs = _Inputs(
+                source, target, settings, ke.utils.CoordinateSystem(pair.target_profile.coordinate_system),
+                pair=pair, config_path=config_path,
             )
+            self._load_inputs(inputs, background=background)
         except Exception as error:
             self.status = f"Config load failed: {error}"
 
-    def _export_config(self) -> None:
+    def save_config(self, path: str | Path) -> None:
         try:
-            if not self.config_path_text.strip():
-                self.config_path_text = "retarget_config_angle_retarget.json"
-            output_path = config_output_path(self._path(self.config_path_text), "angle")
-            self.config_path_text = str(output_path)
+            output_path = config_output_path(self._path(path), "angle")
             if self.editing:
                 self.editing.before_save()
                 config = self._copy_config(self.editing.doc.history.state.config)
@@ -1063,13 +1158,13 @@ class RetargetEditor:
                 config = self._working_config()
             # Save As must not rewrite profiles referenced by the original pair.
             config.source_profile_path = config.target_profile_path = ""
-            path = config.save(output_path)
+            config.save(output_path)
+            self.config_path_text = str(output_path)
             self.config = config
             self._saved_config = self._copy_config(self.config)
             if self.editing:
                 self.editing.saved()
-            self._calibration_dirty = False
-            self.status = f"Config saved: {path}"
+            self.status = f"Config saved: {output_path}"
         except Exception as error:
             if self.editing:
                 self.editing.file_failed("file.save", error)
@@ -1094,46 +1189,21 @@ class RetargetEditor:
             self._invalidate_result()
         self.status = f"Mapped {source_name} -> {target_name}"
 
-    def _auto_map_names(self) -> None:
+    def _auto_map_joints(self) -> None:
         if self.config is None or self.source_edit is None or self.target_edit is None:
             return
-        target_candidates: dict[str, list[str]] = {}
-        for target_name in self.target_edit.tree.node_names():
-            target_candidates.setdefault(_joint_name_key(target_name), []).append(
-                target_name
+        before = len(self.config.joint_map)
+        if self.editing:
+            self.editing.doc.ui("retarget.angle.auto_map")
+        else:
+            self.config.joint_map = auto_map_joints(
+                self.source_edit.names, self.target_edit.names, self.config.joint_map
             )
-
-        used_targets = set(self.config.joint_map.values())
-        added = 0
-        ambiguous = 0
-        unmatched = 0
-        for source_name in self.source_edit.tree.node_names():
-            if source_name in self.config.joint_map:
-                continue
-            candidates = [
-                target_name
-                for target_name in target_candidates.get(
-                    _joint_name_key(source_name), []
-                )
-                if target_name not in used_targets
-            ]
-            if len(candidates) == 1:
-                target_name = candidates[0]
-                self.config.joint_map[source_name] = target_name
-                used_targets.add(target_name)
-                added += 1
-            elif candidates:
-                ambiguous += 1
-            else:
-                unmatched += 1
-        if added:
-            self._invalidate_result()
-            if self.editing:
-                self.editing.sync()
-        self.status = (
-            f"Auto-mapped {added} joints; {unmatched} unmatched, "
-            f"{ambiguous} ambiguous. Existing mappings were preserved."
-        )
+            if len(self.config.joint_map) != before:
+                self._invalidate_result()
+        count = len(self.config.joint_map)
+        total = len(self.target_edit.names)
+        self.status = f"Mapped {count} of {total} target joints ({count - before} new)."
 
     def _unmap_pair(self) -> None:
         if self.config is None:
@@ -1208,8 +1278,12 @@ class RetargetEditor:
             label = "Retarget" if paired else "Source"
             self.status = f"{label} preview reset to its first frame."
             return
+        self._end_review()
         if force_rebuild or self.preview_needs_rebuild:
             self._remove_preview_visuals()
+        # A hidden calibration joint must not keep its gizmo over playback.
+        self.app.clear_selection()
+        self.app.set_interaction_mode(ke.InteractionMode.INSPECT)
         for rig in (self.source_edit, self.target_edit):
             if rig is not None:
                 rig.set_visible(False)
@@ -1241,7 +1315,12 @@ class RetargetEditor:
                 [source.num_frames(), self.result_motion.num_frames()],
                 [source.fps(), self.result_motion.fps()],
             )
-            self.status = "Previewing source and retargeted result."
+            self.sequencer._set_motion_color_index(1, TARGET_COLOR_INDEX)
+            self.review = RetargetReview(
+                self.stage, self.source_preview, self.target_preview.path,
+                self.target_preview.set_opacity, self.target_preview.points,
+            )
+            self.status = ""
         else:
             self.sequencer.set_motion("Source", source.num_frames(), source.fps())
             self.status = f"Previewing source motion: {source.num_frames()} frames."
@@ -1266,16 +1345,18 @@ class RetargetEditor:
 
         target = rig is self.target_edit
         side = "B" if target else "A"
-        color = (1.0, 0.55, 0.2) if target else (0.25, 0.65, 1.0)
+        color = TARGET_BONE if target else SOURCE_BONE
         preview = RetargetMotionPreview(
             self.stage,
-            self.materials.common,
+            self.app.rig_material(),
             f"{self.stage.path}/Preview/{side}",
             motion,
             offset=offset,
             config=visual.SkeletalVisualConfig(
-                bone_color=ke.Vec4(*color, 1.0),
-                joint_radius=JOINT_RADIUS,
+                bone_color=color,
+                joint_color=TARGET_JOINT if target else SOURCE_JOINT,
+                bone_radius=0.007,
+                joint_radius=0.013,
                 show_joints=True,
             ),
         )
@@ -1285,8 +1366,9 @@ class RetargetEditor:
                 material=self.materials.common,
                 fbx_path=str(asset_path),
                 path=f"{preview.path}/skin",
-                scale=default_scale(asset_path) * scale,
+                scale=rig.import_scale * scale,
                 use_materials=True,
+                skeleton_tree=motion.skeleton_tree,
             )
             preview.skin.set_pickable(False)
         elif target and asset_path.suffix.lower() == ".xml":
@@ -1295,7 +1377,7 @@ class RetargetEditor:
                 path=f"{preview.path}/surface",
                 mjcf_path=asset_path,
                 material=self.materials.common,
-                color=(*color, 0.35),
+                color=(*color[:3], TARGET_SURFACE_ALPHA),
                 scale=default_scale(asset_path),
                 order="DFS",
                 target_coordinate_system=ke.utils.CoordinateSystem.Y_UP_Z_FORWARD,
@@ -1306,8 +1388,11 @@ class RetargetEditor:
 
     def _apply_preview_time(self, time: float) -> None:
         loop = self.sequencer.loop()
-        self.source_preview.apply_time(time, loop=loop)
-        if self.view_mode is RetargetViewMode.PREVIEW_RESULT:
+        if self.review:
+            self.review.refresh_visibility()
+        if not self.review or self.review.show_source:
+            self.source_preview.apply_time(time, loop=loop)
+        if self.view_mode is RetargetViewMode.PREVIEW_RESULT and self.review.show_target:
             self.target_preview.apply_time(time, loop=loop)
 
     def _save_motion(self) -> None:
@@ -1320,8 +1405,8 @@ class RetargetEditor:
             result = self._result_config
             if (
                 current.joint_map != result.joint_map
-                or current.source_bind_local_wxyz != result.source_bind_local_wxyz
-                or current.target_bind_local_wxyz != result.target_bind_local_wxyz
+                or current.source_retarget_local_wxyz != result.source_retarget_local_wxyz
+                or current.target_retarget_local_wxyz != result.target_retarget_local_wxyz
                 or current.source_bind_root != result.source_bind_root
                 or current.target_bind_root != result.target_bind_root
                 or current.translation_scale != result.translation_scale
@@ -1353,6 +1438,31 @@ class RetargetEditor:
                 joint = rig.joint_from_prim(prim)
                 if joint is not None:
                     return rig, joint
+        return None
+
+    def has_joint_selection(self):
+        return self.selected_side is not None and not self.showing_result
+
+    def _selected_joint(self):
+        if self.selected_side == "A":
+            return self.source_edit, self.selected_source_joint
+        return self.target_edit, self.selected_target_joint
+
+    def selection_bounds(self):
+        if self.showing_result:
+            return None
+        if self.edit_mode in (EditMode.SCALE, EditMode.FACING):
+            scale_source = self.edit_mode == EditMode.SCALE and self.scale_side == "A"
+            rig = self.source_edit if scale_source else self.target_edit
+            if rig is not None:
+                points = rig.world_points()
+                return points.min(axis=0), points.max(axis=0)
+        if not self.has_joint_selection():
+            return None
+        rig, idx = self._selected_joint()
+        if idx is not None:
+            points = rig.world_points()
+            return joint_bounds(points, points[idx])
         return None
 
     def hover_label(self, result):
@@ -1402,6 +1512,8 @@ class RetargetEditor:
             self.status = f"Selected {rig.label}: {rig.tree.node_name(joint)}"
 
     def clear_debug(self):
+        if self.review:
+            self.review.clear_paths()
         for rig in (self.source_edit, self.target_edit):
             if rig is not None:
                 rig.clear_debug()
@@ -1410,17 +1522,16 @@ class RetargetEditor:
         if self.showing_result:
             self.sequencer._advance(self.app.get_delta_time())
             self._apply_preview_time(self.sequencer.current_time())
-            if self.frame_requested:
-                target = (
-                    self.target_preview.points()
-                    if self.view_mode is RetargetViewMode.PREVIEW_RESULT
-                    else None
-                )
-                frame_subjects(self.stage, self.source_preview.points(), target)
+            if self.review:
+                self.review.update_paths(self.source_preview, self.target_preview)
+                if self.frame_requested:
+                    self.frame_requested = not self.review.frame_visible()
+            elif self.frame_requested:
+                frame_subjects(self.stage, self.source_preview.points())
                 self.frame_requested = False
             return
 
-        if self.edit_mode == EditMode.BIND_POSE:
+        if self.edit_mode == EditMode.RETARGET_POSE:
             self.app.set_gizmo_operation(ke.GizmoOperation.ROTATE)
             self.app.set_gizmo_space(ke.GizmoSpace.LOCAL)
         for rig in (self.source_edit, self.target_edit):
@@ -1430,28 +1541,50 @@ class RetargetEditor:
                 rig.force_uniform_root_scale()
             rig.sync_handle_scale()
             rig.sync_skin()
-            rig.sync_debug(self.edit_mode == EditMode.BIND_POSE)
+            rig.sync_debug(self.edit_mode == EditMode.RETARGET_POSE)
         if self.frame_requested and (self.source_edit or self.target_edit):
-            points = np.asarray(
-                [
-                    _vec3_tuple(joint.get_world_translation())
-                    for rig in (self.source_edit, self.target_edit)
-                    if rig
-                    for joint in rig.joint_prims
-                ]
+            frame_subjects(
+                self.stage,
+                self.source_edit.world_points() if self.source_edit else None,
+                self.target_edit.world_points() if self.target_edit else None,
             )
-            frame_subjects(self.stage, points)
             self.frame_requested = False
 
     def _render_inputs(self):
-        row = ui.ButtonRow(("Open source...", "Open target..."))
-        if self.source_panel.choose(
-            self.dialogs,
-            row=row,
-            loaded=self.source_motion is not None,
-            use_defaults=self.config is None,
-        ):
-            self._replace_inputs(source=self._path(self.source_path_text), background=True)
+        if self._pending_config is not None:
+            profile = self._pending_config.source_profile
+            ui.status(f"Missing reference for {profile.name}. Open a compatible motion.", "warning")
+            row = ui.ButtonRow(("Open source...", "Cancel config"))
+            chosen = self.source_panel.choose(
+                self.dialogs, row=row, loaded=False,
+                filters="Motion files{.bvh,.fbx}",
+            )
+            if chosen:
+                self._replace_inputs(source=chosen, background=True)
+            if row.button("Cancel config"):
+                self.app.loading.cancel()
+                self._pending_config = None
+                self.config_path_text = ""
+                self.status = ""
+            return
+
+        brand = imgui._editor_brand()
+        source, target = self.source_edit, self.target_edit
+        row = None if brand or self.review else ui.ButtonRow(("Open source...", "Open target..."))
+        source_asset = target_asset = None
+        if brand or self.review:
+            source_asset = (source.asset_path.name, "Source A") if source else (
+                "Open source", "Motion   ·   BVH, FBX or dataset"
+            )
+            target_asset = (target.asset_path.name, "Target B") if target else (
+                "Open target", "Skeleton   ·   BVH, FBX or MJCF"
+            )
+        chosen = self.source_panel.choose(
+            self.dialogs, row=row, loaded=self.source_motion is not None, asset=source_asset,
+            layer=self.review.source if self.review else None,
+        )
+        if chosen:
+            self._replace_inputs(source=chosen, background=True)
         target = self.dialogs.choose(
             "target_skeleton",
             "Open target",
@@ -1459,15 +1592,24 @@ class RetargetEditor:
             self.target_path_text,
             primary=self.source_edit is not None and self.target_edit is None,
             row=row,
+            asset=target_asset,
+            layer=self.review.target if self.review else None,
         )
         if target:
             self.target_path_text = target
             self._replace_inputs(target=self._path(target), background=True)
-        for label, rig, formats in (
-            ("Source A", self.source_edit, "BVH / FBX / dataset"),
-            ("Target B", self.target_edit, "BVH / FBX / MJCF"),
-        ):
-            ui.property_row(label, rig.asset_path.name if rig else formats)
+        if self.review:
+            self.review.draw_display()
+            return
+        source, target = self.source_edit, self.target_edit
+        if not brand:
+            ui.property_row("Source A", source.asset_path.name if source else "BVH / FBX / dataset")
+        if source and source.asset_path.suffix.lower() in (".bvh", ".fbx"):
+            scale = source.units.draw(source.import_scale, compact=brand)
+            if scale is not None:
+                self._replace_inputs(source=source.asset_path, unit_scale=scale, background=True)
+        if not brand:
+            ui.property_row("Target B", target.asset_path.name if target else "BVH / FBX / MJCF")
 
     def _select_source(self, idx):
         self.selected_source_joint = idx
@@ -1487,6 +1629,13 @@ class RetargetEditor:
         )
 
     def draw_pair(self):
+        if self._pending_config is not None:
+            ui.section("Pair setup")
+            ui.property_row("Source A", self._pending_config.source_profile.name)
+            ui.property_row("Target B", self._pending_config.target_profile.skeleton.name)
+            ui.property_row("Joint pairs", str(len(self._pending_config.joint_map)))
+            ui.hint("Choose Open source to apply this config.")
+            return
         if self.config is None:
             ui.section("Pair setup")
             ui.hint("Open a motion and a target skeleton, or load an Angle config.")
@@ -1497,23 +1646,25 @@ class RetargetEditor:
             ui.property_row("Target", self.target_edit.asset_path.name)
             ui.property_row("Frame rate", f"{self.source_motion.fps():g} fps")
             ui.property_row("Joint pairs", str(len(self.config.joint_map)))
-            ui.hint("Switch to Mapping to edit the bind pose or joint pairs.")
-            if _button("Clear preview"):
+            ui.hint("Switch to Mapping to edit the retarget pose or joint pairs.")
+            if _button("Clear preview", wide=imgui._editor_brand()):
                 self._clear_preview()
             return
 
         self._render_calibration()
         if self.edit_mode != EditMode.MAPPING:
             return
-        ui.section("Joint assignment")
+        if not imgui._editor_brand():
+            ui.section("Joint assignment")
         self.browser.update(
             self.source_motion, self.target_edit.names, self.config.joint_map
         )
-        source, target = self._selection()
+        source, previous_target = self._selection()
         current = self.config.joint_map.get(source)
-        target, assign, remove = self.browser.choose_target(source, target, current)
-        if target:
+        target, assign, remove = self.browser.choose_target(source, previous_target, current)
+        if target and target != previous_target:
             self.selected_target_joint = self.target_edit.names.index(target)
+            self.selected_side = "B"
         if assign:
             self._map_pair()
         if remove:
@@ -1536,46 +1687,35 @@ class RetargetEditor:
     def _render_calibration(self):
         modes = {
             "Joints": EditMode.MAPPING,
+            "Pose": EditMode.RETARGET_POSE,
             "Facing": EditMode.FACING,
             "Scale": EditMode.SCALE,
-            "Bind pose": EditMode.BIND_POSE,
             "Inspect": EditMode.INSPECT,
         }
         current = next(label for label, mode in modes.items() if self.edit_mode == mode)
         selected = ui.choice("calibration", modes, current, stretch=True)
         if selected != current:
-            if self.edit_mode in (EditMode.SCALE, EditMode.BIND_POSE, EditMode.FACING):
+            if self.edit_mode in (EditMode.SCALE, EditMode.RETARGET_POSE, EditMode.FACING):
                 self.source_edit.align_floor()
                 self.target_edit.align_floor()
-                current_config = self._working_config()
-                current_config.joint_map = self._saved_config.joint_map
-                self._calibration_dirty = current_config != self._saved_config
             self._set_edit_mode(modes[selected])
         if self.edit_mode == EditMode.MAPPING:
             return
+        if self.edit_mode == EditMode.RETARGET_POSE:
+            self._draw_retarget_pose()
+            return
         if _button("Match B Root Height to A", "primary", wide=True):
             self._match_target_root_height()
-        imgui.text_wrapped("Updates retarget bind height; not a viewport offset.")
+        ui.hint("Updates the reference height for root motion.")
 
-        if self.edit_mode == EditMode.BIND_POSE:
-            if _button("Reset selected joint", "warning"):
-                if self.selected_side == "A":
-                    self.source_edit.reset_joint(self.selected_source_joint)
-                elif self.selected_side == "B":
-                    self.target_edit.reset_joint(self.selected_target_joint)
-                self._calibration_changed()
-            ui.same_line_if_fits("Reset all binds")
-            if _button("Reset all binds", "danger"):
-                self.source_edit.reset_all()
-                self.target_edit.reset_all()
-                self._calibration_changed()
-        elif self.edit_mode == EditMode.FACING:
+        if self.edit_mode == EditMode.FACING:
             action = ui.actions("Rotate Y -90 deg", "Rotate Y +90 deg")
             if action == "Rotate Y -90 deg":
                 self._rotate_target_facing_y(-90.0)
             elif action == "Rotate Y +90 deg":
                 self._rotate_target_facing_y(90.0)
         elif self.edit_mode == EditMode.SCALE:
+            ui.hint("Retarget scale adjusts the fit between A and B. Set file units under Character inputs.")
             side = ui.choice("Scale rig", ("A", "B"), self.scale_side, caption="Rig")
             if side != self.scale_side:
                 self._select_scale_root(side)
@@ -1587,15 +1727,71 @@ class RetargetEditor:
                 if factor is not None:
                     self._multiply_scale(side, factor)
 
+    def _draw_retarget_pose(self):
+        ui.section("Auto-align arms")
+        scopes = {"Both": "both", "Source A": "source", "Target B": "target"}
+        scope = ui.choice("pose_rig", scopes, self.pose_scope, caption="Rig")
+        if scope != self.pose_scope:
+            self.pose_scope = scope
+            self.pose_error = ""
+        poses = {"T-Pose": "T", "A-Pose (30°)": "A"}
+        action = ui.actions(*poses)
+        if action:
+            try:
+                receipt = self.editing.doc.ui(
+                    "retarget.angle.align_pose", pose=poses[action], side=scopes[scope]
+                )
+                self.pose_error = ""
+                self.status = f"Arms already match {action}." if receipt["status"] == "unchanged" else ""
+            except ValueError as error:
+                self.pose_error = str(error)
+        if self.pose_error:
+            ui.status(self.pose_error, "warning")
+
+        ui.section("Retarget pose")
+        if self.has_joint_selection():
+            rig, idx = self._selected_joint()
+            ui.property_row(f"Joint {rig.label}", rig.names[idx])
+            ui.rotation("Bind local", rig.tree.local_rotation(idx))
+            ui.rotation("Retarget local", rig.joint_prims[idx].get_local_quat())
+            if _button("Reset joint to bind", wide=True):
+                rig.reset_joint(idx)
+                rig.align_floor()
+                self._calibration_changed()
+        else:
+            ui.hint("Select a joint to fine-tune its rotation. The bind pose stays unchanged.")
+        ui.section("Restore bind rotations")
+        action = ui.actions("Reset A to bind", "Reset B to bind")
+        if action:
+            rig = self.source_edit if action == "Reset A to bind" else self.target_edit
+            rig.reset_all()
+            rig.align_floor()
+            self._calibration_changed()
+
     def draw_output(self):
-        ui.section("BVH motion")
+        brand = imgui._editor_brand()
+        if not brand and not self.review:
+            ui.section("BVH motion")
         if self.config is None:
-            ui.hint("Load both rigs to preview the motion.")
+            if brand:
+                ui.heading("BVH motion")
+                if self.source_motion is None or self._pending_config is not None:
+                    ui.hint("Open a source motion in Retarget to continue.")
+                else:
+                    ui.hint("Open a target skeleton or an Angle config.")
+            elif self._pending_config is None:
+                ui.hint("Load both rigs to preview the motion.")
             show_status(self.status)
             return
         count = len(self.config.joint_map)
         total = self.source_motion.num_frames()
-        ui.property_row("Mapping", f"{count} joint pairs   /   {total} frames")
+        if self.review:
+            ui.section("Retarget result")
+            ui.property_row("Joint pairs", str(count))
+        elif brand:
+            imgui._motion_header("Skeleton motion", f"{count} joint pairs   ·   {total} frames", "BVH")
+        else:
+            ui.property_row("Mapping", f"{count} joint pairs   /   {total} frames")
         if not count:
             ui.hint("Map at least one joint to enable preview.")
         else:
@@ -1603,7 +1799,7 @@ class RetargetEditor:
             if frames:
                 ui.status(
                     f"{frames} of {total} frames ready",
-                    "success" if frames == total else "warning",
+                    "success" if frames == total else "preview",
                 )
                 ui.progress(frames / total)
             if frames < total:
@@ -1615,6 +1811,9 @@ class RetargetEditor:
                 elif excerpt and row.button(label):
                     self._compute_retarget(PREVIEW_FRAMES)
             if frames:
+                if self.review:
+                    ui.section("Export")
+                    self._render_coordinate_selector("BVH output", "output_coordinates")
                 path = self.dialogs.save(
                     "save_retarget_motion",
                     "Save motion" if frames == total else "Save excerpt",
@@ -1672,6 +1871,9 @@ class RetargetEditor:
             self.frame_requested = True
 
     def draw_viewport_overlay(self):
+        if self.review:
+            self.review.draw_labels("Target", self.preview_overlay)
+            return
         source = "Source" if self.source_edit else ""
         target = (
             "Target"
@@ -1679,9 +1881,7 @@ class RetargetEditor:
             and self.view_mode is not RetargetViewMode.PREVIEW_SOURCE
             else ""
         )
-        if target and (
-            self.preview_overlay if self.showing_result else self.overlapped
-        ):
+        if source and target and self.overlapped:
             source, target = "Source  +  Target", ""
         a, b = self.selected_source_joint, self.selected_target_joint
         if self.showing_result:
@@ -1700,8 +1900,14 @@ class RetargetEditor:
             )
 
     def draw(self) -> None:
-        ui.section("Character inputs")
+        brand = imgui._editor_brand()
+        if self.review:
+            ui.section("Motion review")
+        elif not brand:
+            ui.section("Character inputs")
         self._render_inputs()
+        if self.review:
+            self.draw_output()
         if self.config is not None:
             reference = self.config.source_profile.reference_skeleton
             if self.source_edit.asset_path.suffix.lower() in (".bvh", ".fbx") and (
@@ -1710,7 +1916,8 @@ class RetargetEditor:
                 ui.hint(
                     f"Bind pose uses {reference.name}. Check joint axes before exporting."
                 )
-        ui.section("Angle config")
+        if not brand and not self.review:
+            ui.section("Angle config")
         row = ui.ButtonRow(("Open config...", "Save config...") if self.config else ("Open config...",))
         path = self.dialogs.choose(
             "retarget_config",
@@ -1720,8 +1927,10 @@ class RetargetEditor:
             row=row,
         )
         if path:
-            self.config_path_text = path
-            self._load_config(background=True)
+            self.app.files.request("Angle", path)
+        if self._pending_config is not None:
+            ui.property_row("Config", Path(self.config_path_text).name)
+            return
         if self.config is None:
             ui.hint(
                 "A saved config loads the reference skeleton, target and joint pairs."
@@ -1735,23 +1944,22 @@ class RetargetEditor:
                 row=row,
             )
             if path:
-                self.config_path_text = path
-                self._export_config()
+                self.save_config(path)
         if self.config and self.config.joint_map != self._saved_config.joint_map:
             ui.status("Unsaved mapping changes", "warning")
-        elif self.config and (
-            self._calibration_dirty
-            or self.output_coordinates.value
-            != self._saved_config.output_coordinate_system
-        ):
+        elif self.editing and self.editing.doc and self.editing.doc.history.dirty:
             ui.status("Unsaved calibration changes", "warning")
         elif self.config and self.edit_mode in (
             EditMode.SCALE,
             EditMode.FACING,
-            EditMode.BIND_POSE,
+            EditMode.RETARGET_POSE,
         ):
             ui.hint("Save config to keep changes to the calibration.")
-        if imgui.collapsing_header("Import and output settings"):
+        if self.review:
+            if _button("Clear preview", "quiet", wide=True):
+                self._clear_preview()
+            return
+        if imgui._editor_disclosure("Import and output settings", secondary=True):
             if self.source_panel.render_options():
                 self._replace_inputs(source=self._path(self.source_path_text), background=True)
             self.target_path_text = ui.text_input("Target path", self.target_path_text)
@@ -1762,22 +1970,25 @@ class RetargetEditor:
             confirm_clear(self)
         if self.config and not self.showing_result:
             if _button(
-                "Auto-map matching names",
+                "Auto-map joints",
                 "neutral" if self.config.joint_map else "primary",
                 wide=True,
+                tooltip="Match joint roles and names. Keep existing pairs and skip ambiguous matches.",
             ):
-                self._auto_map_names()
+                self._auto_map_joints()
             self.browser.update(
                 self.source_motion, self.target_edit.names, self.config.joint_map
             )
             idx = self.browser.draw(*self._selection())
             if idx is not None:
-                if self.edit_mode != EditMode.MAPPING:
+                if self.edit_mode not in (EditMode.MAPPING, EditMode.RETARGET_POSE):
                     self._set_edit_mode(EditMode.MAPPING)
                 self._select_source(
                     self.source_edit.names.index(self.browser.pairs[idx][0])
                 )
-        elif self.showing_result:
+                if self.edit_mode == EditMode.RETARGET_POSE:
+                    self.app.select_prim(self.source_edit.joint_prims[self.selected_source_joint])
+        elif self.showing_result and not imgui._editor_brand():
             ui.hint(
                 "Use the timeline to play or scrub. Return to Mapping to adjust the fit."
             )

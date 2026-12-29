@@ -58,6 +58,17 @@ int main(int argc, char** argv) {
     raster.addRenderable(&material, large);
     auto cube =
         std::make_shared<Scene::MeshData>(Scene::Prim::createCubeData(0.5f));
+    auto maskTarget = device.createFramebuffer({128, 128, false, false, 0});
+    // The orthographic view spans eight world units. A selected cube should
+    // occupy just 8x8 pixels, even when the rest of its batch spans the screen.
+    auto checkCubeMask = [&](const RenderPickHit& selected, float x, float y) {
+        const auto bounds =
+            raster.renderSelectionMaskPass(selected, maskTarget.get(), 128, 128);
+        const glm::vec4 corners(x - 0.25f, y - 0.25f, x + 0.25f, y + 0.25f);
+        const glm::vec4 expected = corners / 8.0f + 0.5f;
+        require(glm::distance(bounds, expected) < 0.0001f,
+                "mask bounds did not follow the selected instance");
+    };
     auto* small = define("/small", cube);
     small->setLocalTranslation({-0.5f, 0.5f, 0});
     raster.addRenderable(&material, small);
@@ -86,7 +97,9 @@ int main(int argc, char** argv) {
         skinHandle, {glm::translate(glm::mat4(1), glm::vec3(2, 1, 0))});
     sync();
     require(!pick(0, 0).hit, "bind-pose bounds remained selectable");
-    require(pick(2, 1).prim == character, "animated surface was not picked");
+    const auto skinPick = pick(2, 1);
+    require(skinPick.prim == character, "animated surface was not picked");
+    checkCubeMask(skinPick, 2, 1);
     require(character->getMeshData()->vertices == skin.mesh.vertices,
             "picking changed the source mesh");
     character->setVisible(false);
@@ -98,7 +111,9 @@ int main(int argc, char** argv) {
         position += glm::vec3(-2, 1, 0);
     raster.updateRenderableGeometry(deformHandle, positions, cube->normals);
     sync();
-    require(pick(-2, 1).prim == deform, "deformed GPU geometry was not picked");
+    const auto deformPick = pick(-2, 1);
+    require(deformPick.prim == deform, "deformed GPU geometry was not picked");
+    checkCubeMask(deformPick, -2, 1);
     require(!pick(0, 0).hit, "undeformed source geometry remained selectable");
     deform->setVisible(false);
 
@@ -230,6 +245,7 @@ int main(int argc, char** argv) {
             "frustum compaction changed the external instance identity");
     require(hit.transformSource == TransformSource::ExternalBuffer,
             "external transform ownership was lost");
+    checkCubeMask(hit, -2, -1);
     render();
     require(before.values == device.readTexture(colorView.get()).values,
             "picking changed normal render buffers or state");
@@ -254,21 +270,38 @@ int main(int argc, char** argv) {
     sync();
     require(pick(2, 2).prim == stableSecond,
             "scene colors were not restored on the next frame");
-    auto stableMask = device.createFramebuffer({128, 128, false, false, 0});
-    auto stableMaskView = device.createTextureView(stableMask->getColorTexture(), {});
-    raster.renderSelectionMaskPass(stablePick, stableMask.get(), 128, 128);
+    auto stableMaskView = device.createTextureView(maskTarget->getColorTexture(), {});
+    checkCubeMask(stablePick, 2, 2);
     const auto originalMask = device.readTexture(stableMaskView.get());
     raster.removePrim(stableHandle, stableFirst);
     scene.removePrim("/stable_first");
     require(raster.raycast({{2, 2, 6}, {0, 0, -1}}).prim == stableSecond,
             "removing one owner invalidated another before the next frame");
     sync();
-    raster.renderSelectionMaskPass(stablePick, stableMask.get(), 128, 128);
+    checkCubeMask(stablePick, 2, 2);
     require(originalMask.values == device.readTexture(stableMaskView.get()).values,
             "batch compaction changed the cached selection outline");
+    stableSecond->setLocalTranslation({-1, -2, 0});
+    sync();
+    checkCubeMask(stablePick, -1, -2);
+    raster.updateFrameData(glm::translate(view, glm::vec3(1, 1, 0)), proj);
+    checkCubeMask(stablePick, 0, -1);
+
+    // No finite rectangle follows from projecting corners across the eye plane.
+    stableSecond->setLocalTranslation({0, 0, 6});
+    const auto perspective = glm::perspective(1.0f, 1.0f, 0.1f, 20.0f);
+    raster.updateFrameData(view, perspective);
+    require(raster.renderSelectionMaskPass(stablePick, maskTarget.get(), 128, 128) ==
+                glm::vec4(0, 0, 1, 1),
+            "camera crossing clipped the selection");
+    stableSecond->setLocalTranslation({0, 0, 8});
+    raster.updateFrameData(view, perspective);
+    require(raster.renderSelectionMaskPass(stablePick, maskTarget.get(), 128, 128) ==
+                glm::vec4(0),
+            "selection behind the camera retained a search area");
     stableSecond->setVisible(false);
     sync();
-    raster.renderSelectionMaskPass(stablePick, stableMask.get(), 128, 128);
+    raster.renderSelectionMaskPass(stablePick, maskTarget.get(), 128, 128);
     const auto hiddenMask = device.readTexture(stableMaskView.get());
     for (size_t i = 0; i < hiddenMask.values.size(); i += 4)
         require(hiddenMask.values[i] == 0.0f,

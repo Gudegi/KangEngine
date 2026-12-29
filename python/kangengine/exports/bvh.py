@@ -9,6 +9,14 @@ import torch
 
 from ..utils import quat_wxyz_to_matrix
 
+_MIN_NORMAL = float(np.finfo(np.float32).tiny)
+
+
+def _bvh_float(value: float) -> str:
+    # Native BVH readers using std::stof can reject subnormal channels as underflow.
+    value = float(value)
+    return "0" if 0 < abs(value) < _MIN_NORMAL else f"{value:.9g}"
+
 
 def _safe_joint_names(names: list[str]) -> list[str]:
     used: set[str] = set()
@@ -115,10 +123,8 @@ def _motion_to_bvh(motion) -> str:
         kind = "ROOT" if joint == 0 else "JOINT"
         lines.append(f"{indent}{kind} {names[joint]}")
         lines.append(f"{indent}{{")
-        offset = offsets[joint]
-        lines.append(
-            f"{indent}\tOFFSET {offset[0]:.9g} {offset[1]:.9g} {offset[2]:.9g}"
-        )
+        offset = " ".join(map(_bvh_float, offsets[joint]))
+        lines.append(f"{indent}\tOFFSET {offset}")
         if joint == 0:
             lines.append(
                 f"{indent}\tCHANNELS 6 Xposition Yposition Zposition "
@@ -138,7 +144,7 @@ def _motion_to_bvh(motion) -> str:
         values = [*root_positions[frame]]
         for joint in channel_order:
             values.extend(euler_degrees[frame, joint])
-        lines.append(" ".join(f"{float(value):.9g}" for value in values))
+        lines.append(" ".join(map(_bvh_float, values)))
     return "\n".join(lines) + "\n"
 
 

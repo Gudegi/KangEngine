@@ -129,7 +129,7 @@ def main():
     app.set_vsync(enabled=False)
     app.set_render_hz(hz=60.0)
     with tempfile.TemporaryDirectory() as directory:
-        output_dir = Path(directory)
+        output_dir = Path(directory).resolve()
         app.automation.output_dir = output_dir
         server = app.enable_mcp(port=0)
         record_path = app._mcp_connection_file
@@ -156,7 +156,15 @@ def main():
                     cwd=output_dir,
                     env={
                         **os.environ,
-                        "PYTHONPATH": str(Path(__file__).resolve().parents[3]),
+                        # Keep optional SDK paths valid after changing the CLI working directory.
+                        "PYTHONPATH": os.pathsep.join(
+                            [str(Path(__file__).resolve().parents[3])]
+                            + [
+                                str(Path(p).resolve())
+                                for p in os.environ.get("PYTHONPATH", "").split(os.pathsep)
+                                if p
+                            ]
+                        ),
                     },
                     capture_output=True,
                     text=True,

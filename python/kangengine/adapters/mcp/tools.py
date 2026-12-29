@@ -104,7 +104,7 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
 
     @tool(annotations=read_only)
     async def editor_documents() -> CallToolResult:
-        """List open documents, revisions, previews, save status and the active file load."""
+        """List visible documents and aggregate project state, allowed_operations, save_blocker and job_id."""
         return await json_call("editor_documents")
 
     @tool(annotations=read_only)
@@ -117,7 +117,13 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
         app_session_id: str, document_id: str, expected_revision: int,
         request_id: str, command: str, args: dict,
     ) -> CallToolResult:
-        """Run an edit, view, export, batch, solve, load cancellation or history action. Retry with the same ID."""
+        """Run an edit, view, export, batch, solve, load cancellation or history action.
+
+        For project.save use the Scene ID and revision plus args containing
+        project_id and expected_project_revision from editor_documents.project.
+        Local permission covers the current destination only. Never batch saves.
+        Retry an identical request with the same ID. Poll editor_job on started.
+        """
         return await json_call("editor_execute", request=dict(
             app_session_id=app_session_id, document_id=document_id, expected_revision=expected_revision,
             request_id=request_id, command=command, args=args,
@@ -140,7 +146,11 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
 
     @tool(annotations=read_only)
     async def editor_job(job_id: str) -> CallToolResult:
-        """Read a file load or solve status without waiting for completion."""
+        """Poll a load, solve or save until completed, failed or cancelled.
+
+        For saves compare captured_project_revision, project_revision and
+        project_dirty. Completion may leave subsequent edits unsaved.
+        """
         return await json_call("editor_job", job_id=job_id)
 
     @tool(annotations=control)
@@ -154,7 +164,8 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
     ) -> CallToolResult:
         """Create a static visual at a new path beneath an existing root/Xform.
 
-        Box side and sphere diameter are one scene unit before scale. Plane side
+        Requires engine_status.capabilities.scene_authoring. Box side and
+        sphere diameter are one scene unit before scale. Plane side
         is one unit, normal along App up axis. TRS is parent-relative; quaternion
         is wxyz. Scale is positive. RGB is linear 0..1. No physics is created.
         """
@@ -177,6 +188,7 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
     ) -> CallToolResult:
         """Edit a static leaf's LOCAL transform; omitted or null fields stay unchanged.
 
+        In the integrated editor use editor_execute with scene.set_local_transform.
         Supply at least one field. Translation-only edits preserve the linear
         matrix; sheared/reflected transforms require both rotation and scale
         when changing either. Rotation/scale values are absolute, not increments.
@@ -199,6 +211,7 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
     ) -> CallToolResult:
         """Assign an untextured Phong material to a static renderable.
 
+        Requires engine_status.capabilities.scene_authoring.
         RGB is linear 0..1, shininess is 1..256. Replaces the material and resets
         its instance color multiplier to white; other users of the old material
         are unchanged. Existing render texture overrides and alpha mode remain.
@@ -218,13 +231,19 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
     async def scene_delete(path: str) -> CallToolResult:
         """Delete a childless object created by this App's automation service.
 
+        Requires engine_status.capabilities.scene_authoring.
         Existing application objects and physics-owned objects cannot be deleted.
         """
         return await json_call("scene_delete", path=path)
 
     @tool(annotations=read_only)
     async def object_inspect(path: str) -> CallToolResult:
-        """Read transforms, resource handles, render flags and physics metadata of one prim."""
+        """Read transforms, resources, render flags and physics metadata of one prim.
+
+        For a rigid body, inspect dynamic, collider_count and the first 16
+        collider types. Box half_extents and sphere radius use body-local units.
+        The collision_shape flag describes a separate debug component.
+        """
         return await json_call("object_inspect", path=path)
 
     @tool(annotations=read_only)
@@ -236,7 +255,8 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
     async def camera_focus(path: str, distance: float | None = None) -> CallToolResult:
         """Frame an automation-created primitive's world bounds, retaining view direction.
 
-        Omit distance for automatic fit using FOV, aspect and clipping planes.
+        In the integrated editor, supply distance in scene units.
+        Omit distance only for an automation-created primitive.
         Explicit distance (scene units) instead targets a static prim's world
         origin and also works on existing application prims. No group/animated
         geometry fit or visibility change. Inspect the resulting viewport PNG.
@@ -272,7 +292,7 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
 
     @tool(annotations=read_only)
     async def get_api_docs(symbol: str) -> CallToolResult:
-        """Read a public KangEngine symbol's signature/docstring, e.g. App.scene or geometry.create_box_data.
+        """Read a public KangEngine symbol's signature/docstring, e.g. App.initialize or geometry.create_box_data.
 
         Does not execute code, instantiate objects, or import arbitrary modules.
         """
@@ -327,6 +347,7 @@ def register_tools(server, automation, *, groups=DEFAULT_GROUPS):
     async def scene_set_visibility(path: str, visible: bool) -> CallToolResult:
         """Set one prim's local visibility without changing active or child flags.
 
+        In the integrated editor use editor_execute with scene.set_state (path, visible).
         Parent visibility still applies. ExternalBuffer visibility is batch-level.
         """
         return await json_call("scene_set_visibility", path=path, visible=visible)

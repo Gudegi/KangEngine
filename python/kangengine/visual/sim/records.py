@@ -32,8 +32,8 @@ class VisualArticulationSceneGraph:
     handle_body_ids: dict[int, int] | None = None
     base_colors: list | None = None
     owned_paths: tuple = ()
-    # Source-only renderers identify SceneGraph selections by prim path.
-    prim_body_ids: dict[str, int] | None = None
+    # Binding components keep their identity across moves and detach on removal.
+    prim_body_ids: dict[object, int] | None = None
 
     @property
     def key(self):
@@ -67,11 +67,11 @@ class VisualArticulationSceneGraph:
     def pick_body(self, selection) -> VisualBodyPick | None:
         if selection is None or not getattr(selection, "hit", False):
             return None
-        body_id = self.body_id_from_render_handle(getattr(selection, "handle", -1))
-        if body_id is None and self.prim_body_ids is not None:
-            prim = getattr(selection, "prim", None)
-            if prim is not None:
-                body_id = self.prim_body_ids.get(prim.get_path())
+        prim = getattr(selection, "prim", None)
+        if prim is not None and self.prim_body_ids is not None:
+            body_id = self.prim_body_ids.get(prim.get_articulation_binding_component())
+        else:
+            body_id = self.body_id_from_render_handle(getattr(selection, "handle", -1))
         if body_id is None:
             return None
         return VisualBodyPick(self.env_id, self.obj_id, int(body_id), self)

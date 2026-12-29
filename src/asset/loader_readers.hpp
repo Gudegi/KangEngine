@@ -33,6 +33,7 @@ namespace detail {
 Animation::SkeletonTree readFbxSkeleton(const std::string& path,
                                         std::optional<float> scale,
                                         std::optional<UpAxis> upAxis,
+                                        bool bindPose,
                                         const LoadControl& control);
 std::vector<FBXAnimationClipInfo> readFbxClips(const std::string& path,
                                                const LoadControl& control);
@@ -55,6 +56,9 @@ Scene::MeshData deduplicate(const Scene::MeshData& src,
                             const LoadControl& control);
 USDImportResult readUsd(const std::string& path, float scale,
                         const LoadControl& control);
+struct FbxClip;
+FbxClip readFbxClip(const std::string& path, float scale, std::optional<int> clipIndex,
+                    bool skin, const LoadControl& control);
 FBXImportResult readFbx(const std::string& motionPath,
                         const std::string& bindPath, int clipIndex, float fps,
                         std::optional<float> scale,

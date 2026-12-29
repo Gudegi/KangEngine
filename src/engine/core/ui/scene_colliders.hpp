@@ -5,6 +5,7 @@
 #include "asset/rigid_desc.hpp"
 #include <functional>
 #include <glm/gtc/matrix_transform.hpp>
+#include <unordered_set>
 
 namespace KE {
 struct ContactDisplayData;
@@ -95,12 +96,24 @@ class SceneColliders : public PhysicsDisplayOptions {
 
     const std::vector<Scene::Prim*>& robots() const { return _robots; }
 
+    // A visual below a body can scale independently. Its parent frames cannot.
+    bool requiresRigidTransform(Scene::Prim* target) {
+        if (!target || !target->hasChildren())
+            return target && target->hasRigidBodyComponent();
+        auto* root = target;
+        while (root->getParent())
+            root = root->getParent();
+        bodies(*root);
+        return _rigidFrames.count(target) != 0;
+    }
+
     const std::vector<Scene::Prim*>& bodies(Scene::Prim& root) {
         // Poses and static/dynamic edits do not change membership.
         if (_version != root.structureVersion() ||
             _root.lock() != root.getTransformComponent()) {
             _bodies.clear();
             _robots.clear();
+            _rigidFrames.clear();
             collect(root);
             _root = root.getTransformComponent();
             _version = root.structureVersion();
@@ -112,8 +125,13 @@ class SceneColliders : public PhysicsDisplayOptions {
     void collect(Scene::Prim& prim) {
         if (prim.hasArticulationComponent())
             _robots.push_back(&prim);
-        if (prim.hasRigidBodyComponent())
+        if (prim.hasRigidBodyComponent()) {
             _bodies.push_back(&prim);
+            for (auto* frame = &prim; frame; frame = frame->getParent()) {
+                if (!_rigidFrames.insert(frame).second)
+                    break;
+            }
+        }
         prim.forEachChild([this](Scene::Prim& child) { collect(child); });
     }
 
@@ -121,6 +139,7 @@ class SceneColliders : public PhysicsDisplayOptions {
     std::weak_ptr<Scene::TransformComponent> _root;
     uint64_t _version = 0;
     std::vector<Scene::Prim*> _bodies, _robots;
+    std::unordered_set<Scene::Prim*> _rigidFrames;
 };
 
 } // namespace KE

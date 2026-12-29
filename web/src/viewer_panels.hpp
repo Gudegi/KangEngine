@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/core/ui/editor_theme.hpp"
 #include "engine/core/ui/panel_layout.hpp"
 #include "engine/core/ui/sequencer_widget.hpp"
 #include "engine/core/ui/scene_tree.hpp"
@@ -41,7 +42,8 @@ class ViewerPanels : public Panel {
                     bool truncated);
     void addNode(std::string path, std::string type, int depth, unsigned flags,
                  const float* local, const float* world, uint64_t batch,
-                 uint64_t owner, const float* properties, const char* details);
+                 uint64_t owner, const float* properties, const char* details,
+                 const char* role);
     void picked(SceneInput::Selection selection);
     void endState(const char* selected, const char* target);
     void disconnected();
@@ -86,12 +88,19 @@ class ViewerPanels : public Panel {
         uint64_t batch, owner;
         Properties properties{};
         std::string details;
+        std::string role;
+        // Borrowed only for a local scene, until its hierarchy changes.
+        Scene::Prim* prim = nullptr;
+        int manipulation = -1;
+        const char* caption() const { return role.empty() ? type.c_str() : role.c_str(); }
     };
     void command(const char* action, const std::string& path = {},
                  bool visible = true);
     bool contains(float x, float y) const;
     void selectPath(const std::string& path, int pickedShapeIdx = -1);
     void requestSelection(const std::string& path);
+    EditorTheme _theme = editorThemes[brandThemeIndex];
+    std::unique_ptr<Backend::Texture> _logo;
     std::unique_ptr<ImGuiRhiRenderer> _ui;
     PanelLayout _layout;
     Renderer& _renderer;
@@ -118,6 +127,7 @@ class ViewerPanels : public Panel {
     void forcePointer(glm::vec2 ndc, bool down);
 #endif
     GizmoController _gizmo;
+    void updateSelection();
     const Node* gizmoTarget() const;
     void drawGizmo(ImDrawList* drawList);
     void drawAssetChoices();
@@ -130,11 +140,13 @@ class ViewerPanels : public Panel {
     bool _focusInspector = false;
     int _profileStatistic = 0, _profileWindow = 120;
     bool _local = false;
+    void buildMenus(SceneEditor* editor, bool& newScene);
     void buildScene();
-    void collectEditorNodes(SceneEditor& editor);
+    void collectSceneNodes(AssetScene& assets);
+    void movePrim(SceneEditor& editor, const std::string& path, const std::string& parent);
     void buildParentMenu(const Node& node, SceneEditor& editor);
     bool _newScene = false;
-    uint64_t _panelRevision = 0;
+    std::optional<uint64_t> _panelRevision;
     void buildInspector();
     void buildSimulation();
     void buildPerformance();
@@ -157,6 +169,8 @@ class ViewerPanels : public Panel {
     std::unique_ptr<Backend::ImageReadback> _capture;
     Backend::GraphicsDevice& _device;
     void drawSceneRow(size_t& row);
+    bool canSetVisible() const;
+    void setVisible(const Node& node, bool visible);
     const char* deleteReason(const Node& node) const;
     void buildLocalInspector();
     void buildTransformEditor(const Node& node);
@@ -164,8 +178,10 @@ class ViewerPanels : public Panel {
     std::string _editPath;
     glm::vec3 _translation{}, _rotation{}, _scaleEdit{1};
     Properties _properties{};
-    bool _decomposed = false;
+    bool _decomposed = false, _showWorld = false;
     std::vector<Node> _nodes, _pendingNodes;
+    Node* _selectedNode = nullptr;
+    Node* _gizmoNode = nullptr;
     std::string _selected, _error;
     std::optional<std::string> _queuedSelection;
     SceneTree _tree;

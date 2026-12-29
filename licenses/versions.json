@@ -12,7 +12,7 @@
   "glfw3": "3.4",
   "glm": "1.0.3",
   "imgui": "1.91.9",
-  "imguizmo": "2024-05-29",
+  "imguizmo": "vendored repository copy",
   "implot": "0.17",
   "mikktspace": "2020-10-06",
   "pybind11": "3.0.1",

@@ -177,7 +177,6 @@ find_package(glad CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
 find_package(Stb REQUIRED)
 find_package(imgui CONFIG REQUIRED)
-find_package(imguizmo CONFIG REQUIRED)
 find_package(implot CONFIG REQUIRED)
 find_package(fmt CONFIG REQUIRED)
 find_package(tinyobjloader CONFIG REQUIRED)
@@ -218,6 +217,7 @@ add_library(engine_core STATIC ${SOURCE_FILES})
 target_sources(engine_core PRIVATE
     ${THIRDPARTY_DIR}/ufbx/ufbx.c
     ${THIRDPARTY_DIR}/ImGuiFileDialog/ImGuiFileDialog.cpp
+    ${THIRDPARTY_DIR}/ImGuizmo/ImGuizmo.cpp
 )
 set_target_properties(engine_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(engine_core PUBLIC
@@ -227,6 +227,7 @@ target_include_directories(engine_core PUBLIC
 target_include_directories(engine_core SYSTEM PRIVATE
     ${THIRDPARTY_DIR}/ufbx
     ${THIRDPARTY_DIR}/IconFontCppHeaders
+    ${THIRDPARTY_DIR}/ImGuizmo
     ${THIRDPARTY_DIR}/ImViewGuizmo
     ${THIRDPARTY_DIR}/LBFGSpp/include
     ${THIRDPARTY_DIR}/ImGuiFileDialog
@@ -237,7 +238,6 @@ target_link_libraries(engine_core PUBLIC
     glad::glad
     glm::glm
     imgui::imgui
-    imguizmo::imguizmo
     implot::implot
     fmt::fmt
     tinyobjloader::tinyobjloader
@@ -250,8 +250,10 @@ target_link_libraries(engine_core PRIVATE ke_onetbb yaml-cpp::yaml-cpp Threads::
 if(APPLE)
     enable_language(OBJCXX)
     target_sources(engine_core PRIVATE
+        ${SRC_DIR}/engine/core/window/mac_editor.mm
         ${SRC_DIR}/engine/core/window/mac_dock_icon.mm)
     set_source_files_properties(
+        ${SRC_DIR}/engine/core/window/mac_editor.mm
         ${SRC_DIR}/engine/core/window/mac_dock_icon.mm
         PROPERTIES COMPILE_OPTIONS "-std=c++17;-fobjc-arc")
     target_link_libraries(engine_core PRIVATE "-framework AppKit")
@@ -359,6 +361,9 @@ if(KANGENGINE_BUILD_SMOKES)
         "${MAIN_DIR}/smokes/*.cpp")
     foreach(SMOKE_SOURCE IN LISTS KANGENGINE_SMOKE_SOURCES)
         get_filename_component(SMOKE_TARGET "${SMOKE_SOURCE}" NAME_WE)
+        if(SMOKE_TARGET STREQUAL "usd_layer_smoke" AND NOT USE_USD)
+            continue()
+        endif()
         if(SMOKE_TARGET MATCHES "^webgpu_" AND NOT USE_WEBGPU)
             continue()
         endif()
@@ -369,6 +374,9 @@ if(KANGENGINE_BUILD_SMOKES)
         endif()
         add_executable(${SMOKE_TARGET} "${SMOKE_SOURCE}")
         target_link_libraries(${SMOKE_TARGET} PRIVATE engine_core)
+        if(SMOKE_TARGET STREQUAL "mouse_selection_smoke")
+            target_include_directories(${SMOKE_TARGET} SYSTEM PRIVATE ${THIRDPARTY_DIR}/ImGuizmo)
+        endif()
         set_property(TARGET ${SMOKE_TARGET} PROPERTY FOLDER "smokes")
     endforeach()
 endif()
@@ -490,6 +498,12 @@ if(IS_PYTHON_LIB)
         PATTERN ".git" EXCLUDE
         PATTERN "external" EXCLUDE
     )
+    # Shader and UI asset edits do not trigger a module relink.
+    add_custom_target(sync_python_ui_assets
+        COMMAND "${Python_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/python/scripts/sync_ui_assets.py"
+            "${ASSETS_DIR}" "${PYTHON_ASSETS_DIR}"
+        VERBATIM)
+    add_dependencies(${PYTHON_MODULE_NAME} sync_python_ui_assets)
     # cmake --build build/release --target install
     install(DIRECTORY "${ASSETS_DIR}/" 
         DESTINATION "${PYTHON_ASSETS_DIR}"

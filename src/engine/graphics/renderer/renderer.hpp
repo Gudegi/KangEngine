@@ -107,7 +107,8 @@ class Renderer {
     void syncScene(const Scene::RenderSceneFrame& scene);
     void renderViews(Scene::SceneBackend* scene, const RenderViewBatch& batch);
     void syncFrame(Scene::SceneBackend* scene, const glm::mat4& view,
-                   const glm::mat4& projection);
+                   const glm::mat4& projection,
+                   const Scene::SceneEditorState* editor = nullptr);
     void prepareFrame(Camera& camera, UpAxis upAxis);
     void beginFrame();
     void renderScene(const glm::mat4& view, const glm::mat4& projection,
@@ -202,7 +203,8 @@ class Renderer {
     const std::vector<PointLight>& pointLights() const;
     void setSpotLights(std::vector<SpotLight> lights);
     const std::vector<SpotLight>& spotLights() const;
-    void syncSceneLights(Scene::SceneBackend* scene);
+    void syncSceneLights(Scene::SceneBackend* scene,
+                         const Scene::SceneEditorState* editor = nullptr);
     Backend::Framebuffer* shadowFbo();
     RenderHookHandle addRenderHook(RenderHookPhase phase,
                                    RenderHookCallback callback);

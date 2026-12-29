@@ -38,6 +38,8 @@ class ScenePhysicsPreview {
     ~ScenePhysicsPreview();
 
     bool active() const { return bool(_session); }
+    // Construction and destruction can both write poses without a live session.
+    bool ownsPoses() const { return active() || _changingSession; }
     PhysicsWorld* world() const;
     bool paused() const;
     bool running() const { return active() && !paused(); }
@@ -61,6 +63,7 @@ class ScenePhysicsPreview {
     FixedStepClock _clock;
     Factory _factory;
     std::unique_ptr<Session> _session;
+    bool _changingSession = false;
     std::string _error;
 };
 } // namespace Scene

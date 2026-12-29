@@ -15,7 +15,9 @@ class Preferences {
     static std::filesystem::path settingsPath(const char* filename);
     void beforeFrame();
     void menu();
+    void openWindow() { _open = true; }
     void draw();
+    bool closeWindow();
     std::vector<std::string> recentFiles() const;
     void rememberFile(const std::string& path);
     void clearRecentFiles() { store("recent_files", std::vector<std::string>{}); }

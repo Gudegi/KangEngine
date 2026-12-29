@@ -6,6 +6,7 @@
 #define _SCENE_PRIM_HPP_
 
 #include <glm/fwd.hpp>
+#include <functional>
 #include <glm/gtc/quaternion.hpp>
 #include <unordered_map>
 #include <string>
@@ -24,6 +25,7 @@
 namespace KE {
 
 class Material;
+class App;
 namespace Asset {
 struct RigidDesc;
 class SceneImport;
@@ -68,6 +70,10 @@ enum class ManipulationPolicy {
 // Scene Graph Node (USD Prim처럼)
 class Prim {
   private:
+    friend class ::KE::App;
+    // Editor history retains the original subtree, including inactive children.
+    std::unique_ptr<Prim> takeChild(Prim& child, size_t& index);
+    void restoreChild(std::unique_ptr<Prim>& child, size_t index);
     friend class TransformComponent;
     friend class ScenePhysicsSystem;
     friend class Asset::SceneImport;
@@ -82,6 +88,8 @@ class Prim {
     PrimType _type;
     Prim* _parent; // 부모 (소유하지 않음)
     uint64_t _structureVersion = 1;
+    // The owning App installs one observer for its current scene document.
+    const std::function<void(const Prim&)>* _editObserver = nullptr;
     std::vector<std::unique_ptr<Prim>> _children; // 자식들
     std::map<std::string, Prim*> _childrenMap;    // 빠른 탐색용
 
@@ -107,7 +115,6 @@ class Prim {
     ManipulationPolicy _manipulationPolicy = ManipulationPolicy::Inherit;
 
     void setAttributeValue(const Token& name, AttributeValue value);
-    const AttributeValue* findAttribute(const Token& name) const;
     void markStructureChanged();
     glm::mat4 computeRigidPose() const;
     void markWorldTransformDirtyRecursive();
@@ -129,7 +136,7 @@ class Prim {
     bool removeChild(const std::string& name);
     // Move within one scene and preserve world pose. Path-based consumers
     // must refresh their bindings after moving a subtree.
-    bool reparent(Prim& parent);
+    bool reparent(Prim& parent, std::optional<size_t> index = {});
     Prim* getChild(const std::string& name) const;
     Prim* getPrimAtPath(const std::string& path); // "/World/Cube" 경로로 탐색
     bool hasChildren() const;
@@ -151,6 +158,11 @@ class Prim {
     // Changes when descendants are added or removed; poses do not invalidate
     // membership.
     uint64_t structureVersion() const { return _structureVersion; }
+    void observeEdits(const std::function<void(const Prim&)>* observer);
+    void notifyEdit() const {
+        if (_editObserver)
+            (*_editObserver)(*this);
+    }
 
     // Mesh 데이터 (type == Mesh일 때만)
     void setMeshData(std::shared_ptr<MeshData> data);
@@ -348,6 +360,10 @@ class Prim {
         return hasAttribute(Token(name));
     }
 
+    // Borrowed values are valid until the attribute or its component changes.
+    const AttributeValue* findAttribute(const Token& name) const;
+    const auto& customAttributes() const { return _Attributes; }
+
     // Inspection snapshot; xform values remain owned by TransformComponent.
     std::unordered_map<Token, AttributeValue, Token::Hash> getAttributes() const;
     bool hasCustomAttributes() const { return !_Attributes.empty(); }
@@ -363,7 +379,10 @@ class Prim {
         return _manipulationPolicy;
     }
     void setManipulationPolicy(ManipulationPolicy policy) {
+        if (_manipulationPolicy == policy)
+            return;
         _manipulationPolicy = policy;
+        notifyEdit();
     }
     Prim* resolveManipulationTarget();
     const Prim* resolveManipulationTarget() const;

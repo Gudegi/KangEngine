@@ -54,11 +54,21 @@ struct PhysicsRuntime::State {
                 return &box;
         return nullptr;
     }
-    physx::PxRigidBody* selectedBody(const std::string& path) {
+    physx::PxRigidBody* selectedBody(const Scene::Prim& prim) {
+        const auto& path = prim.getPath();
         if (auto* box = selectedBox(path))
             return box->actor;
         auto it = linkByPath.find(path);
-        return it != linkByPath.end() ? robot.link(it->second) : nullptr;
+        if (it != linkByPath.end())
+            return robot.link(it->second);
+        // Picking maps visuals to links. A Scene Graph selection can name
+        // the body frame directly, including a link without its own mesh.
+        if (model) {
+            const auto binding = prim.getArticulationBindingComponent();
+            if (binding && binding->role() == Scene::ArticulationPrimRole::BodyFrame)
+                return robot.link(model->sourceFrames()[binding->bodyIndex()].bodyIndex);
+        }
+        return nullptr;
     }
 
     std::string impulsePath;
@@ -217,6 +227,16 @@ ImportedAsset PhysicsRuntime::load(const std::string& path) {
     return asset;
 }
 
+AssetScene& PhysicsRuntime::assets() const { return _state->assets; }
+
+bool PhysicsRuntime::hasRobot() const { return bool(_state->model); }
+
+void PhysicsRuntime::setVisible(Scene::Prim& prim, bool visible) {
+    prim.setVisible(visible);
+    // Publish inherited visibility even when the simulation is paused.
+    _state->poseChanged = true;
+}
+
 void PhysicsRuntime::pause() {
     _clock.setPaused(true);
     _clock.reset();
@@ -358,16 +378,14 @@ inspectBody(const physx::PxRigidBody* actor, int pickedShapeIdx) {
     return body;
 }
 
-void PhysicsRuntime::drawInspector(const std::string& selection,
+void PhysicsRuntime::drawInspector(Scene::Prim& prim,
                                    SceneColliders& display) {
-    auto* prim = _state->assets.scene.getPrimAtPath(selection);
-    auto* body = _state->selectedBody(selection);
-    if (!prim || (!body && selection != "/floor")) {
+    auto* body = _state->selectedBody(prim);
+    if (!body && prim.getPath() != "/floor") {
         display.clearInspection();
         return;
     }
-    drawBodyEditor(selection);
-    auto current = prim->getPhysicsInspectionComponent();
+    auto current = prim.getPhysicsInspectionComponent();
     auto info =
         current ? current->body() : inspectBody(body, display.pickedShapeIdx);
     std::optional<Scene::BodyMotion> motion;
@@ -375,22 +393,18 @@ void PhysicsRuntime::drawInspector(const std::string& selection,
         motion = Scene::BodyMotion{body->getMass(),
                                    pxToGlm(body->getLinearVelocity()),
                                    pxToGlm(body->getAngularVelocity())};
-    display.inspect(*prim, std::move(info), motion);
-    SceneWidgets::runtimeDetails(*prim);
+    display.inspect(prim, std::move(info), motion);
+    SceneWidgets::runtimeDetails(prim);
 }
 
-void PhysicsRuntime::drawBodyEditor(const std::string& selection) {
+bool PhysicsRuntime::drawBodyEditor(const std::string& selection) {
     auto& s = *_state;
     auto* box = s.selectedBox(selection);
-    if (!box)
-        return;
-    if (!_clock.isPaused()) {
-        ImGui::TextDisabled("Pause to edit this body.");
-        return;
-    }
+    if (!box || !paused())
+        return false;
     auto& actor = *box->actor;
-    ImGui::SeparatorText("Rigid body");
-    if (ImGui::Button("Reload body") || s.editedBox != selection) {
+    EditorWidgets::section("World transform");
+    if (s.editedBox != selection) {
         const auto pose = actor.getGlobalPose();
         s.position = pxToGlm(pose.p);
         s.rotation = glm::degrees(glm::eulerAngles(pxToGlm(pose.q)));
@@ -399,17 +413,17 @@ void PhysicsRuntime::drawBodyEditor(const std::string& selection) {
         s.mass = actor.getMass();
         s.editedBox = selection;
     }
-    constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
-    ImGui::DragFloat3("Position", &s.position.x, 0.01f, -1000, 1000, "%.2f",
-                      clamp);
-    ImGui::DragFloat3("Rotation (deg)", &s.rotation.x, 0.5f, -360, 360, "%.1f",
-                      clamp);
-    ImGui::DragFloat3("Linear (m/s)", &s.velocity.x, 0.01f, -100, 100, "%.2f",
-                      clamp);
-    ImGui::DragFloat3("Spin (rad/s)", &s.angularVelocity.x, 0.01f, -100, 100,
-                      "%.2f", clamp);
-    ImGui::DragFloat("Mass (kg)", &s.mass, 0.01f, 0.001f, 10000, "%.3f", clamp);
-    if (ImGui::Button("Apply body")) {
+    EditorWidgets::vector3("Translation", &s.position.x, SceneWidgets::positionSpeed, false, 1000);
+    EditorWidgets::vector3("Rotation (degrees)", &s.rotation.x, 0.5f, false, 360);
+    // A rigid pose cannot change the dimensions of the collision box.
+    glm::vec3 scale(1);
+    EditorWidgets::vector3("Scale", &scale.x, SceneWidgets::scaleSpeed, true);
+    EditorWidgets::section("Rigid body");
+    EditorWidgets::vector3("Linear velocity (m/s)", &s.velocity.x, 0.01f, false, 100);
+    EditorWidgets::vector3("Angular velocity (rad/s)", &s.angularVelocity.x, 0.01f, false, 100);
+    ImGui::DragFloat(EditorWidgets::fieldId("##Mass (kg)"), &s.mass,
+                     0.01f, 0.001f, 10000, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+    if (EditorWidgets::button("Apply body", "primary")) {
         pointer({}, false);
         _world->discardContacts({&actor});
         const glm::quat q(glm::radians(s.rotation));
@@ -423,6 +437,10 @@ void PhysicsRuntime::drawBodyEditor(const std::string& selection) {
         actor.setAngularVelocity(toPxVec3(s.angularVelocity));
         s.poseChanged = true;
     }
+    EditorWidgets::alignEnd(EditorWidgets::buttonWidth("Reload values"));
+    if (EditorWidgets::button("Reload values", "quiet"))
+        s.editedBox.clear();
+    return true;
 }
 
 // The standalone demo owns live actors, without authored rigid components.
@@ -430,7 +448,7 @@ void PhysicsRuntime::drawBodyEditor(const std::string& selection) {
 void PhysicsRuntime::drawInspection(SceneColliders& display,
                                     const glm::mat4& vp, ImVec2 origin,
                                     ImVec2 size,
-                                    const std::string& selection) const {
+                                    const Scene::Prim* selection) const {
     display.hasContacts = _world->contactReportsEnabled();
     if (!display.visible() || !_state || size.x <= 0 || size.y <= 0)
         return;
@@ -441,7 +459,7 @@ void PhysicsRuntime::drawInspection(SceneColliders& display,
                                true);
     if (display.staticVisible()) {
         // Limit the infinite plane outline to the visible floor mesh.
-        preview.tint(selection == "/floor" && display.pickedShapeIdx == 0
+        preview.tint(selection && selection->getPath() == "/floor" && display.pickedShapeIdx == 0
                          ? ColorType::YELLOW
                          : ColorType::PINK);
         const glm::vec4 corners[] = {
@@ -452,7 +470,7 @@ void PhysicsRuntime::drawInspection(SceneColliders& display,
             preview.line(vp * corners[0], vp * corners[2]);
     }
     const auto* selected =
-        display.pickedShapeIdx < 0 ? nullptr : _state->selectedBody(selection);
+        selection && display.pickedShapeIdx >= 0 ? _state->selectedBody(*selection) : nullptr;
     glm::vec4 weighted(0);
     auto drawBody = [&](const physx::PxRigidBody& body, bool robot) {
         const auto clip = vp * pxToMat4(body.getGlobalPose());
@@ -579,31 +597,33 @@ std::string PhysicsRuntime::pickCollider(SceneColliders& display,
 }
 
 void PhysicsRuntime::drawPanel(const std::string& selection) {
-    if (!ImGui::CollapsingHeader("PhysX CPU", ImGuiTreeNodeFlags_DefaultOpen))
+    if (!EditorWidgets::disclosure("PhysX CPU", "", true))
         return;
     auto& s = *_state;
     ImGui::TextUnformatted(paused() ? "Paused" : "Running");
     ImGui::Text("%.0f Hz   %u steps   %.2f s", StepHz, s.steps,
                 s.steps / StepHz);
     s.gravityChanged |=
-        ImGui::SliderFloat("Gravity Y", &s.gravity, -20, 10, "%.2f");
+        ImGui::SliderFloat(EditorWidgets::fieldId("##Gravity Y"), &s.gravity, -20, 10, "%.2f");
     if (s.model) {
-        if (ImGui::Checkbox("Fixed base", &_fixedBase))
+        if (EditorWidgets::option("Fixed base", &_fixedBase))
             reset(true);
         ImGui::Text("%d links / %d DOFs", s.robot.numLinks(),
                     s.robot.numDofs());
         if (!s.targets.empty()) {
-            ImGui::SliderInt("DOF", &s.joint, 0, int(s.targets.size() - 1));
-            ImGui::TextUnformatted(s.names[s.joint].c_str());
+            ImGui::SliderInt(EditorWidgets::fieldId("##DOF"), &s.joint, 0,
+                             int(s.targets.size() - 1));
+            EditorWidgets::hint(s.names[s.joint].c_str());
             auto [lo, hi] = s.limits[s.joint];
             if (!(lo < hi) || lo < -1000 || hi > 1000) {
                 lo = -3.14f;
                 hi = 3.14f;
             }
             s.driveChanged |=
-                ImGui::SliderFloat("PD target", &s.targets[s.joint], lo, hi);
+                ImGui::SliderFloat(EditorWidgets::fieldId("##PD target"),
+                                   &s.targets[s.joint], lo, hi);
             ImGui::BeginDisabled(!_clock.isPaused());
-            if (ImGui::Button("Apply joint pose")) {
+            if (EditorWidgets::button("Apply joint pose", "primary", -1)) {
                 pointer({}, false);
                 const auto& links = s.robot.links();
                 _world->discardContacts({links.begin(), links.end()});
@@ -640,7 +660,7 @@ void PhysicsRuntime::drawPanel(const std::string& selection) {
         }
         ImGui::EndDisabled();
     }
-    ImGui::TextWrapped("Shift + drag a body to pull. Pause to edit its pose.");
+    EditorWidgets::hint("Shift + drag a body to pull. Pause to edit its pose.");
 }
 
 } // namespace KE::Web

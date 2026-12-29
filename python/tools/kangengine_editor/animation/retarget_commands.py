@@ -13,6 +13,8 @@ from kangengine._edit_history import EditHistory
 from kangengine.animation.retarget.ik_profile import _auxiliary_from_dict, _mapping_from_dict
 
 from ..commands import Command, Rejected
+from .retarget_joints import auto_map_joints
+from .retarget_pose import align_arms
 
 
 class RetargetEdits:
@@ -99,24 +101,33 @@ class AngleEdits(RetargetEdits):
     name = "Angle"
     edit = "retarget.angle.calibrate"
     label = "Edit calibration"
+    _pose_maps = ("source_retarget_local_wxyz", "target_retarget_local_wxyz")
 
     @staticmethod
     def measure(state):
         config = state.config
         return sum(getsizeof(data) + sum(map(getsizeof, data.values())) for data in (
-            config.joint_map, config.source_bind_local_wxyz, config.target_bind_local_wxyz
+            config.joint_map, config.source_retarget_local_wxyz, config.target_retarget_local_wxyz
         ))
 
     def operations(self):
+        pose = Command(
+            "Edit retarget pose", dict(side="source or target", joint="name", rotation_wxyz="local WXYZ"),
+            self._pose, True,
+        )
         return {
             "retarget.angle.map_joint": Command(
                 "Map joint", dict(source_joint="name", target_joint="name or null to remove"),
                 self._map, True,
             ),
-            "retarget.angle.set_bind": Command(
-                "Edit bind pose", dict(side="source or target", joint="name", rotation_wxyz="local WXYZ"),
-                self._bind, True,
+            "retarget.angle.auto_map": Command("Auto-map joints", {}, self._auto_map, True),
+            "retarget.angle.set_retarget_pose": pose,
+            "retarget.angle.align_pose": Command(
+                "Align retarget pose", dict(pose="T or A", side="source, target or both (default)"),
+                self._align_pose, True,
             ),
+            # Recorded commands from older editors also set the calibration.
+            "retarget.angle.set_bind": pose,
             "retarget.angle.set_calibration": Command(
                 "Calibrate rigs", dict(source_bind_root="XYZ?", target_bind_root="XYZ?",
                                        facing="target WXYZ?", output_coordinate_system="name?"),
@@ -165,13 +176,20 @@ class AngleEdits(RetargetEdits):
         config.joint_map = _mapped_joints(config.joint_map, source_joint, target_joint)
         return replace(state, config=config)
 
-    def _bind(self, state, *, side, joint, rotation_wxyz):
+    def _auto_map(self, state):
+        config = copy(state.config)
+        config.joint_map = auto_map_joints(
+            self.tool.source_edit.names, self.tool.target_edit.names, config.joint_map
+        )
+        return replace(state, config=config)
+
+    def _pose(self, state, *, side, joint, rotation_wxyz):
         from .angle_retarget_editor import _quat_tuple
         from .motion_commands import _vector
 
         if side not in ("source", "target"):
             raise ValueError("Expected source or target")
-        key = side + "_bind_local_wxyz"
+        key = side + "_retarget_local_wxyz"
         rotations = getattr(state.config, key).copy()
         if joint not in rotations:
             raise ValueError("Unknown joint")
@@ -187,6 +205,23 @@ class AngleEdits(RetargetEdits):
             ).tolist())
         config = copy(state.config)
         setattr(config, key, rotations)
+        return replace(state, config=config)
+
+    def _align_pose(self, state, *, pose, side="both"):
+        if pose not in ("T", "A") or side not in ("source", "target", "both"):
+            raise ValueError("Expected pose T or A and side source, target or both")
+
+        # Resolve both changes against the same snapshot before touching either rig.
+        config = copy(state.config)
+        if side in ("source", "both"):
+            config.source_retarget_local_wxyz = align_arms(
+                self.tool.source_edit, config.source_retarget_local_wxyz, config.joint_map, pose
+            )
+        if side in ("target", "both"):
+            reverse = {target: source for source, target in config.joint_map.items()}
+            config.target_retarget_local_wxyz = align_arms(
+                self.tool.target_edit, config.target_retarget_local_wxyz, reverse, pose
+            )
         return replace(state, config=config)
 
     def _calibrate(self, state, *, source_bind_root=None, target_bind_root=None,
@@ -205,7 +240,7 @@ class AngleEdits(RetargetEdits):
         if facing is None:
             return state
         state = replace(state, facing=_quat_tuple(ke.Quat(*_vector(facing, 4))))
-        return self._bind(state, side="target", joint=self.tool.target_edit.tree.node_name(0),
+        return self._pose(state, side="target", joint=self.tool.target_edit.tree.node_name(0),
                           rotation_wxyz=state.root_rotation)
 
     def _scale(self, state, *, side, scale):
@@ -221,10 +256,7 @@ class AngleEdits(RetargetEdits):
     def install(self, state):
         if self.tool._result_config != state.config:
             self.tool._invalidate_result()
-        if state is self._live:
-            self._live = None
-        else:
-            self.restore(state, previous=self.doc.history.state)
+        self.restore(state, previous=self.doc.history.state)
 
     def restore(self, state, *, previous=None):
         tool, config = self.tool, state.config
@@ -232,7 +264,14 @@ class AngleEdits(RetargetEdits):
         current.source_profile_path = tool.config.source_profile_path
         current.target_profile_path = tool.config.target_profile_path
         tool.config = current
-        tool._calibration_dirty = config != self.saved_config()
+        if previous and previous.config.joint_map != config.joint_map:
+            tool.status = ""
+            # Follow the selected row through automatic pairing and history navigation.
+            if tool.selected_side == "A":
+                tool._select_source(tool.selected_source_joint)
+        if state is self._live:
+            # Gizmo and reset actions have already updated the scene handles.
+            return
 
         # Mapping edits leave both rigs and the camera alignment untouched.
         if previous is None or previous.config.source_profile != config.source_profile:
@@ -240,19 +279,19 @@ class AngleEdits(RetargetEdits):
         tool.target_coordinates = ke.utils.CoordinateSystem(config.target_profile.coordinate_system)
         tool.output_coordinates = ke.utils.CoordinateSystem(config.output_coordinate_system)
         for side, rig in (("source", tool.source_edit), ("target", tool.target_edit)):
-            bind = side + "_bind_local_wxyz"
+            pose = side + "_retarget_local_wxyz"
             root = side + "_bind_root"
             scale = getattr(state, side + "_scale")
-            rotations = getattr(config, bind)
+            rotations = getattr(config, pose)
             facing_changed = side == "target" and (previous is None or state.facing != previous.facing)
-            bind_changed = previous is None or rotations != getattr(previous.config, bind)
+            pose_changed = previous is None or rotations != getattr(previous.config, pose)
             root_changed = previous is None or getattr(config, root) != getattr(previous.config, root)
             scale_changed = previous is None or scale != getattr(previous, side + "_scale")
-            if not (facing_changed or bind_changed or root_changed or scale_changed):
+            if not (facing_changed or pose_changed or root_changed or scale_changed):
                 continue
             if facing_changed:
                 rig.root_prim.set_local_quat_wxyz(ke.Quat(*state.facing))
-            if bind_changed or facing_changed:
+            if pose_changed or facing_changed:
                 if side == "target":
                     rotations = rotations.copy()
                     rotations[rig.tree.node_name(0)] = state.root_rotation
@@ -265,7 +304,7 @@ class AngleEdits(RetargetEdits):
             tool.preview_needs_rebuild = True
 
     def describe(self, before, after):
-        for key in ("joint_map", "source_bind_local_wxyz", "target_bind_local_wxyz"):
+        for key in ("joint_map", *self._pose_maps):
             old, new = getattr(before.config, key), getattr(after.config, key)
             if old != new:
                 for name in sorted(old.keys() | new.keys()):
@@ -279,9 +318,10 @@ class AngleEdits(RetargetEdits):
     def inspect(self, state, offset, limit):
         config = state.config
         return dict(
-            joint_map=dict(islice(config.joint_map.items(), offset, offset + limit)),
-            source_bind_local_wxyz=dict(islice(config.source_bind_local_wxyz.items(), offset, offset + limit)),
-            target_bind_local_wxyz=dict(islice(config.target_bind_local_wxyz.items(), offset, offset + limit)),
+            **{
+                key: dict(islice(getattr(config, key).items(), offset, offset + limit))
+                for key in ("joint_map", "source_bind_local_wxyz", "target_bind_local_wxyz", *self._pose_maps)
+            },
             output_coordinate_system=config.output_coordinate_system, root_rotation=state.root_rotation,
             source_scale=state.source_scale, target_scale=state.target_scale, facing=state.facing,
             source_bind_root=config.source_bind_root, target_bind_root=config.target_bind_root,
@@ -378,7 +418,7 @@ class RobotEdits(RetargetEdits):
         else:
             self.tool._validate_profile(state.config)
             self.restore(state)
-        self.tool._sync_solution()
+        self.tool._sync_solution(self.tool._solution_range())
 
     def restore(self, state):
         from .ik_retarget_editor import _CONFIG_FIELDS, _config_values

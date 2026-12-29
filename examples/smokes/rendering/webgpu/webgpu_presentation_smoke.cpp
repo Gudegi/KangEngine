@@ -69,12 +69,25 @@ void waitForIconified(GLFWwindow* window, bool iconified) {
 
 #ifdef __APPLE__
 // A 120 Hz callback can be timely when delivered and slightly late when consumed.
+using KE::detail::canConsumeDisplayTarget;
+using KE::detail::nextDisplayStart;
+constexpr double period = 1.0 / 120.0;
 constexpr double firstTarget = 10.0;
-constexpr double nextTarget = firstTarget + 1.0 / 120.0;
-static_assert(KE::detail::canConsumeDisplayTarget(firstTarget, 0.0, firstTarget - 0.00008));
-static_assert(KE::detail::canConsumeDisplayTarget(nextTarget, firstTarget, nextTarget + 0.00039));
-static_assert(!KE::detail::canConsumeDisplayTarget(nextTarget, nextTarget, nextTarget + 0.00039));
-static_assert(!KE::detail::canConsumeDisplayTarget(firstTarget, 0.0, nextTarget));
+constexpr double nextTarget = firstTarget + period;
+static_assert(canConsumeDisplayTarget(firstTarget, 0.0, firstTarget - 0.00008, 0.0));
+static_assert(canConsumeDisplayTarget(nextTarget, firstTarget, nextTarget + 0.00039, nextTarget));
+static_assert(!canConsumeDisplayTarget(nextTarget, nextTarget, nextTarget + 0.00039, nextTarget));
+static_assert(!canConsumeDisplayTarget(firstTarget, 0.0, nextTarget, 0.0));
+static_assert(!canConsumeDisplayTarget(nextTarget, firstTarget, firstTarget, nextTarget));
+static_assert(canConsumeDisplayTarget(nextTarget, firstTarget, nextTarget - 0.0005, nextTarget));
+
+// A slight delay preserves phase, a missed frame resets it, and a display
+// without an interval still needs an actual tick for every frame.
+static_assert(nextDisplayStart(0.0, firstTarget, period) == nextTarget);
+static_assert(nextDisplayStart(firstTarget, firstTarget + 0.001, period) == nextTarget);
+static_assert(nextDisplayStart(firstTarget, nextTarget, period) == nextTarget + period);
+static_assert(nextDisplayStart(firstTarget, firstTarget, 0.0) == 0.0);
+static_assert(nextDisplayStart(0.0, firstTarget, 1.0 / 60.0) == firstTarget + 1.0 / 60.0);
 
 class PacingApp final : public App {
     void postRender() override {

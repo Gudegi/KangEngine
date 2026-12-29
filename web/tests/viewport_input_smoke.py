@@ -149,13 +149,13 @@ def validate(page, output, url):
     drag("left", 100)
     assert page.camera()[0] < 0
     reset()
-    page.gesture(1178, 52)
+    page.layout("Editor")
     page.gesture(1030, 365)  # Renderer Debug
     camera = page.camera()
     # The slider owns the gesture even while crossing into the scene.
-    drag("left", -400, x=1050, y=611, wheel=True)
+    drag("left", -400, x=1170, y=707, wheel=True)
     assert page.camera() == camera
-    drag("left", -115, x=1030, y=587, dy=-354)  # Release over +X
+    drag("left", -260, x=1160, y=672, dy=-456)  # Release over +X
     page.settle()
     assert page.camera() == camera and not page.evaluate("viewer.pickCompleted")
     page.gesture(370, 420)
@@ -163,14 +163,14 @@ def validate(page, output, url):
     key("Escape", "Escape")
     assert not page.evaluate("viewer.selectionVisible")
     picks = page.evaluate("viewer.pickCompleted")
-    page.gesture(915, 233)  # Positive X on the view gizmo
+    page.gesture(900, 217)  # Positive X on the view gizmo
     for _ in range(5):
         page.settle()
         if page.camera()[0] > 5.99:
             break
     assert page.camera()[0] > 5.99 and page.evaluate("viewer.pickCompleted") == picks
     reset()
-    page.gesture(1060, 101)  # Scene filter
+    page.gesture(1060, 89)  # Scene filter
     camera = page.camera()
     key("KeyW", "w")
     key("KeyH", "h")
@@ -195,15 +195,15 @@ def validate(page, output, url):
         page.call("Browser.setDownloadBehavior", behavior="allow", downloadPath=tmp)
         key("KeyT", "t")
         with Image.open(wait_file(Path(tmp) / "viewport.png")) as capture:
-            assert capture.size == (1280, 720)
+            assert capture.size == (1280, 790)
             assert np.asarray(capture).std() > 1
 
     # Cover the axis widget with the floating panel's Background Color field.
     page.gesture(1030, 365)
-    drag("left", -146, x=1034, y=367, dy=-258)
+    drag("left", -237, x=1034, y=367, dy=-289)
     before_color = page.screenshot(output / "floating.png").getpixel((275, 305))
     camera = page.camera()
-    page.gesture(896, 234, 59)
+    page.gesture(900, 217, 59)
     after_color = page.screenshot(output / "color-edit.png").getpixel((275, 305))
     assert before_color != after_color, "Background Color did not change"
     assert page.camera() == camera, "The covered view gizmo rotated the camera"

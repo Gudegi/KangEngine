@@ -44,7 +44,7 @@ class Document:
     """Prepare candidates without side effects, then install a successful evaluation."""
 
     def __init__(self, name, history, commands, *, prepare=None, install=None,
-                 busy=None, cancel=None, describe=None, inspect=None):
+                 busy=None, cancel=None, describe=None, inspect=None, sync=None):
         self.name = name
         self.id = uuid4().hex
         self.history = history
@@ -55,6 +55,7 @@ class Document:
         self.cancel = cancel
         self.describe = describe
         self.inspect = inspect
+        self.sync = sync
         self.session = None
 
     @property
@@ -110,10 +111,15 @@ class Commands:
         self._event_id = 0
 
     def open(self, name, state, commands, **options):
-        self.close(name)
         history = state if isinstance(state, EditHistory) else EditHistory(state)
-        doc = Document(name, history, commands, **options)
-        self.documents[name] = doc
+        return self.attach(Document(name, history, commands, **options))
+
+    def attach(self, doc):
+        """Transfer a prepared document without rebuilding its command bindings."""
+        if doc.session is not None:
+            doc.session.close(doc.name)
+        self.close(doc.name)
+        self.documents[doc.name] = doc
         doc.session = self
         self.record(doc, "file.open", "opened")
         return doc
@@ -163,6 +169,15 @@ class Commands:
         gap = bool(self._events and after < self._events[0][1]["event_id"] - 1)
         cursor = events[-1]["event_id"] if len(events) == limit else self._event_id
         return dict(events=deepcopy(events), gap=gap, cursor=cursor, latest=self._event_id)
+
+    def start_file_job(self, command, *, request_id=None, **fields):
+        """Remote requests already emit an event through command dispatch."""
+        if request_id:
+            fields.update(origin="mcp", request_id=request_id)
+        job = self.start_job(command, job_id=uuid4().hex, **fields)
+        if not request_id:
+            self.record(self.documents.get("Scene"), **job)
+        return job
 
     def start_job(self, command, *, status="running", **fields):
         job = dict(command=command, status=status, **fields)
@@ -262,6 +277,9 @@ class Commands:
         try:
             if doc is None or (origin == "mcp" and not doc.exposed):
                 raise Rejected("STALE_DOCUMENT", "Document is closed")
+            # Native edits can advance the revision and invalidate redo entries.
+            if doc.sync:
+                doc.sync()
             history = doc.history
             fields["previous_revision"] = history.revision
             if expected_revision is not None and expected_revision != history.revision:
@@ -326,8 +344,12 @@ class Commands:
                     raise Rejected("UNAVAILABLE", f"Command unavailable: {name}")
                 if operation.kind == "internal" and origin != "ui":
                     raise Rejected("UNAVAILABLE", "Only the owning tool can commit previews")
-                if batch and (operation.kind in _ACTION_STATUS or operation.kind == "job"):
+                if batch and (operation.kind in _ACTION_STATUS or operation.kind in ("job", "file")):
                     raise ValueError("Only edits can run in a batch")
+                if operation.kind == "file":
+                    # ProjectFiles owns the job and emits its terminal event.
+                    fields.update(operation.apply(origin, fields["request_id"], h.revision, item["args"]))
+                    return "started"
                 if operation.kind in _ACTION_STATUS:
                     # These actions leave the authored state and redo stack intact.
                     fields.update(operation.apply(origin, **item["args"]))

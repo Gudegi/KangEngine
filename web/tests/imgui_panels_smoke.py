@@ -110,54 +110,40 @@ def validate(app, page, root, output, build):
     assert not app.is_simulation_paused()
     app.enable_scene_controls(reset=app.reset_scene)
     pump("window.panelReply?.state?.mode === 1")
+    click(702, 17)  # The left dock starts folded on the 800px canvas.
     page.screenshot(output / "available.png")
-    # Fixed coordinates refer to ImGui widgets in the 800px test viewport.
-    click(85, 154)
+    click(63, 142)
     pump("window.panelReply?.state?.mode === 2")
-    click(357, 52)  # Pause, Step and Stop are in the main menu bar.
+    click(702, 17)
+    click(348, 17)  # Pause, Step and Stop are in the main menu bar.
     pump("window.panelReply?.state?.paused === true")
     paused_ticks = app.ticks
     for _ in range(4):
         app.update_and_draw()
     assert app.ticks == paused_ticks
-    click(385, 52)
+    click(388, 17)
     pump(lambda: app.ticks > paused_ticks)
     assert app.ticks == paused_ticks + 1, (paused_ticks, app.ticks)
-    click(441, 52)  # Stop restores the initial paused state.
+    click(468, 17)  # Stop restores the initial paused state.
     pump(lambda: bool(app.reset_threads))
     assert app.ticks == 0 and app.is_simulation_paused()
     assert app.reset_threads == [threading.get_ident()]
     page.screenshot(output / "controlled.png")
     camera_before = page.camera()
-    click(680, 100)
-    for letter in "cube":
-        page.call(
-            "Input.dispatchKeyEvent",
-            type="keyDown",
-            key=letter,
-            code="Key" + letter.upper(),
-            text=letter,
-        )
-        settle()
-        page.call(
-            "Input.dispatchKeyEvent",
-            type="keyUp",
-            key=letter,
-            code="Key" + letter.upper(),
-        )
-    settle()
+    click(680, 87)
+    page.type_text("cube")
     page.screenshot(output / "filtered.png")
-    click(605, 168)
+    click(605, 151)
     # The control reply and the frame displaying it arrive independently.
     pump("window.panelReply?.state?.selected === '/cube' && viewer.selectionVisible")
     assert app.get_selection().prim.get_path() == "/cube"
-    click(539, 168)
+    click(770, 151)
     pump(
         "window.panelReply?.state?.prims.some(p => p.path === '/cube' && !p.visible)"
         " && !viewer.selectionVisible"
     )
     assert not cube.prim.is_visible() and cube.prim.is_active()
-    click(539, 168)
+    click(770, 151)
     pump(
         "window.panelReply?.state?.prims.some(p => p.path === '/cube' && p.visible)"
         " && viewer.selectionVisible"
@@ -228,7 +214,7 @@ def validate(app, page, root, output, build):
     settle()
     page.screenshot(output / "hidpi.png")
     # The same CSS coordinates must still reach ImGui after framebuffer scaling.
-    click(85, 154)
+    click(63, 142)
     pump("window.panelReply?.state?.mode === 2")
     assert not page.errors, page.errors
     return {

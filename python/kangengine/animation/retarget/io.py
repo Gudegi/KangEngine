@@ -14,6 +14,10 @@ if TYPE_CHECKING:
     from ..coordinates import CoordinateSystem
 
 
+def _default_scale(path: str | Path) -> float:
+    return 0.01 if Path(path).suffix.lower() == ".fbx" else 1.0
+
+
 def _source_options(path, profile, pair_scale):
     from ... import asset
 

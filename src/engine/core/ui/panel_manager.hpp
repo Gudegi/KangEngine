@@ -9,6 +9,9 @@
 #include "imgui_impl_glfw.h"
 #include "editor_theme.hpp"
 #include "panel_layout.hpp"
+#ifdef __APPLE__
+#include "engine/core/window/mac_editor.hpp"
+#endif
 #include "engine/graphics/backend/base/graphics_device.hpp"
 
 namespace KE {
@@ -16,7 +19,7 @@ class ImGuiRhiRenderer;
 
 class PanelManager : public PanelLayout {
   private:
-    EditorTheme _theme = editorThemes[0];
+    EditorTheme _theme = editorThemes[brandThemeIndex];
     float _fontSize;
     float _fontDensity = 1.0f;
     float _dpiScale = 1.0f;
@@ -51,9 +54,15 @@ class PanelManager : public PanelLayout {
     ImTextureID textureId(Backend::Texture* texture);
     void shutdown();
     void applyAppearance(int theme, float scale, float fontSize);
+#ifdef __APPLE__
+    void syncMacWindow(GLFWwindow* window, bool projectMenus);
+    std::unique_ptr<MacEditor> macEditor;
+#endif
     bool showTooltips = true;
 
-    int defaultFontSize() const { return hasWorkspace() ? 16 : int(panelFontSize); }
+    int defaultFontSize(int theme) const {
+        return hasWorkspace() && !editorThemes[theme].brand ? 16 : int(panelFontSize);
+    }
     float getFontSize() const { return _fontSize; }
 
     void setFontSize(float fontSize) { _fontSize = fontSize; }

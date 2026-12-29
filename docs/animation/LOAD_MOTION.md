@@ -49,8 +49,9 @@ independently. Use the same target axes for both files and any external skeleton
 See [FBX mesh](../scene_rendering/LOAD_ASSETS.md#fbx-mesh) for unit overrides
 and missing metadata.
 
-Use `load_skeleton()` when only the hierarchy is needed. Use `parse()` when
-import diagnostics or source metadata are also needed:
+Use `load_skeleton()` for the hierarchy. For the FBX bind pose, pass
+`bind_pose=True` to `load_skeleton()` or `load_skeleton_async()`.
+Use `parse()` when import diagnostics or source metadata are also needed.
 
 ```python
 result: ke.asset.BVHImportResult = ke.asset.BVHLoader.parse(

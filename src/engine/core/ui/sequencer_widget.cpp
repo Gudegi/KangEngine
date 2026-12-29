@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <string>
+#include <cstring>
 
 namespace KE::UI {
 #ifndef IMGUI_DEFINE_MATH_OPERATORS
@@ -32,7 +32,7 @@ PlaybackAction playbackButtons(bool playing, bool& loop, float playWidth,
     if (EditorWidgets::button("Reset", "quiet", 0, "Return to the first frame"))
         action = PlaybackAction::Reset;
     EditorWidgets::sameLineIfFits(EditorWidgets::checkboxWidth("Loop"));
-    ImGui::Checkbox("Loop", &loop);
+    EditorWidgets::checkbox("Loop", &loop);
     return action;
 }
 
@@ -74,29 +74,15 @@ std::optional<int> TimelineShortcuts::read(int current, int last,
     return ImClamp(current + stepOffset, 0, last);
 }
 
-static std::string ellipsizeText(const char* text, float maxWidth) {
-    if (!text || maxWidth <= 0.0f)
-        return "";
-    if (ImGui::CalcTextSize(text).x <= maxWidth)
-        return text;
-
-    constexpr const char* ellipsis = "...";
-    const float ellipsisWidth = ImGui::CalcTextSize(ellipsis).x;
-    if (ellipsisWidth > maxWidth)
-        return "";
-
-    const std::string source(text);
-    size_t lo = 0;
-    size_t hi = source.size();
-    while (lo < hi) {
-        const size_t mid = (lo + hi + 1) / 2;
-        const std::string candidate = source.substr(0, mid) + ellipsis;
-        if (ImGui::CalcTextSize(candidate.c_str()).x <= maxWidth)
-            lo = mid;
-        else
-            hi = mid - 1;
-    }
-    return source.substr(0, lo) + ellipsis;
+static void drawLegendLabel(ImDrawList* draw, ImVec2 pos, float width,
+                            ImU32 color, const char* text) {
+    if (!text || width <= 0)
+        return;
+    const float right = pos.x + width;
+    ImGui::PushStyleColor(ImGuiCol_Text, color);
+    ImGui::RenderTextEllipsis(draw, pos, {right, pos.y + ImGui::GetFontSize()},
+                              right, right, text, text + std::strlen(text), nullptr);
+    ImGui::PopStyleColor();
 }
 
 static bool SequencerAddDelButton(ImDrawList* draw_list, ImVec2 pos,
@@ -295,6 +281,7 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
     bool ret = false;
     sequence->contactRow = -1;
     sequence->activeKeyTrack = -1;
+    sequence->viewEdited = false;
     sequence->keyTrackPressed = false;
     sequence->requestedLoop.reset();
     sequence->requestedFocus.reset();
@@ -345,7 +332,9 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
         canvas_size.y < (contactCount + curveRows + chromeRows) * itemHeight;
     const float contactStep = compactContacts ? itemHeight * 0.5f : float(itemHeight);
     const float contactHeight = contactCount * contactStep;
-    const bool footer = config.fitToggle && canvas_size.y >=
+    const auto& theme = editorTheme();
+    const bool footer = config.fitToggle &&
+        (!theme.brand || config.dragStatus || config.editRange || config.loopRange) && canvas_size.y >=
         (minimumRows + 3) * itemHeight + config.childBottomPadding + contactHeight;
     if (footer)
         canvas_size.y -= itemHeight;
@@ -375,7 +364,8 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
             ImVec2(handleX + handleWidth * 0.5f, canvas_pos.y + canvas_size.y));
         const ImVec2 cursorBeforeResize = ImGui::GetCursorScreenPos();
         ImGui::SetCursorScreenPos(resizeRect.Min);
-        ImGui::InvisibleButton("legendResize", resizeRect.GetSize());
+        // The divider spans both the ruler and the scrollable track child.
+        ImGui::InvisibleButton("legendResize", resizeRect.GetSize(), ImGuiButtonFlags_FlattenChildren);
         legendResizeHovered = ImGui::IsItemHovered();
         legendResizeHeld = ImGui::IsItemActive();
         ImGui::SetCursorScreenPos(cursorBeforeResize);
@@ -454,6 +444,7 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
             framePixelWidth * std::pow(1.25f, io.MouseWheel), fit, maxWidth);
         *firstFrame = anchor - int(pixel / framePixelWidth);
         *config.fitToggle = framePixelWidth <= fit;
+        sequence->viewEdited = true;
     }
     const float minWidth = config.fitToggle ? fit :
         (config.fitToContent ? 1e-4f : config.minFramePixelWidth);
@@ -472,30 +463,29 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
             storage->SetInt(panId, *firstFrame);
         const float dx = io.MousePos.x - io.MouseClickedPos[2].x;
         *firstFrame = storage->GetInt(panId, *firstFrame) - int(dx / framePixelWidth);
+        sequence->viewEdited = true;
     }
     frameCount = sequence->GetFrameMax() - sequence->GetFrameMin();
-    if (interactive && currentFrame && !*config.fitToggle) {
-        const auto lastCursor = ImGui::GetID("##lastCursor");
-        if (storage->GetInt(lastCursor, *currentFrame) != *currentFrame &&
-            (*currentFrame < *firstFrame || *currentFrame >= *firstFrame + visibleFrameCount) &&
-            !io.MouseDown[0] && !io.MouseDown[2] && !io.MouseWheel)
-            *firstFrame = *currentFrame - visibleFrameCount / 2;
-        storage->SetInt(lastCursor, *currentFrame);
+    if (interactive && currentFrame && config.cursorMoved && !*config.fitToggle &&
+        (*currentFrame < *firstFrame || *currentFrame >= *firstFrame + visibleFrameCount) &&
+        !io.MouseDown[0] && !io.MouseDown[2] && !io.MouseWheel) {
+        *firstFrame = *currentFrame - visibleFrameCount / 2;
+        sequence->viewEdited = true;
     }
     if (firstFrame)
         *firstFrame = ImClamp(*firstFrame, sequence->GetFrameMin(),
             sequence->GetFrameMin() + ImMax(0, total - visibleFrameCount));
 
     const int firstFrameUsed = firstFrame ? *firstFrame : 0;
-    const auto& theme = editorTheme();
-    const auto ruler = ImGui::GetColorU32(ImGuiCol_Button);
+    const auto ruler = ImGui::GetColorU32(theme.brand ? ImGuiCol_WindowBg : ImGuiCol_Button);
     const auto tick = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-    const auto grid = ImGui::GetColorU32(ImGuiCol_Separator, 0.65f);
+    const auto grid = ImGui::GetColorU32(ImGuiCol_Separator, theme.brand ? .38f : .65f);
     const auto marker = ImGui::GetColorU32(theme.onColor);
-    const auto accent = ImGui::GetColorU32(theme.warning);
+    const auto accent = ImGui::GetColorU32(theme.brand ? theme.primary : theme.warning);
+    const float collapseWidth = theme.brand ? BrandStyle::icon * 1.5f * panelScale() : 24.f;
     if (expanded && !*expanded) {
         ImGui::InvisibleButton(
-            "canvas", ImVec2(canvas_size.x - canvas_pos.x, (float)itemHeight));
+            "canvas", ImVec2(canvas_size.x, (float)itemHeight));
         draw_list->AddRectFilled(
             canvas_pos,
             ImVec2(canvas_size.x + canvas_pos.x, canvas_pos.y + itemHeight),
@@ -503,7 +493,7 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
         char tmps[512];
         ImFormatString(tmps, IM_ARRAYSIZE(tmps), sequence->GetCollapseFmt(),
                        frameCount, sequenceCount);
-        draw_list->AddText(ImVec2(canvas_pos.x + 26, canvas_pos.y + 2),
+        draw_list->AddText(ImVec2(canvas_pos.x + collapseWidth, canvas_pos.y + (itemHeight - ImGui::GetFontSize()) * .5f),
                            ImGui::GetColorU32(ImGuiCol_Text), tmps);
     } else {
         // Shows the bottom timeline viewport bar used for panning and zooming.
@@ -651,8 +641,18 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
         const FrameTrack row{topRect.Min.x, contentMin.y, contentHeight,
                              framePixelWidth, firstFrameUsed};
         int step = 1;
-        while (step * framePixelWidth * 10 < config.minTickSpacing)
-            step *= 2;
+        // Keep labels on round frame numbers as the user zooms.
+        if (theme.brand) {
+            while (step * framePixelWidth * 50 < config.minTickSpacing)
+                step *= 10;
+            if (step * framePixelWidth * 20 < config.minTickSpacing)
+                step *= 5;
+            else if (step * framePixelWidth * 10 < config.minTickSpacing)
+                step *= 2;
+        } else {
+            while (step * framePixelWidth * 10 < config.minTickSpacing)
+                step *= 2;
+        }
         const int firstTick = firstFrameUsed - firstFrameUsed % step;
         const int lastTick = firstFrameUsed + ImMin(frameMax - firstFrameUsed, visibleFrameCount);
         const auto text = ImGui::GetColorU32(ImGuiCol_Text);
@@ -665,8 +665,8 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
             if (!compactContacts || i == 0) {
                 const float height = compactContacts ? contactHeight : contactStep;
                 const char* title = compactContacts ? "Contacts" : label.c_str();
-                draw_list->AddText({canvas_pos.x + pad, y + (height - ImGui::GetFontSize()) * 0.5f},
-                                   text, ellipsizeText(title, legendWidth - 2 * pad).c_str());
+                drawLegendLabel(draw_list, {canvas_pos.x + pad, y + (height - ImGui::GetFontSize()) * .5f},
+                                legendWidth - 2 * pad, text, title);
             }
             draw_list->PushClipRect({lane.x, y}, {right, y + contactStep}, true);
             draw_list->AddRectFilled({lane.x, y}, {right, y + contactStep}, ruler);
@@ -694,52 +694,57 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
             }
             draw_list->PopClipRect();
         }
+        const float cursorX = currentFrame ? row.xAt(*currentFrame + .5) : 0.f;
+        char cursorLabel[16];
+        ImFormatString(cursorLabel, IM_ARRAYSIZE(cursorLabel), "%d", currentFrame ? *currentFrame : 0);
+        const float cursorPadding = theme.brand ? 2 * pad : pad;
+        const float cursorLabelWidth = ImGui::CalcTextSize(cursorLabel).x + 2 * cursorPadding;
+        const float cursorLeft = ImMax(topRect.Min.x, ImMin(cursorX - cursorLabelWidth * .5f,
+                                                            topRect.Max.x - cursorLabelWidth));
+        const bool showCursor = currentFrame && firstFrame && *currentFrame >= firstFrameUsed &&
+                                *currentFrame <= frameMax && cursorX <= topRect.Max.x;
+        const float tickTop = theme.brand ? ImMax(0.f, (itemHeight - ImGui::GetFontSize() - 2 * pad) * .5f) : 0.f;
         float lastLabel = topRect.Min.x;
         draw_list->PushClipRect(topRect.Min, topRect.Max, true);
         for (int64_t i = firstTick; i <= lastTick; i += step) {
             const float x = row.xAt(i + 0.5);
             const bool major = i % (step * 10) == 0;
             const float length = major ? 0.36f : i % (step * 5) ? 0.14f : 0.24f;
-            draw_list->AddLine({x, topRect.Max.y - length * itemHeight}, {x, topRect.Max.y}, tick);
+            const float tickSize = theme.brand ? ImMin(2 * pad, length * itemHeight) : length * itemHeight;
+            const auto ink = theme.brand && !major ? ImGui::GetColorU32(ImGuiCol_TextDisabled, .45f) : tick;
+            draw_list->AddLine({x, topRect.Max.y - tickSize}, {x, topRect.Max.y}, ink);
             if (major || i == frameMax) {
                 char label[16];
                 ImFormatString(label, IM_ARRAYSIZE(label), "%d", int(i));
                 const float width = ImGui::CalcTextSize(label).x;
                 const float left = ImMax(topRect.Min.x + pad, ImMin(x - width * 0.5f,
                                                                     topRect.Max.x - width - pad));
+                if (theme.brand && showCursor && left < cursorLeft + cursorLabelWidth + pad &&
+                    left + width + pad > cursorLeft)
+                    continue;
                 if (left >= lastLabel) {
-                    draw_list->AddText({left, topRect.Min.y}, text, label);
+                    draw_list->AddText({left, topRect.Min.y + tickTop}, theme.brand ? tick : text, label);
                     lastLabel = left + width + pad;
                 }
             }
         }
         draw_list->PopClipRect();
         std::optional<CurvePlot> plot;
-        const ImVec2 titlePos{canvas_pos.x + (expanded ? 24.f : pad), canvas_pos.y + pad};
+        const ImVec2 titlePos{canvas_pos.x + (expanded ? collapseWidth : pad), canvas_pos.y + pad};
         if (config.curve) {
             const float margin = ImGui::GetFontSize();
             plot.emplace(CurvePlot{*config.curve, {row.x, row.y + margin,
                 ImMax(1.f, row.height - 2 * margin), row.frameWidth, row.firstFrame}});
             const auto& curve = *config.curve;
             const float availableWidth = row.x - titlePos.x - pad;
-            const auto& track = *sequence->GetKeyTrack(0);
-            std::string suffix;
-            if (curve.axis >= 0)
-                suffix = EditorTheme::axisLabels[2 * curve.axis];
-            if (!curve.unit.empty())
-                suffix += " (" + curve.unit + ")";
-            auto title = track.label + " " + suffix;
-            if (curve.normalized)
-                title += "   /   Normalized";
-            if (curve.axis >= 0 && ImGui::CalcTextSize(title.c_str()).x > availableWidth)
-                title = suffix;
-            if (track.locked)
-                title = "Locked   " + title;
-            draw_list->AddText(titlePos, plot->color(), ellipsizeText(title.c_str(), availableWidth).c_str());
+            const bool compact = curve.axis >= 0 && ImGui::CalcTextSize(curve.title.c_str()).x > availableWidth;
+            drawLegendLabel(draw_list, titlePos, availableWidth, plot->color(),
+                            compact ? curve.shortTitle.c_str() : curve.title.c_str());
             plot->legend(draw_list, sequence->keyInput, canvas_pos.x + pad,
                          currentFrame ? *currentFrame : -1, trackHovered, trackPressed);
         } else {
-            draw_list->AddText(titlePos, tick, "Tracks");
+            draw_list->AddText({titlePos.x, theme.brand ? canvas_pos.y + tickTop : titlePos.y}, tick,
+                               theme.brand && keyTracks ? "Keyframes" : "Tracks");
         }
         // clip content
 
@@ -770,23 +775,71 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
                 }
                 const auto tint = track->locked ? ImGui::GetColorU32(ImGuiCol_TextDisabled)
                                                 : track->color.value_or(theme.trackColor(i));
-                draw_list->AddRectFilled({tpos.x, rowTop + pad},
-                    {tpos.x + pad, rowTop + itemHeight - pad}, tint, pad * 0.5f);
-                tpos.x += 3 * pad;
+                if (theme.brand) {
+                    const bool hovered = trackHovered && io.MousePos.y >= rowTop && io.MousePos.y < rowTop + itemHeight;
+                    if (hovered)
+                        draw_list->AddRectFilled({contentMin.x, rowTop}, {origin, rowTop + itemHeight},
+                                                 ImGui::GetColorU32(ImGuiCol_HeaderHovered, .55f));
+                    const float radius = .31f * textHeight;
+                    const float x = tpos.x + pad + radius, y = rowTop + itemHeight * .5f;
+                    if (i % 2)
+                        draw_list->AddCircle({x, y}, radius, tint, 16, 1.5f * panelScale());
+                    else
+                        draw_list->AddQuad({x, y - radius}, {x + radius, y}, {x, y + radius}, {x - radius, y},
+                                           tint, 1.5f * panelScale());
+                    tpos.x += textHeight + pad;
+                } else {
+                    draw_list->AddRectFilled({tpos.x, rowTop + pad},
+                        {tpos.x + pad, rowTop + itemHeight - pad}, tint, pad * 0.5f);
+                    tpos.x += 3 * pad;
+                }
                 char count[24];
                 ImFormatString(count, IM_ARRAYSIZE(count), track->locked ? "Locked  %zu" : "%zu",
                                track->intervals.size());
-                labelRight -= ImGui::CalcTextSize(count).x + pad * 2;
+                const float countWidth = ImGui::CalcTextSize(count).x;
+                labelRight -= countWidth + pad * 2;
+                if (theme.brand && !track->intervals.empty()) {
+                    draw_list->AddRectFilled({labelRight - pad, tpos.y - panelScale()},
+                        {labelRight + countWidth + pad, tpos.y + textHeight + panelScale()},
+                        ImGui::GetColorU32(ImGuiCol_FrameBg), ImGui::GetStyle().FrameRounding);
+                }
                 draw_list->AddText({labelRight, tpos.y}, tick, count);
                 labelRight -= pad;
             }
+            bool currentMotion = false;
+            if (!keyTracks && config.motionTrack) {
+                const bool overLabel = io.MousePos.x < origin && io.MousePos.y >= rowTop &&
+                                       io.MousePos.y < rowTop + itemHeight;
+                if (overLabel && trackPressed && interactive)
+                    *config.motionTrack = i;
+                currentMotion = *config.motionTrack == i;
+                if (overLabel && trackHovered && interactive) {
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                    ImGui::SetTooltip("Select %s", sequence->GetItemLabel(i));
+                }
+                if (currentMotion)
+                    draw_list->AddRectFilled({contentMin.x, rowTop + 1}, {origin - pad, rowTop + itemHeight - 1},
+                                             ImGui::GetColorU32(EditorWidgets::selectionFill()), rectRounding);
+                if (overLabel && trackHovered && interactive)
+                    draw_list->AddRectFilled({contentMin.x, rowTop + 1}, {origin - pad, rowTop + itemHeight - 1},
+                                             ImGui::GetColorU32(ImGuiCol_Text, .06f), rectRounding);
+            }
+            if (!keyTracks && theme.brand && legendWidth >= 6 * textHeight) {
+                ImU32 color = tick;
+                sequence->Get(i, nullptr, nullptr, nullptr, &color);
+                const float radius = textHeight * .28f;
+                tpos.x += pad;
+                draw_list->AddCircleFilled({tpos.x + 2 * radius, tpos.y + .5f * textHeight},
+                                           radius, color);
+                tpos.x += textHeight + pad;
+            }
             const float labelWidth = labelRight - tpos.x;
-            const std::string label =
-                ellipsizeText(sequence->GetItemLabel(i), labelWidth);
             draw_list->PushClipRect(
                 ImVec2(contentMin.x, rowTop),
                 ImVec2(contentMin.x + legendWidth, rowTop + itemHeight), true);
-            draw_list->AddText(tpos, ImGui::GetColorU32(ImGuiCol_Text), label.c_str());
+            drawLegendLabel(draw_list, tpos, labelWidth,
+                            currentMotion && theme.brand ? ImGui::GetColorU32(BrandStyle::strong) : text,
+                            sequence->GetItemLabel(i));
             draw_list->PopClipRect();
 
             if (sequenceOptions & SequencerDel) {
@@ -813,7 +866,7 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
                                      ImGui::GetColorU32(ImGuiCol_WindowBg)};
         customHeight = 0;
         for (int i = 0; i < sequenceCount && !plot; i++) {
-            ImU32 col = trackColors[i & 1];
+            ImU32 col = trackColors[theme.brand && !keyTracks ? 1 : (i & 1)];
 
             size_t localCustomHeight = sequence->GetCustomHeight(i);
             ImVec2 pos =
@@ -827,7 +880,16 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
                 cx < contentMin.x + canvas_size.x) {
                 col = ImGui::GetColorU32(ImGuiCol_HeaderHovered, 0.55f);
             }
-            draw_list->AddRectFilled(pos, sz, col, 0);
+            if (theme.brand && keyTracks) {
+                if (col == trackColors[1])
+                    col = ImGui::GetColorU32(ImGuiCol_FrameBg, .35f);
+                draw_list->AddRectFilled(pos, sz, col, ImGui::GetStyle().FrameRounding);
+                const float center = pos.y + (itemHeight - 1) * .5f;
+                draw_list->AddLine({pos.x, center}, {sz.x, center},
+                                   ImGui::GetColorU32(ImGuiCol_Separator, .65f));
+            } else {
+                draw_list->AddRectFilled(pos, sz, col, 0);
+            }
             customHeight += localCustomHeight;
         }
 
@@ -846,14 +908,14 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
         if (config.editRange) {
             const auto [start, end] = *config.editRange;
             auto fill = theme.selected;
-            fill.w *= 0.09f;
+            fill.w *= theme.brand ? .055f : .09f;
             draw_list->AddRectFilled({row.xAt(start), contentMin.y},
                                      {row.xAt(end + 1.0), contentMax.y}, ImGui::GetColorU32(fill));
         }
         for (int64_t i = firstTick; i <= lastTick; i += step) {
             const float x = row.xAt(i + 0.5);
             draw_list->AddLine({x, contentMin.y}, {x, contentMax.y},
-                               i % (step * 10) ? grid : ImGui::GetColorU32(ImGuiCol_Text, 0.22f));
+                               i % (step * 10) ? grid : ImGui::GetColorU32(ImGuiCol_Text, theme.brand ? .12f : .22f));
         }
         if (config.editRange)
             drawRange(draw_list, row, *config.editRange, ImGui::GetColorU32(theme.selected), false);
@@ -943,16 +1005,37 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
                           pos.y + itemHeight - 2 + localCustomHeight);
             unsigned int slotColor = color | 0xFF000000;
             unsigned int slotColorHalf = (color & 0xFFFFFF) | 0x40000000;
+            const int itemCurrentFrame = sequence->GetItemCurrentFrame(i);
 
             if (slotP1.x <= (canvas_size.x + contentMin.x) &&
                 slotP2.x >= (contentMin.x + legendWidth)) {
-                draw_list->AddRectFilled(slotP1, slotP3, slotColorHalf,
-                                         rectRounding);
-                draw_list->AddRectFilled(slotP1, slotP2, slotColor,
-                                         rectRounding);
+                if (theme.brand && !localCustomHeight) {
+                    const float corner = ImMin(rectRounding, (slotP2.y - slotP1.y) * .2f);
+                    const bool focused = config.motionTrack && *config.motionTrack == i;
+                    const auto tint = [&](float alpha) {
+                        auto value = ImGui::ColorConvertU32ToFloat4(color);
+                        value.w *= alpha;
+                        return ImGui::ColorConvertFloat4ToU32(value);
+                    };
+                    draw_list->AddRectFilled(slotP1, slotP2, tint(focused ? .28f : .18f), corner);
+                    // A short clip may already be on its next lap while the global cursor advances.
+                    const float progress = row.xAt(itemCurrentFrame >= 0 ? itemCurrentFrame + .5 :
+                                                   currentFrame ? *currentFrame + .5 : *start);
+                    if (progress > slotP1.x) {
+                        draw_list->PushClipRect(slotP1, {ImMin(progress, slotP2.x), slotP2.y}, true);
+                        draw_list->AddRectFilled(slotP1, slotP2, tint(.19f), corner);
+                        draw_list->PopClipRect();
+                    }
+                    draw_list->AddRect(slotP1, slotP2, tint(focused ? .84f : .46f), corner);
+                    draw_list->AddRectFilled(slotP1, {ImMin(slotP2.x, slotP1.x + pad), slotP2.y}, color,
+                                             corner, ImDrawFlags_RoundCornersLeft);
+                } else {
+                    draw_list->AddRectFilled(slotP1, slotP3, slotColorHalf, rectRounding);
+                    draw_list->AddRectFilled(slotP1, slotP2, slotColor, rectRounding);
+                }
             }
-            const int itemCurrentFrame = sequence->GetItemCurrentFrame(i);
-            if (itemCurrentFrame >= *start && itemCurrentFrame <= *end) {
+            if (itemCurrentFrame >= *start && itemCurrentFrame <= *end &&
+                (!theme.brand || !currentFrame || *currentFrame != itemCurrentFrame)) {
                 const float markerX =
                     pos.x + itemCurrentFrame * framePixelWidth +
                     framePixelWidth * 0.5f;
@@ -1127,28 +1210,24 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
         }
 
         // The playhead spans the ruler and the clipped tracks.
-        if (currentFrame && firstFrame && *currentFrame >= *firstFrame &&
-            *currentFrame <= sequence->GetFrameMax()) {
-            const float cursorWidth = config.cursorWidth;
-            const float cursorOffset = row.xAt(*currentFrame + 0.5);
+        if (showCursor) {
+            const float cursorWidth = theme.brand ? ImMin(config.cursorWidth, itemHeight * .25f) : config.cursorWidth;
             const float top = canvas_pos.y + itemHeight - cursorWidth;
             draw_list->PushClipRect({canvas_pos.x + legendWidth, canvas_pos.y},
                                     childFramePos + childFrameSize, true);
-            draw_list->AddLine({cursorOffset, top}, {cursorOffset, contentMax.y},
-                               accent, cursorWidth * 0.25f);
-            draw_list->AddTriangleFilled({cursorOffset - cursorWidth, top},
-                                         {cursorOffset + cursorWidth, top},
-                                         {cursorOffset, top + cursorWidth}, accent);
-            char label[16];
-            ImFormatString(label, IM_ARRAYSIZE(label), "%d", *currentFrame);
-            const float width = ImGui::CalcTextSize(label).x + 2 * pad;
-            const float left = ImMax(topRect.Min.x, ImMin(cursorOffset - width * 0.5f,
-                                                          topRect.Max.x - width));
-            if (cursorOffset <= topRect.Max.x) {
-                draw_list->AddRectFilled({left, canvas_pos.y}, {left + width, top + 1},
-                                         accent, ImGui::GetStyle().FrameRounding);
-                draw_list->AddText({left + pad, canvas_pos.y}, marker, label);
-            }
+            if (theme.brand)
+                draw_list->AddLine({cursorX, top}, {cursorX, contentMax.y},
+                                   ImGui::GetColorU32(ImGuiCol_WindowBg, .65f), 4 * panelScale());
+            draw_list->AddLine({cursorX, top}, {cursorX, contentMax.y},
+                               accent, config.cursorWidth * .25f);
+            draw_list->AddTriangleFilled({cursorX - cursorWidth, top},
+                                         {cursorX + cursorWidth, top},
+                                         {cursorX, top + cursorWidth}, accent);
+            const float cap = theme.brand ? ImMax(canvas_pos.y, top - ImGui::GetFontSize() - 2 * pad) : canvas_pos.y;
+            draw_list->AddRectFilled({cursorLeft, cap}, {cursorLeft + cursorLabelWidth, top + 1},
+                                     accent, ImGui::GetStyle().FrameRounding);
+            const float labelY = theme.brand ? (cap + top - ImGui::GetFontSize()) * .5f : cap;
+            draw_list->AddText({cursorLeft + cursorPadding, labelY}, marker, cursorLabel);
             draw_list->PopClipRect();
         }
 
@@ -1198,18 +1277,21 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
             if (!footer)
                 ImGui::EndTooltip();
         } else if (footer) {
-            ImGui::TextDisabled("Wheel  Zoom     Middle drag  Pan");
+            if (!theme.brand)
+                ImGui::TextDisabled("Wheel  Zoom     Middle drag  Pan");
             if (config.editRange) {
-                ImGui::SameLine();
+                if (!theme.brand)
+                    ImGui::SameLine();
                 ImGui::TextColored(theme.selected, "    Edit  %d - %d",
                     config.editRange->first, config.editRange->second);
             }
             if (loopRange) {
-                ImGui::SameLine();
+                if (!theme.brand || config.editRange)
+                    ImGui::SameLine();
                 ImGui::TextColored(theme.success, "    Loop  %d - %d",
                     loopRange->first, loopRange->second);
             }
-            if (keyTracks) {
+            if (keyTracks && !theme.brand) {
                 const char* hint = plot ? "Drag  Box select     Shift  Lock axis"
                                         : "Drag  Box select     Ctrl+click  Add     Right-click  Actions";
                 const float right = canvas_pos.x + canvas_size.x - pad - ImGui::CalcTextSize(hint).x;
@@ -1273,6 +1355,8 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
             ImRect scrollBarThumb(scrollBarC, scrollBarD);
             const float minBarWidth = config.minScrollBarWidth;
             const ImGuiID scrollFirst = ImGui::GetID("##scrollFirst");
+            if (sizingRBar || sizingLBar || movingScrollBar)
+                sequence->viewEdited = true;
             if (sizingRBar) {
                 float barNewWidth =
                     ImMax(barWidthInPixels + io.MouseDelta.x, minBarWidth);
@@ -1337,7 +1421,22 @@ bool sequencer(SequenceInterface* sequence, int* currentFrame, bool* expanded,
         storage->SetInt(partId, movingPart);
     }
 
-    if (expanded) {
+    if (expanded && theme.brand) {
+        // The ruler already owns the hit area. Reuse it without registering an overlapping button.
+        const float x = canvas_pos.x + collapseWidth * .5f;
+        const float y = canvas_pos.y + (itemHeight - ImGui::GetFontSize()) * .5f;
+        const ImRect button(canvas_pos, {canvas_pos.x + collapseWidth, canvas_pos.y + itemHeight});
+        const bool hover = button.Contains(io.MousePos) && ImGui::IsWindowHovered() &&
+                           !(GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled);
+        if (hover) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::SetTooltip("%s tracks", *expanded ? "Collapse" : "Expand");
+            if (button.Contains(io.MouseClickedPos[0]) && ImGui::IsMouseReleased(0))
+                *expanded = !*expanded;
+        }
+        ImGui::RenderArrow(draw_list, {x - ImGui::GetFontSize() * .5f, y},
+                           hover ? accent : tick, *expanded ? ImGuiDir_Down : ImGuiDir_Right, .85f);
+    } else if (expanded) {
         if (SequencerAddDelButton(draw_list,
                                   ImVec2(canvas_pos.x + 2, canvas_pos.y + 2),
                                   !*expanded))

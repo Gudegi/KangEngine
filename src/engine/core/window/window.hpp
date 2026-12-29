@@ -17,6 +17,7 @@ class Window
     int _logicalWidth, _logicalHeight; // screen/logical pixels
     GLFWwindow* _window = nullptr;
     bool _iconAttempted = false;
+    bool _startMaximized = false;
     Backend::BackendType _graphicsBackend = Backend::BackendType::OpenGL;
     void initGlfw();
     void initGlad();
@@ -31,6 +32,7 @@ class Window
     void close();
     // No-op for windows without a graphics context.
     void makeContextCurrent();
+    void maximizeOnStart() { _startMaximized = true; }
     // Creates the window and graphics context on first initialization.
     void
     init(int width, int height, bool headless = false,

@@ -64,6 +64,24 @@ class Rasterizer : public RenderPipeline {
     static constexpr int MaxShadowCascades = 4;
 
   private:
+    friend class App;
+    // Only borrowed during the final registration of a replacement scene.
+    using UploadKey = std::tuple<const Scene::MeshData*, Material*,
+                                 const Scene::SkinnedMeshData*>;
+    using Uploads = std::multimap<UploadKey, MeshInstancer>;
+    Uploads* _sceneUploads = nullptr;
+    struct ScopedUploads {
+        Rasterizer& rasterizer;
+        Uploads* previous;
+
+        ScopedUploads(Rasterizer& target, Uploads* uploads)
+            : rasterizer(target),
+              previous(std::exchange(target._sceneUploads, uploads)) {}
+        ~ScopedUploads() { rasterizer._sceneUploads = previous; }
+        ScopedUploads(const ScopedUploads&) = delete;
+        ScopedUploads& operator=(const ScopedUploads&) = delete;
+    };
+
     friend class NativeRenderSystem;
     friend class Renderer;
     void attachScenePrim(RenderableHandle handle, Scene::Prim& prim,
@@ -167,6 +185,7 @@ class Rasterizer : public RenderPipeline {
                      const RenderViewBatch& batch);
     void endTiles();
 
+    glm::mat4 _viewProjection{1.0f};
     std::unique_ptr<Backend::Buffer> _cameraUBO;
     std::unique_ptr<Backend::Buffer> _lightUBO;
     std::unique_ptr<Backend::Buffer> _shadowUBO;
@@ -553,9 +572,10 @@ class Rasterizer : public RenderPipeline {
     bool getPrimTransformSource(const Scene::Prim* prim,
                                 TransformSource& outSource) const;
     RayPickResult resolvePick(const RenderPickHit& hit) const;
-    void renderSelectionMaskPass(const RenderPickHit& selection,
-                                 Backend::Framebuffer* target, int width,
-                                 int height);
+    // Returns the mask's conservative UV bounds (min.xy, max.xy), origin bottom left.
+    glm::vec4 renderSelectionMaskPass(const RenderPickHit& selection,
+                                      Backend::Framebuffer* target, int width,
+                                      int height);
 };
 
 } // namespace KE

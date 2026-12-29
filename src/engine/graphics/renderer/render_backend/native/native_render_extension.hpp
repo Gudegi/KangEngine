@@ -59,6 +59,9 @@ class NativeRenderExtension {
     Rasterizer& rasterizer() { return *_rasterizer; }
     const Rasterizer& rasterizer() const { return *_rasterizer; }
     void setViewportSize(int width, int height);
+    // Applies only to the main RGB clear pass. Offscreen cameras use their own backgrounds.
+    bool viewportGradient = false;
+    void recordViewportGradient(Backend::RenderPassEncoder& pass);
     std::unique_ptr<Backend::Texture>
     createTexture(const Scene::TextureSourceResource& source);
     std::unique_ptr<Backend::GraphicsPipeline>
@@ -80,6 +83,7 @@ class NativeRenderExtension {
     OffscreenTarget _offscreen;
     std::unique_ptr<Backend::PipelineLayout> _sceneHookDefaultPipelineLayout;
     std::unique_ptr<Backend::PipelineLayout> _sceneHookFramePipelineLayout;
+    std::unique_ptr<Backend::GraphicsPipeline> _gradient;
 };
 
 } // namespace KE

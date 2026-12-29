@@ -122,7 +122,7 @@ EM_BOOL frame(double now, void*) {
                 delete viewer.clip;
                 viewer.sequence = "0";
                 viewer.inputError = "";
-                document.getElementById('status').textContent = 'Local scene';
+                viewer.showStatus('Local scene');
             });
         }
 
@@ -407,11 +407,11 @@ EMSCRIPTEN_KEEPALIVE void viewer_ui_node(const char* path, const char* type,
                                          const float* local, const float* world,
                                          const char* batch, const char* owner,
                                          const float* properties,
-                                         const char* details) {
+                                         const char* details, const char* role) {
     if (panels)
         panels->addNode(path, type, depth, flags, local, world,
                         std::strtoull(batch, nullptr, 10),
-                        std::strtoull(owner, nullptr, 10), properties, details);
+                        std::strtoull(owner, nullptr, 10), properties, details, role);
 }
 EMSCRIPTEN_KEEPALIVE void viewer_pick(float x, float y) {
     if (ready && !stopped && width > 0 && height > 0 && x >= 0 && y >= 0 &&

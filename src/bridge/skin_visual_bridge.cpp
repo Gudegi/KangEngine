@@ -369,6 +369,17 @@ void SkinVisualBridge::setPickable(bool pickable) {
     }
 }
 
+void SkinVisualBridge::setPreviewOpacity(float opacity) {
+    // Preserve each FBX material's original tint and alpha, including on reset.
+    for (const MeshBinding& mesh : _meshes) {
+        if (mesh.component && mesh.component->isAttached()) {
+            auto color = mesh.baseColor;
+            color.a *= opacity;
+            mesh.prim->setDisplayColorAlpha(color);
+        }
+    }
+}
+
 void SkinVisualBridge::setColor(const glm::vec4& color) {
     for (MeshBinding& mesh : _meshes) {
         mesh.baseColor = color;

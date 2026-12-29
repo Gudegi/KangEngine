@@ -16,6 +16,7 @@ namespace Scene {
 class Prim;
 class RenderComponent;
 class SceneBackend;
+struct SceneEditorState;
 class SceneResourceManager;
 class SceneRenderSystem;
 class TransformComponent;
@@ -24,7 +25,7 @@ class TransformComponent;
 // collection.
 class RenderLightCollector {
   public:
-    RenderLightData collect(Prim* root);
+    RenderLightData collect(Prim* root, const SceneEditorState* editor = nullptr);
 
   private:
     std::weak_ptr<TransformComponent> _root;

@@ -213,10 +213,18 @@ def test_frame_axes_query_only_while_enabled(tmp_path, monkeypatch):
 
     from kangengine.visual.sim.world_visualizer import SimWorldVisualizer
 
+    class Inspector:
+        source = None
+
+        def set_source(self, source):
+            self.source = source
+
     draws, cleared, queries = [], [], []
+    inspector = Inspector()
     app = SimpleNamespace(
         get_native_scene=lambda: None,
-        _set_physics_inspector_callback=lambda callback, details: None,
+        physics_inspector=inspector,
+        _physics_inspector=inspector,
         debug=SimpleNamespace(overlay=SimpleNamespace(
             axes=lambda path, p, q, **kw: draws.append((path, p.copy(), q.copy())),
             clear=cleared.append,
@@ -225,8 +233,6 @@ def test_frame_axes_query_only_while_enabled(tmp_path, monkeypatch):
     with ExitStack() as cleanup:
         world = ke.sim.KangSimWorld(num_envs=1)
         cleanup.callback(world.release)
-        app.physics_inspector = ke.visual.PhysicsInspector(app=app)
-        cleanup.callback(app.physics_inspector.release)
         visual = SimWorldVisualizer(app, world)
         cleanup.callback(visual.release)
 
@@ -254,4 +260,5 @@ def test_frame_axes_query_only_while_enabled(tmp_path, monkeypatch):
         visual.set_frames_visible(0, True, frame_names=["mount"])
         visual.sync()
 
+    assert inspector.source is None
     assert cleared[-1] == draws[-1][0]

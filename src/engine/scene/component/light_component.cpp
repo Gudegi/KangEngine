@@ -43,6 +43,35 @@ LightType LightComponent::type() const {
     return _type;
 }
 
+glm::vec4 LightComponent::colorIntensity() const {
+    requireAttached();
+    if (_type == LightType::Rect)
+        return {_rect.color, _rect.intensity};
+    if (_type == LightType::Dome)
+        return {_dome.color, _dome.intensity};
+    return {_color, _intensity};
+}
+
+void LightComponent::setColorIntensity(glm::vec4 value) {
+    requireAttached();
+    if (colorIntensity() == value)
+        return;
+    if (_type == LightType::Rect || _type == LightType::Dome) {
+        LightEmission& emission = _type == LightType::Rect
+            ? static_cast<LightEmission&>(_rect) : static_cast<LightEmission&>(_dome);
+        auto next = emission;
+        next.color = glm::vec3(value);
+        next.intensity = value.w;
+        validateEmission(next);
+        emission = next;
+    } else {
+        _color = glm::vec3(value);
+        _intensity = std::max(0.f, value.w);
+    }
+    markChanged();
+    _owner->notifyEdit();
+}
+
 void LightComponent::setDirectionalLight(const DirectionalLight& light) {
     requireAttached();
     _type = LightType::Directional;
@@ -51,6 +80,7 @@ void LightComponent::setDirectionalLight(const DirectionalLight& light) {
     _intensity = std::max(0.0f, light.intensity);
     _ambient = light.ambient;
     markChanged();
+    _owner->notifyEdit();
 }
 
 DirectionalLight LightComponent::directionalLight() const {
@@ -73,6 +103,7 @@ void LightComponent::setPointLight(const PointLight& light) {
     _intensity = std::max(0.0f, light.intensity);
     _range = std::max(0.0f, light.range);
     markChanged();
+    _owner->notifyEdit();
 }
 
 PointLight LightComponent::pointLight() const {
@@ -97,6 +128,7 @@ void LightComponent::setSpotLight(const SpotLight& light) {
     _innerConeAngle = std::max(0.0f, light.innerConeAngle);
     _outerConeAngle = std::max(_innerConeAngle, light.outerConeAngle);
     markChanged();
+    _owner->notifyEdit();
 }
 
 SpotLight LightComponent::spotLight() const {
@@ -121,6 +153,7 @@ void LightComponent::setRectLight(const RectLight& light) {
     _type = LightType::Rect;
     _rect = light;
     markChanged();
+    _owner->notifyEdit();
 }
 
 RectLight LightComponent::rectLight() const {
@@ -134,6 +167,7 @@ void LightComponent::setDomeLight(const DomeLight& light) {
     _type = LightType::Dome;
     _dome = light;
     markChanged();
+    _owner->notifyEdit();
 }
 
 DomeLight LightComponent::domeLight() const {

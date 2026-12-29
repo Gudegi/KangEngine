@@ -99,7 +99,7 @@ def validate(app, page, root, output, build):
         settle()
 
     def filter_rows(text):
-        click(825, 100)
+        click(825, 87)
         page.call(
             "Input.dispatchKeyEvent",
             type="keyDown",
@@ -133,33 +133,35 @@ def validate(app, page, root, output, build):
             )
 
     pump("window.viewer?.frames > 4 && window.reply?.state?.mode === 1")
-    click(85, 154)
+    click(63, 142)
     pump("reply.state?.mode === 2")
     filter_rows("cube")
-    click(835, 168)
+    click(835, 151)
     pump("reply.state?.selected === '/cube'")
     page.screenshot(output / "selected.png")
     assert page.evaluate("reply.state.target === '/cube'")
-    click(168, 52)  # Edit Transform in the Viewer menu bar
+    click(115, 17)  # Edit Transform in the Viewer menu bar
     page.screenshot(output / "translate.png")
     camera = page.camera()
-    drag(500, 507, 55)
+    drag(500, 500, 55)
     page.screenshot(output / "translated.png")
     pump(
         "reply.ok && reply.state?.prims.some(p => p.path === '/cube' && p.world_matrix[0][3] > 0.1)"
     )
     moved = np.asarray(cube.prim.compute_world_matrix())[0, 3]
     assert moved > 0.1 and page.camera() == camera
-    click(140, 52)  # Inspect
-    drag(753, 720, 70)
-    click(760, 794)
+    click(80, 17)  # Inspect
+    drag(777, 598, 70)
+    click(760, 737)
     # The gizmo's previous reply already satisfies the first movement threshold.
     pump(
         f"reply.ok && reply.state?.prims.some(p => p.path === '/cube' && p.local_matrix[0][3] > {moved})"
     )
     assert np.asarray(cube.prim.compute_world_matrix())[0, 3] > moved
-    click(896, 841)
-    click(814, 913)
+    click(802, 770)  # Material
+    page.screenshot(output / "material.png")
+    click(938, 839)
+    click(800, 945)
     pump(
         "reply.ok && reply.state?.prims.some(p => p.path === '/cube' && p.material[4] > 0.5)"
     )
@@ -167,7 +169,7 @@ def validate(app, page, root, output, build):
     page.screenshot(output / "material-edited.png")
     # Inspecting a resource stays local, even when a new server snapshot arrives.
     filter_rows("Meshes")
-    click(830, 168)
+    click(830, 150)
     assert page.evaluate("reply.state.prims.some(p => p.resource?.usage_count > 0)")
     page.evaluate("window.previousReply = reply; sceneInput.command('status')")
     pump("reply !== previousReply && reply.state?.selected === '/cube'")
@@ -177,13 +179,13 @@ def validate(app, page, root, output, build):
         "Server polling replaced the resource selection"
     )
     filter_rows("default_directional")
-    click(831, 144)
+    click(831, 122)
     pump("reply.state?.selected === '/lights/default_directional'")
     page.screenshot(output / "light-selected.png")
     light = app.scene.get_prim_at_path("/lights/default_directional")
     intensity = light.get_directional_light().intensity
-    drag(825, 841, 100)
-    click(762, 865)
+    drag(894, 868, 100)
+    click(762, 902)
     pump(
         f"reply.ok && reply.state?.prims.some(p => p.path === '/lights/default_directional' && p.light[3] > {intensity})"
     )
@@ -196,8 +198,9 @@ def validate(app, page, root, output, build):
         "reply.ok && reply.state?.prims.some(p => p.path === '/cube' && p.material[4] === 0.25)"
     )
     assert material.metallic == 0.25
-    click(22, 52)
-    click(55, 74)
+    click(32, 17)
+    click(53, 56)  # The server owns the files, so Add is first.
+    click(200, 56)
     pump(
         "reply.ok && reply.state?.prims.some(p => p.path === reply.state.selected && p.removable && p.camera)"
     )

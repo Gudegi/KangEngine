@@ -9,10 +9,12 @@
 #include "scene_tree.hpp"
 #include "camera_view_controls.hpp"
 #include "engine/core/diagnostics/resource_monitor.hpp"
+#include "engine/scene/native/token.hpp"
 #include "engine/scene/types/camera.hpp"
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <string>
 #include <map>
 
@@ -65,6 +67,8 @@ class RendererDebugPanel : public Panel {
 class InspectorPanel : public Panel {
   private:
     App* _app;
+    bool _showWorld = false;
+    std::vector<Scene::Token> _attributeNames;
 
   public:
     explicit InspectorPanel(App* app);
@@ -77,6 +81,7 @@ class MenuBarPanel : public Panel {
   private:
     App* _app;
     std::unique_ptr<Backend::Texture> _logo;
+    void loadLogo();
     std::vector<std::string> _recentFiles;
     std::string _sceneDialog;
     std::string _sceneToOpen;
@@ -101,11 +106,14 @@ class ViewportPanel : public Panel {
     ImVec2 _contentSize = {0.0f, 0.0f};
     ImVec2 _imageMin = {0.0f, 0.0f};
     ImVec2 _imageSize = {0.0f, 0.0f};
+    ImVec2 _bottomToolSize = {};
     bool _hovered = false;
     bool _focused = false;
     bool _viewGuizmoCapturesMouse = false;
 
   public:
+    // Linear scene color shared by the editor stage and the viewport margins.
+    static constexpr glm::vec4 defaultBackground{.012f, .014f, .018f, 1.f};
     std::function<std::string(const RayPickResult&)> describeHover;
     std::function<bool()> toolOwnsInput;
     std::function<void()> drawHeader, drawOverlay;
@@ -124,6 +132,8 @@ class ViewportPanel : public Panel {
     ImVec2 contentSize() const { return _contentSize; }
     ImVec2 imageMin() const { return _imageMin; }
     ImVec2 imageSize() const { return _imageSize; }
+    ImVec2 bottomToolSize() const { return _bottomToolSize; }
+    std::pair<ImVec2, ImVec2> toolBounds() const;
     bool isHovered() const { return _hovered; }
     bool isFocused() const { return _focused; }
     bool viewGuizmoCapturesMouse() const { return _viewGuizmoCapturesMouse; }
@@ -163,10 +173,15 @@ class ScenePanel : public Panel {
   private:
     App* _app;
     SceneTree _tree;
+    std::string _moveError;
 
   public:
     ScenePanel(App* app);
     ~ScenePanel();
+    void revealGroup(const std::string& path) {
+        if (!_tree.filtering())
+            _tree.revealParent(path);
+    }
     virtual void buildPanel();
 };
 

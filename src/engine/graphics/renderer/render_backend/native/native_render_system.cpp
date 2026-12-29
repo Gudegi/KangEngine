@@ -558,6 +558,9 @@ void NativeRenderSystem::beginFrame() {
     auto encoder = _device.createCommandEncoder();
     auto pass = encoder->beginRenderPass(_sceneClearTarget.get(),
                                          _device.profilePass("render/clear"));
+    if (_renderer.native().viewportGradient && _viewSettings.mode == RenderViewMode::RGB &&
+        !_rasterizer->transparentBackground())
+        _renderer.native().recordViewportGradient(*pass);
     pass->end();
     auto commands = encoder->finish();
     _device.submit(*commands);
@@ -647,12 +650,13 @@ void NativeRenderSystem::endFrame(const RenderPickHit& selection,
     if (capabilities().selectionOutline &&
         _selectionOutlineProcessor->config().enabled && selection.hit &&
         selection.handle != InvalidHandle && selection.instanceIndex >= 0) {
-        _rasterizer->renderSelectionMaskPass(
+        const auto bounds = _rasterizer->renderSelectionMaskPass(
             selection, _selectionMaskFramebuffer.get(), _width, _height);
-        _selectionOutlineProcessor->renderOutlineCompositePass(
-            _framebuffer->getColorTexture(),
-            _selectionMaskFramebuffer->getColorTexture());
-        finalSource = _selectionOutlineProcessor->getResult();
+        if (bounds.z > bounds.x && bounds.w > bounds.y) {
+            _selectionOutlineProcessor->renderOutlineCompositePass(
+                finalSource, _selectionMaskFramebuffer->getColorTexture(), bounds);
+            finalSource = _selectionOutlineProcessor->getResult();
+        }
     }
 
     auto postScope = _device.profileContext()->cpuScope("render/post");

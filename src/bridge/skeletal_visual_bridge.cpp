@@ -14,20 +14,18 @@
 namespace KE {
 namespace Bridge {
 
-static std::vector<glm::vec4> repeatedColor(size_t count, glm::vec4 color) {
-    return std::vector<glm::vec4>(count, color);
-}
-
-static std::vector<glm::mat4>
-jointTransforms(const std::vector<glm::vec3>& positions, float radius) {
-    std::vector<glm::mat4> transforms;
-    transforms.reserve(positions.size());
-    const glm::vec3 scale(std::max(radius, 1e-5f));
-    for (const glm::vec3& p : positions) {
-        transforms.push_back(glm::translate(glm::mat4(1.0f), p) *
-                             glm::scale(glm::mat4(1.0f), scale));
-    }
-    return transforms;
+static RenderableHandle createBatch(App& app, Material* material,
+                                    const std::string& path, Scene::MeshData mesh,
+                                    bool visible) {
+    auto* prim = app.getScene()->definePrim(path, Scene::PrimType::Mesh);
+    prim->setMeshData(std::make_shared<Scene::MeshData>(std::move(mesh)));
+    auto& system = app.getSceneRenderSystem();
+    auto component = system.addRenderable(*prim, material, TransformSource::ExternalBuffer);
+    if (!component)
+        return InvalidHandle;
+    component->setCastsShadow(false);
+    prim->setVisible(visible);
+    return system.handle(*component);
 }
 
 SkeletalVisualBridge SkeletalVisualBridge::define(
@@ -50,55 +48,91 @@ SkeletalVisualBridge SkeletalVisualBridge::define(
 }
 
 void SkeletalVisualBridge::applyState(const Animation::SkeletonState& state) {
-    _lastState = state;
     if (!_app || !_material)
         return;
 
-    const Animation::SkeletonBoneLines bones = Animation::boneLines(state);
-    const std::vector<glm::vec4> boneColors =
-        repeatedColor(bones.starts.size(), _config.boneColor);
-
-    if (_boneHandle == InvalidHandle) {
-        _boneHandle = Scene::DebugDraw::logLines(
-            _app, _material, _basePath + "/bones", bones.starts, bones.ends,
-            boneColors, _config.boneRadius, _config.segments);
-        _app->setRenderableCastsShadow(_boneHandle, false);
-        if (auto* prim = _app->getScene()->getPrimAtPath(_basePath + "/bones"))
-            prim->setVisible(_config.visible);
-    } else {
-        Scene::DebugDraw::updateLines(_app, _boneHandle, bones.starts,
-                                      bones.ends, boneColors);
+    // Share one FK pass between bone instances and joint markers.
+    state.computeGlobalTransformsInto(_global);
+    const auto& tree = state.skeletonTree();
+    const float scale = _config.displayScale;
+    const auto basis = glm::scale(glm::mat4(1.f), glm::vec3(scale));
+    _transforms.clear();
+    _transforms.reserve(_global.size());
+    for (int i = 0; i < tree.numJoints(); ++i) {
+        const int parent = tree.parentIndex(i);
+        if (parent < 0)
+            continue;
+        glm::mat4 transform;
+        if (Scene::DebugDraw::makeLineTransform(
+                Animation::toGlm(_global[parent].translation),
+                Animation::toGlm(_global[i].translation), transform))
+            _transforms.push_back(scale == 1.f ? transform : basis * transform);
     }
 
-    const std::vector<glm::vec3> joints = Animation::jointPositions(state);
-    if (_config.showJoints || _jointHandle != InvalidHandle) {
-        const std::vector<glm::vec4> jointColors =
-            repeatedColor(joints.size(), _config.jointColor);
-
-        if (_jointHandle == InvalidHandle) {
-            auto* prim = _app->getScene()->definePrim(
-                _basePath + "/joints", Scene::PrimType::Mesh);
-            prim->setMeshData(std::make_shared<Scene::MeshData>(
-                Scene::Prim::createSphereData(1.0f, 16, 8)));
-            auto& system = _app->getSceneRenderSystem();
-            auto component = system.addRenderable(
-                *prim, _material, TransformSource::ExternalBuffer);
-            component->setCastsShadow(false);
-            _jointHandle = system.handle(*component);
-            prim->setVisible(_config.visible && _config.showJoints);
-        }
-
-        if (_jointHandle != InvalidHandle) {
-            _app->updateRenderableTransforms(
-                _jointHandle, jointTransforms(joints, _config.jointRadius),
-                &jointColors);
-        }
+    if (_boneHandle == InvalidHandle && !_transforms.empty()) {
+        auto mesh = Scene::Prim::createCapsuleData(
+            std::max(_config.boneRadius, 1e-5f), 1.f, UpAxis::Y, _config.segments);
+        _boneHandle = createBatch(*_app, _material, _basePath + "/bones",
+                                  std::move(mesh), _config.visible);
     }
+    upload(_boneHandle, _boneColors, _config.boneColor);
+    if (_config.showJoints || _jointHandle != InvalidHandle)
+        updateJoints();
+}
+
+void SkeletalVisualBridge::updateJoints() {
+    if (_jointHandle == InvalidHandle) {
+        _jointHandle = createBatch(*_app, _material, _basePath + "/joints",
+                                   Scene::Prim::createSphereData(1.f, 16, 8),
+                                   _config.visible && _config.showJoints);
+    }
+
+    const float scale = _config.displayScale;
+    const float radius = std::max(_config.jointRadius * scale, 1e-5f);
+    const auto sphere = glm::scale(glm::mat4(1.f), glm::vec3(radius));
+    _transforms.clear();
+    for (const auto& joint : _global) {
+        auto& transform = _transforms.emplace_back(sphere);
+        transform[3] = glm::vec4(Animation::toGlm(joint.translation) * scale, 1.f);
+    }
+    upload(_jointHandle, _jointColors, _config.jointColor);
+}
+
+void SkeletalVisualBridge::upload(RenderableHandle handle,
+                                  std::vector<glm::vec4>& colors, glm::vec4 color) {
+    if (handle == InvalidHandle)
+        return;
+    // Zero-length bones are skipped, so the instance count can change.
+    const bool resized = colors.size() != _transforms.size();
+    if (resized) {
+        color.a *= _previewOpacity;
+        colors.assign(_transforms.size(), color);
+    }
+    _app->updateRenderableTransforms(handle, _transforms, resized ? &colors : nullptr);
 }
 
 void SkeletalVisualBridge::applyMotion(const Animation::SkeletonMotion& motion,
                                        double time, bool loop) {
-    applyState(motion.sample(time, loop));
+    if (_sample.skeletonTreePtr() != motion.skeletonTreePtr())
+        _sample = {};
+    motion.sampleInto(time, _sample, loop);
+    applyState(_sample);
+}
+
+void SkeletalVisualBridge::setPreviewOpacity(float opacity) {
+    if (_previewOpacity == opacity)
+        return;
+    _previewOpacity = opacity;
+    const auto recolor = [&](RenderableHandle handle, std::vector<glm::vec4>& colors,
+                             glm::vec4 color) {
+        if (handle == InvalidHandle || colors.empty())
+            return;
+        color.a *= opacity;
+        std::fill(colors.begin(), colors.end(), color);
+        _app->setRenderableColors(handle, colors);
+    };
+    recolor(_boneHandle, _boneColors, _config.boneColor);
+    recolor(_jointHandle, _jointColors, _config.jointColor);
 }
 
 void SkeletalVisualBridge::setVisible(bool visible) {
@@ -117,10 +151,10 @@ void SkeletalVisualBridge::setShowJoints(bool showJoints) {
     if (_config.showJoints == showJoints)
         return;
     _config.showJoints = showJoints;
-    if (showJoints && _jointHandle == InvalidHandle && _lastState)
-        applyState(*_lastState);
     if (!_app)
         return;
+    if (showJoints && _jointHandle == InvalidHandle && !_global.empty())
+        updateJoints();
     if (auto* prim = _app->getScene()->getPrimAtPath(_basePath + "/joints"))
         prim->setVisible(_config.visible && showJoints);
 }
@@ -160,7 +194,11 @@ bool SkeletalVisualBridge::remove() {
     const bool removed = _app->removePrim(_basePath);
     _boneHandle = InvalidHandle;
     _jointHandle = InvalidHandle;
-    _lastState.reset();
+    _sample = {};
+    _global.clear();
+    _transforms.clear();
+    _boneColors.clear();
+    _jointColors.clear();
     _app = nullptr;
     return removed;
 }

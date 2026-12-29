@@ -1,6 +1,6 @@
-"""Advance editor file requests on the App thread between frames."""
+"""Advance cancellable preview loads during pre_render on the App thread."""
 
-from uuid import uuid4
+from concurrent.futures import Future
 
 from kangengine import imgui, tasks
 
@@ -22,29 +22,33 @@ class Loading:
             self._tasks = tasks.BackgroundTasks()
         return self._tasks
 
-    def start(self, label, steps, *, document=None):
-        """Yield native tasks or TextureBatch objects. Install after the last yield."""
+    def start(self, label, steps, *, document=None, is_current=None):
+        """Yield CPU tasks or texture batches. Install after the last yield."""
         self.cancel()
         self.error = ""
         self._label = label
         self._steps = steps
         self._document = document
+        self._is_current = is_current
         self._revision = document.history.revision if document else None
         # File names and loader errors stay local, even for add-on requests.
-        job_id = uuid4().hex
-        self.job = self._commands.start_job(
-            "file.load", job_id=job_id, stage="queued", completed=0, total=0
+        self.job = self._commands.start_file_job(
+            "file.load", stage="queued", completed=0, total=0
         )
-        self._commands.record(self._commands.documents.get("Scene"), **self.job)
+        job_id = self.job["job_id"]
         self._advance()
         return job_id
 
     def _finish(self, status):
         job_id = self.job["job_id"]
-        self._steps = self._task = self._document = self.job = None
+        self._steps = self._task = self._document = self._is_current = self.job = None
         self._commands.job(
-            self._commands.documents.get("Scene"), job_id, status,
-            stage=status, completed=0, total=0,
+            self._commands.documents.get("Scene"),
+            job_id,
+            status,
+            stage=status,
+            completed=0,
+            total=0,
         )
 
     def cancel(self):
@@ -65,7 +69,11 @@ class Loading:
         if self.job is None:
             return
         doc = self._document
-        if doc and (not doc.session or doc.preview or doc.history.revision != self._revision):
+        if self._is_current is not None:
+            stale = not self._is_current()
+        else:
+            stale = doc is not None and not doc.session
+        if stale or (doc and (doc.preview or doc.history.revision != self._revision)):
             self.cancel()
             return
         self._advance()
@@ -74,21 +82,27 @@ class Loading:
         task = self._task
         try:
             result = None
-            if isinstance(task, tasks.TextureBatch):
-                if not task.advance():
-                    self._progress()
-                    return
-            elif task is not None:
-                if not task.done():
-                    self._progress()
-                    return
-                result = task.result()
-                if result is None:
-                    self.cancel()
-                    return
-            # Installing a result can itself switch tools.
-            self._task = None
-            self._task = self._steps.send(result)
+            try:
+                if isinstance(task, tasks.TextureBatch):
+                    if not task.advance():
+                        self._progress()
+                        return
+                elif task is not None:
+                    if not task.done():
+                        self._progress()
+                        return
+                    result = task.result()
+                    if result is None:
+                        self.cancel()
+                        return
+            except (OSError, RuntimeError, ValueError) as error:
+                # A linked skin may fail independently of the saved animation.
+                self._task = None
+                self._task = self._steps.throw(error)
+            else:
+                # Installing a result can itself switch tools.
+                self._task = None
+                self._task = self._steps.send(result)
             self._progress()
         except StopIteration:
             self._finish("completed")
@@ -97,6 +111,9 @@ class Loading:
             self._finish("failed")
 
     def _progress(self):
+        if isinstance(self._task, Future):
+            self.job.update(stage="reading", completed=0, total=0)
+            return
         stage, done, total = self._task.progress()
         self.job.update(stage=stage, completed=done, total=total)
 

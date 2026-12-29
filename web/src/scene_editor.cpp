@@ -26,31 +26,32 @@ MeshData shape(const std::string& kind) {
 bool fitsHierarchy(Prim& prim, int depth) {
     if (depth >= SceneEditor::maxDepth)
         return false;
-    for (auto* child : prim.getChildren())
-        if (!fitsHierarchy(*child, depth + 1))
-            return false;
-    return true;
+    bool fits = true;
+    prim.forEachChild([&](Prim& child) {
+        fits = fits && fitsHierarchy(child, depth + 1);
+    });
+    return fits;
 }
 
 void checkHierarchy(Prim& root) {
     size_t count = 0;
     auto visit = [&](auto& self, Prim& parent, int depth) -> void {
-        for (auto* child : parent.getChildren()) {
-            if (child->getPath() == "/.Resources")
-                continue;
-            if (child->hasLightComponent() &&
-                ((child->getLightType() == LightType::Dome &&
-                  !child->getDomeLight().texturePath.empty()) ||
-                 (child->getLightType() == LightType::Rect &&
-                  !child->getRectLight().texturePath.empty())))
+        parent.forEachChild([&](Prim& child) {
+            if (child.getPath() == "/.Resources")
+                return;
+            if (child.hasLightComponent() &&
+                ((child.getLightType() == LightType::Dome &&
+                  !child.getDomeLight().texturePath.empty()) ||
+                 (child.getLightType() == LightType::Rect &&
+                  !child.getRectLight().texturePath.empty())))
                 throw std::invalid_argument(
                     "Open textured lights in the Native App");
             if (++count > SceneEditor::maxItems ||
                 depth >= SceneEditor::maxDepth ||
-                child->getName().size() > 1024)
+                child.getName().size() > 1024)
                 throw std::invalid_argument("Scene exceeds editor limits");
-            self(self, *child, depth + 1);
-        }
+            self(self, child, depth + 1);
+        });
     };
     visit(visit, root, 0);
 }
@@ -76,8 +77,8 @@ SceneEditor::SceneEditor(std::unique_ptr<SceneDocument> document)
         endFrame = state.timeline->endFrame;
         speed = state.timeline->speed;
         loop = state.timeline->loop;
-        for (auto& [path, keys] : state.timeline->tracks)
-            _tracks.emplace(find(path), std::move(keys));
+        for (const auto& [path, keys] : state.timeline->tracks)
+            _tracks.emplace(find(path), *keys);
         state.timeline.reset();
     }
 }
@@ -94,7 +95,7 @@ std::string SceneEditor::save(const Orbit& orbit) const {
     timeline.speed = speed;
     timeline.loop = loop;
     for (const auto& [prim, keys] : _tracks)
-        timeline.tracks.emplace(prim->getPath(), keys);
+        timeline.tracks.emplace(prim->getPath(), std::make_shared<const Track>(keys));
 
     const auto& doc = *assets.document;
     auto text = SceneArchive::write(assets.resources, doc.upAxis,
@@ -185,8 +186,7 @@ bool SceneEditor::remove(const std::string& path) {
     const auto forget = [&](auto& self, Scene::Prim* item) -> void {
         _original.erase(item);
         _tracks.erase(item);
-        for (auto* child : item->getChildren())
-            self(self, child);
+        item->forEachChild([&](Prim& child) { self(self, &child); });
     };
     forget(forget, prim);
     if (_tracks.empty())

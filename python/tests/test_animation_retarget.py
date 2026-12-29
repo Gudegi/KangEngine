@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import tempfile
 import unittest
 
 import numpy as np
@@ -139,6 +140,34 @@ class RetargetTest(unittest.TestCase):
             result.local_rotations_wxyz()[0], target_bind, atol=1.0e-6
         )
 
+    def test_retarget_poses_are_absolute_and_leave_bind_rotations_intact(self) -> None:
+        identity = (1, 0, 0, 0)
+        x90 = (np.sqrt(0.5), np.sqrt(0.5), 0, 0)
+        y90 = (np.sqrt(0.5), 0, np.sqrt(0.5), 0)
+        source = _tree(np.array((identity, x90), np.float32))
+        target = _tree(np.array((y90, identity), np.float32))
+        config = AngleRetargetConfig(
+            joint_map={"root": "root", "child": "child"},
+            source_bind_local_wxyz={"child": x90},
+            target_bind_local_wxyz={"root": y90},
+            source_retarget_local_wxyz={"root": x90, "child": y90},
+            target_retarget_local_wxyz={"root": identity, "child": x90},
+            source_profile=MotionSourceProfile("source", reference_skeleton=Path("source.fbx")),
+            target_profile=AngleTargetProfile("target", Path("target.fbx")),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = config.save(Path(directory) / "pair_angle_retarget.json")
+            self.assertEqual(json.loads(path.read_text())["version"], 3)
+            restored = AngleRetargetConfig.load(path)
+        retargeter = AngleRetargeter(source, target, restored)
+        pose = retargeter.retarget_pose([0, 0, 0], [x90, y90])
+        np.testing.assert_allclose(pose.get_joint_quat(0), identity, atol=1e-6)
+        np.testing.assert_allclose(pose.get_joint_quat(1), x90, atol=1e-6)
+        np.testing.assert_allclose(source.local_rotation(1), x90, atol=1e-6)
+        np.testing.assert_allclose(target.local_rotation(0), y90, atol=1e-6)
+        np.testing.assert_allclose(restored.source_bind_local_wxyz["child"], x90)
+        np.testing.assert_allclose(restored.target_bind_local_wxyz["root"], y90)
+
     def test_root_translation_is_bind_relative(self) -> None:
         tree = _tree()
         source = _motion(tree)
@@ -167,8 +196,6 @@ class RetargetTest(unittest.TestCase):
             target_profile=AngleTargetProfile("target", Path("target.xml")),
         )
         with self.subTest("round trip"):
-            import tempfile
-
             with tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / "source_to_target_angle_retarget.json"
                 self.assertEqual(config.save(path), path)

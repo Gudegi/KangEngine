@@ -8,6 +8,9 @@
 namespace KE {
 namespace Scene {
 
+// An absent SelectionComponent leaves manipulation enabled.
+bool isManipulatablePrim(const Prim* prim);
+
 // Broad editor interaction category for a Prim.
 enum class InteractionKind {
     ScenePrim,

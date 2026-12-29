@@ -76,6 +76,7 @@ class SkinVisualBridge {
     applyPose(const Eigen::Vector3f& rootTranslation,
               const std::vector<Eigen::Quaternionf>& localRotations);
     void setVisible(bool visible);
+    void setPreviewOpacity(float opacity);
     void setPickable(bool pickable);
     void setColor(const glm::vec4& color);
     void setCastsShadow(bool castsShadow);

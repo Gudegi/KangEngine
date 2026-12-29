@@ -34,34 +34,41 @@ def validate(page, output, url):
         )
 
     def add(y):
-        gesture(64, 52)
-        gesture(80, y)
+        page.menu("Add", y)
 
     original = shot("initial")
     add(75)  # Group
-    gesture(754, 762, dx=50)
-    gesture(765, 834)  # Apply TRS
+    gesture(775, 638, dx=50)
+    gesture(765, 780)  # Apply TRS
     add(113)  # Sphere
     sphere = shot("sphere")
     assert sphere != original and page.evaluate(
         "viewer.objects === 3 && viewer.selectionVisible"
     )
-    gesture(899, 858)  # Parent
-    gesture(797, 907)  # /Group_1
+    # Move the mesh with the tree, then return it to the root from Inspector.
+    gesture(804, 262, dy=-28)
+    assert shot("dragged") == sphere
+    gesture(971, 235)
+    assert shot("drag-hidden") == original
+    gesture(971, 235)
+    gesture(899, 987)
+    gesture(857, 1020)  # Root
+    gesture(899, 987)  # Parent
+    gesture(870, 1041)  # /Group_1
     assert shot("reparented") == sphere, (
         "Moving under a translated group changed the world pose"
     )
-    gesture(737, 239)
+    gesture(971, 235)
     assert shot("hidden") == original and not page.evaluate("viewer.selectionVisible")
-    gesture(737, 239)
+    gesture(971, 235)
     assert shot("restored") == sphere
     gesture(795, 239)  # Select the group
     grouped = shot("group")
-    gesture(775, 907)  # Reset properties, keeping the new hierarchy
+    gesture(775, 1055)  # Reset properties, keeping the new hierarchy
     reset = shot("reset")
     assert reset != grouped and page.evaluate("viewer.objects === 3")
-    gesture(758, 882)
-    gesture(430, 585)  # Cancel deletion
+    gesture(758, 1023)
+    gesture(430, 582)  # Cancel deletion
     assert shot("cancel") == reset and page.evaluate("viewer.objects === 3")
     # Right-clicking a branch offers the same confirmation as Inspector.
     for event in ("mouseMoved", "mousePressed", "mouseReleased"):
@@ -73,61 +80,51 @@ def validate(page, output, url):
             **({} if event == "mouseMoved" else {"button": "right", "clickCount": 1}),
         )
         page.settle()
-    gesture(832, 251)  # Delete subtree
+    gesture(832, 256)  # Delete subtree
     gesture(490, 585)
     assert shot("deleted") == original and page.evaluate(
         "viewer.objects === 2 && !viewer.selectionVisible"
     )
 
     # Search reaches a mesh below the collapsed, read-only resource folders.
-    gesture(813, 100)
-    for char in "Meshes":
-        page.call(
-            "Input.dispatchKeyEvent",
-            type="keyDown",
-            key=char,
-            code="Key" + char.upper(),
-            text=char,
-        )
-        page.call(
-            "Input.dispatchKeyEvent", type="keyUp", key=char, code="Key" + char.upper()
-        )
-    page.settle()
-    gesture(805, 168)  # First mesh below the folder
+    gesture(813, 88)
+    page.type_text("Meshes")
+    gesture(805, 151)  # First mesh below the folder
     assert not page.evaluate("viewer.selectionVisible")
-    gesture(737, 168)
+    gesture(971, 151)
     assert shot("resources") == original and page.evaluate("viewer.objects === 2")
 
-    gesture(23, 52)
-    gesture(55, 119)  # File -> New scene
+    page.menu("File", 96)  # New scene
     gesture(465, 576)
     assert page.evaluate("viewer.objects === 0 && !viewer.clip")
     add(95)  # Cube
     assert page.evaluate("viewer.objects === 1 && viewer.selectionVisible")
-    add(171)  # Camera
+    add(181)  # Camera
     before_light = shot("camera")
     assert not page.evaluate("viewer.selectionVisible")
-    fov = (785, 875, 852, 890)
+    fov = (850, 830, 950, 861)
     initial = page.screenshot(output / "initial-fov.png").crop(fov)
-    gesture(780, 882, dx=70)
-    gesture(767, 954)  # Apply camera
-    gesture(795, 144)  # Switch to the sun and back to reload the camera
-    gesture(795, 215)
+    gesture(870, 849, dx=70)
+    gesture(767, 950)  # Apply camera
+    gesture(795, 122)  # Switch to the sun and back to reload the camera
+    gesture(795, 207)
     assert (
         page.screenshot(output / "changed-fov.png").crop(fov).tobytes()
         != initial.tobytes()
     )
-    gesture(766, 1026)  # Reset local edits
+    page.scroll(842, 870, 800)
+    gesture(775, 1075)  # Reset local edits
+    page.scroll(842, 870, -800)
     assert (
         page.screenshot(output / "reset-fov.png").crop(fov).tobytes()
         == initial.tobytes()
     )
-    add(189)  # Light -> Point
-    gesture(167, 207)
+    add(201)  # Light -> Point
+    gesture(299, 224)
     lit = shot("point")
     assert lit != before_light
-    gesture(788, 882, dx=80)
-    gesture(765, 905)  # Apply light
+    gesture(875, 884, dx=80)
+    gesture(765, 917)  # Apply light
     assert shot("intensity") != lit
     gesture(500, 550)
     page.wait("viewer.pickCompleted === 1 && viewer.selectionVisible", timeout=5)
@@ -139,6 +136,7 @@ def validate(page, output, url):
         "adapter": page.evaluate("viewer.adapter"),
         "checks": [
             "translated parent",
+            "drag and drop",
             "inherited visibility",
             "property reset",
             "context deletion",

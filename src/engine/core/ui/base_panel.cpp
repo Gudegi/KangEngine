@@ -12,6 +12,7 @@
 #include "engine/graphics/material/material.hpp"
 #include "engine/graphics/material/colors.hpp"
 #include "engine/graphics/renderer/rasterizer.hpp"
+#include "engine/graphics/renderer/render_backend/native/native_render_extension.hpp"
 #include "engine/scene/component/camera_component.hpp"
 #include "engine/scene/component/articulation_component.hpp"
 #include "engine/scene/component/articulation_binding_component.hpp"
@@ -24,6 +25,7 @@
 #include "engine/scene/component/transform_component.hpp"
 #include "engine/scene/native/xform_token.hpp"
 #include "engine/scene/prim_path.hpp"
+#include "engine/scene/usd/usd_scene_io.hpp"
 #include <IconsFontAwesome7.h>
 #include <algorithm>
 #include <array>
@@ -37,7 +39,6 @@
 #include <map>
 #include <limits>
 #include <type_traits>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -46,6 +47,30 @@ namespace {
 
 
 using SceneWidgets::primTypeLabel;
+
+struct InspectorTransform : Scene::TransformKey {
+    bool sampled = false;
+    bool hasShear = false;
+};
+
+bool readLocalTransform(Scene::Prim& prim, const App& app, InspectorTransform& local) {
+    const auto matrix = prim.computeLocalMatrix();
+    bool sampled;
+    if (const auto pose = app.editableLocalTRS(prim, matrix, sampled)) {
+        local = {*pose, sampled};
+        return true;
+    }
+
+    glm::vec3 skew;
+    glm::vec4 perspective;
+    if (!glm::decompose(matrix, local.scale, local.rotation,
+                        local.translation, skew, perspective))
+        return false;
+    // Match the affine and shear tolerances in TransformComponent::prepareTRS.
+    local.hasShear = glm::length(skew) > 1e-5f &&
+                     glm::length(perspective - glm::vec4(0, 0, 0, 1)) <= 1e-5f;
+    return true;
+}
 
 const char* lightTypeLabel(Scene::LightType type) {
     switch (type) {
@@ -265,15 +290,10 @@ bool drawLightComponentEditor(Scene::Prim& prim, bool editable) {
     if (!editable)
         ImGui::BeginDisabled();
 
-    ImGui::TextDisabled("Type");
-    ImGui::SameLine();
-    ImGui::TextUnformatted(lightTypeLabel(component->type()));
+    EditorWidgets::propertyRow("Type", lightTypeLabel(component->type()));
 
-    ImGui::TextDisabled("Source");
-    ImGui::SameLine();
-    ImGui::TextUnformatted("LightComponent");
-    ImGui::TextDisabled("Version");
-    ImGui::SameLine();
+    EditorWidgets::propertyRow("Source", "LightComponent");
+    EditorWidgets::fieldLabel("Version", 5 * ImGui::GetFontSize(), false);
     ImGui::Text("%llu", static_cast<unsigned long long>(component->version()));
 
     switch (component->type()) {
@@ -287,15 +307,15 @@ bool drawLightComponentEditor(Scene::Prim& prim, bool editable) {
             : static_cast<Scene::LightEmission&>(dome);
         bool lightChanged =
             SceneWidgets::light(&light.color.x, light.intensity, 1.0f);
-        lightChanged |= ImGui::DragFloat("Exposure (stops)", &light.exposure, 0.1f, -30.0f, 30.0f);
+        lightChanged |= ImGui::DragFloat(EditorWidgets::fieldId("##Exposure (stops)"), &light.exposure, 0.1f, -30.0f, 30.0f);
         lightChanged |= ImGui::Checkbox("Color temperature", &light.enableColorTemperature);
         if (light.enableColorTemperature)
-            lightChanged |= ImGui::SliderFloat("Temperature (K)", &light.colorTemperature, 1000.0f, 10000.0f);
-        lightChanged |= ImGui::SliderFloat("Diffuse", &light.diffuse, 0.0f, 1.0f);
-        lightChanged |= ImGui::SliderFloat("Specular", &light.specular, 0.0f, 1.0f);
+            lightChanged |= ImGui::SliderFloat(EditorWidgets::fieldId("##Temperature (K)"), &light.colorTemperature, 1000.0f, 10000.0f);
+        lightChanged |= ImGui::SliderFloat(EditorWidgets::fieldId("##Diffuse"), &light.diffuse, 0.0f, 1.0f);
+        lightChanged |= ImGui::SliderFloat(EditorWidgets::fieldId("##Specular"), &light.specular, 0.0f, 1.0f);
         if (isRect) {
-            lightChanged |= ImGui::DragFloat("Width", &rect.width, 0.01f, 0.001f, FLT_MAX);
-            lightChanged |= ImGui::DragFloat("Height", &rect.height, 0.01f, 0.001f, FLT_MAX);
+            lightChanged |= ImGui::DragFloat(EditorWidgets::fieldId("##Width"), &rect.width, 0.01f, 0.001f, FLT_MAX);
+            lightChanged |= ImGui::DragFloat(EditorWidgets::fieldId("##Height"), &rect.height, 0.01f, 0.001f, FLT_MAX);
             lightChanged |= ImGui::Checkbox("Normalize by world area", &light.normalize);
             ImGui::TextDisabled("Local XY rectangle, emits toward -Z");
         } else {
@@ -316,9 +336,9 @@ bool drawLightComponentEditor(Scene::Prim& prim, bool editable) {
         glm::vec3 ambient = light.ambient;
         float color[3] = {light.color.r, light.color.g, light.color.b};
         bool lightChanged = false;
-        lightChanged |= ImGui::DragFloat3("Local ray direction", &direction.x, 0.02f);
+        lightChanged |= EditorWidgets::vector3("Local ray direction", &direction.x, 0.02f, false);
         lightChanged |= SceneWidgets::light(color, light.intensity);
-        lightChanged |= ImGui::ColorEdit3("Ambient", &ambient.x);
+        lightChanged |= ImGui::ColorEdit3(EditorWidgets::fieldId("##Ambient", 11), &ambient.x);
         if (lightChanged) {
             if (glm::length(direction) > 1e-4f)
                 light.direction = glm::normalize(direction);
@@ -333,10 +353,10 @@ bool drawLightComponentEditor(Scene::Prim& prim, bool editable) {
         Scene::PointLight light = component->pointLight();
         float color[3] = {light.color.r, light.color.g, light.color.b};
         bool lightChanged = false;
-        lightChanged |= ImGui::DragFloat3("Local position", &light.position.x, 0.01f);
+        lightChanged |= EditorWidgets::vector3("Local position", &light.position.x, 0.01f, false);
         lightChanged |= SceneWidgets::light(color, light.intensity);
         lightChanged |=
-            ImGui::DragFloat("Range", &light.range, 0.05f, 0.0f, FLT_MAX);
+            ImGui::DragFloat(EditorWidgets::fieldId("##Range"), &light.range, 0.05f, 0.0f, FLT_MAX);
         if (lightChanged) {
             light.color = glm::vec3(color[0], color[1], color[2]);
             prim.setPointLight(light);
@@ -351,14 +371,14 @@ bool drawLightComponentEditor(Scene::Prim& prim, bool editable) {
         float innerDegrees = glm::degrees(light.innerConeAngle);
         float outerDegrees = glm::degrees(light.outerConeAngle);
         bool lightChanged = false;
-        lightChanged |= ImGui::DragFloat3("Local position", &light.position.x, 0.01f);
-        lightChanged |= ImGui::DragFloat3("Local ray direction", &direction.x, 0.02f);
+        lightChanged |= EditorWidgets::vector3("Local position", &light.position.x, 0.01f, false);
+        lightChanged |= EditorWidgets::vector3("Local ray direction", &direction.x, 0.02f, false);
         lightChanged |= SceneWidgets::light(color, light.intensity);
         lightChanged |=
-            ImGui::DragFloat("Range", &light.range, 0.05f, 0.0f, FLT_MAX);
-        lightChanged |= ImGui::SliderFloat("Inner Cone", &innerDegrees, 0.0f,
+            ImGui::DragFloat(EditorWidgets::fieldId("##Range"), &light.range, 0.05f, 0.0f, FLT_MAX);
+        lightChanged |= ImGui::SliderFloat(EditorWidgets::fieldId("##Inner Cone"), &innerDegrees, 0.0f,
                                            179.0f, "%.1f deg");
-        lightChanged |= ImGui::SliderFloat("Outer Cone", &outerDegrees, 0.0f,
+        lightChanged |= ImGui::SliderFloat(EditorWidgets::fieldId("##Outer Cone"), &outerDegrees, 0.0f,
                                            179.0f, "%.1f deg");
         if (lightChanged) {
             if (glm::length(direction) > 1e-4f)
@@ -396,22 +416,13 @@ bool drawCameraComponentEditor(App* app, Scene::Prim& prim, bool editable) {
     if (!editable)
         ImGui::BeginDisabled();
 
-    ImGui::TextDisabled("Source");
-    ImGui::SameLine();
-    ImGui::TextUnformatted("CameraComponent");
-    ImGui::TextDisabled("Type");
-    ImGui::SameLine();
-    ImGui::TextUnformatted(
-        cameraProjectionTypeLabel(component->projectionType()));
-    ImGui::TextDisabled("Version");
-    ImGui::SameLine();
+    EditorWidgets::propertyRow("Source", "CameraComponent");
+    EditorWidgets::propertyRow("Type", cameraProjectionTypeLabel(component->projectionType()));
+    EditorWidgets::fieldLabel("Version", 5 * ImGui::GetFontSize(), false);
     ImGui::Text("%llu", static_cast<unsigned long long>(component->version()));
     if (app) {
         const bool active = app->activeSceneCameraPath() == prim.getPath();
-        ImGui::TextDisabled("Scene View");
-        ImGui::SameLine();
-        ImGui::TextUnformatted(active ? "Camera View / Viewer Source"
-                                      : "Editor View");
+        EditorWidgets::propertyRow("Scene View", active ? "Camera View / Viewer Source" : "Editor View");
         if (!active) {
             if (ImGui::Button("Use as Scene Camera"))
                 app->setActiveSceneCamera(&prim);
@@ -430,20 +441,20 @@ bool drawCameraComponentEditor(App* app, Scene::Prim& prim, bool editable) {
 
     bool projectionChanged = false;
     projectionChanged |=
-        ImGui::Combo("Projection", &projection, projectionLabels,
+        ImGui::Combo(EditorWidgets::fieldId("##Projection"), &projection, projectionLabels,
                      static_cast<int>(std::size(projectionLabels)));
     if (projection ==
         static_cast<int>(Scene::CameraProjectionType::Perspective)) {
         projectionChanged |=
-            ImGui::SliderFloat("Vertical FOV", &fov, 1.0f, 179.0f, "%.1f deg");
+            ImGui::SliderFloat(EditorWidgets::fieldId("##Vertical FOV"), &fov, 1.0f, 179.0f, "%.1f deg");
     } else {
-        projectionChanged |= ImGui::DragFloat("Orthographic Size", &orthoSize,
+        projectionChanged |= ImGui::DragFloat(EditorWidgets::fieldId("##Orthographic Size"), &orthoSize,
                                               0.05f, 0.001f, FLT_MAX, "%.3f");
     }
     projectionChanged |=
-        ImGui::DragFloat("Near Plane", &nearPlane, 0.01f, 0.001f, FLT_MAX);
+        ImGui::DragFloat(EditorWidgets::fieldId("##Near Plane"), &nearPlane, 0.01f, 0.001f, FLT_MAX);
     projectionChanged |=
-        ImGui::DragFloat("Far Plane", &farPlane, 0.1f, 0.001f, FLT_MAX);
+        ImGui::DragFloat(EditorWidgets::fieldId("##Far Plane"), &farPlane, 0.1f, 0.001f, FLT_MAX);
 
     if (projectionChanged) {
         if (projection ==
@@ -455,19 +466,21 @@ bool drawCameraComponentEditor(App* app, Scene::Prim& prim, bool editable) {
         changed = true;
     }
 
+    ImGui::BeginDisabled(app && app->hasSceneTransformKeys(prim.getPath()));
     glm::vec3 position = component->position();
     glm::vec3 forward = component->forward();
     glm::vec3 up = component->up();
-    if (ImGui::DragFloat3("Position", &position.x, 0.01f)) {
+    if (EditorWidgets::vector3("Position", &position.x, 0.01f, false)) {
         prim.setWorldTranslation(position);
         changed = true;
     }
-    if (ImGui::DragFloat3("Forward", &forward.x, 0.01f)) {
+    if (EditorWidgets::vector3("Forward", &forward.x, 0.01f, false)) {
         changed |= setCameraWorldOrientation(prim, forward, up);
     }
-    if (ImGui::DragFloat3("Up", &up.x, 0.01f)) {
+    if (EditorWidgets::vector3("Up", &up.x, 0.01f, false)) {
         changed |= setCameraWorldOrientation(prim, forward, up);
     }
+    ImGui::EndDisabled();
 
     if (!editable)
         ImGui::EndDisabled();
@@ -488,8 +501,12 @@ const char* materialTypeLabel(const Material* material) {
 }
 
 void drawTextureStatus(const char* label, const Backend::Texture* texture) {
-    ImGui::TextDisabled("%s", label);
-    ImGui::SameLine();
+    if (editorTheme().brand)
+        EditorWidgets::fieldLabel(label, 4 * ImGui::GetFontSize(), false);
+    else {
+        ImGui::TextDisabled("%s", label);
+        ImGui::SameLine();
+    }
     if (texture)
         ImGui::TextColored(editorTheme().success, "Bound");
     else
@@ -502,51 +519,65 @@ void drawSharedMaterialHint() {
         "Material*.");
 }
 
-void drawMeshInspector(Scene::Prim& prim) {
-    if (const std::shared_ptr<Scene::MeshData> mesh = prim.resolveMeshData()) {
-        ImGui::SeparatorText("Mesh");
-        auto meshComponent = prim.getMeshComponent();
-        if (meshComponent) {
-            ImGui::Text(
-                "Component: attached=%s version=%llu",
-                meshComponent->isAttached() ? "true" : "false",
-                static_cast<unsigned long long>(meshComponent->version()));
-            if (meshComponent->resourceHandle() !=
-                Scene::InvalidResourceHandle) {
-                ImGui::Text("Resource Handle: %u",
-                            meshComponent->resourceHandle());
-            }
-            if (!meshComponent->meshSourcePath().empty())
-                ImGui::TextWrapped("Source: %s",
-                                   meshComponent->meshSourcePath().c_str());
-        }
-        ImGui::Text("Vertices: %zu", mesh->vertices.size());
-        ImGui::Text("Indices: %zu", mesh->indices.size());
-        ImGui::Text("Triangles: %zu", mesh->indices.size() / 3);
+void componentDetails(const Scene::ComponentBase& component, const char* label = "Component") {
+    const auto version = static_cast<unsigned long long>(component.version());
+    if (editorTheme().brand) {
+        EditorWidgets::fieldLabel(label, 8 * ImGui::GetFontSize(), false);
+        ImGui::TextWrapped("%s  /  Version %llu", component.isAttached() ? "Attached" : "Detached", version);
+    } else {
+        ImGui::Text("%s: attached=%s version=%llu", label, component.isAttached() ? "true" : "false", version);
     }
+}
+
+void drawMeshInspector(Scene::Prim& prim, bool collapsible = false) {
+    const auto mesh = prim.resolveMeshData();
+    if (!mesh)
+        return;
+    if (collapsible) {
+        char summary[48];
+        ImFormatString(summary, sizeof(summary), "%zu vertices", mesh->vertices.size());
+        if (!EditorWidgets::disclosure("Mesh", summary))
+            return;
+    } else {
+        ImGui::SeparatorText("Mesh");
+    }
+    const auto count = [](const char* label, size_t value) {
+        if (editorTheme().brand) {
+            EditorWidgets::fieldLabel(label, 5 * ImGui::GetFontSize(), false);
+            ImGui::Text("%zu", value);
+        } else {
+            ImGui::Text("%s: %zu", label, value);
+        }
+    };
+    if (const auto component = prim.getMeshComponent()) {
+        componentDetails(*component);
+        if (component->resourceHandle() != Scene::InvalidResourceHandle)
+            count("Resource Handle", component->resourceHandle());
+        if (!component->meshSourcePath().empty())
+            EditorWidgets::propertyRow("Source", component->meshSourcePath().c_str());
+    }
+    count("Vertices", mesh->vertices.size());
+    count("Indices", mesh->indices.size());
+    count("Triangles", mesh->indices.size() / 3);
 }
 
 void drawMaterialInspector(Scene::Prim& prim) {
     auto binding = prim.getMaterialBindingComponent();
     Material* material = prim.getMaterial();
 
-    ImGui::SeparatorText("Material");
+    const bool brand = editorTheme().brand;
+    if (!brand)
+        ImGui::SeparatorText("Material");
     if (!binding || !binding->isAttached()) {
         ImGui::TextDisabled("No MaterialBindingComponent");
         return;
     }
 
-    ImGui::TextDisabled("Source");
-    ImGui::SameLine();
-    ImGui::TextUnformatted("MaterialBindingComponent");
-    ImGui::TextDisabled("Version");
-    ImGui::SameLine();
+    EditorWidgets::propertyRow("Source", "MaterialBindingComponent");
+    EditorWidgets::fieldLabel("Version", 5 * ImGui::GetFontSize(), false);
     ImGui::Text("%llu", static_cast<unsigned long long>(binding->version()));
-    ImGui::TextDisabled("Type");
-    ImGui::SameLine();
-    ImGui::TextUnformatted(materialTypeLabel(material));
-    ImGui::TextDisabled("Material*");
-    ImGui::SameLine();
+    EditorWidgets::propertyRow("Type", materialTypeLabel(material));
+    EditorWidgets::fieldLabel("Material*", 9 * ImGui::GetFontSize(), false);
     ImGui::Text("%p", static_cast<void*>(material));
 
     if (!material) {
@@ -558,10 +589,10 @@ void drawMaterialInspector(Scene::Prim& prim) {
 
     if (auto* phong = dynamic_cast<PhongMaterial*>(material)) {
         ImGui::SeparatorText("Phong Parameters");
-        ImGui::ColorEdit3("Ambient", &phong->ambient.x);
-        ImGui::ColorEdit3("Diffuse", &phong->diffuse.x);
-        ImGui::ColorEdit3("Specular", &phong->specular.x);
-        ImGui::DragFloat("Shininess", &phong->shininess, 0.25f, 1.0f, 512.0f);
+        ImGui::ColorEdit3(EditorWidgets::fieldId("##Ambient", 11), &phong->ambient.x);
+        ImGui::ColorEdit3(EditorWidgets::fieldId("##Diffuse", 11), &phong->diffuse.x);
+        ImGui::ColorEdit3(EditorWidgets::fieldId("##Specular", 11), &phong->specular.x);
+        ImGui::DragFloat(EditorWidgets::fieldId("##Shininess"), &phong->shininess, 0.25f, 1.0f, 512.0f);
         drawTextureStatus("Diffuse Map", phong->diffuseMap);
         drawTextureStatus("Specular Map", phong->specularMap);
         drawTextureStatus("Alpha Map", phong->alphaMap);
@@ -707,65 +738,65 @@ void drawResourceComponentEditor(App* app, Scene::Prim& prim) {
     }
 }
 
-bool drawAttributeValue(const std::string& name,
-                        Scene::AttributeValue& attribute, bool editable) {
-    bool changed = false;
+void drawAttributeValue(Scene::Prim& prim, const Scene::Token& token,
+                        const Scene::AttributeValue& attribute, bool editable) {
     if (!editable)
         ImGui::BeginDisabled();
 
     std::visit(
-        [&](auto& value) {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, bool>) {
-                changed = ImGui::Checkbox("##Value", &value);
-            } else if constexpr (std::is_same_v<T, int>) {
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                changed = ImGui::DragInt("##Value", &value, 1.0f);
-            } else if constexpr (std::is_same_v<T, float>) {
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                changed = ImGui::DragFloat("##Value", &value, 0.01f);
-            } else if constexpr (std::is_same_v<T, std::string>) {
-                ImGui::TextWrapped("%s", value.c_str());
-            } else if constexpr (std::is_same_v<T, glm::vec3>) {
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (name.find("color") != std::string::npos)
-                    changed = ImGui::ColorEdit3("##Value", &value.x);
-                else
-                    changed = ImGui::DragFloat3("##Value", &value.x, 0.01f);
-            } else if constexpr (std::is_same_v<T, glm::vec4>) {
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (name.find("color") != std::string::npos)
-                    changed = ImGui::ColorEdit4("##Value", &value.x);
-                else
-                    changed = ImGui::DragFloat4("##Value", &value.x, 0.01f);
-            } else if constexpr (std::is_same_v<T, glm::quat>) {
-                float components[4] = {value.x, value.y, value.z, value.w};
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::DragFloat4("##Value", components, 0.01f)) {
-                    const glm::quat candidate(components[3], components[0],
-                                              components[1], components[2]);
-                    if (glm::length(candidate) > 1e-6f) {
-                        value = glm::normalize(candidate);
-                        changed = true;
-                    }
-                }
+        [&](const auto& stored) {
+            using T = std::decay_t<decltype(stored)>;
+            if constexpr (std::is_same_v<T, std::string>) {
+                ImGui::TextWrapped("%s", stored.c_str());
             } else if constexpr (std::is_same_v<T, glm::mat4>) {
                 for (int row = 0; row < 4; ++row) {
-                    ImGui::Text("%.3f  %.3f  %.3f  %.3f", value[0][row],
-                                value[1][row], value[2][row], value[3][row]);
+                    ImGui::Text("%.3f  %.3f  %.3f  %.3f", stored[0][row],
+                                stored[1][row], stored[2][row], stored[3][row]);
                 }
             } else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
-                if (value.empty())
+                if (stored.empty())
                     ImGui::TextDisabled("(empty)");
-                for (const std::string& item : value)
+                for (const auto& item : stored)
                     ImGui::TextUnformatted(item.c_str());
+            } else {
+                // ImGui edits a local scalar or vector. Only committed changes notify the scene.
+                T value = stored;
+                bool changed = false;
+                if constexpr (!std::is_same_v<T, bool>)
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                if constexpr (std::is_same_v<T, bool>) {
+                    changed = ImGui::Checkbox("##Value", &value);
+                } else if constexpr (std::is_same_v<T, int>) {
+                    changed = ImGui::DragInt("##Value", &value, 1.0f);
+                } else if constexpr (std::is_same_v<T, float>) {
+                    changed = ImGui::DragFloat("##Value", &value, 0.01f);
+                } else if constexpr (std::is_same_v<T, glm::vec3>) {
+                    changed = token.str().find("color") != std::string::npos
+                        ? ImGui::ColorEdit3("##Value", &value.x)
+                        : ImGui::DragFloat3("##Value", &value.x, 0.01f);
+                } else if constexpr (std::is_same_v<T, glm::vec4>) {
+                    changed = token.str().find("color") != std::string::npos
+                        ? ImGui::ColorEdit4("##Value", &value.x)
+                        : ImGui::DragFloat4("##Value", &value.x, 0.01f);
+                } else if constexpr (std::is_same_v<T, glm::quat>) {
+                    float components[4] = {value.x, value.y, value.z, value.w};
+                    if (ImGui::DragFloat4("##Value", components, 0.01f)) {
+                        const glm::quat candidate(components[3], components[0],
+                                                  components[1], components[2]);
+                        if (glm::length(candidate) > 1e-6f) {
+                            value = glm::normalize(candidate);
+                            changed = true;
+                        }
+                    }
+                }
+                if (changed)
+                    prim.setAttribute(token, value);
             }
         },
         attribute);
 
     if (!editable)
         ImGui::EndDisabled();
-    return changed;
 }
 
 bool setCameraWorldOrientation(Scene::Prim& prim, const glm::vec3& forward,
@@ -1166,7 +1197,7 @@ void PerformancePanel::buildResourceUsage() {
 }
 
 void PerformancePanel::buildPanel() {
-    if (!ImGui::Begin(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
+    if (!EditorWidgets::beginPanel(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
         ImGui::End();
         return;
     }
@@ -1196,26 +1227,30 @@ void RendererDebugPanel::buildPanel() {
     if (!_app)
         return;
 
-    if (!ImGui::Begin(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
+    if (!EditorWidgets::beginPanel(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
         ImGui::End();
         return;
     }
 
+    using RendererWidgets::debugField;
     const auto interaction = [this] {
-        ImGui::SeparatorText("Interaction");
+        if (editorTheme().brand)
+            EditorWidgets::heading("Interaction", 1.f);
+        else
+            ImGui::SeparatorText("Interaction");
         const char* interactionLabels[] = {"Inspect", "Edit", "Force"};
         int interactionMode = static_cast<int>(_app->getInteractionMode());
-        if (ImGui::Combo("Interaction Mode", &interactionMode,
+        if (ImGui::Combo(debugField("##Interaction Mode"), &interactionMode,
                          interactionLabels, 3)) {
             _app->setInteractionMode(
                 static_cast<InteractionMode>(interactionMode));
         }
-        RendererWidgets::cameraMoveSpeed(_app->inputController().moveSpeed);
+        RendererWidgets::cameraMoveSpeed(_app->inputController().moveSpeed,
+                                         nullptr, _app->editorNavigation());
     };
 
     const auto lighting = [this] {
-        if (!ImGui::CollapsingHeader("Lighting",
-                                     ImGuiTreeNodeFlags_DefaultOpen))
+        if (!EditorWidgets::disclosure("Lighting", "", true))
             return;
 
         auto* scene = _app->getScene();
@@ -1226,15 +1261,18 @@ void RendererDebugPanel::buildPanel() {
                                      ? defaultLight->getDirectionalLight()
                                      : _app->getRenderer().light();
 
-        if (ImGui::DragFloat3("Sun local ray direction", &light.direction.x,
-                              0.02f))
+        if (_app->hasLinkedStage()) {
+            EditorWidgets::hint("Select an authored light or use View > Lighting.");
+            return;
+        }
+        if (ImGui::DragFloat3(debugField("##Sun local ray direction", 12.f),
+                              &light.direction.x, 0.02f))
             _app->setLightDirection(light.direction);
-        if (ImGui::ColorEdit3("Light Color", &light.color.x))
+        if (ImGui::ColorEdit3(debugField("##Light Color", 12.f), &light.color.x))
             _app->setLightColor(light.color);
-        if (ImGui::SliderFloat("Light Intensity", &light.intensity, 0.0f,
-                               10.0f))
+        if (ImGui::SliderFloat(debugField("##Light Intensity"), &light.intensity, 0.0f, 10.0f))
             _app->setLightIntensity(light.intensity);
-        if (ImGui::ColorEdit3("Ambient", &light.ambient.x))
+        if (ImGui::ColorEdit3(debugField("##Ambient", 12.f), &light.ambient.x))
             _app->setLightAmbient(light.ambient);
     };
     auto& layout = _app->panelLayout();
@@ -1242,7 +1280,7 @@ void RendererDebugPanel::buildPanel() {
     RendererWidgets::debug(_app->getRenderer(), _app->presentedImageTopDown(),
                            &_app->_renderWireframe, interaction, lighting,
                            separateSettings);
-    if (separateSettings && ImGui::CollapsingHeader("Draw calls and GPU resources")) {
+    if (separateSettings && EditorWidgets::disclosure("Draw calls and GPU resources")) {
         if (auto* performance = dynamic_cast<PerformancePanel*>(
                 layout.findPanel(PanelLayout::PANEL_PERFORMANCE)))
             performance->buildProfiler();
@@ -1255,14 +1293,27 @@ InspectorPanel::InspectorPanel(App* app)
 
 InspectorPanel::~InspectorPanel() {}
 
+static const char* sceneCaption(const Scene::Prim& prim, bool transient) {
+    // Motion Editor stages carry a document UUID so two previews can coexist.
+    // Keep the unique path for search, selection and the tooltip.
+    const auto& name = prim.getName();
+    if (transient && name.size() == 37 && name.compare(0, 5, "Edit_") == 0 &&
+        name.find_first_not_of("0123456789abcdef", 5) == std::string::npos)
+        return "Motion Edit";
+    return name.c_str();
+}
+
 void InspectorPanel::buildPanel() {
-    if (!ImGui::Begin(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
+    if (!EditorWidgets::beginPanel(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
         if (_app)
             _app->_colliders.clearInspection();
         ImGui::End();
         return;
     }
 
+    const bool brand = editorTheme().brand;
+    const bool appDetails = brand && !drawPreviewInspector;
+    const bool classicApp = !brand && !drawPreviewInspector;
     if (!_app || !_app->hasSelection()) {
         if (_app)
             _app->_colliders.clearInspection();
@@ -1272,9 +1323,14 @@ void InspectorPanel::buildPanel() {
         }
         if (drawPreviewInspector) {
             EditorWidgets::section("Selection");
-            ImGui::TextWrapped("Select an object in the viewport or Scene to edit its properties.");
+            ImGui::TextWrapped("Select an object in the viewport or Scene Graph to edit its properties.");
             ImGui::Spacing();
-            EditorWidgets::hint("Use Add to create an object.");
+            EditorWidgets::hint(_app && _app->hasLinkedStage()
+                ? "Select a USD prim to edit its layout, lens or light in the project layer."
+                : "Use Add to create geometry, a camera or a light.");
+        } else if (appDetails) {
+            EditorWidgets::heading("No selection", EditorTheme::sectionScale);
+            ImGui::TextWrapped("Select an object in the viewport or Scene Graph to inspect it.");
         } else {
             EditorWidgets::hint("No selection");
         }
@@ -1316,9 +1372,16 @@ void InspectorPanel::buildPanel() {
     const bool resourceMirror = isResourceNamespacePrim(prim);
     const bool preview = _app->_physicsPreview.active();
     const bool transient = _app->isPreviewPrim(prim);
-    const bool stateLocked = external || resourceMirror || preview;
-    const bool locked = stateLocked || transient;
-    const bool authoring = _app->_sceneAuthoring && !transient;
+    const bool linked = _app->hasLinkedStage() && !transient;
+    const bool stateLocked = external || resourceMirror || preview ||
+        (linked && !_app->canEditScenePrim(prim->getPath(), false));
+    const bool locked = stateLocked || transient || linked;
+    const bool authoring = _app->_sceneAuthoring && !transient && !linked;
+    const bool headerVisibility = brand && drawPreviewInspector && !authoring && !external;
+    const auto setVisible = [&](bool visible) {
+        if (transient || !_app->_editorAction || _app->_editorAction("state", prim->getPath()))
+            prim->setVisible(visible);
+    };
 
     const auto transform = prim->getTransformComponent();
     const auto drawWorldTransform = [&] {
@@ -1334,10 +1397,8 @@ void InspectorPanel::buildPanel() {
             if (SceneWidgets::decomposeTransform(transform->computeWorldMatrix(),
                                                  translation, rotationDegrees,
                                                  scale)) {
-                if (drawPreviewInspector) {
-                    EditorWidgets::vector3("Position", &translation.x, 0, true);
-                    EditorWidgets::vector3("Rotation (degrees)", &rotationDegrees.x, 0, true);
-                    EditorWidgets::vector3("Scale", &scale.x, 0, true);
+                if (!classicApp) {
+                    SceneWidgets::transformFields(translation, rotationDegrees, scale, true);
                 } else {
                     ImGui::BeginDisabled();
                     SceneWidgets::transform(translation, rotationDegrees, scale);
@@ -1349,52 +1410,141 @@ void InspectorPanel::buildPanel() {
         }
     };
 
-    if (drawPreviewInspector) {
-        EditorWidgets::heading(prim->getName().c_str());
-        EditorWidgets::propertyRow("Type", primTypeLabel(prim->getType()));
-        if (!locked && authoring && transform && _app->_editorAction) {
-            EditorWidgets::section("Local transform");
-            glm::vec3 position, rotation, scale;
-            if (SceneWidgets::decomposeTransform(transform->computeLocalMatrix(),
-                                                 position, rotation, scale)) {
+    if (!classicApp) {
+        if (brand) {
+            SceneWidgets::inspectorHeader(sceneCaption(*prim, transient), prim->getPath().c_str(),
+                                          SceneWidgets::sceneRole(*prim), resourceMirror);
+            if (headerVisibility) {
+                const bool visible = prim->isVisible();
+                const float side = ImGui::GetFrameHeight();
+                EditorWidgets::alignEnd(side);
+                if (ImGui::GetCursorScreenPos().y == ImGui::GetItemRectMin().y)
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() +
+                                         (BrandStyle::detailRowHeight * panelScale() - side) * .5f);
+                ImGui::BeginDisabled(stateLocked);
+                if (EditorWidgets::lineButton("##visibility", visible ? EditorWidgets::Icon::Eye :
+                        EditorWidgets::Icon::Hidden, nullptr, {side, side}, false))
+                    setVisible(!visible);
+                EditorWidgets::itemTooltip(visible ? "Hide object" : "Show object");
+                ImGui::EndDisabled();
+            }
+        } else {
+            EditorWidgets::heading(prim->getName().c_str());
+            EditorWidgets::propertyRow("Type", primTypeLabel(prim->getType()));
+        }
+        if (linked)
+            EditorWidgets::hint(stateLocked ? "Read-only USD prim" :
+                "USD layer editing is limited to static layout, lens and light settings.");
+        const bool editable = drawPreviewInspector && !stateLocked && !transient &&
+                              _app->_sceneAuthoring && transform && _app->_editorAction &&
+                              _app->canEditScenePrim(prim->getPath(), true);
+        if (editable && brand)
+            SceneWidgets::transformSpace(_showWorld);
+        if (editable && !(brand && _showWorld)) {
+            EditorWidgets::section(_app->sceneAutoKey() ? "Local transform  /  Auto Key" : "Local transform");
+            InspectorTransform local;
+            const bool rigid = _app->_colliders.requiresRigidTransform(prim);
+            if (readLocalTransform(*prim, *_app, local)) {
+                auto rotation = Animation::rotationDegrees(local.rotation);
+                auto scale = local.scale;
                 try {
-                    if (EditorWidgets::vector3("Position", &position.x, SceneWidgets::positionSpeed, false) &&
-                        _app->_editorAction("transform", prim->getPath()))
-                        prim->setLocalTranslation(position);
-                    if (EditorWidgets::vector3("Rotation (degrees)", &rotation.x, SceneWidgets::rotationSpeed, false) &&
-                        _app->_editorAction("transform", prim->getPath()))
-                        prim->setLocalRotation(glm::quat(glm::radians(rotation)));
-                    if (EditorWidgets::vector3("Scale", &scale.x, SceneWidgets::scaleSpeed, false) &&
-                        _app->_editorAction("transform", prim->getPath()))
-                        prim->setLocalScale(scale);
+                    const bool moved = EditorWidgets::vector3(
+                        "Translation", &local.translation.x, SceneWidgets::positionSpeed, false);
+                    const bool rotated = EditorWidgets::vector3(
+                        "Rotation (degrees)", &rotation.x, SceneWidgets::rotationSpeed, false);
+                    const bool scaled = EditorWidgets::vector3(
+                        "Scale", &scale.x, SceneWidgets::scaleSpeed, rigid);
+                    const bool collapsed = glm::any(glm::equal(scale, glm::vec3(0)));
+                    if ((moved || rotated || scaled) && !(local.hasShear && collapsed) &&
+                        _app->_editorAction("transform", prim->getPath())) {
+                        if (local.sampled) {
+                            if (rotated)
+                                local.rotation = Animation::rotationFromDegrees(rotation);
+                            local.scale = scale;
+                            local.writeTRS(*transform);
+                        } else if (local.hasShear) {
+                            // Reparenting under nonuniform scale can skew the local basis.
+                            // Rotate the whole basis or resize its columns without losing shear.
+                            auto matrix = prim->computeLocalMatrix();
+                            if (rotated) {
+                                const auto delta = Animation::rotationFromDegrees(rotation) *
+                                                   glm::conjugate(glm::normalize(local.rotation));
+                                matrix = glm::mat4_cast(delta) * matrix;
+                            }
+                            if (scaled)
+                                matrix = glm::scale(matrix, scale / local.scale);
+                            matrix[3] = glm::vec4(local.translation, 1);
+                            prim->setLocalMatrix(matrix);
+                        } else if (moved)
+                            prim->setLocalTranslation(local.translation);
+                        else if (rotated)
+                            prim->setLocalRotation(Animation::rotationFromDegrees(rotation));
+                        else if (scaled)
+                            prim->setLocalScale(scale);
+                    }
+                    if (prim->hasRigidBodyComponent())
+                        EditorWidgets::hint("Use Edit colliders to resize this rigid body.");
+                    else if (rigid)
+                        EditorWidgets::hint("Rigid bodies require unit scale. Scale a visual child instead.");
+                    else if (local.hasShear)
+                        EditorWidgets::hint("Local edits preserve shear. Scale must stay nonzero.");
+                    else if (collapsed)
+                        EditorWidgets::hint("Set each scale axis to a nonzero value to enable the gizmo.");
                 } catch (const std::invalid_argument& error) {
                     EditorWidgets::hint(error.what());
                 }
             } else {
-                EditorWidgets::hint("Transform decomposition unavailable");
+                using Ops = Scene::XformTokens;
+                const auto order = prim->getAttribute<std::vector<std::string>>(Ops::opOrder);
+                const auto authored = prim->getAttribute(Ops::scale, glm::vec3(1));
+                const auto zeros = glm::equal(authored, glm::vec3(0));
+                if (!rigid && glm::any(zeros) &&
+                    std::find(order.begin(), order.end(), Ops::scale.str()) != order.end()) {
+                    // Repair the active scale op without rewriting the imported order.
+                    EditorWidgets::hint("A zero scale axis prevents transform editing.");
+                    if (ImGui::Button("Set zero scale axes to 1") &&
+                        _app->_editorAction("transform", prim->getPath()))
+                        prim->setAttribute(Ops::scale, glm::mix(authored, glm::vec3(1), zeros));
+                } else if (!rigid && order.size() == 1 && order.front() == Ops::transform.str() &&
+                           transform->computeLocalMatrix()[3][3] == 1.f) {
+                    // A collapsed matrix alone cannot recover the authored rotation.
+                    EditorWidgets::hint("Cannot separate rotation and scale. Reset keeps the position.");
+                    if (ImGui::Button("Reset rotation and scale") &&
+                        _app->_editorAction("transform", prim->getPath()))
+                        prim->setLocalMatrix(glm::translate(glm::mat4(1), prim->getLocalTranslation()));
+                } else
+                    EditorWidgets::hint("Transform decomposition unavailable");
+            }
+            if (auto* parent = prim->getParent();
+                parent && !GizmoController::hasUsableBasis(parent->computeWorldMatrix())) {
+                EditorWidgets::hint("Restore the parent scale to enable the gizmo.");
             }
         } else {
-            EditorWidgets::section("World transform");
+            SceneWidgets::worldTransformHeader();
+            if (drawPreviewInspector && !editable && !linked && _app->hasSceneTransformKeys(prim->getPath()))
+                EditorWidgets::hint("Transform keys control this object. Enable Auto Key in Timeline to edit this frame.");
             drawWorldTransform();
         }
     }
-    if (!drawPreviewInspector || ImGui::CollapsingHeader("Object details")) {
+    const auto objectDetails = [&] {
         SceneWidgets::primSummary(
             prim->getName().c_str(), prim->getPath().c_str(),
             primTypeLabel(prim->getType()), external,
             prim->getParent() ? prim->getParent()->getPath().c_str() : "None",
             prim->isRenderable() ? "Yes" : "No");
-        if (drawPreviewInspector && transform)
-            ImGui::Text("Transform: attached=%s version=%llu",
-                        transform->isAttached() ? "true" : "false",
-                        static_cast<unsigned long long>(transform->version()));
-    }
+        if (!classicApp && transform)
+            componentDetails(*transform, "Transform");
+    };
+    if (classicApp || (drawPreviewInspector && (!brand || batchCount) &&
+                       EditorWidgets::disclosure("Object details")))
+        objectDetails();
 
     if (external) {
         // A batch prim represents the group, not any one body's live state.
         _app->_colliders.clearInspection();
-        if (batchCount) {
+        if (batchCount)
             ImGui::Text("Instances: %u", batchCount);
+        if (batchCount && !appDetails) {
             drawMeshInspector(*prim);
             if (prim->hasMaterialBindingComponent()) {
                 ImGui::BeginDisabled();
@@ -1404,12 +1554,14 @@ void InspectorPanel::buildPanel() {
             ImGui::End();
             return;
         }
-        if (selection.instanceIndex >= 0)
+        if (!batchCount && selection.instanceIndex >= 0)
             ImGui::Text("Instance: %d", selection.instanceIndex);
     } else {
         if (prim->hasRigidBodyComponent()) {
+            ImGui::BeginDisabled(linked);
             SceneWidgets::inspectSceneBody(_app->_colliders, *prim,
                                            _app->_physicsPreview.world());
+            ImGui::EndDisabled();
         } else if (_app->_inspectSelection) {
             auto [body, motion] = _app->_inspectSelection();
             if (!_app->hasSelection()) {
@@ -1421,151 +1573,141 @@ void InspectorPanel::buildPanel() {
             else
                 _app->_colliders.clearInspection();
         }
+    }
+
+    // Keep the inspected body and its overlays in sync even with Physics collapsed.
+    const auto drawPhysics = [&] {
+        std::function<void()> editColliders;
+        if (authoring && _app->_editorAction)
+            editColliders = [&] { _app->_editorAction("colliders", prim->getPath()); };
         SceneWidgets::runtimeDetails(*prim);
         SceneWidgets::physicsSummary(
             *prim, &_app->_colliders.showSelected,
-            _app->_colliders.pickedShapeIdx, locked || !authoring);
-    }
+            _app->_colliders.pickedShapeIdx, locked || !authoring, [&] {
+                return !_app->_editorAction || _app->_editorAction("velocity", prim->getPath());
+            }, editColliders);
+    };
+    if (!appDetails && !external)
+        drawPhysics();
 
-    EditorWidgets::section("State");
-    ImGui::BeginDisabled(stateLocked);
-    if (authoring) {
-        bool active = prim->isActive();
-        if (ImGui::Checkbox("Active", &active) &&
-            (!_app->_editorAction || _app->_editorAction("state", prim->getPath())))
-            prim->setActive(active);
-    }
-    // Preview visibility is local to the viewer and bypasses scene history.
-    bool visible = prim->isVisible();
-    if (ImGui::Checkbox("Visible", &visible) &&
-        (transient || !_app->_editorAction || _app->_editorAction("state", prim->getPath())))
-        prim->setVisible(visible);
-
-    if (authoring) {
-        const char* policyLabels[] = {"Inherit", "Self", "Parent", "Root",
-                                      "Disabled"};
-        int policy = static_cast<int>(prim->getManipulationPolicy());
-        if (ImGui::Combo("Manipulation", &policy, policyLabels,
-                         static_cast<int>(std::size(policyLabels))) &&
-            (!_app->_editorAction || _app->_editorAction("state", prim->getPath()))) {
-            prim->setManipulationPolicy(
-                static_cast<Scene::ManipulationPolicy>(policy));
+    if (!headerVisibility && EditorWidgets::disclosure("State", "", true)) {
+        const bool showPolicies = authoring || !drawPreviewInspector;
+        ImGui::BeginDisabled(stateLocked);
+        if (showPolicies) {
+            bool active = prim->isActive();
+            if (SceneWidgets::activeOption(active, authoring) &&
+                (!_app->_editorAction || _app->_editorAction("state", prim->getPath())))
+                prim->setActive(active);
         }
+
+        // Preview visibility is local to the viewer and bypasses scene history.
+        bool visible = prim->isVisible();
+        if (SceneWidgets::visibleOption(visible))
+            setVisible(visible);
+
+        if (showPolicies) {
+            int policy = static_cast<int>(prim->getManipulationPolicy());
+            if (SceneWidgets::manipulationOption(policy, authoring) &&
+                (!_app->_editorAction || _app->_editorAction("state", prim->getPath())))
+                prim->setManipulationPolicy(static_cast<Scene::ManipulationPolicy>(policy));
+        }
+        ImGui::EndDisabled();
     }
-    ImGui::EndDisabled();
     if (resourceMirror) {
         ImGui::TextDisabled(
             "Resource mirrors are managed by SceneResourceManager.");
     }
 
-    if (!drawPreviewInspector || ImGui::CollapsingHeader("Selection details")) {
-        if (!drawPreviewInspector)
+    const auto selectionDetails = [&] {
+        if (classicApp)
             ImGui::SeparatorText("Selection");
+        if (appDetails && selection.handle != InvalidHandle) {
+            EditorWidgets::fieldLabel("Renderable handle", 5 * ImGui::GetFontSize(), false);
+            ImGui::Text("%u", static_cast<unsigned>(selection.handle));
+        }
         if (selectionComponent) {
-            ImGui::Text(
-                "Component: attached=%s version=%llu",
-                selectionComponent->isAttached() ? "true" : "false",
-                static_cast<unsigned long long>(selectionComponent->version()));
-            if (ImGui::BeginTable("SelectionPolicy", 2,
-                                  ImGuiTableFlags_SizingStretchProp)) {
-                const auto property = [](const char* label) {
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::TextDisabled("%s", label);
-                    ImGui::TableSetColumnIndex(1);
-                };
+            componentDetails(*selectionComponent);
+            if (SceneWidgets::beginDetails("SelectionPolicy")) {
                 const auto yesNo = [](bool value) { return value ? "Yes" : "No"; };
 
-                property("Pickable");
+                SceneWidgets::detailLabel("Pickable");
                 ImGui::TextUnformatted(yesNo(selectionComponent->isPickable()));
-                property("Selectable");
+                SceneWidgets::detailLabel("Selectable");
                 ImGui::TextUnformatted(yesNo(selectionComponent->isSelectable()));
-                property("Manipulatable");
+                SceneWidgets::detailLabel("Manipulatable");
                 ImGui::TextUnformatted(
                     yesNo(selectionComponent->isManipulatable()));
-                property("Force Draggable");
+                SceneWidgets::detailLabel("Force Draggable");
                 ImGui::TextUnformatted(
                     yesNo(selectionComponent->isForceDraggable()));
-                property("Interaction Kind");
+                SceneWidgets::detailLabel("Interaction Kind");
                 ImGui::TextUnformatted(Scene::interactionKindLabel(
                     selectionComponent->interactionKind()));
+                SceneWidgets::detailLabel("Metadata");
+                ImGui::TextWrapped("env=%d obj=%d body=%d", selectionComponent->envId(),
+                                   selectionComponent->objId(), selectionComponent->bodyId());
+                if (!selectionComponent->userTag().empty()) {
+                    SceneWidgets::detailLabel("Tag");
+                    ImGui::TextWrapped("%s", selectionComponent->userTag().c_str());
+                }
                 ImGui::EndTable();
             }
-            ImGui::Text("Metadata: env=%d obj=%d body=%d",
-                        selectionComponent->envId(), selectionComponent->objId(),
-                        selectionComponent->bodyId());
-            if (!selectionComponent->userTag().empty())
-                ImGui::TextWrapped("Tag: %s",
-                                   selectionComponent->userTag().c_str());
         } else {
             ImGui::TextDisabled("No SelectionComponent");
         }
-    }
+    };
+    if (classicApp || (!brand && ImGui::CollapsingHeader("Selection details")))
+        selectionDetails();
 
     if (auto articulationRoot = prim->getArticulationComponent();
-        articulationRoot && !articulationRoot->hasJointTree()) {
-        ImGui::SeparatorText("Articulation");
-        ImGui::Text(
-            "Component: attached=%s version=%llu",
-            articulationRoot->isAttached() ? "true" : "false",
-            static_cast<unsigned long long>(articulationRoot->version()));
-        if (ImGui::BeginTable("ArticulationComponent", 2,
-                              ImGuiTableFlags_SizingStretchProp)) {
-            const auto property = [](const char* label) {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::TextDisabled("%s", label);
-                ImGui::TableSetColumnIndex(1);
-            };
-            property("Root");
+        articulationRoot && !articulationRoot->hasJointTree() &&
+        (!brand || EditorWidgets::disclosure("Articulation"))) {
+        if (!brand)
+            ImGui::SeparatorText("Articulation");
+        componentDetails(*articulationRoot);
+        if (SceneWidgets::beginDetails("ArticulationComponent")) {
+            SceneWidgets::detailLabel("Root");
             ImGui::TextWrapped("%s",
                                articulationRoot->rootPath().empty()
                                    ? "<none>"
                                    : articulationRoot->rootPath().c_str());
-            property("Asset");
+            SceneWidgets::detailLabel("Asset");
             ImGui::TextWrapped("%s",
                                articulationRoot->assetPath().empty()
                                    ? "<none>"
                                    : articulationRoot->assetPath().c_str());
-            property("Mesh Assets");
+            SceneWidgets::detailLabel("Mesh Assets");
             ImGui::TextWrapped(
                 "%s", articulationRoot->meshAssetBasePath().empty()
                           ? "<none>"
                           : articulationRoot->meshAssetBasePath().c_str());
-            property("Bodies");
+            SceneWidgets::detailLabel("Bodies");
             ImGui::Text("%d", articulationRoot->bodyCount());
-            property("Render Prims");
+            SceneWidgets::detailLabel("Render Prims");
             ImGui::Text("%d", articulationRoot->renderPrimCount());
-            property("Split Visual Geoms");
+            SceneWidgets::detailLabel("Split Visual Geoms");
             ImGui::TextUnformatted(articulationRoot->splitVisualGeoms() ? "Yes"
                                                                         : "No");
             ImGui::EndTable();
         }
     }
 
-    if (auto articulation = prim->getArticulationBindingComponent()) {
-        ImGui::SeparatorText("Articulation Binding");
-        ImGui::Text("Component: attached=%s version=%llu",
-                    articulation->isAttached() ? "true" : "false",
-                    static_cast<unsigned long long>(articulation->version()));
-        if (ImGui::BeginTable("ArticulationBinding", 2,
-                              ImGuiTableFlags_SizingStretchProp)) {
-            const auto property = [](const char* label) {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::TextDisabled("%s", label);
-                ImGui::TableSetColumnIndex(1);
-            };
-            property("Role");
+    if (auto articulation = prim->getArticulationBindingComponent(); articulation &&
+        (!brand || EditorWidgets::disclosure("Articulation binding", articulation->bodyName().c_str()))) {
+        if (!brand)
+            ImGui::SeparatorText("Articulation Binding");
+        componentDetails(*articulation);
+        if (SceneWidgets::beginDetails("ArticulationBinding")) {
+            SceneWidgets::detailLabel("Role");
             ImGui::TextUnformatted(
                 Scene::articulationPrimRoleLabel(articulation->role()));
-            property("Body Index");
+            SceneWidgets::detailLabel("Body Index");
             ImGui::Text("%d", articulation->bodyIndex());
-            property("Body Name");
-            ImGui::TextUnformatted(articulation->bodyName().empty()
+            SceneWidgets::detailLabel("Body Name");
+            ImGui::TextWrapped("%s", articulation->bodyName().empty()
                                        ? "<none>"
                                        : articulation->bodyName().c_str());
-            property("Root");
+            SceneWidgets::detailLabel("Root");
             ImGui::TextWrapped(
                 "%s", articulation->articulationRootPath().empty()
                           ? "<none>"
@@ -1574,59 +1716,53 @@ void InspectorPanel::buildPanel() {
         }
     }
 
-    if (auto collisionShape = prim->getCollisionShapeComponent()) {
-        ImGui::SeparatorText("Collision Shape");
-        ImGui::Text("Component: attached=%s version=%llu",
-                    collisionShape->isAttached() ? "true" : "false",
-                    static_cast<unsigned long long>(collisionShape->version()));
-        if (ImGui::BeginTable("CollisionShape", 2,
-                              ImGuiTableFlags_SizingStretchProp)) {
-            const auto property = [](const char* label) {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::TextDisabled("%s", label);
-                ImGui::TableSetColumnIndex(1);
-            };
-            property("Shape");
+    if (auto collisionShape = prim->getCollisionShapeComponent(); collisionShape &&
+        (!brand || EditorWidgets::disclosure("Collision shape",
+                       Scene::collisionShapeTypeLabel(collisionShape->shapeType())))) {
+        if (!brand)
+            ImGui::SeparatorText("Collision Shape");
+        componentDetails(*collisionShape);
+        if (SceneWidgets::beginDetails("CollisionShape")) {
+            SceneWidgets::detailLabel("Shape");
             ImGui::TextUnformatted(
                 Scene::collisionShapeTypeLabel(collisionShape->shapeType()));
-            property("Source Geom");
+            SceneWidgets::detailLabel("Source Geom");
             if (collisionShape->sourceGeomIndex() >= 0)
                 ImGui::Text("%d", collisionShape->sourceGeomIndex());
             else
                 ImGui::TextUnformatted("Fallback");
-            property("Size");
+            SceneWidgets::detailLabel("Size");
             const glm::vec3& size = collisionShape->size();
-            ImGui::Text("%.4f, %.4f, %.4f", size.x, size.y, size.z);
-            property("Local Pos");
+            ImGui::TextWrapped("%.4f, %.4f, %.4f", size.x, size.y, size.z);
+            SceneWidgets::detailLabel("Local Pos");
             const glm::vec3& localPos = collisionShape->localPosition();
-            ImGui::Text("%.4f, %.4f, %.4f", localPos.x, localPos.y, localPos.z);
-            property("Local Rot");
+            ImGui::TextWrapped("%.4f, %.4f, %.4f", localPos.x, localPos.y, localPos.z);
+            SceneWidgets::detailLabel("Local Rot");
             const glm::quat& localRot = collisionShape->localRotation();
-            ImGui::Text("w %.4f, x %.4f, y %.4f, z %.4f", localRot.w,
+            ImGui::TextWrapped("w %.4f, x %.4f, y %.4f, z %.4f", localRot.w,
                         localRot.x, localRot.y, localRot.z);
-            property("From/To");
+            SceneWidgets::detailLabel("From/To");
             ImGui::TextUnformatted(collisionShape->hasFromTo() ? "Yes" : "No");
             if (collisionShape->hasFromTo()) {
-                property("From");
+                SceneWidgets::detailLabel("From");
                 const glm::vec3& from = collisionShape->fromPosition();
-                ImGui::Text("%.4f, %.4f, %.4f", from.x, from.y, from.z);
-                property("To");
+                ImGui::TextWrapped("%.4f, %.4f, %.4f", from.x, from.y, from.z);
+                SceneWidgets::detailLabel("To");
                 const glm::vec3& to = collisionShape->toPosition();
-                ImGui::Text("%.4f, %.4f, %.4f", to.x, to.y, to.z);
+                ImGui::TextWrapped("%.4f, %.4f, %.4f", to.x, to.y, to.z);
             }
-            property("Friction");
-            ImGui::Text("static %.4f, dynamic %.4f",
+            SceneWidgets::detailLabel("Friction");
+            ImGui::TextWrapped("static %.4f, dynamic %.4f",
                         collisionShape->staticFriction(),
                         collisionShape->dynamicFriction());
-            property("Restitution");
+            SceneWidgets::detailLabel("Restitution");
             ImGui::Text("%.4f", collisionShape->restitution());
-            property("Condim( Unused )");
+            SceneWidgets::detailLabel("Condim (unused)");
             if (collisionShape->condim() >= 0)
                 ImGui::Text("%d", collisionShape->condim());
             else
                 ImGui::TextUnformatted("<none>");
-            property("Margin");
+            SceneWidgets::detailLabel("Margin");
             if (collisionShape->margin() >= 0.0f)
                 ImGui::Text("%.4f", collisionShape->margin());
             else
@@ -1635,77 +1771,140 @@ void InspectorPanel::buildPanel() {
         }
     }
 
-    if (!drawPreviewInspector) {
+    if (classicApp) {
         ImGui::SeparatorText("Transform");
-        if (transform) {
-            ImGui::Text("Component: attached=%s version=%llu",
-                        transform->isAttached() ? "true" : "false",
-                        static_cast<unsigned long long>(transform->version()));
-        } else {
-            ImGui::TextColored(editorTheme().danger,
-                               "Missing TransformComponent");
-        }
+        if (transform)
+            componentDetails(*transform);
+        else
+            ImGui::TextColored(editorTheme().danger, "Missing TransformComponent");
         drawWorldTransform();
     }
 
-    drawMeshInspector(*prim);
+    if (!brand)
+        drawMeshInspector(*prim);
 
-    if (prim->hasRenderComponent()) {
-        EditorWidgets::section("Display color");
+    const bool hasMaterial = prim->hasMaterialBindingComponent();
+    const bool appearance = !brand ||
+        ((prim->hasRenderComponent() || (hasMaterial && !appDetails)) &&
+         EditorWidgets::disclosure("Appearance", appDetails ? "Tint" : materialTypeLabel(prim->getMaterial())));
+    if (appearance && prim->hasRenderComponent()) {
+        if (!brand)
+            EditorWidgets::section("Display color");
         auto color = prim->getDisplayColorAlpha().value_or(glm::vec4(1.0f));
         ImGui::BeginDisabled(locked);
-        if (ImGui::ColorEdit4("Tint", &color.x) &&
+        if (ImGui::ColorEdit4(EditorWidgets::fieldId("##Tint", 13), &color.x) &&
             (!_app->_editorAction || _app->_editorAction("tint", prim->getPath())))
             prim->setDisplayColorAlpha(color);
         ImGui::EndDisabled();
     }
 
-    if (prim->hasMaterialBindingComponent()) {
+    if (appDetails)
+        drawMeshInspector(*prim, true);
+    if (hasMaterial && (appDetails ? EditorWidgets::disclosure("Material", materialTypeLabel(prim->getMaterial()))
+                                   : appearance)) {
         ImGui::BeginDisabled(locked);
         drawMaterialInspector(*prim);
         ImGui::EndDisabled();
     }
 
+    if (appDetails && !external &&
+        (prim->hasPhysicsInspectionComponent() || prim->hasRigidBodyComponent() ||
+         (prim->hasArticulationComponent() && prim->getArticulationComponent()->hasJointTree())) &&
+        EditorWidgets::disclosure("Physics"))
+        drawPhysics();
+
+#ifdef KANGENGINE_USE_USD
+    if (linked && (prim->hasLightComponent() || prim->hasCameraComponent())) {
+        const auto& path = prim->getPath();
+        const bool editable = !stateLocked && _app->_editorAction &&
+            Scene::USDSceneIO::canEditSettings(_app->linkedStage(), path);
+        if (!editable)
+            EditorWidgets::hint("USD settings require a static, unconnected camera or light.");
+        ImGui::BeginDisabled(!editable);
+        if (const auto light = prim->getLightComponent()) {
+            ImGui::SeparatorText("Light");
+            auto value = light->colorIntensity();
+            if (SceneWidgets::light(&value.x, value.w) && _app->_editorAction("light", path))
+                light->setColorIntensity(value);
+        } else if (const auto camera = prim->getCameraComponent()) {
+            ImGui::SeparatorText("Camera");
+            float fov = camera->verticalFovDegrees();
+            float nearPlane = camera->nearPlane();
+            float farPlane = camera->farPlane();
+            bool changed = ImGui::SliderFloat("Vertical FOV", &fov, 1.f, 179.f, "%.1f deg");
+            changed |= ImGui::DragFloat("Near Plane", &nearPlane, 0.01f, 0.001f, FLT_MAX);
+            changed |= ImGui::DragFloat("Far Plane", &farPlane, 0.1f, 0.001f, FLT_MAX);
+            if (changed && _app->_editorAction("lens", path))
+                camera->setPerspective(fov, nearPlane, farPlane);
+        }
+        ImGui::EndDisabled();
+    } else
+#endif
     if (prim->getType() == Scene::PrimType::Light) {
         ImGui::SeparatorText("Light");
         drawLightComponentEditor(
             *prim, !locked && (authoring || prim->hasLightComponent()));
-    }
-
-    if (prim->getType() == Scene::PrimType::Camera) {
+    } else if (prim->getType() == Scene::PrimType::Camera) {
         ImGui::SeparatorText("Camera");
         drawCameraComponentEditor(
             _app, *prim, !locked && (authoring || prim->hasCameraComponent()));
-        if (authoring && !locked && ImGui::Button("Apply Viewport Camera"))
+        if (authoring && !locked && !_app->hasSceneTransformKeys(prim->getPath()) &&
+            ImGui::Button("Apply Viewport Camera"))
             applyViewportCamera(*prim, _app->getCamera());
     }
 
     if (prim->getType() == Scene::PrimType::Resource) {
         ImGui::SeparatorText("Resource");
+        ImGui::BeginDisabled(linked);
         drawResourceComponentEditor(_app, *prim);
+        ImGui::EndDisabled();
     }
 
-    ImGui::SeparatorText("Attributes");
-    std::unordered_set<std::string> activeXformOps;
-    if (prim->hasAttribute(Scene::XformTokens::opOrder)) {
-        const auto& order = prim->getAttribute<std::vector<std::string>>(
-            Scene::XformTokens::opOrder);
-        activeXformOps.insert(order.begin(), order.end());
+    // The raw component dump and attribute sort are only needed on demand.
+    if (brand) {
+        if (EditorWidgets::disclosure("Object details")) {
+            objectDetails();
+            if (!appDetails) {
+                drawMeshInspector(*prim);
+                if (EditorWidgets::disclosure("Selection details"))
+                    selectionDetails();
+            }
+        }
+        if (appDetails && EditorWidgets::disclosure("Selection details"))
+            selectionDetails();
+        if (!EditorWidgets::disclosure("Attributes")) {
+            ImGui::End();
+            return;
+        }
     } else {
-        for (const Scene::Token& token : Scene::XformTokens::defaultOpOrder)
-            activeXformOps.insert(token.str());
+        ImGui::SeparatorText("Attributes");
     }
-    std::vector<std::pair<Scene::Token, Scene::AttributeValue>> attributes;
-    const auto authoredAttributes = prim->getAttributes();
-    attributes.reserve(authoredAttributes.size());
-    for (const auto& [token, value] : authoredAttributes)
-        attributes.emplace_back(token, value);
-    std::sort(attributes.begin(), attributes.end(),
-              [](const auto& lhs, const auto& rhs) {
-                  return lhs.first.str() < rhs.first.str();
-              });
-
-    if (attributes.empty()) {
+    // Cache only names. Values and xform operations can change during playback.
+    const auto& custom = prim->customAttributes();
+    const size_t count = custom.size() + (transform ? transform->localOps().size() : 0);
+    if (_attributeNames.size() != count ||
+        !std::all_of(_attributeNames.begin(), _attributeNames.end(),
+                     [&](const auto& name) { return prim->hasAttribute(name); })) {
+        _attributeNames.clear();
+        _attributeNames.reserve(count);
+        for (const auto& entry : custom)
+            _attributeNames.push_back(entry.first);
+        if (transform)
+            for (const auto& entry : transform->localOps())
+                _attributeNames.push_back(entry.first);
+        std::sort(_attributeNames.begin(), _attributeNames.end(),
+                  [](const auto& a, const auto& b) { return a.str() < b.str(); });
+    }
+    const auto* order = prim->findAttribute(Scene::XformTokens::opOrder);
+    const auto activeOp = [&](const Scene::Token& token) {
+        if (order) {
+            const auto& ops = std::get<std::vector<std::string>>(*order);
+            return std::find(ops.begin(), ops.end(), token.str()) != ops.end();
+        }
+        const auto& ops = Scene::XformTokens::defaultOpOrder;
+        return std::find(ops.begin(), ops.end(), token) != ops.end();
+    };
+    if (_attributeNames.empty()) {
         ImGui::TextDisabled("No attributes");
     } else if (ImGui::BeginTable("PrimAttributes", 2,
                                  ImGuiTableFlags_BordersInnerH |
@@ -1716,14 +1915,14 @@ void InspectorPanel::buildPanel() {
         ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch,
                                 0.58f);
         ImGui::TableHeadersRow();
-        for (auto& [token, value] : attributes) {
+        for (const auto& token : _attributeNames) {
             ImGui::PushID(static_cast<int>(token.id()));
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
             const bool inactiveXform =
                 Scene::XformTokens::isXformAttribute(token) &&
                 token != Scene::XformTokens::opOrder &&
-                activeXformOps.count(token.str()) == 0;
+                !activeOp(token);
             if (inactiveXform)
                 ImGui::TextDisabled("%s  (inactive)", token.str().c_str());
             else
@@ -1732,8 +1931,8 @@ void InspectorPanel::buildPanel() {
             const bool editable =
                 authoring && !locked &&
                 !Scene::XformTokens::isXformAttribute(token);
-            if (drawAttributeValue(token.str(), value, editable))
-                prim->setAttribute(token, value);
+            if (const auto* value = prim->findAttribute(token))
+                drawAttributeValue(*prim, token, *value, editable);
             ImGui::PopID();
         }
         ImGui::EndTable();
@@ -1747,6 +1946,12 @@ MenuBarPanel::MenuBarPanel(App* app) : Panel("Menu Bar"), _app(app) {}
 MenuBarPanel::~MenuBarPanel() {}
 
 std::string MenuBarPanel::addScenePrim(App& app, const std::string& kind) {
+    if (app.hasLinkedStage())
+        throw std::invalid_argument("Cannot add prims to a linked USD scene");
+    if (app._editorAction && !app._editorAction("can_add", ""))
+        return {};
+    const char* parent = kind == "Camera" ? "/cameras" : "/lights";
+    const bool newParent = !app.getScene()->getPrimAtPath(parent);
     Scene::Prim* prim = nullptr;
     if (kind == "Camera")
         prim = addCameraPrim(&app);
@@ -1762,6 +1967,8 @@ std::string MenuBarPanel::addScenePrim(App& app, const std::string& kind) {
         prim = addLightPrim(&app, Scene::LightType::Dome);
     else
         throw std::invalid_argument("Unknown scene object type");
+    if (prim && app._editorAction)
+        app._editorAction("created", newParent ? parent : prim->getPath());
     return prim ? prim->getPath() : "";
 }
 
@@ -1834,6 +2041,12 @@ void samplePreview(ImDrawList& draw, std::string_view id, ImVec2 center, float e
 
 } // namespace
 
+void MenuBarPanel::loadLogo() {
+    constexpr auto path = "branding/favicon-512.png";
+    if (!_logo && assetExists(path))
+        _logo = _app->getGraphicsDevice()->createTexture(getAssetPath(path));
+}
+
 std::pair<std::string, std::string> MenuBarPanel::welcome() {
     constexpr auto title = "Welcome to KangEngine";
     const auto* viewport = ImGui::GetMainViewport();
@@ -1843,9 +2056,7 @@ std::pair<std::string, std::string> MenuBarPanel::welcome() {
     std::string motion;
     if (!ImGui::IsPopupOpen(title)) {
         _recentFiles = _app->preferences().recentFiles();
-        constexpr auto logo = "branding/favicon-512.png";
-        if (!_logo && assetExists(logo))
-            _logo = _app->getGraphicsDevice()->createTexture(getAssetPath(logo));
+        loadLogo();
         ImGui::OpenPopup(title);
     }
     ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
@@ -1899,9 +2110,10 @@ std::pair<std::string, std::string> MenuBarPanel::welcome() {
         if (ImGui::BeginTable("Start", compact ? 1 : 2, ImGuiTableFlags_SizingStretchSame)) {
             ImGui::TableNextColumn();
             EditorWidgets::section("Start");
-            row("empty", ICON_FA_CUBE, "New Scene", "Empty 3D workspace");
+            row("empty", ICON_FA_CUBE, "New Project", "Empty 3D workspace");
+            row("project", ICON_FA_FOLDER_OPEN, "Open Project", "Continue editing a .kproj");
             row("scene", ICON_FA_FOLDER_OPEN, "Open Scene", "Browse scene files");
-            row("edit", ICON_FA_FILE, "Open Motion or Project", "Preview BVH / FBX or edit NPZ");
+            row("edit", ICON_FA_FILE, "Open Motion", "Preview BVH / FBX or import NPZ");
             ImGui::TableNextColumn();
             EditorWidgets::section("Explore");
             row("walk", nullptr, "Edit a Walk", "Pose a character with IK");
@@ -1920,14 +2132,8 @@ std::pair<std::string, std::string> MenuBarPanel::welcome() {
                 const std::filesystem::path path(file);
                 ImGui::PushID(file.c_str());
                 if (ImGui::Selectable(path.filename().string().c_str())) {
-                    const auto ext = path.extension();
-                    if (ext == ".kscene" || ext == ".usd" || ext == ".usda" || ext == ".usdc") {
-                        _sceneToOpen = file;
-                        action = "open";
-                    } else {
-                        motion = file;
-                        action = "motion";
-                    }
+                    motion = file;
+                    action = "recent";
                 }
                 ImGui::SetItemTooltip("%s", file.c_str());
                 ImGui::PopID();
@@ -1947,30 +2153,42 @@ std::pair<std::string, std::string> MenuBarPanel::welcome() {
         ImGui::EndPopup();
     }
     ImGui::PopStyleVar(2);
-    if (action == "scene")
-        openSceneDialog();
     return {action, motion};
 }
 
 void MenuBarPanel::buildPanel() {
     auto& dialog = FileDialogService::instance();
-    if (ImGui::BeginMainMenuBar()) {
+    const bool brand = _app && editorTheme().brand;
+    if (EditorWidgets::beginToolbar(brand)) {
+        if (brand) {
+#ifdef __APPLE__
+            if (const auto& native = _app->_panelManager.macEditor)
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + native->layoutTitlebar(ImGui::GetWindowHeight()));
+#endif
+            loadLogo();
+        }
         const bool authoring = _app && _app->_sceneAuthoring;
         const bool editable = authoring && !_app->_physicsPreview.active();
-        if (ImGui::BeginMenu("File")) {
-            if (authoring) {
+        const bool menus = !brand || EditorWidgets::beginApplicationMenu(
+            _logo ? _app->uiTextureId(_logo.get()) : 0);
+        bool exitRequested = false;
+        if (menus && ImGui::BeginMenu("File")) {
+            if (authoring && drawFileTools) {
+                drawFileTools();
+                ImGui::Separator();
+            } else if (authoring) {
                 const bool native = _app->getWindow() && _app->getScene() &&
                                     _app->getScene()->getBackendType() ==
                                         Scene::BackendType::Native;
                 const std::filesystem::path file = native ? _app->_scenePath : "";
-                if (ImGui::MenuItem(drawFileTools ? "Open Scene..." : "Open...", nullptr,
+                if (ImGui::MenuItem("Open...", nullptr,
                                     false, native && _app->getRasterizer()))
                     openSceneDialog();
                 const bool save =
-                    ImGui::MenuItem(drawFileTools ? "Save Scene" : "Save", nullptr,
+                    ImGui::MenuItem("Save", nullptr,
                                     false, native && editable);
                 const bool saveAs =
-                    ImGui::MenuItem(drawFileTools ? "Save Scene As..." : "Save As...",
+                    ImGui::MenuItem("Save As...",
                                     nullptr, false, native && editable);
                 if (saveAs || (save && file.empty())) {
                     _sceneDialog = "SaveScene";
@@ -1982,21 +2200,39 @@ void MenuBarPanel::buildPanel() {
                     saveSceneFile(_app->_scenePath);
                 }
                 ImGui::Separator();
-                if (drawFileTools) {
-                    drawFileTools();
-                    ImGui::Separator();
-                }
             }
-            if (ImGui::MenuItem("Exit")) {
-                if (_app)
-                    _app->requestClose();
-            }
+            exitRequested = ImGui::MenuItem("Exit");
             ImGui::EndMenu();
         }
+        const auto& io = ImGui::GetIO();
+        const bool available = !io.WantTextInput && !ImGui::IsAnyItemActive() &&
+                               !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+#ifdef __APPLE__
+        if (_app) {
+            auto& layout = _app->_panelManager;
+            if (auto& native = layout.macEditor) {
+                const auto action = native->takeCommand(available, editable);
+                if (action == "exit")
+                    exitRequested = true;
+                else if (action == "preferences")
+                    _app->_preferences->openWindow();
+                else if (action == "help")
+                    _app->_showShortcutHelp = !_app->_showShortcutHelp;
+                else if (action == "reset")
+                    layout.resetLayout();
+                else if (!action.empty() && editable && _app->_editorAction)
+                    _app->_editorAction(action, "");
+            }
+        }
+#endif
+        if (exitRequested && _app && (!_app->_editorAction || !_app->_editorAction("exit", "")))
+            _app->requestClose();
         if (_app && _app->_editorAction) {
-            const auto& io = ImGui::GetIO();
-            if (editable && io.KeyCtrl && !io.WantTextInput && !ImGui::IsAnyItemActive() &&
-                !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+            const bool shortcut = io.KeyCtrl || (io.ConfigMacOSXBehaviors && io.KeySuper);
+            if (available && !io.KeyMods && ImGui::IsKeyPressed(ImGuiKey_F, false) &&
+                !ImGui::IsAnyMouseDown() && !_app->_gizmo.isUsing())
+                _app->_editorAction("frame_selection", "");
+            if (editable && shortcut && available) {
                 if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
                     _app->_editorAction(io.KeyShift ? "redo" : "undo", "");
                 else if (ImGui::IsKeyPressed(ImGuiKey_Y, false))
@@ -2004,20 +2240,25 @@ void MenuBarPanel::buildPanel() {
                 else if (!io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_S, false))
                     _app->_editorAction(io.KeyShift ? "save_as" : "save", "");
             }
-            if (ImGui::BeginMenu("Edit")) {
+            if (menus && ImGui::BeginMenu("Edit")) {
                 _app->_editorAction("menu", "");
                 ImGui::EndMenu();
             }
         }
-        if (authoring) {
-            if (const auto* kind = SceneWidgets::addMenu(editable))
+        if (menus && authoring) {
+            auto drawShapes = [&] {
+                if (_app->_editorAction && _app->_editorAction("add_menu", ""))
+                    ImGui::Separator();
+            };
+            if (const auto* kind = SceneWidgets::addMenu(
+                    editable && !_app->hasLinkedStage(), false, drawShapes))
                 addScenePrim(*_app, kind);
         }
-        if (_app)
+        if (menus && _app)
             _app->_preferences->menu();
-        if (_app)
+        if (menus && _app)
             _app->_panelManager.viewMenu();
-        if (ImGui::BeginMenu("Help")) {
+        if (menus && ImGui::BeginMenu("Help")) {
             const bool shortcutHelpOpen = _app && _app->_showShortcutHelp;
             if (ImGui::MenuItem("Keyboard & Mouse Help", "?", shortcutHelpOpen,
                                 _app != nullptr)) {
@@ -2025,22 +2266,27 @@ void MenuBarPanel::buildPanel() {
             }
             ImGui::EndMenu();
         }
+        if (brand && menus)
+            ImGui::EndPopup();
         if (_app && _app->_editorAction)
             _app->_editorAction("title", "");
-        if (_app && _app->getUILayoutMode() != UILayoutMode::Editor &&
-            _app->manipulationTarget(_app->getSelection())) {
-            _app->setInteractionMode(RendererWidgets::transformMenuBar(
-                _app->getInteractionMode(), _app->_gizmo));
+        if (_app && _app->getUILayoutMode() != UILayoutMode::Editor) {
+            if (auto* target = _app->manipulationTarget(_app->getSelection()))
+                _app->setInteractionMode(RendererWidgets::transformMenuBar(
+                    _app->getInteractionMode(), _app->_gizmo,
+                    !_app->_colliders.requiresRigidTransform(target)));
         }
         if (_app) {
-            _app->_panelManager.layoutButtons([this](float right) {
+            const auto mode = _app->playbackMode();
+            auto& panels = _app->_panelManager;
+            panels.layoutButtons([this, mode, &panels](float right) {
 #ifdef KANGENGINE_USE_PHYSX
                 using Action = Scene::ScenePhysicsPreview::Action;
-                const auto mode = _app->playbackMode();
+                auto* gap = &panels.toolbarGaps.playback;
                 if (mode == App::PlaybackMode::Simulation) {
                     const bool running = !_app->isSimulationPaused();
-                    const auto action =
-                        SceneWidgets::physicsControls(right, running);
+                    const auto action = SceneWidgets::physicsControls(
+                        right, running, std::nullopt, nullptr, gap);
                     if (action == Action::Toggle)
                         _app->setSimulationPaused(running);
                     else if (action == Action::Step) {
@@ -2051,12 +2297,21 @@ void MenuBarPanel::buildPanel() {
                     auto& preview = _app->_physicsPreview;
                     if (auto action = SceneWidgets::physicsControls(
                             right, preview.running(), preview.active(),
-                            preview.error().c_str()))
+                            preview.error().c_str(), gap))
                         preview.apply(*action, *_app->getScene()->getRootPrim(),
                                       _app->_upAxis);
                 }
 #endif
-            }, _app->_preferences->showFPS());
+            }, _app->_preferences->showFPS(),
+               mode == App::PlaybackMode::Simulation || mode == App::PlaybackMode::Preview);
+#ifdef __APPLE__
+            if (auto& native = panels.macEditor) {
+                const bool enabled = brand && !ImGui::IsAnyItemActive() &&
+                                     !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+                native->setDragAreas(panels.toolbarGaps, ImGui::GetWindowHeight(),
+                                     EditorWidgets::toolbarInset(), enabled);
+            }
+#endif
         }
 
         ImGui::EndMainMenuBar();
@@ -2128,37 +2383,76 @@ void ViewportPanel::setCameraLabel(std::string cameraLabel) {
     _cameraLabel = std::move(cameraLabel);
 }
 
+std::pair<ImVec2, ImVec2> ViewportPanel::toolBounds() const {
+    if (!_app || !_app->_sceneAuthoring || !editorTheme().brand)
+        return {_imageMin, _imageSize};
+    // Anchor the mode switcher to the panel. Keep the bottom toolbar aligned
+    // with the image so preview actions and ghost labels can reserve its space.
+    const float bottom = _imageMin.y + _imageSize.y;
+    return {_contentMin, ImVec2(_contentSize.x, bottom - _contentMin.y)};
+}
+
 void ViewportPanel::buildPanel() {
     _hovered = false;
     _focused = false;
     _viewGuizmoCapturesMouse = false;
-    if (!ImGui::Begin(windowName(), openPtr())) {
+    const bool brand = editorTheme().brand;
+    if (brand)
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    const bool visible = EditorWidgets::beginPanel(windowName(), openPtr());
+    if (brand)
+        ImGui::PopStyleVar();
+    if (!visible) {
         _contentSize = {0.0f, 0.0f};
         ImGui::End();
         return;
     }
 
     _focused = ImGui::IsWindowFocused();
-    if (drawHeader)
+    if (drawHeader && brand) {
+        const auto start = ImGui::GetCursorPos();
+        const auto& style = ImGui::GetStyle();
+        ImGui::Indent(style.WindowPadding.x);
+        ImGui::SetCursorPosY(start.y + style.ItemSpacing.y);
         drawHeader();
-    RendererWidgets::viewport(_app ? _app->getPresentedTexture() : nullptr,
-                              _app && _app->presentedImageTopDown(),
-                              _contentMin, _contentSize, _imageMin, _imageSize);
+        ImGui::Unindent(style.WindowPadding.x);
+        if (ImGui::GetCursorPosY() <= start.y + style.ItemSpacing.y)
+            ImGui::SetCursorPos(start);
+    } else if (drawHeader)
+        drawHeader();
+    const bool backdrop = _app && _app->getRasterizer() && _app->getRenderer().native().viewportGradient &&
+                          _app->getRenderer().viewSettings().mode == RenderViewMode::RGB;
+    {
+        EditorWidgets::ScopedColors colors;
+        if (backdrop) {
+            const auto& settings = _app->getRenderer().settings();
+            const auto rgb = glm::pow(glm::vec3(defaultBackground) * settings.exposure,
+                                      glm::vec3(1.f / ImMax(.01f, settings.gamma)));
+            colors.push(ImGuiCol_WindowBg, {rgb.r, rgb.g, rgb.b, 1.f});
+            colors.push(ImGuiCol_Border, {0, 0, 0, 0});
+        }
+        RendererWidgets::viewport(_app ? _app->getPresentedTexture() : nullptr,
+                                  _app && _app->presentedImageTopDown(),
+                                  _contentMin, _contentSize, _imageMin, _imageSize);
+    }
 
     if (_app) {
         _app->renderSceneColliders(_imageMin, _imageSize,
                                    ImGui::GetWindowDrawList());
         const bool picking = _app->getRenderer().capabilities().screenPicking;
+        auto* target = _app->manipulationTarget(_app->getSelection());
+        const auto [origin, size] = toolBounds();
         const auto mode = RendererWidgets::viewportToolbox(
-            _imageMin, _imageSize, _app->getInteractionMode(), _app->_gizmo,
-            {picking, picking && !_app->_physicsPreview.active(), picking},
-            _cameraLabel.c_str());
+            origin, size, _app->getInteractionMode(), _app->_gizmo,
+            {picking, picking && !_app->_physicsPreview.active(), picking,
+             !_app->_colliders.requiresRigidTransform(target)},
+            _cameraLabel.c_str(), &_bottomToolSize);
         if (mode != _app->getInteractionMode())
             _app->setInteractionMode(mode);
 
         _viewGuizmoCapturesMouse =
             _camera && _app->_preferences->showAxes() &&
-            RendererWidgets::viewGizmo(*_camera, _imageMin, _imageSize,
+            RendererWidgets::viewGizmo(*_camera, origin, size,
                                        panelScale());
     }
 
@@ -2176,26 +2470,6 @@ void ViewportPanel::buildPanel() {
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         if (_app->_panelManager.showTooltips)
             ImGui::SetTooltip("%s", hoverLabel.c_str());
-    }
-    const float em = ImGui::GetFontSize();
-    if (_app && _app->_sceneAuthoring && _imageSize.x > 0 &&
-        _contentMin.y + _contentSize.y - imageMax.y >= 2 * em) {
-        const auto mode = _app->playbackMode();
-        const char* action = mode == App::PlaybackMode::Motion ? "Space  Play / pause" :
-            mode == App::PlaybackMode::Preview ? "Enter  Play / pause    Space  Step" :
-                                                 "Click  Select";
-        const char* navigation = "Drag  Orbit    Wheel  Zoom    ?  Help";
-        const auto pad = em * 0.5f;
-        const float y = _contentMin.y + _contentSize.y - 2 * em;
-        const auto right = imageMax.x - pad - ImGui::CalcTextSize(navigation).x;
-        auto* draw = ImGui::GetWindowDrawList();
-        draw->AddRectFilled({_imageMin.x, y}, {imageMax.x, y + 2 * em},
-                            ImGui::GetColorU32(ImGuiCol_WindowBg, 0.88f));
-        const float actionWidth = ImGui::CalcTextSize(action).x;
-        if (actionWidth + 2 * pad <= _imageSize.x)
-            draw->AddText({_imageMin.x + pad, y + pad}, ImGui::GetColorU32(ImGuiCol_Text), action);
-        if (right > _imageMin.x + 3 * pad + actionWidth)
-            draw->AddText({right, y + pad}, ImGui::GetColorU32(ImGuiCol_TextDisabled), navigation);
     }
     ImGui::End();
 }
@@ -2242,17 +2516,24 @@ RenderImage CameraViewPanel::captureOutput(bool transparent) {
 
 void CameraViewPanel::drawFraming(Scene::Prim*& activeCamera) {
     ImGui::BeginDisabled(!_app->_sceneAuthoring || _app->physicsPreviewActive() ||
-                         _locked.has_value());
-    if (ImGui::Button("New from View")) {
-        if (auto* camera = addCameraPrim(_app)) {
+                         _app->hasLinkedStage() || _locked.has_value());
+    const bool brand = editorTheme().brand;
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float gap = ImGui::GetStyle().ItemSpacing.x;
+    const bool pair = activeCamera && width >= 2 * EditorWidgets::buttonWidth("New from View") + gap;
+    const float cell = !brand ? 0.f : pair ? (width - gap) * .5f : -1.f;
+    if (EditorWidgets::button("New from View", "neutral", cell)) {
+        auto path = MenuBarPanel::addScenePrim(*_app, "Camera");
+        if (auto* camera = path.empty() ? nullptr : _app->getScene()->getPrimAtPath(path)) {
             _app->setActiveSceneCamera(camera);
             activeCamera = camera;
         }
     }
     ImGui::EndDisabled();
     if (activeCamera) {
-        ImGui::SameLine();
-        if (ImGui::Button("Inspect")) {
+        if (!brand || pair)
+            ImGui::SameLine();
+        if (EditorWidgets::button("Inspect", "neutral", cell)) {
             _app->selectPrim(activeCamera);
             auto& layout = _app->panelLayout();
             layout.setPanelOpen(PanelLayout::PANEL_INSPECTOR, true);
@@ -2262,21 +2543,24 @@ void CameraViewPanel::drawFraming(Scene::Prim*& activeCamera) {
         ImGui::SetItemTooltip("Edit the lens or apply the viewport in Inspector.");
     }
     bool locked = _locked.has_value();
-    if (ImGui::Checkbox("Lock view", &locked)) {
+    if (EditorWidgets::checkbox("Lock view", &locked)) {
         if (locked)
             _locked = LockedView{currentView(), _app->activeSceneCameraPath()};
         else
             unlock();
     }
-    ImGui::SameLine();
-    ImGui::Checkbox("Thirds", &_thirds);
-    ImGui::Checkbox("Match output", &_matchOutput);
-    ImGui::SameLine();
+    EditorWidgets::sameLineIfFits(EditorWidgets::checkboxWidth("Thirds"));
+    EditorWidgets::checkbox("Thirds", &_thirds);
+    EditorWidgets::checkbox("Match output", &_matchOutput);
+    if (brand)
+        EditorWidgets::alignEnd(ImGui::CalcTextSize("0000 x 0000").x);
+    else
+        ImGui::SameLine();
     ImGui::TextDisabled("%d x %d", _outputWidth, _outputHeight);
 }
 
 void CameraViewPanel::buildPanel() {
-    if (!ImGui::Begin(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
+    if (!EditorWidgets::beginPanel(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
         ImGui::End();
         return;
     }
@@ -2326,16 +2610,33 @@ void CameraViewPanel::buildPanel() {
     }
 
     ImGui::EndDisabled();
-    if (_outputWidth)
+    // Reserve the same space for both framing modes so toggling Match output
+    // never moves its own controls into or out of the popup.
+    const bool compact = _outputWidth && editorTheme().brand &&
+        ImGui::GetContentRegionAvail().y < 9 * ImGui::GetFrameHeightWithSpacing();
+    bool screenshotRequested = false;
+    if (compact) {
+        if (EditorWidgets::button("Framing...", "neutral", -1.f,
+                                  "Camera, composition guides and capture size"))
+            ImGui::OpenPopup("##Framing");
+        ImGui::SetNextWindowSizeConstraints({18 * ImGui::GetFontSize(), 0}, {FLT_MAX, FLT_MAX});
+        if (ImGui::BeginPopup("##Framing")) {
+            drawFraming(activeCamera);
+            if (!_matchOutput)
+                screenshotRequested = _controls.draw();
+            ImGui::EndPopup();
+        }
+    } else if (_outputWidth) {
         drawFraming(activeCamera);
-    else if (!hasCamera) {
+    } else if (!hasCamera) {
         ImGui::TextDisabled("No CameraComponent in scene");
         ImGui::End();
         return;
     }
 
     const bool match = _outputWidth && _matchOutput;
-    const bool screenshotRequested = !match && _controls.draw();
+    if (!compact && !match)
+        screenshotRequested = _controls.draw();
 
     if (!activeCamera && !_outputWidth) {
         ImGui::TextDisabled("Select a camera to preview");
@@ -2407,19 +2708,53 @@ ScenePanel::ScenePanel(App* app) : Panel(PanelLayout::PANEL_SCENE), _app(app) {}
 
 ScenePanel::~ScenePanel() {}
 
+// Check only the row itself here. Deleting a parent also requires a subtree
+// check, which is deferred until the context menu is open.
+static const char* hierarchyLockReason(const Scene::Prim& prim, bool transient,
+                                       bool batch, bool external) {
+    if (isResourceNamespacePrim(&prim))
+        return "The scene manages this resource.\nEdit the object that uses it instead.";
+    if (transient) {
+        if (prim.getPath().find("/Subjects/") != std::string::npos)
+            return "This object belongs to a motion clip.\nUse Unload in Motion Tools to remove the clip.";
+        return "The motion preview manages this hierarchy.";
+    }
+    if (batch)
+        return "This object belongs to a visual batch.";
+    if (external)
+        return "An external buffer controls this object.";
+    if (isEngineOwnedPrim(&prim))
+        return "The engine manages the default light.";
+    return nullptr;
+}
+
 void ScenePanel::buildPanel() {
-    if (!ImGui::Begin(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
+    if (!EditorWidgets::beginPanel(windowName(), openPtr(), ImGuiWindowFlags_NoFocusOnAppearing)) {
         ImGui::End();
         return;
     }
     auto* root = _app->getScene()->getRootPrim();
     const bool preview = _app->_physicsPreview.active();
-    if (root && _tree.begin()) {
-        auto draw = [&](auto& self, Scene::Prim* prim, bool inBatch) -> void {
+    const char* sceneLock = nullptr;
+    if (preview)
+        sceneLock = "Stop the physics preview to edit the hierarchy.";
+    else if (_app->hasLinkedStage())
+        sceneLock = "The linked USD stage defines this hierarchy.";
+    else if (!_app->_sceneAuthoring)
+        sceneLock = "The running app controls the scene hierarchy.";
+    const bool allowMove = !sceneLock && _app->_editorReparent;
+    const bool brand = editorTheme().brand;
+    if (root && _tree.begin(nullptr, allowMove, brand)) {
+        if (brand) {
+            const auto* selected = _app->getSelection().prim;
+            _tree.revealSelection(selected ? std::string_view(selected->getPath()) : std::string_view{});
+        }
+        auto draw = [&](auto& self, Scene::Prim* prim, bool inBatch, bool parentVisible) -> void {
             const auto& path = prim->getPath();
             const auto selection = prim->getSelectionComponent();
             const auto count = selection ? selection->batchInstanceCount() : 0;
             const bool batch = inBatch || count;
+            const bool active = parentVisible && prim->isActive();
             bool open = false;
             if (_tree.matches(path)) {
                 TransformSource source = TransformSource::SceneGraph;
@@ -2433,21 +2768,20 @@ void ScenePanel::buildPanel() {
                     _app->getSceneResourceManager().usageCount(
                         resource->handle()) == 0;
                 const bool transient = _app->isPreviewPrim(prim);
+                const char* lock = sceneLock ? sceneLock : hierarchyLockReason(*prim, transient, batch, external);
                 const auto action = SceneWidgets::drawRow(
                     _tree,
-                    {path, SceneWidgets::primTypeLabel(prim->getType()),
+                    {path, brand ? SceneWidgets::sceneRole(*prim) : primTypeLabel(prim->getType()),
                      prim->hasChildren(),
                      _app->isPrimSelected(prim), prim->isVisible(),
-                     prim->isActiveInHierarchy() &&
-                         prim->isVisibleInHierarchy(),
-                     !inBatch && !preview, external, unused, count},
+                     active && prim->isVisible(),
+                     !inBatch && !preview &&
+                         (transient || _app->canEditScenePrim(prim->getPath(), false)),
+                     external, unused, count,
+                     allowMove && !lock && prim->hasTransformComponent(),
+                     brand ? sceneCaption(*prim, transient) : nullptr},
                     [&]() -> const char* {
-                        if (preview)
-                            return "Stop physics before editing the scene.";
-                        if (batch)
-                            return "Managed by the visual batch.";
-                        if (isEngineOwnedPrim(prim) ||
-                            subtreeHasEngineOwnedPrim(prim))
+                        if (subtreeHasEngineOwnedPrim(prim))
                             return "Subtree contains engine-owned default "
                                    "light.";
                         if (subtreeHasResourceNamespacePrim(prim))
@@ -2456,7 +2790,7 @@ void ScenePanel::buildPanel() {
                         if (subtreeHasExternalPrim(_app, prim))
                             return "Subtree contains ExternalBuffer prims.";
                         return nullptr;
-                    }, _app->_sceneAuthoring && !transient);
+                    }, lock);
                 if (action.toggleVisibility &&
                     (transient || !_app->_editorAction || _app->_editorAction("state", prim->getPath())))
                     prim->setVisible(!prim->isVisible());
@@ -2465,19 +2799,49 @@ void ScenePanel::buildPanel() {
                 open = action.open;
             }
             // Filtering also visits descendants of closed branches.
-            if (open || _tree.filtering())
-                for (auto* child : prim->getChildren())
-                    self(self, child, batch);
+            if (open || _tree.filtering()) {
+                const bool visible = active && prim->isVisible();
+                prim->forEachChild([&](Scene::Prim& child) { self(self, &child, batch, visible); });
+            }
             if (open)
                 ImGui::TreePop();
         };
-        for (auto* child : root->getChildren())
-            draw(draw, child, false);
+        const bool rootVisible = root->isActive() && root->isVisible();
+        root->forEachChild([&](Scene::Prim& child) { draw(draw, &child, false, rootVisible); });
         ImGui::EndTable();
     }
-    const auto path = _tree.confirmDelete();
-    if (!path.empty() && _app->_sceneAuthoring && !preview)
-        _app->removePrim(path);
+    // A drop can change the children and paths of rows already being drawn.
+    const auto [source, parent] = _tree.takeMove();
+    if (allowMove && !source.empty()) {
+        _moveError = _app->_editorReparent(source, parent);
+        if (_moveError.empty())
+            _tree.revealParent(parent);
+        else
+            ImGui::OpenPopup("Cannot move object");
+    }
+    if (ImGui::BeginPopup("Cannot move object")) {
+        ImGui::TextUnformatted(_moveError.c_str());
+        ImGui::EndPopup();
+    }
+    const auto path = _tree.confirmDelete([&](const std::string& target) {
+        // Include inactive descendants in the confirmation count.
+        size_t count = 0;
+        auto visit = [&](auto& self, const Scene::Prim& prim) -> void {
+            prim.forEachChild([&](const Scene::Prim& child) {
+                ++count;
+                self(self, child);
+            });
+        };
+        if (const auto* prim = _app->getScene()->getPrimAtPath(target))
+            visit(visit, *prim);
+        return count;
+    }, bool(_app->_editorAction));
+    if (!path.empty() && _app->_sceneAuthoring && !preview && !_app->hasLinkedStage()) {
+        if (_app->_editorAction)
+            _app->_editorAction("delete", path);
+        else
+            _app->removePrim(path);
+    }
     ImGui::End();
 }
 

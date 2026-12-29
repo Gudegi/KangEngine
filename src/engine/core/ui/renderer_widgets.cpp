@@ -7,10 +7,12 @@
 #define IMVIEWGUIZMO_IMPLEMENTATION
 #include "ImViewGuizmo.h"
 #include "editor_widgets.hpp"
+#include "editor_icons.hpp"
 #include <cfloat>
 #include "camera_view_controls.hpp"
 #include "imgui_rhi_renderer.hpp"
 #include "engine/core/app/interaction_controller.hpp"
+#include "engine/core/app/input_controller.hpp"
 #include <IconsFontAwesome7.h>
 #include "engine/graphics/renderer/renderer.hpp"
 #include "engine/graphics/renderer/rasterizer.hpp"
@@ -99,8 +101,7 @@ bool CameraViewControls::draw(bool pending) {
     ImGui::BeginDisabled(pending);
     const bool screenshotRequested =
         ImGui::Button(ICON_FA_CAMERA "##CameraViewScreenshot");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Save Camera View screenshot");
+    EditorWidgets::itemTooltip(pending ? "Saving screenshot..." : "Save Camera View screenshot");
     ImGui::EndDisabled();
     return screenshotRequested;
 }
@@ -169,6 +170,18 @@ bool viewGizmo(Camera& camera, ImVec2 imageMin, ImVec2 imageSize, float scale) {
     constexpr float viewGuizmoScale = 0.5f;
     ImViewGuizmo::Style& guizmoStyle = ImViewGuizmo::GetStyle();
     guizmoStyle.scale = viewGuizmoScale * scale;
+    // In a narrow split, the top axis handle would share the eye's hit area.
+    float toolbar = 0.f;
+    if (editorTheme().brand && imageSize.x < 24 * ImGui::GetFontSize()) {
+        // A narrow two-rig view needs the upper corner clear of the second subject.
+        const float span = 2.f * (128.f + guizmoStyle.circleRadius);
+        const float corner = std::min(imageSize.x * .24f, imageSize.y * .32f);
+        guizmoStyle.scale = std::clamp(corner / span, guizmoStyle.scale * .4f, guizmoStyle.scale);
+        const float buttons = 4 * ImGui::GetFrameHeight() + 6 * style.ItemSpacing.x +
+                              4 * style.ItemInnerSpacing.x;
+        if (imageSize.x < buttons + span * guizmoStyle.scale)
+            toolbar = ImGui::GetFrameHeight() + 2 * style.ItemInnerSpacing.y + style.ItemSpacing.y;
+    }
 
     // Rotate() names this argument `position`, but the implementation uses
     // it as the gizmo center. Include the axis-handle radius in the bounds.
@@ -176,11 +189,11 @@ bool viewGizmo(Camera& camera, ImVec2 imageMin, ImVec2 imageSize, float scale) {
         (128.0f + guizmoStyle.circleRadius) * guizmoStyle.scale;
     const float guizmoMargin = style.ItemSpacing.x;
     if (imageSize.x >= 2.0f * (guizmoExtent + guizmoMargin) &&
-        imageSize.y >= 2.0f * (guizmoExtent + guizmoMargin)) {
+        imageSize.y >= toolbar + 2.0f * (guizmoExtent + guizmoMargin)) {
         const ImVec2 imageMax(imageMin.x + imageSize.x,
                               imageMin.y + imageSize.y);
         const ImVec2 guizmoCenter(imageMax.x - guizmoExtent - guizmoMargin,
-                                  imageMin.y + guizmoExtent + guizmoMargin);
+                                  imageMin.y + toolbar + guizmoExtent + guizmoMargin);
 
         const UpAxis upAxis = camera.getUpAxis();
         // The conversion to gizmo space maps Z-up scene axes to Y/Z/X.
@@ -226,89 +239,155 @@ bool viewGizmo(Camera& camera, ImVec2 imageMin, ImVec2 imageSize, float scale) {
 }
 
 void physicsInspector(PhysicsDisplayOptions& o) {
-    auto swatch = [](ColorType type) {
+    const bool panel = editorTheme().brand && !(ImGui::GetCurrentWindow()->Flags & ImGuiWindowFlags_Popup);
+    auto swatch = [panel](ColorType type) {
         const auto& c = ColorLibrary::get(type);
         const auto p = ImGui::GetCursorScreenPos();
         const float width = ImGui::GetFontSize() * .65f;
-        const float y = p.y + (ImGui::GetFrameHeight() - width) * .5f;
-        ImGui::GetWindowDrawList()->AddRectFilled(
-            {p.x, y}, {p.x + width, y + width},
-            ImGui::GetColorU32(ImVec4(c.r, c.g, c.b, 1)));
+        const auto tint = ImGui::GetColorU32(ImVec4(c.r, c.g, c.b, 1));
+        if (panel) {
+            const float baseline = ImGui::GetCurrentWindow()->DC.CurrLineTextBaseOffset;
+            ImGui::GetWindowDrawList()->AddCircleFilled(
+                {p.x + width * .5f, p.y + baseline + ImGui::GetFontSize() * .5f}, width * .45f, tint);
+        } else {
+            const float y = p.y + (ImGui::GetFrameHeight() - width) * .5f;
+            ImGui::GetWindowDrawList()->AddRectFilled({p.x, y}, {p.x + width, y + width}, tint);
+        }
         ImGui::Dummy({width, width});
         ImGui::SameLine();
     };
-    swatch(ColorType::PINK);
-    ImGui::Checkbox("Static Colliders", &o.showStatic);
-    ImGui::BeginDisabled(!o.hasDynamic);
-    swatch(ColorType::GREEN);
-    ImGui::Checkbox("Dynamic Colliders", &o.showDynamic);
-    ImGui::EndDisabled();
-    swatch(ColorType::PINK);
-    ImGui::Checkbox("Static Colliders (Simple)", &o.simpleStatic);
-    ImGui::BeginDisabled(!o.hasDynamic);
-    swatch(ColorType::GREEN);
-    ImGui::Checkbox("Dynamic Colliders (Simple)", &o.simpleDynamic);
-    ImGui::EndDisabled();
-
-    ImGui::Separator();
+    const auto option = [&](const char* label, bool* value, std::optional<ColorType> color = {}) {
+        if (!panel) {
+            if (color)
+                swatch(*color);
+            ImGui::Checkbox(label, value);
+            return;
+        }
+        if (color) {
+            const auto& c = ColorLibrary::get(*color);
+            const ImVec4 tint(c.r, c.g, c.b, 1.f);
+            EditorWidgets::option(label, value, &tint);
+        } else {
+            EditorWidgets::option(label, value);
+        }
+    };
+    const auto picking = [&]() {
+        if (!o.collidersVisible())
+            o.pick = false;
+        ImGui::BeginDisabled(!o.collidersVisible());
+        option(panel ? "Pick colliders" : "Pick Colliders", &o.pick);
+        if (panel && !o.collidersVisible())
+            EditorWidgets::itemTooltip("Show a collider first to pick it in Inspect mode.");
+        ImGui::EndDisabled();
+        if (o.pick)
+            ImGui::TextDisabled("Inspect mode: pick collision surfaces.");
+    };
+    if (panel) {
+        EditorWidgets::section("Colliders");
+        // Mesh edges and simple outlines can be enabled together.
+        const auto& style = ImGui::GetStyle();
+        const float gap = style.ItemSpacing.x;
+        const float minCell = EditorWidgets::buttonWidth("Simple");
+        const auto group = [&](const char* name, ColorType tint, bool& mesh, bool& simple) {
+            ImGui::PushID(name);
+            const float width = ImGui::GetContentRegionAvail().x;
+            const float column = ImMax(width * .36f, ImGui::CalcTextSize("Dynamic").x +
+                                       ImGui::GetFontSize() + 2 * gap);
+            const bool inlineRow = width >= column + gap + 2 * minCell;
+            const float start = ImGui::GetCursorPosX();
+            if (inlineRow)
+                ImGui::AlignTextToFramePadding();
+            swatch(tint);
+            ImGui::TextUnformatted(name);
+            if (inlineRow)
+                ImGui::SameLine(start + column);
+            const float space = ImGui::GetContentRegionAvail().x;
+            const bool pair = space >= 2 * minCell + gap;
+            const float cell = pair ? (space - gap) * .5f : space;
+            if (EditorWidgets::button("Mesh", mesh ? "selected" : "neutral", cell,
+                                      "Toggle collision mesh edges"))
+                mesh = !mesh;
+            if (pair)
+                ImGui::SameLine();
+            if (EditorWidgets::button("Simple", simple ? "selected" : "neutral", cell,
+                                      "Toggle simple collision outlines"))
+                simple = !simple;
+            ImGui::PopID();
+        };
+        group("Static", ColorType::PINK, o.showStatic, o.simpleStatic);
+        ImGui::BeginDisabled(!o.hasDynamic);
+        group("Dynamic", ColorType::GREEN, o.showDynamic, o.simpleDynamic);
+        ImGui::EndDisabled();
+        picking();
+        EditorWidgets::section("Contacts");
+    } else {
+        option("Static Colliders", &o.showStatic, ColorType::PINK);
+        ImGui::BeginDisabled(!o.hasDynamic);
+        option("Dynamic Colliders", &o.showDynamic, ColorType::GREEN);
+        ImGui::EndDisabled();
+        option("Simple Static Colliders", &o.simpleStatic, ColorType::PINK);
+        ImGui::BeginDisabled(!o.hasDynamic);
+        option("Simple Dynamic Colliders", &o.simpleDynamic, ColorType::GREEN);
+        ImGui::EndDisabled();
+        ImGui::Separator();
+    }
     ImGui::BeginDisabled(!o.hasContacts);
-    ImGui::Checkbox("Contacts", &o.contacts);
+    option(panel ? "Contact points" : "Contacts", &o.contacts);
+    if (panel && !o.hasContacts)
+        EditorWidgets::itemTooltip("The current physics source does not report contact points.");
     ImGui::EndDisabled();
     if (o.contacts && o.hasContacts) {
-        swatch(ColorType::PASTEL_YELLOW);
-        ImGui::Checkbox("Normal", &o.normal);
-        ImGui::SameLine();
+        option("Normal", &o.normal, ColorType::PASTEL_YELLOW);
+        if (!panel)
+            ImGui::SameLine();
         ImGui::BeginDisabled(!o.hasForce);
-        swatch(ColorType::PASTEL_PURPLE);
-        ImGui::Checkbox("Force", &o.force);
-        ImGui::Checkbox("Contact Mode (estimated)", &o.mode);
+        option("Force", &o.force, ColorType::PASTEL_PURPLE);
+        option("Contact Mode (estimated)", &o.mode);
         ImGui::EndDisabled();
         if (!o.hasForce)
             ImGui::TextDisabled("Contact forces unavailable");
         if (o.mode && o.hasForce) {
             swatch(ColorType::LIGHT_GRAY);
             ImGui::TextUnformatted("Unloaded");
-            ImGui::SameLine();
+            EditorWidgets::sameLineIfFits(ImGui::CalcTextSize("Sticking").x + 2 * ImGui::GetFontSize());
             swatch(ColorType::PASTEL_CYAN);
             ImGui::TextUnformatted("Sticking");
-            ImGui::SameLine();
+            EditorWidgets::sameLineIfFits(ImGui::CalcTextSize("Sliding").x + 2 * ImGui::GetFontSize());
             swatch(ColorType::PASTEL_ORANGE);
             ImGui::TextUnformatted("Sliding");
         }
-        ImGui::SliderFloat("Contact scale", &o.scale, .01f, 100.f, "%.2f",
-                           ImGuiSliderFlags_Logarithmic);
+        ImGui::SliderFloat(panel ? debugField("##Contact scale") : "Contact scale",
+                           &o.scale, .01f, 100.f, "%.2f", ImGuiSliderFlags_Logarithmic);
         if (o.force && o.hasForce)
-            ImGui::SliderFloat("Force scale", &o.forceScale, .01f, 100.f,
+            ImGui::SliderFloat(panel ? debugField("##Force scale") : "Force scale", &o.forceScale, .01f, 100.f,
                                "%.2f", ImGuiSliderFlags_Logarithmic);
         if (o.normal || (o.force && o.hasForce))
-            ImGui::SliderFloat("Arrow thickness", &o.thickness, .25f, 5.f);
+            ImGui::SliderFloat(panel ? debugField("##Arrow thickness") : "Arrow thickness", &o.thickness, .25f, 5.f);
         ImGui::TextDisabled("Reported contact points: %zu", o.contactCount);
         if (o.sleepingCount) {
             swatch(ColorType::ROYAL_BLUE);
             ImGui::Text("Sleeping (last sample): %zu", o.sleepingCount);
         }
     }
-    ImGui::Separator();
+    if (panel)
+        EditorWidgets::section("Center of mass");
+    else
+        ImGui::Separator();
     ImGui::BeginDisabled(!o.hasCOM);
-    swatch(ColorType::PASTEL_YELLOW);
-    ImGui::Checkbox("Body / link COM", &o.bodyCOM);
-    swatch(ColorType::PASTEL_PURPLE);
-    ImGui::Checkbox("Whole robot COM", &o.robotCOM);
+    option("Body / link COM", &o.bodyCOM, ColorType::PASTEL_YELLOW);
+    option("Whole robot COM", &o.robotCOM, ColorType::PASTEL_PURPLE);
     ImGui::EndDisabled();
+    if (panel)
+        EditorWidgets::section("Coordinate axes");
     ImGui::BeginDisabled(!o.hasFrames);
-    ImGui::Checkbox("Body / link axes", &o.bodyAxes);
-    ImGui::Checkbox("Joint axes", &o.jointAxes);
+    option("Body / link axes", &o.bodyAxes);
+    option("Joint axes", &o.jointAxes);
     ImGui::EndDisabled();
     if (o.bodyAxes || o.jointAxes)
         ImGui::TextDisabled("X red / Y green / Z blue");
     ImGui::Separator();
-    if (!o.collidersVisible())
-        o.pick = false;
-    ImGui::BeginDisabled(!o.collidersVisible());
-    ImGui::Checkbox("Pick Colliders", &o.pick);
-    ImGui::EndDisabled();
-    if (o.pick)
-        ImGui::TextDisabled("Inspect mode: pick collision surfaces.");
+    if (!panel)
+        picking();
 }
 
 void physicsInspectorContents(SceneColliders* colliders,
@@ -333,43 +412,98 @@ void physicsInspectorContents(SceneColliders* colliders,
     }
 }
 
+// The View popup lives outside the viewport child. Compute both anchors from
+// the same image bounds so resizing and letterboxing keep the buttons together.
+struct ViewportToolbar {
+    float side, label, eye, axes;
+    ImVec2 padding, size, viewOffset;
+    bool horizontal;
+
+    explicit ViewportToolbar(ImVec2 bounds) {
+        const float width = bounds.x;
+        const auto& style = ImGui::GetStyle();
+        const float gap = style.ItemSpacing.x;
+        const bool brand = editorTheme().brand;
+        const float frame = ImGui::GetFrameHeight();
+        side = brand ? frame : frame + 2 * style.FramePadding.x;
+        padding = brand ? style.ItemInnerSpacing : style.WindowPadding;
+        const float inspect = ImGui::CalcTextSize(ICON_FA_ARROW_POINTER "  Inspect").x +
+                              2 * style.FramePadding.x;
+        const float view = ImGui::CalcTextSize(ICON_FA_EYE "  View").x + 2 * style.FramePadding.x;
+        axes = brand ? 12 * ImGui::GetFontSize() : 0;
+        const float margins = 5 * gap + 4 * padding.x;
+        const bool wide = width >= 38 * ImGui::GetFontSize() && bounds.y >= 7 * side;
+        horizontal = brand && !wide && width >= 4 * side + margins;
+        if (horizontal) {
+            const bool labeled = width >= 3 * inspect + view + margins + axes;
+            label = labeled ? inspect : 0;
+            eye = labeled ? view : 0;
+            size = {3 * std::max(label, side) + 2 * gap + 2 * padding.x, side + 2 * padding.y};
+            viewOffset = {size.x + gap, 0};
+        } else {
+            label = (brand ? wide : width >= 8 * inspect) ? inspect : 0;
+            eye = (brand ? wide : width >= 8 * view) ? (brand ? inspect : view) : 0;
+            size = {std::max(label, side) + 2 * padding.x,
+                    3 * side + 2 * style.ItemSpacing.y + 2 * padding.y};
+            viewOffset = {0, size.y + gap};
+        }
+    }
+};
+
 void viewMenu(ImVec2 origin, ImVec2 size, bool editor,
               SceneColliders* colliders, const std::function<void()>& inspector,
-              const std::function<void()>& renderOutput) {
+              const std::function<void()>& renderOutput,
+              const std::function<void()>& viewControls) {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float margin = style.ItemSpacing.x;
     if (ImGui::GetTopMostPopupModal())
         return;
+    const bool brand = editorTheme().brand;
     const float buttonSize = ImGui::GetFrameHeight();
-    const ImVec2 padding = style.FramePadding;
-    float offsetY = 0.0f;
+    ImVec2 padding = style.FramePadding;
+    ImVec2 offset{};
+    float viewWidth = 0;
     if (editor) {
-        const float toolButtonSize = buttonSize + style.FramePadding.x * 2.0f;
-        offsetY = 3 * toolButtonSize + 2 * style.ItemSpacing.y +
-                  2 * style.WindowPadding.y + margin;
+        const ViewportToolbar tools(size);
+        if (brand)
+            padding = tools.padding;
+        offset = tools.viewOffset;
+        viewWidth = tools.eye;
+    } else if (brand) {
+        // Keep the standalone eye's full click target inside a compact frame.
+        const float inset = style.ItemInnerSpacing.x * .5f;
+        padding = {inset, inset};
     }
-    if (size.x < buttonSize + 2 * (padding.x + margin) ||
-        size.y < offsetY + buttonSize + 2 * (padding.y + margin))
+    if (size.x < offset.x + std::max(viewWidth, buttonSize) + 2 * (padding.x + margin) ||
+        size.y < offset.y + buttonSize + 2 * (padding.y + margin))
         return;
 
     ImGui::SetNextWindowPos(
-        ImVec2(origin.x + margin, origin.y + margin + offsetY));
+        ImVec2(origin.x + margin + offset.x, origin.y + margin + offset.y));
     constexpr ImGuiWindowFlags flags =
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoFocusOnAppearing;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
+    if (brand)
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, BrandStyle::floating);
     const bool visible = ImGui::Begin("##ViewportViewMenu", nullptr, flags);
+    if (brand)
+        ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     if (visible) {
-        const float viewWidth = ImGui::CalcTextSize(ICON_FA_EYE "  View").x + 2 * padding.x;
-        const bool labeled = editor && size.x >= 8 * viewWidth;
-        if (ImGui::Button(labeled ? ICON_FA_EYE "  View" : ICON_FA_EYE "##View",
-                          {labeled ? viewWidth : buttonSize, buttonSize}))
+        const bool labeled = viewWidth > 0;
+        const ImVec2 button{labeled ? viewWidth : buttonSize, buttonSize};
+        const bool clicked = brand
+            ? EditorWidgets::lineButton("##View", EditorWidgets::Icon::Eye,
+                                        labeled ? "View" : nullptr, button, false)
+            : ImGui::Button(labeled ? ICON_FA_EYE "  View" : ICON_FA_EYE "##View", button);
+        if (clicked)
             ImGui::OpenPopup("ViewOptions");
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-            ImGui::SetTooltip("View");
+        EditorWidgets::itemTooltip("View");
         if (ImGui::BeginPopup("ViewOptions")) {
+            if (viewControls)
+                viewControls();
             if (ImGui::BeginMenu("Physics Inspector", colliders || inspector)) {
                 physicsInspectorContents(colliders, inspector);
                 ImGui::EndMenu();
@@ -388,7 +522,7 @@ void viewMenu(ImVec2 origin, ImVec2 size, bool editor,
 }
 
 void shortcutHelp(bool& open, bool keyboard, bool playback, bool simulation,
-                  bool force, bool recording) {
+                  bool force, bool recording, bool editor) {
     if (!open)
         return;
 
@@ -424,6 +558,10 @@ void shortcutHelp(bool& open, bool keyboard, bool playback, bool simulation,
         section("Camera");
         shortcut("Left drag", "Orbit Camera");
         shortcut("Right drag", "Look Around");
+        if (editor) {
+            shortcut("Middle drag", "Pan Camera");
+            shortcut("F", "Focus on Selected");
+        }
         if (keyboard) {
             shortcut("W / S", "Move Up / Down");
             shortcut("A / D", "Move Left / Right");
@@ -640,19 +778,36 @@ void performance(Renderer& renderer, int& statistic, int& window,
     }
 }
 
-bool cameraMoveSpeed(float& speed, const char* label) {
-    return ImGui::DragFloat(label ? label : "Camera Move Speed", &speed, .2f,
+const char* debugField(const char* id, float minWidthEm) {
+    return EditorWidgets::fieldId(id, minWidthEm, 10.f * ImGui::GetFontSize());
+}
+
+bool cameraMoveSpeed(float& speed, const char* label, bool relative) {
+    const char* id = label ? label : debugField("##Camera Move Speed");
+    if (relative) {
+        // Keep the stored setting compatible with fixed-speed application cameras.
+        float factor = speed / InputController::defaultMoveSpeed;
+        if (!ImGui::DragFloat(id, &factor, .01f,
+                              0.f, maxMoveSpeed / InputController::defaultMoveSpeed,
+                              "%.2fx", ImGuiSliderFlags_AlwaysClamp))
+            return false;
+        speed = factor * InputController::defaultMoveSpeed;
+        return true;
+    }
+    return ImGui::DragFloat(id, &speed, .2f,
                             0.f, maxMoveSpeed, label ? "%.2f units/s" : "%.2f",
                             label ? ImGuiSliderFlags_AlwaysClamp : 0);
 }
 
 void selectionOutline(SelectionOutlineConfig& config,
                       const char* (*label)(const char*)) {
-    ImGui::Checkbox(label ? label("##Enabled") : "Selection Outline",
-                    &config.enabled);
-    ImGui::ColorEdit4(label ? label("##Color") : "Selection Outline Color",
+    if (label)
+        ImGui::Checkbox(label("##Enabled"), &config.enabled);
+    else
+        EditorWidgets::checkbox("Selection Outline", &config.enabled);
+    ImGui::ColorEdit4(label ? label("##Color") : debugField("##Selection Outline Color", 12.5f),
                       &config.color.x);
-    ImGui::SliderFloat(label ? label("##Radius") : "Selection Outline Radius",
+    ImGui::SliderFloat(label ? label("##Radius") : debugField("##Selection Outline Radius"),
                        &config.radius, minOutlineRadius, maxOutlineRadius, "%.1f px",
                        ImGuiSliderFlags_AlwaysClamp);
 }
@@ -672,20 +827,21 @@ void backgroundControls(Renderer& renderer) {
     auto background = renderer.settings().background;
     const ImGuiColorEditFlags colorFlags =
         rasterizer ? ImGuiColorEditFlags_None : ImGuiColorEditFlags_NoAlpha;
-    bool groundChanged = ImGui::Checkbox("Show Grid", &background.showGrid);
-    groundChanged |= ImGui::ColorEdit4("Grid Color",
+    bool groundChanged = EditorWidgets::option("Show Grid", &background.showGrid);
+    const float colorWidth = rasterizer ? 12.5f : 10.f;
+    groundChanged |= ImGui::ColorEdit4(debugField("##Grid Color", colorWidth),
                                        &background.gridColor.x, colorFlags);
-    if (ImGui::ColorEdit4("Background Color", &background.backgroundColor.x,
+    if (ImGui::ColorEdit4(debugField("##Background Color", colorWidth), &background.backgroundColor.x,
                           colorFlags))
         renderer.setBackgroundColor(background.backgroundColor);
     groundChanged |= ImGui::ColorEdit4(
-        "Checker A", &background.checkerColor1.x, colorFlags);
+        debugField("##Checker A", colorWidth), &background.checkerColor1.x, colorFlags);
     groundChanged |= ImGui::ColorEdit4(
-        "Checker B", &background.checkerColor2.x, colorFlags);
+        debugField("##Checker B", colorWidth), &background.checkerColor2.x, colorFlags);
     if (rasterizer) {
         const char* groundShadingLabels[] = {"Phong", "PBR"};
         int groundShading = static_cast<int>(background.groundShadingModel);
-        if (ImGui::Combo("Ground Shading", &groundShading,
+        if (ImGui::Combo(debugField("##Ground Shading"), &groundShading,
                          groundShadingLabels, 2)) {
             background.groundShadingModel =
                 static_cast<GroundShadingModel>(groundShading);
@@ -693,53 +849,52 @@ void backgroundControls(Renderer& renderer) {
         }
     }
     groundChanged |= ImGui::SliderFloat(
-        "Ground Metallic", &background.groundMetallic, 0.0f, 1.0f);
+        debugField("##Ground Metallic"), &background.groundMetallic, 0.0f, 1.0f);
     groundChanged |= ImGui::SliderFloat(
-        "Ground Roughness", &background.groundRoughness, 0.04f, 1.0f);
-    groundChanged |= ImGui::DragFloat("Grid Scale", &background.gridScale,
+        debugField("##Ground Roughness"), &background.groundRoughness, 0.04f, 1.0f);
+    groundChanged |= ImGui::DragFloat(debugField("##Grid Scale"), &background.gridScale,
                                       0.05f, 0.05f, 20.0f);
     groundChanged |=
-        ImGui::DragFloat("Grid Line Width", &background.gridLineWidth,
+        ImGui::DragFloat(debugField("##Grid Line Width"), &background.gridLineWidth,
                          0.001f, 0.001f, 0.49f);
     if (rasterizer)
         groundChanged |= ImGui::SliderFloat(
-            "Grid Emission", &background.gridEmission, 0.0f, 2.0f);
+            debugField("##Grid Emission"), &background.gridEmission, 0.0f, 2.0f);
     if (groundChanged)
         renderer.setGroundStyle(background);
 }
 
 void exposureControls(Renderer& renderer) {
-    constexpr ImGuiTreeNodeFlags defaultOpen = ImGuiTreeNodeFlags_DefaultOpen;
     auto& rendererSettings = renderer.settings();
-    if (ImGui::CollapsingHeader("Exposure", defaultOpen)) {
+    if (EditorWidgets::disclosure("Exposure", "", true)) {
         float exposure = rendererSettings.exposure;
-        if (ImGui::SliderFloat("Linear Exposure", &exposure, 0.0f, 5.0f))
+        if (ImGui::SliderFloat(debugField("##Linear Exposure"), &exposure, 0.0f, 5.0f))
             renderer.setExposure(exposure);
     }
 
-    if (renderer.rasterizer() && ImGui::CollapsingHeader("Post Processing", defaultOpen)) {
-        ImGui::SliderFloat("Gamma Correction", &rendererSettings.gamma, 0.f,
+    if (renderer.rasterizer() && EditorWidgets::disclosure("Post Processing", "", true)) {
+        ImGui::SliderFloat(debugField("##Gamma Correction"), &rendererSettings.gamma, 0.f,
                            5.f);
         const char* toneMapLabels[] = {"None", "Reinhard Simple", "Exponential",
                                        "ACES Narkowicz", "ACES Hill"};
         int toneMapMode = static_cast<int>(rendererSettings.toneMapMode);
-        if (ImGui::Combo("Tone Mapping", &toneMapMode, toneMapLabels, 5)) {
+        if (ImGui::Combo(debugField("##Tone Mapping"), &toneMapMode, toneMapLabels, 5)) {
             rendererSettings.toneMapMode =
                 static_cast<ToneMapMode>(toneMapMode);
         }
         if (rendererSettings.toneMapMode != ToneMapMode::None) {
-            ImGui::SliderFloat("Tone Map Exposure",
+            ImGui::SliderFloat(debugField("##Tone Map Exposure"),
                                &rendererSettings.toneMapExposure, 0.f, 5.f);
         }
-        ImGui::Checkbox("Bloom", &rendererSettings.bloom.enabled);
+        EditorWidgets::option("Bloom", &rendererSettings.bloom.enabled);
         if (rendererSettings.bloom.enabled) {
-            ImGui::SliderFloat("Bloom Threshold",
+            ImGui::SliderFloat(debugField("##Bloom Threshold"),
                                &rendererSettings.bloom.threshold, 0.0f, 10.0f);
-            ImGui::SliderFloat("Bloom Intensity",
+            ImGui::SliderFloat(debugField("##Bloom Intensity"),
                                &rendererSettings.bloom.intensity, 0.0f, 2.0f);
-            ImGui::SliderInt("Bloom Iterations",
+            ImGui::SliderInt(debugField("##Bloom Iterations"),
                              &rendererSettings.bloom.iterations, 0, 16);
-            ImGui::SliderInt("Bloom Downsample",
+            ImGui::SliderInt(debugField("##Bloom Downsample"),
                              &rendererSettings.bloom.downsample, 1, 8);
         }
     }
@@ -747,39 +902,39 @@ void exposureControls(Renderer& renderer) {
 
 void cascadeTint(Rasterizer& rasterizer) {
     bool tint = rasterizer.getDebugCsmCascadeTint();
-    if (ImGui::Checkbox("Debug CSM Cascade Tint", &tint))
+    if (EditorWidgets::checkbox("Debug CSM Cascade Tint", &tint))
         rasterizer.setDebugCsmCascadeTint(tint);
 }
 
 void shadowControls(Rasterizer* rasterizer, bool diagnostics) {
-    if (rasterizer && ImGui::CollapsingHeader("Shadows")) {
+    if (rasterizer && EditorWidgets::disclosure("Shadows")) {
         float distance = rasterizer->getShadowDistance();
-        if (ImGui::SliderFloat("Shadow Distance", &distance, 0.0f, 300.0f)) {
+        if (ImGui::SliderFloat(debugField("##Shadow Distance"), &distance, 0.0f, 300.0f)) {
             rasterizer->setShadowDistance(distance);
         }
         ImGui::SetItemTooltip("Set to zero to disable shadows.");
         int pcfSamples = rasterizer->getShadowPcfSamples();
-        if (ImGui::SliderInt("Shadow PCF Samples", &pcfSamples, 1, 16)) {
+        if (ImGui::SliderInt(debugField("##Shadow PCF Samples"), &pcfSamples, 1, 16)) {
             rasterizer->setShadowPcfSamples(pcfSamples);
         }
 
         bool useCsm = rasterizer->getUseCsm();
-        if (ImGui::Checkbox("Use CSM", &useCsm)) {
+        if (EditorWidgets::option("Use CSM", &useCsm)) {
             rasterizer->setUseCsm(useCsm);
         }
         if (useCsm) {
             int cascadeCount = rasterizer->getCascadeCount();
-            if (ImGui::SliderInt("CSM Cascade Count", &cascadeCount, 1,
+            if (ImGui::SliderInt(debugField("##CSM Cascade Count"), &cascadeCount, 1,
                                  Rasterizer::MaxShadowCascades)) {
                 rasterizer->setCascadeCount(cascadeCount);
             }
             float cascadeLambda = rasterizer->getCascadeLambda();
-            if (ImGui::SliderFloat("CSM Cascade Lambda", &cascadeLambda, 0.0f,
+            if (ImGui::SliderFloat(debugField("##CSM Cascade Lambda"), &cascadeLambda, 0.0f,
                                    1.0f)) {
                 rasterizer->setCascadeLambda(cascadeLambda);
             }
             bool useTightShadowFit = rasterizer->getUseTightShadowFit();
-            if (ImGui::Checkbox("Tight Shadow Fit", &useTightShadowFit)) {
+            if (EditorWidgets::option("Tight Shadow Fit", &useTightShadowFit)) {
                 rasterizer->setUseTightShadowFit(useTightShadowFit);
             }
             if (diagnostics)
@@ -804,7 +959,7 @@ void qualityPreset(Rasterizer& rasterizer, BloomConfig& bloom) {
     for (const auto& preset : presets)
         if (matches(preset))
             current = preset.name;
-    if (ImGui::BeginCombo("Quality", current)) {
+    if (ImGui::BeginCombo(debugField("##Quality"), current)) {
         for (const auto& preset : presets) {
             if (ImGui::Selectable(preset.name, matches(preset))) {
                 rasterizer.setShadowPcfSamples(preset.samples);
@@ -830,7 +985,7 @@ void renderSettings(Renderer& renderer) {
     }
     exposureControls(renderer);
     shadowControls(rasterizer, false);
-    if (ImGui::CollapsingHeader("Background and grid"))
+    if (EditorWidgets::disclosure("Background and grid"))
         backgroundControls(renderer);
     ImGui::PopItemWidth();
 }
@@ -838,12 +993,11 @@ void renderSettings(Renderer& renderer) {
 void debug(Renderer& renderer, bool topDown, bool* wireframe,
            const std::function<void()>& interaction,
            const std::function<void()>& lighting, bool separateSettings) {
-    constexpr ImGuiTreeNodeFlags defaultOpen = ImGuiTreeNodeFlags_DefaultOpen;
     pushRenderWidth();
     Rasterizer* rasterizer = renderer.rasterizer();
-    if (ImGui::CollapsingHeader("Controls", defaultOpen)) {
+    if (EditorWidgets::disclosure("Controls", "", true)) {
         if (wireframe && renderer.capabilities().wireframe)
-            ImGui::Checkbox("Wireframe", wireframe);
+            EditorWidgets::checkbox("Wireframe", wireframe);
         if (!separateSettings) {
             ImGui::SeparatorText("Background");
             backgroundControls(renderer);
@@ -853,7 +1007,7 @@ void debug(Renderer& renderer, bool topDown, bool* wireframe,
     if (!separateSettings)
         exposureControls(renderer);
     if (renderer.capabilities().selectionOutline &&
-        ImGui::CollapsingHeader("Selection")) {
+        EditorWidgets::disclosure("Selection")) {
         if (auto* outline = renderer.selectionOutline())
             selectionOutline(outline->config());
     }
@@ -866,34 +1020,43 @@ void debug(Renderer& renderer, bool topDown, bool* wireframe,
     if (!rasterizer)
         return;
 
-    if (ImGui::CollapsingHeader("Diagnostics")) {
+    if (EditorWidgets::disclosure("Diagnostics")) {
         if (separateSettings && rasterizer->getUseCsm())
             cascadeTint(*rasterizer);
         bool frustumCulling = rasterizer->isFrustumCullingEnabled();
-        if (ImGui::Checkbox("Frustum Culling", &frustumCulling)) {
+        if (EditorWidgets::checkbox("Frustum Culling", &frustumCulling)) {
             rasterizer->setFrustumCullingEnabled(frustumCulling);
         }
         bool debugRenderAABB = rasterizer->getDebugRenderAABB();
-        if (ImGui::Checkbox("Show Render AABB", &debugRenderAABB)) {
+        if (EditorWidgets::checkbox("Show Render AABB", &debugRenderAABB)) {
             rasterizer->setDebugRenderAABB(debugRenderAABB);
         }
         if (frustumCulling) {
             // Batch = one instancer/draw group. Instance = one transform inside
             // that batch, culled by its world AABB.
-            ImGui::Text("Culled Batches %d / %d",
-                        rasterizer->getCullingCulledBatches(),
-                        rasterizer->getCullingTotalBatches());
-            ImGui::Text("Culled Instances %d / %d",
-                        rasterizer->getCullingCulledInstances(),
-                        rasterizer->getCullingTotalInstances());
+            const auto count = [](const char* label, int culled, int total) {
+                if (editorTheme().brand) {
+                    const float em = ImGui::GetFontSize();
+                    EditorWidgets::fieldLabel(label, 5.f * em, false, 10.f * em);
+                    ImGui::TextWrapped("%d / %d", culled, total);
+                } else {
+                    ImGui::Text("%s %d / %d", label, culled, total);
+                }
+            };
+            count("Culled Batches", rasterizer->getCullingCulledBatches(),
+                  rasterizer->getCullingTotalBatches());
+            count("Culled Instances", rasterizer->getCullingCulledInstances(),
+                  rasterizer->getCullingTotalInstances());
         }
     }
 
-    if (ImGui::CollapsingHeader("Shadow Map Preview")) {
+    if (EditorWidgets::disclosure("Shadow Map Preview")) {
         if (rasterizer->getUseCsm()) {
             const int cascadeCount = rasterizer->getCascadeCount();
             ImGui::Text("CSM Shadow Maps");
-            if (ImGui::BeginTable("CSMShadowMapPreview", 2)) {
+            const float cell = ImGui::CalcTextSize("Cascade 0 4096x4096").x + 2 * ImGui::GetStyle().CellPadding.x;
+            const int columns = ImGui::GetContentRegionAvail().x < 2 * cell ? 1 : 2;
+            if (ImGui::BeginTable("CSMShadowMapPreview", columns)) {
                 for (int i = 0; i < cascadeCount; ++i) {
                     auto* cascadeFbo = rasterizer->getCascadeShadowFbo(i);
                     if (!cascadeFbo)
@@ -902,8 +1065,8 @@ void debug(Renderer& renderer, bool topDown, bool* wireframe,
                     if (!depthTex)
                         continue;
                     ImGui::TableNextColumn();
-                    ImGui::Text("Cascade %d %dx%d", i, depthTex->getWidth(),
-                                depthTex->getHeight());
+                    ImGui::TextWrapped("Cascade %d %dx%d", i, depthTex->getWidth(),
+                                       depthTex->getHeight());
                     const float side = ImGui::GetContentRegionAvail().x;
                     ImGui::Image(
                         ImGuiRhiRenderer::current().textureId(depthTex),
@@ -938,15 +1101,30 @@ bool RenderResultView::select(bool hasPrevious) {
     if (!GImGui || !GImGui->WithinFrameScope)
         return false;
     const bool before = _previous;
-    if (ImGui::RadioButton("A Latest", !_previous))
-        _previous = false;
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!hasPrevious);
-    if (ImGui::RadioButton("B Previous", _previous))
-        _previous = true;
-    ImGui::EndDisabled();
+    if (editorTheme().brand) {
+        const float gap = ImGui::GetStyle().ItemSpacing.x;
+        const float width = ImMax(1.f, (ImGui::GetContentRegionAvail().x - gap) * .5f);
+        const bool narrow = width < EditorWidgets::buttonWidth("B  Previous");
+        if (EditorWidgets::button(narrow ? "A" : "A  Latest", _previous ? "quiet" : "selected",
+                                  width, "Latest render"))
+            _previous = false;
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!hasPrevious);
+        if (EditorWidgets::button(narrow ? "B" : "B  Previous", _previous ? "selected" : "quiet",
+                                  width, hasPrevious ? "Previous render" : nullptr))
+            _previous = true;
+        ImGui::EndDisabled();
+    } else {
+        if (ImGui::RadioButton("A Latest", !_previous))
+            _previous = false;
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!hasPrevious);
+        if (ImGui::RadioButton("B Previous", _previous))
+            _previous = true;
+        ImGui::EndDisabled();
+    }
     if (!hasPrevious)
-        ImGui::SetItemTooltip("Render the same frame again to compare.");
+        EditorWidgets::itemTooltip("Render the same frame again to compare.");
     if (before != _previous)
         _status = nullptr;
     return _previous;
@@ -956,44 +1134,58 @@ void RenderResultView::draw(Backend::Texture* texture, std::string path,
                             const char* folderUri, int frame, bool hasAlpha) {
     if (!GImGui || !GImGui->WithinFrameScope)
         return;
-    if (texture) {
-        const int width = texture->getWidth(), height = texture->getHeight();
-        if (frame >= 0)
-            ImGui::TextDisabled("%d x %d    Frame %d", width, height, frame);
-        else
-            ImGui::TextDisabled("%d x %d    Still", width, height);
+    const bool compact = editorTheme().brand && texture &&
+        ImGui::GetContentRegionAvail().y < 8 * ImGui::GetFrameHeightWithSpacing();
+    if (compact) {
+        if (EditorWidgets::button("File and zoom...", "neutral", -1.f))
+            ImGui::OpenPopup("##ResultTools");
+        ImGui::SetNextWindowSizeConstraints({18 * ImGui::GetFontSize(), 0}, {FLT_MAX, FLT_MAX});
     }
-    ImGui::SetNextItemWidth(-1.f);
-    ImGui::InputText("##ResultPath", path.data(), path.size() + 1,
-                     ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_AutoSelectAll);
-    ImGui::SetItemTooltip("%s", path.c_str());
-    if (ImGui::Button("Copy Path")) {
-        ImGui::SetClipboardText(path.c_str());
-        _status = "Copied";
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Open Folder")) {
-        _status = openFolder(folderUri) ? nullptr : "Cannot open folder";
-    }
-    if (_status) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", _status);
+    float steps = 0.f;
+    if (!compact || ImGui::BeginPopup("##ResultTools")) {
+        if (texture) {
+            const int width = texture->getWidth(), height = texture->getHeight();
+            if (frame >= 0)
+                ImGui::TextDisabled("%d x %d    Frame %d", width, height, frame);
+            else
+                ImGui::TextDisabled("%d x %d    Still", width, height);
+        }
+        ImGui::SetNextItemWidth(-1.f);
+        ImGui::InputText("##ResultPath", path.data(), path.size() + 1,
+                         ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_AutoSelectAll);
+        ImGui::SetItemTooltip("%s", path.c_str());
+        if (ImGui::Button("Copy Path")) {
+            ImGui::SetClipboardText(path.c_str());
+            _status = "Copied";
+        }
+        EditorWidgets::sameLineIfFits(EditorWidgets::buttonWidth("Open Folder"));
+        if (ImGui::Button("Open Folder")) {
+            _status = openFolder(folderUri) ? nullptr : "Cannot open folder";
+        }
+        if (_status) {
+            EditorWidgets::sameLineIfFits(ImGui::CalcTextSize(_status).x);
+            ImGui::TextDisabled("%s", _status);
+        }
+        if (texture) {
+            ImGui::Separator();
+            if (ImGui::Button("Fit")) {
+                _zoom = 1.f;
+                _pan = {};
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(" - "))
+                steps = -1.f;
+            ImGui::SameLine();
+            if (ImGui::Button(" + "))
+                steps = 1.f;
+            EditorWidgets::sameLineIfFits(ImGui::CalcTextSize("1000% of fit").x);
+            ImGui::TextDisabled("%.0f%% of fit", _zoom * 100.f);
+        }
+        if (compact)
+            ImGui::EndPopup();
     }
     if (!texture)
         return;
-
-    ImGui::Separator();
-    if (ImGui::Button("Fit")) {
-        _zoom = 1.f;
-        _pan = {};
-    }
-    ImGui::SameLine();
-    float steps = ImGui::Button(" - ") ? -1.f : 0.f;
-    ImGui::SameLine();
-    if (ImGui::Button(" + "))
-        steps = 1.f;
-    ImGui::SameLine();
-    ImGui::TextDisabled("%.0f%% of fit", _zoom * 100.f);
 
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 area = ImGui::GetContentRegionAvail();
@@ -1086,10 +1278,9 @@ bool toolButton(const char* label, const char* tooltip, float side, bool active,
                                                  : ImGui::GetStyleColorVec4(ImGuiCol_ChildBg));
     const bool clicked = ImGui::Button(label, ImVec2(std::max(width, side), side));
     ImGui::PopStyleColor();
-    if (active)
+    if (active && !editorTheme().brand)
         EditorWidgets::markSelected();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-        ImGui::SetTooltip("%s", tooltip);
+    EditorWidgets::itemTooltip(tooltip);
     ImGui::EndDisabled();
     return clicked;
 }
@@ -1110,9 +1301,11 @@ void interactionButtons(InteractionMode& mode, GizmoController& gizmo,
     }
 }
 
-void transformOptions(GizmoController& gizmo, float side) {
+void transformOptions(GizmoController& gizmo, float side, bool allowScale) {
     const bool scale = gizmo.operation() == GizmoOperation::Scale;
-    if (toolButton(ICON_FA_MAXIMIZE "##Scale", "Scale", side, scale))
+    const char* scaleTip = allowScale ? "Scale"
+        : "Rigid bodies require unit scale. Scale a visual child instead.";
+    if (toolButton(ICON_FA_MAXIMIZE "##Scale", scaleTip, side, scale, allowScale))
         gizmo.setOperation(scale ? GizmoOperation::TranslateRotate
                                  : GizmoOperation::Scale);
 
@@ -1121,82 +1314,121 @@ void transformOptions(GizmoController& gizmo, float side) {
     ImGui::SameLine();
     const bool local = scale || gizmo.space() == GizmoSpace::Local;
     if (toolButton(local ? ICON_FA_CUBE "###Space" : ICON_FA_GLOBE "###Space",
-                   local ? "Local axes (switch to World)"
+                   scale ? "Scale uses local axes"
+                   : local ? "Local axes (switch to World)"
                          : "World axes (switch to Local)",
                    side, local, !scale))
         gizmo.setSpace(local ? GizmoSpace::World : GizmoSpace::Local);
-    if (scale && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled |
-                                      ImGuiHoveredFlags_DelayShort))
-        ImGui::SetTooltip("Scale uses local axes");
 }
 
 } // namespace
 
-InteractionMode transformMenuBar(InteractionMode mode, GizmoController& gizmo) {
+InteractionMode transformMenuBar(InteractionMode mode, GizmoController& gizmo,
+                                 bool allowScale) {
     const float side = ImGui::GetFrameHeight();
     interactionButtons(mode, gizmo, side, true, true);
     if (mode == InteractionMode::Edit)
-        transformOptions(gizmo, side);
+        transformOptions(gizmo, side, allowScale);
     return mode;
 }
 
 InteractionMode viewportToolbox(ImVec2 origin, ImVec2 size,
                                 InteractionMode mode, GizmoController& gizmo,
                                 ViewportTools enabled,
-                                const char* cameraLabel) {
+                                const char* cameraLabel, ImVec2* bottomToolSize) {
+    if (bottomToolSize)
+        *bottomToolSize = {};
     const ImGuiStyle& style = ImGui::GetStyle();
     const float margin = style.ItemSpacing.x;
-    const float side = ImGui::GetFrameHeight() + style.FramePadding.x * 2.0f;
-    const float labelWidth = ImGui::CalcTextSize(ICON_FA_ARROW_POINTER "  Inspect").x +
-                             2 * style.FramePadding.x;
-    // Keep the central manipulation area clear in split views.
-    const float width = size.x >= 8 * labelWidth ? labelWidth : 0;
-    const ImVec2 toolboxSize(std::max(width, side) + style.WindowPadding.x * 2.0f,
-                             side * 3 + style.ItemSpacing.y * 2 +
-                                 style.WindowPadding.y * 2);
+    const ViewportToolbar tools(size);
+    const float side = tools.side, width = tools.label;
+    const ImVec2 toolboxSize = tools.size;
     if (toolboxSize.x + margin * 2 > size.x ||
         toolboxSize.y + margin * 2 > size.y)
         return mode;
 
     const ImVec2 pos(origin.x + margin, origin.y + margin);
     ImGui::SetCursorScreenPos(pos);
-    ImGui::PushStyleColor(ImGuiCol_ChildBg,
-                          ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, tools.padding);
+    const bool brand = editorTheme().brand;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, brand ? BrandStyle::floating
+                                                  : ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
     constexpr auto flags =
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
     if (ImGui::BeginChild("ViewportToolbox", toolboxSize,
                           ImGuiChildFlags_Borders, flags)) {
-        interactionButtons(mode, gizmo, side, enabled.inspect, enabled.edit, width);
-        if (toolButton(width ? ICON_FA_HAND_FIST "  Force" : ICON_FA_HAND_FIST "##ForceMode",
-                       "Apply Force", side,
-                       mode == InteractionMode::Force, enabled.force, width))
-            mode = InteractionMode::Force;
+        if (brand) {
+            using EditorWidgets::Icon;
+            const auto choose = [&](Icon icon, const char* label, InteractionMode target,
+                                    bool allowed, const char* hint) {
+                ImGui::PushID(label);
+                ImGui::BeginDisabled(!allowed);
+                if (EditorWidgets::lineButton("##mode", icon, width ? label : nullptr,
+                                              {std::max(width, side), side}, mode == target)) {
+                    mode = target;
+                    if (mode == InteractionMode::Edit)
+                        gizmo.setOperation(GizmoOperation::TranslateRotate);
+                }
+                EditorWidgets::itemTooltip(!enabled.inspect ? "Picking unavailable on this backend"
+                    : allowed ? hint
+                    : target == InteractionMode::Edit ? enabled.editRestriction
+                    : "Force requires an active physics simulation");
+                ImGui::EndDisabled();
+                ImGui::PopID();
+            };
+            choose(Icon::Inspect, "Inspect", InteractionMode::Inspect, enabled.inspect, "Inspect selection");
+            if (tools.horizontal) ImGui::SameLine();
+            choose(Icon::Axes, "Edit", InteractionMode::Edit, enabled.edit, "Edit transform");
+            if (tools.horizontal) ImGui::SameLine();
+            choose(Icon::Bolt, "Force", InteractionMode::Force, enabled.force, "Apply force by dragging");
+        } else {
+            interactionButtons(mode, gizmo, side, enabled.inspect, enabled.edit, width);
+            if (toolButton(width ? ICON_FA_HAND_FIST "  Force" : ICON_FA_HAND_FIST "##ForceMode",
+                           "Apply Force", side, mode == InteractionMode::Force, enabled.force, width))
+                mode = InteractionMode::Force;
+        }
     }
     ImGui::EndChild();
 
-    const float labelX = pos.x + toolboxSize.x + style.ItemSpacing.x;
-    // Expand beside Edit to keep the view menu below the toolbox accessible.
+    const float nextX = pos.x + toolboxSize.x + style.ItemSpacing.x;
+    const float labelX = tools.horizontal
+        ? nextX + std::max(side, tools.eye) + 2 * tools.padding.x + margin : nextX;
     const ImVec2 optionsSize(2 * side + style.ItemSpacing.x +
                                  2 * style.WindowPadding.x,
                              side + 2 * style.WindowPadding.y);
+    const bool bottom = brand && size.y > 4 * optionsSize.y;
+    const auto options = bottom
+        ? ImVec2(origin.x + (size.x - optionsSize.x) * .5f,
+                 origin.y + size.y - optionsSize.y - margin)
+        : tools.horizontal
+        ? ImVec2(pos.x, pos.y + toolboxSize.y + style.ItemSpacing.y)
+        : ImVec2(nextX, pos.y + side + style.ItemSpacing.y);
     if (enabled.edit && mode == InteractionMode::Edit &&
-        labelX + optionsSize.x + margin <= origin.x + size.x) {
-        ImGui::SetCursorScreenPos({labelX, pos.y + side + style.ItemSpacing.y});
+        options.x + optionsSize.x + margin <= origin.x + size.x &&
+        options.y + optionsSize.y <= origin.y + size.y) {
+        if (bottom && bottomToolSize)
+            *bottomToolSize = optionsSize;
+        ImGui::SetCursorScreenPos(options);
         if (ImGui::BeginChild("TransformOptions", optionsSize,
                               ImGuiChildFlags_Borders, flags))
-            transformOptions(gizmo, side);
+            transformOptions(gizmo, side, enabled.scale);
         ImGui::EndChild();
     }
     ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
     if (cameraLabel && *cameraLabel) {
         const ImVec2 text = ImGui::CalcTextSize(cameraLabel);
         const ImVec2 pad = style.FramePadding;
-        const float right = labelX + text.x + 2 * pad.x;
-        if (right + margin <= origin.x + size.x) {
+        const float x = brand ? origin.x + size.x - tools.axes - text.x - 2 * pad.x - margin : labelX;
+        const float right = x + text.x + 2 * pad.x;
+        if (x >= labelX && right + margin <= origin.x + size.x) {
             auto* draw = ImGui::GetWindowDrawList();
-            draw->AddRectFilled({labelX, pos.y}, {right, pos.y + ImGui::GetFrameHeight()},
-                                ImGui::GetColorU32(ImGuiCol_WindowBg), style.FrameRounding);
-            draw->AddText({labelX + pad.x, pos.y + pad.y},
+            const ImVec2 end(right, pos.y + ImGui::GetFrameHeight());
+            if (brand)
+                EditorWidgets::floatingPanel(draw, {x, pos.y}, end);
+            else
+                draw->AddRectFilled({x, pos.y}, end, ImGui::GetColorU32(ImGuiCol_WindowBg), style.FrameRounding);
+            draw->AddText({x + pad.x, pos.y + pad.y},
                           ImGui::GetColorU32(ImGuiCol_Text), cameraLabel);
         }
     }

@@ -1,5 +1,6 @@
 // Stage authored scene resources and batches before retiring the live graph.
 #include "app.hpp"
+#include "scene_upload.hpp"
 #include "engine/core/ui/preferences.hpp"
 
 #include "bridge/scene_motion_bridge.hpp"
@@ -7,12 +8,16 @@
 #include "engine/graphics/renderer/render_backend/native/native_render_system.hpp"
 #include "engine/graphics/renderer/render_backend/native/native_render_extension.hpp"
 #include "engine/scene/component/render_component.hpp"
+#include "engine/scene/component/rigid_body_component.hpp"
 #include "engine/scene/component/scene_physics_system.hpp"
+#include "engine/scene/component/selection_component.hpp"
 #include "engine/scene/io/scene_archive.hpp"
 #include "engine/scene/io/scene_validation.hpp"
 #include "engine/scene/render/material_texture_slots.hpp"
+#include "engine/scene/render/scene_render_bridge.hpp"
 #include "engine/scene/usd/usd_scene_io.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -23,9 +28,16 @@ namespace KE {
 namespace {
 namespace fs = std::filesystem;
 
+std::string sceneExtension(const fs::path& file) {
+    auto ext = file.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c) { return std::tolower(c); });
+    return ext;
+}
+
 fs::path sceneFile(const std::string& path) {
     const fs::path file(path);
-    const auto ext = file.extension();
+    const auto ext = sceneExtension(file);
     if (ext == ".usd" || ext == ".usda" || ext == ".usdc") {
 #ifndef KANGENGINE_USE_USD
         throw std::runtime_error("USD scene exchange requires USE_USD=ON");
@@ -68,7 +80,7 @@ void sampleScene(Scene::NativeScene& scene, Scene::SceneEditorState& editor,
     // Scene readers already applied the initial frame to transform tracks.
     if (editor.timeline && editor.timeline->frame != frame) {
         for (const auto& [path, keys] : editor.timeline->tracks)
-            SceneTimeline::apply(*resolve(path), keys, frame);
+            SceneTimeline::apply(*resolve(path), *keys, frame);
     }
 
     // Evaluate a skeleton once, even when several mesh parts share it.
@@ -136,8 +148,16 @@ void App::setSceneFrame(int frame) {
         throw std::out_of_range("Scene frame outside timeline");
     if (!_sceneDocument || frame == sceneFrame())
         return;
-    sampleScene(_sceneDocument->scene, _sceneDocument->editor,
-                _sceneRenderSystem, frame);
+    // Sampling writes evaluated poses without modifying authored tracks.
+    auto pending = std::exchange(_sceneEdits, {});
+    try {
+        sampleScene(_sceneDocument->scene, _sceneDocument->editor,
+                    _sceneRenderSystem, frame);
+    } catch (...) {
+        _sceneEdits = std::move(pending);
+        throw;
+    }
+    _sceneEdits = std::move(pending);
 }
 
 void App::bakeMotion(
@@ -147,6 +167,8 @@ void App::bakeMotion(
     requireOwnerThread();
     if (!_initialized || !_sceneDocument || !getRasterizer() || _inFrame)
         throw std::runtime_error("Bake motion between frames in a Native App");
+    if (hasLinkedStage())
+        throw std::runtime_error("Cannot bake motion into a linked USD scene");
     if (path.size() < 2 || path.front() != '/' || path.back() == '/' ||
         path.find("//") != std::string::npos || path == "/.Resources" ||
         path.rfind("/.Resources/", 0) == 0)
@@ -238,11 +260,328 @@ void App::bakeMotion(
     editor.skeletonRoots.merge(staged.skeletonRoots);
     editor.skeletons.merge(staged.skeletons);
     editor.skins.merge(staged.skins);
+    if (_editorAction)
+        _sceneEdits.insert(path);
+    _timelineFromKeys = false;
     if (!editor.timeline)
         editor.timeline.emplace().endFrame = endFrame;
     else
         editor.timeline->endFrame =
             std::max(editor.timeline->endFrame, endFrame);
+}
+
+std::shared_ptr<App::EditorSubtree> App::editorSubtree(const std::string& path) {
+    auto& prim = editablePrim(path);
+    if (!_sceneDocument || hasLinkedStage() || prim.containsStagedImport())
+        throw std::invalid_argument("Cannot edit this subtree");
+    auto tree = std::make_shared<EditorSubtree>();
+    tree->document = _sceneDocument;
+    tree->identity = prim.getTransformComponent();
+    tree->path = path;
+    tree->parent = prim.getParent()->getPath();
+    return tree;
+}
+
+void App::setSubtreePresent(EditorSubtree& tree, bool present) {
+    requireOwnerThread();
+    if (tree.document != _sceneDocument || physicsPreviewActive())
+        throw std::invalid_argument("Scene changed or physics is running");
+    auto& editor = _sceneDocument->editor;
+    auto* parent = _scene->getPrimAtPath(tree.parent);
+    if (!parent)
+        throw std::invalid_argument("Missing parent " + tree.parent);
+    const auto within = [&](const std::string& path) {
+        return path == tree.path || path.rfind(tree.path + "/", 0) == 0;
+    };
+
+    // Keep the exact prim identities and authored data while the branch is
+    // absent. Only runtime render registrations must be rebuilt on restore.
+    auto& saved = tree.metadata;
+    if (!present) {
+        auto& root = editablePrim(tree.path);
+        if (tree.root || root.getTransformComponent() != tree.identity.lock() ||
+            root.getParent() != parent || root.containsStagedImport())
+            throw std::invalid_argument("Object changed at " + tree.path);
+        for (const auto& [path, skin] : editor.skins)
+            if (within(skin.skeleton) && !within(path))
+                throw std::invalid_argument("Skeleton still bound to " + path);
+        tree.renders.clear();
+        tree.selected.clear();
+        tree.camera.clear();
+        const auto visit = [&](auto&& self, Scene::Prim& prim) -> void {
+            const auto& path = prim.getPath();
+            if (isPreviewPrim(&prim) || path == "/lights/default_directional")
+                throw std::invalid_argument("Cannot delete " + path);
+            if (auto body = prim.getRigidBodyComponent(); body && body->isRegistered())
+                throw std::invalid_argument("Stop physics before deleting " + path);
+            if (auto render = prim.getRenderComponent()) {
+                if (render->transformSource() == TransformSource::ExternalBuffer)
+                    throw std::invalid_argument("Cannot delete external geometry " + path);
+                if (_sceneRenderSystem.isRegistered(*render))
+                    tree.renders.push_back(render);
+            }
+            if (isPrimSelected(&prim))
+                tree.selected = path;
+            prim.forEachChild([&](auto& child) { self(self, child); });
+        };
+        visit(visit, root);
+        if (!tree.selected.empty())
+            clearSelection();
+        if (within(_activeSceneCameraPath))
+            tree.camera = std::exchange(_activeSceneCameraPath, {});
+        for (const auto& render : tree.renders)
+            _sceneRenderSystem.unregister(*render);
+        tree.root = parent->takeChild(root, tree.index);
+        const auto extract = [&](auto& source, auto& dest) {
+            for (auto it = source.begin(); it != source.end();) {
+                if (within(it->first))
+                    dest.insert(source.extract(it++));
+                else
+                    ++it;
+            }
+        };
+        extract(editor.skeletons, saved.skeletons);
+        extract(editor.skins, saved.skins);
+        for (auto it = editor.skeletonRoots.begin(); it != editor.skeletonRoots.end();) {
+            if (within(*it))
+                saved.skeletonRoots.insert(editor.skeletonRoots.extract(it++));
+            else
+                ++it;
+        }
+        if (editor.timeline)
+            extract(editor.timeline->tracks, saved.timeline.emplace().tracks);
+    } else {
+        if (!tree.root)
+            throw std::invalid_argument("Object is already attached");
+        auto* root = tree.root.get();
+        // Sample while detached so restoring a branch does not report external edits.
+        if (saved.timeline) {
+            for (const auto& [path, keys] : saved.timeline->tracks) {
+                auto* prim = root->getPrimAtPath(path.substr(tree.path.size()));
+                if (!prim)
+                    throw std::invalid_argument(path + ": missing animation target");
+                Scene::SceneTimeline::apply(*prim, *keys, sceneFrame());
+            }
+        }
+        parent->restoreChild(tree.root, tree.index);
+        try {
+            for (const auto& render : tree.renders) {
+                auto* prim = render->owner();
+                auto skin = saved.skins.find(prim->getPath());
+                if (skin == saved.skins.end()) {
+                    if (!_sceneRenderSystem.registerRenderable(render, prim->getMaterial()))
+                        throw std::runtime_error("Cannot restore " + prim->getPath());
+                } else {
+                    if (!_sceneRenderSystem.registerSkinnedRenderable(
+                            render, prim->getMaterial(), skin->second.source))
+                        throw std::runtime_error("Cannot restore skin " + prim->getPath());
+                    if (!skin->second.palette.empty())
+                        _sceneRenderSystem.updateSkinning(*render, skin->second.palette);
+                }
+            }
+        } catch (...) {
+            for (const auto& render : tree.renders)
+                _sceneRenderSystem.unregister(*render);
+            tree.root = parent->takeChild(*root, tree.index);
+            throw;
+        }
+        editor.skeletonRoots.merge(saved.skeletonRoots);
+        editor.skeletons.merge(saved.skeletons);
+        editor.skins.merge(saved.skins);
+        if (saved.timeline && !saved.timeline->tracks.empty()) {
+            if (!editor.timeline) {
+                editor.timeline.emplace();
+                _timelineFromKeys = true;
+            }
+            editor.timeline->tracks.merge(saved.timeline->tracks);
+        }
+        if (!tree.camera.empty())
+            setActiveSceneCamera(_scene->getPrimAtPath(tree.camera));
+        if (!tree.selected.empty())
+            selectPrim(_scene->getPrimAtPath(tree.selected));
+    }
+    _sceneResourceManager.invalidateUsageCache();
+}
+
+size_t App::reparentScenePrim(const std::string& path, const std::string& parent,
+                              std::optional<size_t> index) {
+    requireOwnerThread();
+    if (!_sceneDocument || hasLinkedStage())
+        throw std::invalid_argument("This scene has a fixed hierarchy.");
+    auto& prim = editablePrim(path);
+    auto& target = parent == "/" ? *_scene->getRootPrim() : editablePrim(parent);
+    if (prim.getPath() != path || target.getPath() != parent)
+        throw std::invalid_argument("Expected absolute scene paths.");
+    auto& editor = _sceneDocument->editor;
+    const auto within = [&](const std::string& key) {
+        return key == path || key.rfind(path + "/", 0) == 0;
+    };
+    if (within(parent))
+        throw std::invalid_argument("Cannot move an object into its own subtree.");
+    if (target.getChild(prim.getName()))
+        throw std::invalid_argument(parent + " already contains " + prim.getName());
+    Scene::SceneValidation::checkName(target, prim.getName());
+    const auto destination = (parent == "/" ? "" : parent) + "/" + prim.getName();
+    if (editor.isPreview(destination) || destination == "/lights/default_directional" ||
+        parent == "/lights/default_directional")
+        throw std::invalid_argument("Reserved scene path.");
+    if (hasSceneTransformKeys(path))
+        throw std::invalid_argument("Move the parent of the animated object instead.");
+    for (auto* p = prim.getParent(); p; p = p->getParent())
+        if (editor.skeletonRoots.count(p->getPath()) || p->hasArticulationComponent())
+            throw std::invalid_argument("Move the entire rig instead.");
+
+    // Include inactive children. A group cannot bypass its members' ownership.
+    bool rigid = false;
+    const auto check = [&](auto& self, Scene::Prim& node) -> void {
+        const auto selection = node.getSelectionComponent();
+        const auto render = node.getRenderComponent();
+        const auto body = node.getRigidBodyComponent();
+        rigid |= bool(body);
+        TransformSource source = TransformSource::SceneGraph;
+        if (node.getPath() == "/lights/default_directional" || isPreviewPrim(&node) ||
+            (body && body->isRegistered()) || (selection && selection->batchInstanceCount()) ||
+            (render && render->transformSource() == TransformSource::ExternalBuffer) ||
+            (getPrimTransformSource(&node, source) && source == TransformSource::ExternalBuffer))
+            throw std::invalid_argument("Cannot move managed object " + node.getPath());
+        node.forEachChild([&](auto& child) { self(self, child); });
+    };
+    check(check, prim);
+    for (auto* p = &target; p; p = p->getParent())
+        if (p->hasArticulationComponent() || editor.skeletonRoots.count(p->getPath()))
+            throw std::invalid_argument("Cannot change the hierarchy inside a rig.");
+    if (rigid) {
+        if (target.hasRigidBodyComponent())
+            throw std::invalid_argument("Cannot nest rigid bodies.");
+        target.computeRigidPose();
+    }
+
+    // Preserve sibling order on Undo. A singular source parent would block Undo.
+    auto* previous = prim.getParent();
+    const float det = glm::determinant(previous->computeWorldMatrix());
+    if (!std::isfinite(det) || std::abs(det) < 1e-8f)
+        throw std::invalid_argument("The current parent transform is singular.");
+    const auto& siblings = previous->_children;
+    const auto it = std::find_if(siblings.begin(), siblings.end(),
+                                 [&](const auto& item) { return item.get() == &prim; });
+    const size_t oldIndex = it - siblings.begin();
+    if (!prim.reparent(target, index))
+        throw std::invalid_argument("Cannot move to " + parent + ". Check its transform and child names.");
+
+    // Render registrations retain Prim pointers. Animation and cameras use paths.
+    const auto remap = [&](std::string& key) {
+        if (within(key))
+            key.replace(0, path.size(), destination);
+    };
+    const auto moveKeys = [&](auto& entries) {
+        for (auto it = entries.begin(); it != entries.end();) {
+            if (!within(it->first)) {
+                ++it;
+                continue;
+            }
+            auto item = entries.extract(it++);
+            remap(item.key());
+            entries.insert(std::move(item));
+        }
+    };
+    if (editor.timeline)
+        moveKeys(editor.timeline->tracks);
+    moveKeys(editor.skeletons);
+    moveKeys(editor.skins);
+    for (auto& [key, skin] : editor.skins)
+        remap(skin.skeleton);
+    for (auto it = editor.skeletonRoots.begin(); it != editor.skeletonRoots.end();) {
+        if (!within(*it)) {
+            ++it;
+            continue;
+        }
+        auto item = editor.skeletonRoots.extract(it++);
+        remap(item.value());
+        editor.skeletonRoots.insert(std::move(item));
+    }
+    remap(_activeSceneCameraPath);
+    _sceneResourceManager.invalidateUsageCache();
+    return oldIndex;
+}
+
+void App::trackMaterial(const Scene::Prim& prim) {
+    const auto* material = prim.getMaterial();
+    if (!material)
+        return;
+    const auto handle = _sceneResourceManager.materialHandle(material);
+    if (handle == Scene::InvalidResourceHandle)
+        return;
+    auto [it, added] = _editorMaterials.try_emplace(handle);
+    if (!added)
+        return;
+    auto& tracked = it->second;
+    tracked.values = Scene::SceneRenderBridge::materialData(*material);
+    Scene::visitMaterialTextures(*material, [&](auto, auto, auto texture) {
+        tracked.textures.push_back(_sceneResourceManager.textureHandle(texture));
+    });
+}
+
+std::unordered_set<std::string> App::takeSceneEdits() {
+    requireOwnerThread();
+    // Check shared scalar values and texture identities, never mesh or image bytes.
+    const auto fields = [](const Scene::RenderMaterialData& v) {
+        return std::tie(v.shadingModel, v.colorStyle, v.unlit, v.hasNativeTextures,
+                        v.baseColor, v.ambient, v.specular, v.shininess, v.metallic,
+                        v.roughness, v.emissiveColor, v.emissiveStrength);
+    };
+    for (const auto& path : _sceneEdits)
+        if (const auto* prim = _scene->getPrimAtPath(path))
+            trackMaterial(*prim);
+    for (auto& entry : _editorMaterials) {
+        const auto handle = entry.first;
+        auto& tracked = entry.second;
+        const auto* material = _sceneResourceManager.material(handle);
+        if (!material)
+            continue;
+        auto values = Scene::SceneRenderBridge::materialData(*material);
+        bool changed = fields(values) != fields(tracked.values);
+        size_t slot = 0;
+        Scene::visitMaterialTextures(*material, [&](auto, auto, auto texture) {
+            const auto resource = _sceneResourceManager.textureHandle(texture);
+            if (slot < tracked.textures.size())
+                changed |= std::exchange(tracked.textures[slot], resource) != resource;
+            ++slot;
+        });
+        if (!changed)
+            continue;
+        tracked.values = values;
+        for (const auto& path : _sceneResourceManager.usagePaths(handle)) {
+            if (!_sceneDocument->editor.isPreview(path)) {
+                _sceneEdits.insert(path);
+                break;
+            }
+        }
+    }
+    return std::exchange(_sceneEdits, {});
+}
+
+void App::trackSceneEdits() {
+    requireOwnerThread();
+    _sceneEdits.clear();
+    _editorMaterials.clear();
+    if (!_sceneDocument)
+        return;
+    _editObserver = [this](const Scene::Prim& prim) {
+        const auto& path = prim.getPath();
+        if (_physicsPreview.ownsPoses() || isPreviewPrim(&prim) ||
+            path == "/.Resources" || path.rfind("/.Resources/", 0) == 0)
+            return;
+        _sceneEdits.insert(path);
+    };
+    auto* root = _sceneDocument->scene.getRootPrim();
+    root->observeEdits(&_editObserver);
+    const auto visit = [&](auto&& self, const Scene::Prim& prim) -> void {
+        if (isPreviewPrim(&prim) || prim.getPath() == "/.Resources")
+            return;
+        trackMaterial(prim);
+        prim.forEachChild([&](const auto& child) { self(self, child); });
+    };
+    visit(visit, *root);
 }
 
 Scene::SceneViewport App::prepareSceneSave() {
@@ -267,10 +606,12 @@ std::string App::captureScene(const std::string& directory) {
         directory, _sceneDocument->editor, view);
 }
 
-void App::saveScene(const std::string& path) {
+void App::exportScene(const std::string& path) {
     const auto file = sceneFile(path);
 #ifdef KANGENGINE_USE_USD
-    if (file.extension() != ".kscene") {
+    if (hasLinkedStage())
+        Scene::USDSceneIO::protectSource(linkedStage(), file);
+    if (sceneExtension(file) != ".kscene") {
         const auto view = prepareSceneSave();
         Scene::USDSceneIO::write(file, _sceneResourceManager, _upAxis,
                                  _sceneDocument->metersPerUnit,
@@ -280,7 +621,14 @@ void App::saveScene(const std::string& path) {
     {
         replaceFile(file, captureScene(file.parent_path().string()));
     }
-    _scenePath = file.string();
+}
+
+void App::saveScene(const std::string& path) {
+    exportScene(path);
+    // A snapshot export cannot mark the linked project as saved.
+    if (hasLinkedStage())
+        return;
+    _scenePath = sceneFile(path).string();
     if (_editorAction)
         _editorAction("saved", "");
     if (_sceneAuthoring && _preferences)
@@ -305,7 +653,7 @@ void App::releaseSceneDocumentTextures() {
     _sceneDocumentTextures.erase(unused, _sceneDocumentTextures.end());
 }
 
-void App::loadScene(const std::string& path) {
+void App::requireSceneInstall() const {
     requireOwnerThread();
     if (!_initialized || !getRasterizer() ||
         _scene->getBackendType() != Scene::BackendType::Native)
@@ -313,11 +661,155 @@ void App::loadScene(const std::string& path) {
             "Opening requires an initialized Native scene and renderer");
     if (_inFrame)
         throw std::runtime_error("Open scenes between frames");
+}
 
+App::PreparedScene App::prepareScene(const std::string& text,
+                                     const std::string& directory) {
+    return {Scene::SceneArchive::read(text, fs::path(directory))};
+}
+
+App::PreparedScene App::prepareUsdScene(
+    const std::string& path, const std::optional<std::string>& edits,
+    const std::optional<Scene::SceneViewport>& viewport) {
+#ifdef KANGENGINE_USE_USD
+    if (viewport)
+        Scene::SceneValidation::checkViewport(*viewport);
+    auto doc = Scene::USDSceneIO::readLinked(sceneFile(path), edits);
+    if (viewport)
+        doc->editor.viewport = viewport;
+    return {std::move(doc)};
+#else
+    throw std::runtime_error("Linked USD projects require USE_USD=ON");
+#endif
+}
+
+bool App::hasLinkedStage() const {
+#ifdef KANGENGINE_USE_USD
+    return _sceneDocument && _sceneDocument->usd;
+#else
+    return false;
+#endif
+}
+
+const Scene::SceneTimeline* App::sceneTimeline() const {
+    return _sceneDocument && _sceneDocument->editor.timeline
+               ? &*_sceneDocument->editor.timeline : nullptr;
+}
+
+std::optional<Scene::TransformKey> App::editableLocalTRS(
+    const Scene::Prim& prim, const glm::mat4& local, bool& sampled) const {
+    // Preserve signed axes, including a zero scale or an in-progress drag.
+    sampled = false;
+    if (auto pose = Scene::TransformKey::authored(prim))
+        return pose;
+    const auto* timeline = sceneTimeline();
+    if (!timeline)
+        return std::nullopt;
+    auto pose = timeline->currentSample(prim.getPath(), local);
+    sampled = pose.has_value();
+    return pose;
+}
+
+void App::restoreSceneTrack(Scene::Prim& prim, const Scene::SceneTimeline::SharedTrack& keys) {
+    auto& timeline = _sceneDocument->editor.timeline;
+    const auto& path = prim.getPath();
+    if (!keys) {
+        if (timeline) {
+            timeline->tracks.erase(path);
+            // Undoing the first key must also release its playback clock.
+            // Imported timelines and baked motions have their own frame range.
+            if (_timelineFromKeys && timeline->tracks.empty())
+                timeline.reset();
+        }
+        return;
+    }
+    if (!timeline) {
+        timeline.emplace();
+        _timelineFromKeys = true;
+    }
+    timeline->tracks.insert_or_assign(path, keys);
+    // A key edit can change the pose even when the playhead did not move.
+    Scene::SceneTimeline::apply(prim, *keys, timeline->frame);
+}
+
+bool App::hasSceneTransformKeys(const std::string& path) const {
+    const auto* timeline = sceneTimeline();
+    return timeline && timeline->tracks.count(path);
+}
+
+bool App::canEditScenePrim(const std::string& path, bool transform) const {
+    if (transform && !_sceneAutoKey && hasSceneTransformKeys(path))
+        return false;
+#ifdef KANGENGINE_USE_USD
+    if (hasLinkedStage())
+        return Scene::USDSceneIO::canEdit(*_sceneDocument->usd, path, transform);
+#endif
+    return true;
+}
+
+#ifdef KANGENGINE_USE_USD
+Scene::USDSceneIO::LinkedStage& App::linkedStage() {
+    requireOwnerThread();
+    if (!hasLinkedStage())
+        throw std::runtime_error("Expected a linked USD scene");
+    return *_sceneDocument->usd;
+}
+
+std::tuple<std::string, std::string, Scene::SceneViewport> App::captureUsd() {
+    const auto view = prepareSceneSave();
+    Scene::SceneValidation::checkViewport(view);
+    const auto& link = linkedStage();
+    const auto source = Scene::USDSceneIO::source(link);
+    if (!fs::is_regular_file(source))
+        throw std::invalid_argument("Missing USD source " + source);
+    return {source, Scene::USDSceneIO::capture(link), view};
+}
+
+void App::exportUsdLayer(const std::string& path) {
+    const auto file = fs::absolute(path).lexically_normal();
+    if (sceneExtension(file) != ".usda")
+        throw std::invalid_argument("Export USD Layer requires a .usda file");
+    prepareSceneSave();
+    replaceFile(file, Scene::USDSceneIO::exportLayer(linkedStage(), file));
+}
+#endif
+
+std::optional<TaskProgress> App::advanceScene(PreparedScene& candidate,
+                                              BackgroundTasks& tasks) {
+    requireSceneInstall();
+    if (!candidate.document)
+        throw std::runtime_error("Prepared scene already consumed");
+    _window.makeContextCurrent();
+    if (!candidate.upload)
+        candidate.upload =
+            std::make_shared<SceneUpload>(*this, tasks, *candidate.document);
+    auto& upload = *candidate.upload;
+    if (&upload.app != this || &upload.tasks != &tasks)
+        throw std::logic_error("Scene upload belongs to another session");
+    const auto progress = upload.advance(*candidate.document);
+    if (upload.ready())
+        return std::nullopt;
+    return progress;
+}
+
+void App::installScene(PreparedScene& candidate) {
+    requireSceneInstall();
+    if (!candidate.document)
+        throw std::runtime_error("Prepared scene already consumed");
+    if (candidate.upload &&
+        (&candidate.upload->app != this || !candidate.upload->ready()))
+        throw std::runtime_error("Scene upload is not ready for this App");
+
+    // Failed uploads or registrations can leave partial GPU bindings.
+    replaceScene(std::move(candidate.document), {}, std::move(candidate.upload));
+}
+
+void App::loadScene(const std::string& path) {
+    requireSceneInstall();
     const auto file = sceneFile(path);
     std::shared_ptr<Scene::SceneDocument> next;
 #ifdef KANGENGINE_USE_USD
-    if (file.extension() != ".kscene") {
+    if (sceneExtension(file) != ".kscene") {
         next = Scene::USDSceneIO::read(file);
     } else
 #endif
@@ -329,13 +821,29 @@ void App::loadScene(const std::string& path) {
         data << input.rdbuf();
         next = Scene::SceneArchive::read(data.str(), file.parent_path());
     }
-    const auto frame =
-        Scene::RenderSceneDataCollector{}.collect(next->scene, next->resources);
-    NativeRenderSystem::validateLights(frame.lighting);
+
+    // Save As protects the original USD layer stack after importing a snapshot.
+    replaceScene(std::move(next),
+                 sceneExtension(file) == ".kscene" ? file.string() : "");
+    if (_sceneAuthoring && _preferences)
+        _preferences->rememberFile(file.string());
+}
+
+void App::replaceScene(
+    std::shared_ptr<Scene::SceneDocument> next, std::string scenePath,
+    std::shared_ptr<SceneUpload> upload) {
+    Scene::RenderSceneFrame frame;
+    std::vector<std::unique_ptr<Backend::Texture>> textures;
+    if (upload) {
+        frame = std::move(upload->frame);
+        textures = std::move(upload->textures);
+    } else {
+        frame = Scene::RenderSceneDataCollector{}.collect(next->scene, next->resources);
+        NativeRenderSystem::validateLights(frame.lighting);
+    }
 
     // Native batches read live material pointers. Upload each source only once.
     _window.makeContextCurrent();
-    std::vector<std::unique_ptr<Backend::Texture>> textures;
     const auto resolveTexture = [&](Scene::ResourceHandle handle) {
         if (auto* bound = next->resources.texture(handle))
             return bound;
@@ -369,6 +877,8 @@ void App::loadScene(const std::string& path) {
     std::swap(_sceneResourceManager, next->resources);
     try {
         registerBuiltinRenderResources();
+        Rasterizer::ScopedUploads staged(*getRasterizer(),
+                                         upload ? &upload->meshes : nullptr);
         for (const auto& object : frame.objects) {
             auto* prim = next->scene.getPrimAtPath(object.path);
             const auto skin = next->editor.skins.find(object.path);
@@ -409,13 +919,21 @@ void App::loadScene(const std::string& path) {
 
     auto oldScene = std::move(_scene);
     auto oldDocument = std::move(_sceneDocument);
+    if (_editObserver && oldDocument)
+        oldDocument->scene.getRootPrim()->observeEdits(nullptr);
+#ifdef KANGENGINE_USE_USD
+    // Retired native prim handles can outlive the editor's USD session.
+    if (oldDocument)
+        oldDocument->usd.reset();
+#endif
     next->resources = Scene::SceneResourceManager{};
     _scene = std::shared_ptr<Scene::SceneBackend>(next, &next->scene);
     _sceneDocument = std::move(next);
+    _sceneAutoKey = false;
+    _timelineFromKeys = false;
     std::move(textures.begin(), textures.end(),
               std::back_inserter(_sceneDocumentTextures));
-    // Save As protects the original USD layer stack after importing a snapshot.
-    _scenePath = file.extension() == ".kscene" ? file.string() : "";
+    _scenePath = std::move(scenePath);
     _upAxis = _sceneDocument->upAxis;
 
     const auto view = _sceneDocument->editor.viewport.value_or(
@@ -427,8 +945,6 @@ void App::loadScene(const std::string& path) {
     _camera.updateProjMatrix(_width, _height);
     _sceneCamera = _camera;
     onSceneReplaced(oldScene, oldDocument.get());
-    if (_sceneAuthoring && _preferences)
-        _preferences->rememberFile(file.string());
 }
 
 } // namespace KE

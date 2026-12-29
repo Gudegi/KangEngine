@@ -12,11 +12,7 @@ from ..coordinates import (
     convert_skeleton_coordinates,
 )
 from .angle import AngleRetargetConfig, AngleRetargeter
-from .io import load_retarget_motion
-
-
-def _default_scale(path: Path) -> float:
-    return 0.01 if path.suffix.lower() == ".fbx" else 1.0
+from .io import _default_scale, load_retarget_motion
 
 
 def _load_skeleton(path: Path, *, scale: float, has_armature_joint: bool = False):
@@ -29,7 +25,7 @@ def _load_skeleton(path: Path, *, scale: float, has_armature_joint: bool = False
             has_armature_joint=has_armature_joint,
         )
     if path.suffix.lower() == ".fbx":
-        return asset.FBXLoader.load_skeleton(fbx_path=str(path), scale=scale)
+        return asset.FBXLoader.load_skeleton(fbx_path=str(path), scale=scale, bind_pose=True)
     if path.suffix.lower() == ".xml":
         return asset.MJCFLoader.load(
             str(path), scale=_default_scale(path), order="DFS"

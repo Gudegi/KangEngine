@@ -81,6 +81,13 @@ struct TileInstances {
 
 // Instanced renderer for one mesh/material combination.
 class MeshInstancer {
+  public:
+    // Derived upload data stays separate from authored mesh attributes.
+    struct Attributes {
+        std::vector<glm::vec2> uvs;
+        std::vector<glm::vec4> tangents;
+    };
+    static Attributes prepareAttributes(const Scene::MeshData& mesh);
 
   private:
     struct VertexBufferBinding {
@@ -138,6 +145,8 @@ class MeshInstancer {
     std::vector<glm::vec4> _culledColors;
     std::vector<std::pair<Backend::Texture*, int>> _textures;
     std::vector<glm::mat4> _boneMatrices;
+    // Slot 0 holds unweighted vertices. Slot i+1 bounds vertices influenced by bone i.
+    std::vector<Geometry::AABB> _skinBounds;
     std::vector<Scene::Prim*> _instancePrims;
     std::vector<VertexBufferBinding> _vertexBufferBindings;
     ExternalBufferDesc _externalBufferDesc;
@@ -164,7 +173,7 @@ class MeshInstancer {
 
     void _recordForwardIndices(Backend::RenderPassEncoder& pass,
                                bool wireframeEdges) const;
-    void _initMeshData(const Scene::MeshData& mesh);
+    void _initMeshData(const Scene::MeshData& mesh, const Attributes* prepared);
     void _setupSkinningAttribs(const Scene::SkinnedMeshData& skinnedMesh);
     void _initOverrideInstanceData();
     // Recreate instance VBOs when transform/color capacity grows.
@@ -200,10 +209,11 @@ class MeshInstancer {
     // Upload static geometry. Must be called before addPrim/update/render.
     void init(Backend::GraphicsDevice* device, const Scene::MeshData& mesh,
               TransformSource transformSource,
-              Material* material = nullptr);
+              Material* material = nullptr, const Attributes* prepared = nullptr);
     void init(Backend::GraphicsDevice* device,
               const Scene::SkinnedMeshData& skinnedMesh,
-              TransformSource transformSource, Material* material = nullptr);
+              TransformSource transformSource, Material* material = nullptr,
+              const Attributes* prepared = nullptr);
 
     void addPrim(Scene::Prim* prim);
     void removePrim(Scene::Prim* prim);
@@ -329,6 +339,7 @@ class MeshInstancer {
     bool hasTangents() const { return _hasTangents; }
     bool hasVertexColors() const { return _vertexColors != nullptr; }
     const Geometry::AABB& localBounds() const { return _localBounds; }
+    Geometry::AABB selectionLocalBounds() const;
     const Geometry::Sphere& localSphere() const { return _localSphere; }
     const Geometry::AABB& combinedWorldBounds() const {
         return _combinedWorldBounds;

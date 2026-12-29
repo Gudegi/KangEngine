@@ -259,6 +259,7 @@ void ArticulationComponent::setInitialJointState(size_t jointIdx,
     edge.position = position;
     edge.velocity = velocity;
     markChanged();
+    _owner->notifyEdit();
 }
 
 namespace {

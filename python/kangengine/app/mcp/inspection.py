@@ -52,7 +52,7 @@ def engine_status(app) -> dict:
         "up_axis": app.up_axis.name,
         "units": {
             "length": "scene_unit",
-            "meters_per_unit": None,
+            "meters_per_unit": app._scene_viewport_info()[0] if editor else None,
             "time": "second",
             "angle": "radian",
         },
@@ -62,6 +62,8 @@ def engine_status(app) -> dict:
             "scene_inspect": scene,
             "scene_authoring": scene and not editor,
             "editor_execute": editor,
+            "editor_project": editor,
+            "project_save": editor and app.files.remote.save_blocker() is None,
             "renderer_profile": True,
             "profile_start": app.run_config.render_enabled if app.run_config else True,
             "camera_get": True,
@@ -155,20 +157,17 @@ def _resolve_prim(app, path):
     return root
 
 
-def scene_inspect(
-    app, *, path: str = "/", max_depth: int = 3, max_prims: int = 200
-) -> dict:
-    """Copy a subtree; ExternalBuffer matrices describe its owner, not its instances."""
-    _bounded_integer(max_depth, "max_depth", 0, 16)
-    _bounded_integer(max_prims, "max_prims", 1, 1000)
-    root = _resolve_prim(app, path)
-
+def _inspect_prims(app, root, *, max_depth, max_prims, extend=None):
+    """Let panel clients add fields while the visited prim is available."""
     prims = []
     truncated = False
 
     def visit(prim, depth: int) -> None:
         nonlocal truncated
-        prims.append(_prim_snapshot(app, prim, depth))
+        node = _prim_snapshot(app, prim, depth)
+        if extend is not None:
+            extend(prim, node)
+        prims.append(node)
         children = prim.get_children()
         if depth == max_depth:
             truncated |= bool(children)
@@ -180,6 +179,18 @@ def scene_inspect(
             visit(child, depth + 1)
 
     visit(root, 0)
+    return prims, truncated
+
+
+def scene_inspect(
+    app, *, path: str = "/", max_depth: int = 3, max_prims: int = 200
+) -> dict:
+    """Copy a subtree. ExternalBuffer matrices describe the batch owner."""
+    _bounded_integer(max_depth, "max_depth", 0, 16)
+    _bounded_integer(max_prims, "max_prims", 1, 1000)
+    prims, truncated = _inspect_prims(
+        app, _resolve_prim(app, path), max_depth=max_depth, max_prims=max_prims
+    )
     return {
         "path": path,
         "max_depth": max_depth,

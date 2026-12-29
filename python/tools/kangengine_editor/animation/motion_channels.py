@@ -11,6 +11,11 @@ from .motion_commands import check_angle, insert_conflict, key_ref, pose_values,
 from .motion_tracks import pose_track
 
 _MIN_SPAN = {"m": 0.1, "deg": 10.0}
+_VIEWS = {
+    "Keys": (ui.MotionIcon.key, "Pose keys and IK paths"),
+    "Channels": (ui.MotionIcon.channels, "Browse and edit individual joint channels"),
+    "Curves": (ui.MotionIcon.curve, "Edit values and interpolation over time"),
+}
 
 
 class MotionChannels:
@@ -342,22 +347,22 @@ class MotionChannels:
                 editor.status, editor.status_tone = str(error), "danger"
         return commit
 
-    def toolbar(self, editor):
-        graph = editor.key_tracks.graph
+    def select_view(self, editor):
         previous = self.view
-        if not graph.maximized:
-            self.view = ui.choice("timeline", ("Keys", "Channels", "Curves"), self.view)
-            ui.toolbar_divider()
+        self.view = ui.choice("timeline", _VIEWS, self.view, tools=_VIEWS)
         if self.view != previous:
             self.pinned = None
             if self.view == "Curves":
                 self.activate(editor, self.track)
             else:
                 self.track = "Root" if editor.mode == "Root" else "Rotation"
+
+    def toolbar(self, editor, *, inline, compact=False):
+        graph = editor.key_tracks.graph
         active = editor.tracks.active(editor)
         condition = self.view == "Channels" and active[0] in ("Target", "Contact")
         if self.view == "Curves":
-            if not graph.maximized:
+            if inline:
                 ui.same_line_if_fits("Rotation")
             self._choose_source(editor, "source")
             ui.same_line_if_fits("X")
@@ -382,8 +387,10 @@ class MotionChannels:
             detail = editor.tracks.labels[active]
         else:
             detail = self.label(editor) if self.view == "Channels" else "All pose keys"
-        ui.same_line_if_fits(detail)
-        ui.hint(detail)
+        if not compact and (self.view != "Keys" or not imgui._editor_brand()):
+            if inline or self.view == "Curves":
+                ui.same_line_if_fits(detail)
+            ui.hint(detail, align=True)
         locked = active in editor.tracks.tree.locked
         imgui.begin_disabled(editor.command_doc.preview or editor.timeline.player.playing or locked)
         try:
@@ -394,8 +401,10 @@ class MotionChannels:
                 self._input(editor, "##curve_value")
                 ui.toolbar_divider()
             if self.view == "Keys":
-                ui.same_line_if_fits("Key pose")
-                if ui.button("Key pose", "primary", tooltip="Key all joint rotations and root position"):
+                if inline:
+                    ui.same_line_if_fits("Key pose", ui.row_height())
+                if ui.button("Key pose", "primary", symbol=ui.MotionIcon.add_key,
+                             tooltip="Key all joint rotations and root position"):
                     editor._key_pose(editor.frame)
             elif condition:
                 pin = active[0] == "Contact"
@@ -439,9 +448,14 @@ class MotionChannels:
             self._selection_inspector(editor, selection)
             return
         full = editor.key_tracks.graph.maximized
+        brand = imgui._editor_brand()
         toolbar_visible = self.view == "Curves" and editor.app._panel_layout.is_panel_open("Timeline")
         if not full and not toolbar_visible:
             ui.section("Pinned curve" if self.pinned is not None else "Keyframe")
+            if brand:
+                frame_label = f"Frame {editor.frame}"
+                ui.align_end((frame_label,))
+                ui.hint(frame_label)
             self._choose_source(editor, "property")
         elif not full and self.pinned is not None:
             ui.section(f"Pinned curve   /   {self.label(editor)}")
@@ -455,8 +469,12 @@ class MotionChannels:
         # The pose and the individual axes can both have keys at this frame.
         items = editor.tracks.by_frame.get(frame, ())
         axes = "".join(name for idx, name in enumerate("XYZ") if (channel, idx) in items)
-        ui.property_row("Pose key", "Keyed" if (channel, None) in items else "None")
-        ui.property_row("Axis keys", axes or "None")
+        keyed = (channel, None) in items
+        if brand:
+            imgui._key_summary(keyed, axes)
+        else:
+            ui.property_row("Pose key", "Keyed" if keyed else "None")
+            ui.property_row("Axis keys", axes or "None")
         if pose_track(channel) in editor.tracks.tree.locked:
             ui.hint("Locked in the channel browser")
             return
@@ -476,8 +494,10 @@ class MotionChannels:
         else:
             label = "Key root" if channel == -1 else "Key rotation"
             actions = ("Show curve",) if key else ("Show curve", label)
-            action = ui.actions(*actions, primary="Show curve" if axes else label)
-            if action == "Show curve":
+            row = ui.ButtonRow(actions)
+            show = row.button("Show curve", "primary" if axes else "neutral", symbol=ui.MotionIcon.curve)
+            add = not key and row.button(label, "neutral" if axes else "primary", symbol=ui.MotionIcon.add_key)
+            if show:
                 self.view = "Curves"
                 self.layer = "Pose" if key else "Axis"
                 if axes and not key and self.axis not in axes:
@@ -486,7 +506,7 @@ class MotionChannels:
                 editor.app._panel_layout.set_panel_open("Timeline", True)
                 return
             if not key:
-                if action == label:
+                if add:
                     self.put(editor, frame)
                 return
         ui.section(f"{self.axis} interpolation" if self.key_axis is not None else "Pose interpolation")

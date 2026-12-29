@@ -5,10 +5,12 @@
 #include "engine/scene/native/prim.hpp"
 #include "engine/scene/component/rigid_body_component.hpp"
 #include "engine/scene/component/articulation_component.hpp"
+#include "engine/scene/component/articulation_binding_component.hpp"
 #include "scene_tree.hpp"
 #include "panel_layout.hpp"
 #include "animation/rotation_degrees.hpp"
 #include "editor_widgets.hpp"
+#include "editor_icons.hpp"
 #include "scene_colliders.hpp"
 #include "collider_lines.hpp"
 #include "engine/graphics/material/colors.hpp"
@@ -18,6 +20,7 @@
 #endif
 #include "engine/core/app/scene_physics_preview.hpp"
 #include <string_view>
+#include <functional>
 #include <optional>
 #ifndef GLM_ENABLE_EXPERIMENTAL
 #define GLM_ENABLE_EXPERIMENTAL
@@ -36,12 +39,19 @@ namespace KE::SceneWidgets {
 inline void colliderToggle(bool* showColliders) {
     if (!showColliders)
         return;
-    ImGui::SameLine();
-    if (ImGui::SmallButton(*showColliders ? ICON_FA_EYE "###Colliders"
-                                          : ICON_FA_EYE_SLASH "###Colliders"))
-        *showColliders = !*showColliders;
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Show colliders for the current selection");
+    if (editorTheme().brand) {
+        const float side = ImGui::GetFrameHeight();
+        EditorWidgets::sameLineIfFits(side);
+        const auto icon = *showColliders ? EditorWidgets::Icon::Eye : EditorWidgets::Icon::Hidden;
+        if (EditorWidgets::lineButton("##Colliders", icon, nullptr, {side, side}, *showColliders))
+            *showColliders = !*showColliders;
+    } else {
+        ImGui::SameLine();
+        if (ImGui::SmallButton(*showColliders ? ICON_FA_EYE "###Colliders"
+                                              : ICON_FA_EYE_SLASH "###Colliders"))
+            *showColliders = !*showColliders;
+    }
+    EditorWidgets::itemTooltip(*showColliders ? "Hide selected colliders" : "Show selected colliders");
 }
 
 // App-owned simulations omit Reset and Stop. Previews keep them visible
@@ -49,7 +59,7 @@ inline void colliderToggle(bool* showColliders) {
 inline std::optional<Scene::ScenePhysicsPreview::Action>
 physicsControls(float right, bool running,
                 std::optional<bool> resetEnabled = std::nullopt,
-                const char* error = nullptr) {
+                const char* error = nullptr, ToolbarGaps::Span* gap = nullptr) {
     using Action = Scene::ScenePhysicsPreview::Action;
     std::optional<Action> action;
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
@@ -65,7 +75,8 @@ physicsControls(float right, bool running,
 
     ImGui::PushID("ScenePhysics");
     if (compact) {
-        if (PanelLayout::menuBarButton(icon, failed ? tip : "Physics", running))
+        const auto menuIcon = std::string(icon) + " " ICON_FA_CARET_DOWN;
+        if (PanelLayout::menuBarButton(menuIcon.c_str(), failed ? tip : "Physics controls", running))
             ImGui::OpenPopup("Physics");
         if (ImGui::BeginPopup("Physics")) {
             if (ImGui::MenuItem(label))
@@ -83,6 +94,8 @@ physicsControls(float right, bool running,
     } else {
         ImGui::SetCursorPosX(std::clamp((ImGui::GetWindowWidth() - width) / 2,
                                         left, right - width));
+        if (gap)
+            *gap = {left, ImGui::GetCursorPosX()};
         if (PanelLayout::menuBarButton(icon, tip, running))
             action = Action::Toggle;
         ImGui::SameLine(0, spacing);
@@ -150,9 +163,16 @@ inline void runtimeDetails(const Scene::Prim& prim) {
     auto component = prim.getPhysicsInspectionComponent();
     if (!component)
         return;
-    ImGui::SeparatorText("Physics Inspection");
+    const bool brand = editorTheme().brand;
+    if (brand)
+        EditorWidgets::section("Physics inspection");
+    else
+        ImGui::SeparatorText("Physics Inspection");
     if (const auto& body = component->body()) {
-        ImGui::Text("Body: %s", body->kind.c_str());
+        if (brand)
+            EditorWidgets::propertyRow("Body", body->kind.c_str());
+        else
+            ImGui::Text("Body: %s", body->kind.c_str());
         if (body->envId >= 0)
             ImGui::TextWrapped("Env %d / Object %d / Body %d", body->envId,
                                body->objId, body->bodyId);
@@ -167,11 +187,21 @@ inline void runtimeDetails(const Scene::Prim& prim) {
         }
     }
     if (const auto& motion = component->motion()) {
-        ImGui::Text("Mass: %.4g kg", motion->mass);
         const auto& v = motion->linear;
         const auto& w = motion->angular;
-        ImGui::TextWrapped("Linear (m/s)\n%.4g, %.4g, %.4g", v.x, v.y, v.z);
-        ImGui::TextWrapped("Angular (rad/s)\n%.4g, %.4g, %.4g", w.x, w.y, w.z);
+        if (brand) {
+            const float column = 9.f * ImGui::GetFontSize();
+            EditorWidgets::fieldLabel("Mass", column, false);
+            ImGui::Text("%.4g kg", motion->mass);
+            EditorWidgets::fieldLabel("Linear (m/s)", column, false);
+            ImGui::TextWrapped("%.4g, %.4g, %.4g", v.x, v.y, v.z);
+            EditorWidgets::fieldLabel("Angular (rad/s)", column, false);
+            ImGui::TextWrapped("%.4g, %.4g, %.4g", w.x, w.y, w.z);
+        } else {
+            ImGui::Text("Mass: %.4g kg", motion->mass);
+            ImGui::TextWrapped("Linear (m/s)\n%.4g, %.4g, %.4g", v.x, v.y, v.z);
+            ImGui::TextWrapped("Angular (rad/s)\n%.4g, %.4g, %.4g", w.x, w.y, w.z);
+        }
     }
 }
 
@@ -193,12 +223,27 @@ inline void inspectSceneBody(SceneColliders& state, Scene::Prim& prim,
 }
 
 inline void physicsSummary(const Scene::Prim& prim, bool* showColliders,
-                           int pickedShapeIdx, bool readOnly) {
+                           int pickedShapeIdx, bool readOnly,
+                           const std::function<bool()>& beginVelocityEdit = {},
+                           const std::function<void()>& drawColliderEditor = {}) {
     if (const auto body = prim.getRigidBodyComponent()) {
         EditorWidgets::section("Rigid body");
         EditorWidgets::propertyRow("Type", body->isDynamic() ? "Dynamic" : "Static");
-        ImGui::Text("Colliders: %zu", body->data().collisionGeoms.size());
+        if (editorTheme().brand) {
+            EditorWidgets::fieldLabel("Colliders", ImGui::GetFrameHeight() * 2.f);
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("%zu", body->data().collisionGeoms.size());
+        } else {
+            ImGui::Text("Colliders: %zu", body->data().collisionGeoms.size());
+        }
         colliderToggle(showColliders);
+        if (drawColliderEditor) {
+            if (editorTheme().brand)
+                EditorWidgets::alignEnd(EditorWidgets::buttonWidth("Edit colliders..."));
+            ImGui::BeginDisabled(readOnly || body->isRegistered());
+            drawColliderEditor();
+            ImGui::EndDisabled();
+        }
         // Authored shape data belongs to the body, even before a world exists.
         const auto& shapes = body->data().collisionGeoms;
         for (size_t idx = 0; idx < shapes.size(); ++idx) {
@@ -212,6 +257,10 @@ inline void physicsSummary(const Scene::Prim& prim, bool* showColliders,
                 row.type = "box";
                 row.size = 2.f * glm::vec3(shape.size[0], shape.size[1],
                                            shape.size[2]);
+            } else if (shape.type == Asset::CollisionGeomDesc::Type::Capsule) {
+                row.type = "capsule";
+                row.size.x = shape.size[0];
+                row.size.y = 2.f * shape.size[1];
             } else {
                 row.type = "sphere";
                 row.size.x = shape.size[0];
@@ -234,7 +283,7 @@ inline void physicsSummary(const Scene::Prim& prim, bool* showColliders,
             auto angular = body->angularVelocity();
             bool changed = EditorWidgets::vector3("Initial velocity (m/s)", &linear.x, 0.01f, false);
             changed |= EditorWidgets::vector3("Initial angular velocity (rad/s)", &angular.x, 0.01f, false);
-            if (changed)
+            if (changed && (!beginVelocityEdit || beginVelocityEdit()))
                 body->setInitialVelocity(linear, angular);
         }
         ImGui::EndDisabled();
@@ -545,9 +594,12 @@ inline void drawColliders(SceneColliders& state, Scene::Prim& root,
     preview.draw->PopClipRect();
 }
 
-inline const char* addMenu(bool enabled, bool geometry = false) {
+inline const char* addMenu(bool enabled, bool geometry = false,
+                           const std::function<void()>& drawShapes = {}) {
     const char* kind = nullptr;
     if (ImGui::BeginMenu("Add", enabled)) {
+        if (drawShapes)
+            drawShapes();
         if (geometry) {
             if (ImGui::MenuItem("Group"))
                 kind = "Group";
@@ -590,25 +642,153 @@ inline const char* primTypeLabel(Scene::PrimType type) {
     return "Unknown";
 }
 
+inline const char* sceneRole(const Scene::Prim& prim) {
+    if (prim.hasArticulationComponent())
+        return "Articulation";
+    if (const auto binding = prim.getArticulationBindingComponent()) {
+        if (binding->role() == Scene::ArticulationPrimRole::Root)
+            return "Articulation";
+        if (binding->role() == Scene::ArticulationPrimRole::BodyFrame)
+            return "Link";
+    }
+    // Skin and BVH imports share the skeleton_tree branch. A skeletal visual
+    // instead has a batch of bones with optional joint markers.
+    if (prim.getType() == Scene::PrimType::Xform && prim.hasChildren()) {
+        if (prim.getChild("skeleton_tree") || prim.getName() == "skeleton_tree")
+            return "Skeleton";
+        const auto* bones = prim.getChild("bones");
+        if (bones && bones->hasRenderComponent() && bones->hasSelectionComponent())
+            return "Skeleton";
+    }
+    return primTypeLabel(prim.getType());
+}
+
+inline EditorWidgets::Icon sceneIcon(std::string_view type, bool resource) {
+    using EditorWidgets::Icon;
+    if (resource) return Icon::Layers;
+    if (type == "Skeleton") return Icon::Person;
+    if (type == "Articulation" || type == "Link") return Icon::Link;
+    if (type == "Camera") return Icon::Camera;
+    if (type == "Light") return Icon::Light;
+    if (type == "Mesh" || type == "MeshInstance") return Icon::Cube;
+    return Icon::Axes;
+}
+
+inline void inspectorHeader(const char* caption, const char* path, const char* role, bool resourceMirror) {
+    const auto pos = ImGui::GetCursorScreenPos();
+    const float size = BrandStyle::detailRowHeight * panelScale();
+    const float inset = size * .24f;
+    ImGui::GetWindowDrawList()->AddRectFilled(pos, {pos.x + size, pos.y + size},
+        ImGui::GetColorU32(BrandStyle::selected), ImGui::GetStyle().FrameRounding);
+    EditorWidgets::drawIcon(sceneIcon(role, resourceMirror),
+        {pos.x + inset, pos.y + inset}, size - inset * 2, ImGui::GetColorU32(ImGuiCol_CheckMark));
+    ImGui::Dummy({size, size});
+    ImGui::SameLine();
+    ImGui::BeginGroup();
+    EditorWidgets::heading(caption, EditorTheme::sectionScale);
+    EditorWidgets::hint(role);
+    ImGui::EndGroup();
+    EditorWidgets::itemTooltip(path);
+}
+
+inline void transformSpace(bool& showWorld) {
+    const auto& style = ImGui::GetStyle();
+    const float width = ImGui::CalcTextSize("World").x + 2 * style.FramePadding.x;
+    const float x = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x -
+                    2 * width - style.ItemInnerSpacing.x;
+    const float pad = (BrandStyle::compactHeight * panelScale() - ImGui::GetFontSize()) * .5f;
+    if (ImGui::GetWindowPos().x + x >= ImGui::GetItemRectMax().x + style.ItemSpacing.x) {
+        ImGui::SameLine(x);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + style.ItemSpacing.y);
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {style.FramePadding.x, pad});
+    if (EditorWidgets::button("Local", !showWorld ? "selected" : "quiet", width,
+                              "Edit relative to the parent"))
+        showWorld = false;
+    ImGui::SameLine(0, style.ItemInnerSpacing.x);
+    if (EditorWidgets::button("World", showWorld ? "selected" : "quiet", width,
+                              "Show the world transform (read-only)"))
+        showWorld = true;
+    ImGui::PopStyleVar();
+}
+
+inline void worldTransformHeader() {
+    EditorWidgets::section("World transform");
+    if (editorTheme().brand) {
+        const float em = ImGui::GetFontSize();
+        EditorWidgets::alignEnd(ImGui::CalcTextSize("Read-only").x + em + ImGui::GetStyle().ItemInnerSpacing.x);
+        EditorWidgets::drawIcon(EditorWidgets::Icon::Lock, ImGui::GetCursorScreenPos(),
+                                em, ImGui::GetColorU32(ImGuiCol_TextDisabled));
+        ImGui::Dummy({em, em});
+        ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+        ImGui::TextDisabled("Read-only");
+    }
+}
+
+inline bool activeOption(bool& active, bool authoring) {
+    ImGui::BeginDisabled(!authoring);
+    const bool changed = EditorWidgets::option("Active", &active);
+    ImGui::EndDisabled();
+    if (!authoring)
+        EditorWidgets::itemTooltip("Read-only. The app controls participation in the scene.");
+    else if (editorTheme().brand)
+        EditorWidgets::itemTooltip("Participate in the scene, including physics and rendering.");
+    return changed;
+}
+
+inline bool visibleOption(bool& visible) {
+    const bool changed = EditorWidgets::option("Visible", &visible);
+    if (editorTheme().brand)
+        EditorWidgets::itemTooltip("Show this object without changing its active state.");
+    return changed;
+}
+
+inline bool manipulationOption(int& policy, bool authoring) {
+    ImGui::BeginDisabled(!authoring);
+    static constexpr const char* policyLabels[] = {"Inherit", "Self", "Parent", "Root", "Disabled"};
+    const bool brand = editorTheme().brand;
+    if (brand) {
+        EditorWidgets::fieldLabel("Manipulation", 7 * ImGui::GetFontSize());
+        ImGui::SetNextItemWidth(-1.f);
+    }
+    const bool changed = ImGui::Combo(brand ? "##Manipulation" : "Manipulation", &policy, policyLabels,
+                                      static_cast<int>(std::size(policyLabels)));
+    ImGui::EndDisabled();
+    if (!authoring)
+        EditorWidgets::itemTooltip("Read-only. The app controls which object the gizmo moves.");
+    return changed;
+}
+
+inline void hierarchyLockNotice(const char* reason, const ImVec4& text) {
+    ImGui::TextColored(text, ICON_FA_LOCK "  Cannot delete or reparent");
+    ImGui::TextDisabled("%s", reason);
+}
+
 // Only inspect a subtree's deletion policy when its menu is open.
 // The caller balances TreePop after visiting the children of an open row.
 template <typename DeleteReason>
 SceneTree::Action drawRow(SceneTree& tree, const SceneTree::Row& item,
-                          DeleteReason deleteReason, bool allowDelete = true) {
-    ImGui::TableNextRow();
+                          DeleteReason deleteReason, const char* hierarchyLock = nullptr) {
+    const bool brand = editorTheme().brand;
+    ImGui::TableNextRow(0, brand ? BrandStyle::treeHeight * panelScale() : 0);
     ImGui::TableSetColumnIndex(0);
     ImGui::PushID(item.path.c_str());
     const bool resource = SceneTree::isResource(item.path);
-    bool visible = item.visible;
-    ImGui::BeginDisabled(resource || !item.editable);
-    const bool toggle = ImGui::Checkbox("##Visible", &visible);
-    ImGui::EndDisabled();
-    ImGui::SameLine();
+    bool toggle = false;
+    if (!brand) {
+        bool visible = item.visible;
+        ImGui::BeginDisabled(resource || !item.editable);
+        toggle = ImGui::Checkbox("##Visible", &visible);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+    }
 
     const bool muted = !item.effective || item.unusedResource ||
                        (resource && std::string_view(item.type) != "Resource");
-    if (muted || item.external)
-        ImGui::PushStyleColor(
+    const auto noticeText = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+    EditorWidgets::ScopedColors colors;
+    if (muted || item.external || (brand && item.selected))
+        colors.push(
             ImGuiCol_Text, muted
                                ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)
                                : editorTheme().primary);
@@ -617,76 +797,187 @@ SceneTree::Action drawRow(SceneTree& tree, const SceneTree::Row& item,
     ImGuiTreeNodeFlags flags =
         ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick |
         ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-    if (item.selected)
+    if (item.selected) {
         flags |= ImGuiTreeNodeFlags_Selected;
+        if (brand) {
+            // Include the indentation guides and visibility column in one selection.
+            ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0,
+                                   ImGui::GetColorU32(EditorWidgets::selectionFill()));
+            colors.push(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
+        }
+    }
     if (!branch)
         flags |= ImGuiTreeNodeFlags_Leaf;
-    const char* label = item.path.c_str() + (item.path.rfind('/') + 1);
-    const char* prefix = item.external ? ICON_FA_LOCK "  " : "";
-    const bool open =
-        item.batchInstanceCount
-            ? ImGui::TreeNodeEx("##Prim", flags, "%s%s × %u", prefix, label,
-                                item.batchInstanceCount)
+    const char* label = item.caption ? item.caption : item.path.c_str() + (item.path.rfind('/') + 1);
+    const bool locked = hierarchyLock || item.external;
+    const char* prefix = locked ? ICON_FA_LOCK "  " : "";
+    if (branch)
+        tree.expandForMove(item.path);
+    bool lockHovered = false;
+    bool open;
+    if (brand) {
+        const auto& style = ImGui::GetStyle();
+        const float side = BrandStyle::icon * panelScale();
+        const float height = BrandStyle::treeHeight * panelScale() - 2 * style.CellPadding.y;
+        const auto start = ImGui::GetCursorScreenPos();
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                            {style.ItemInnerSpacing.x, (height - ImGui::GetFontSize()) * .5f});
+        open = ImGui::TreeNodeEx("##Prim", flags | ImGuiTreeNodeFlags_FramePadding, "%s", "");
+        ImGui::PopStyleVar();
+        if (ImGui::IsItemVisible()) {
+            auto* draw = ImGui::GetWindowDrawList();
+            const float middle = start.y + height * .5f;
+            const float x = start.x + style.IndentSpacing + style.ItemInnerSpacing.x;
+            if (ImGui::GetCurrentWindow()->DC.TreeDepth > 0) {
+                const float guide = start.x - style.IndentSpacing * .5f;
+                const auto color = ImGui::GetColorU32(ImGuiCol_Separator);
+                draw->AddLine({guide, start.y - 2 * style.CellPadding.y}, {guide, middle}, color);
+                draw->AddLine({guide, middle}, {start.x, middle}, color);
+            }
+            const auto iconColor = ImGui::GetColorU32(item.selected ? ImGuiCol_CheckMark : ImGuiCol_TextDisabled);
+            EditorWidgets::drawIcon(sceneIcon(item.type, resource), {x, middle - side * .5f},
+                                    side, iconColor);
+            const float textX = x + side + style.ItemSpacing.x;
+            float right = ImGui::GetItemRectMax().x;
+            if (locked) {
+                // Keep the lock inside the tree item so it shares selection and right-click.
+                const float left = right - height;
+                lockHovered = ImGui::IsItemHovered() &&
+                    ImGui::IsMouseHoveringRect({left, start.y}, {right, start.y + height});
+                const float size = side * .85f;
+                EditorWidgets::drawIcon(EditorWidgets::Icon::Lock,
+                    {left + (height - size) * .5f, middle - size * .5f}, size,
+                    lockHovered ? ImGui::GetColorU32(noticeText) : ImGui::GetColorU32(ImGuiCol_TextDisabled, .8f));
+                right = left - style.ItemInnerSpacing.x;
+            }
+            char count[32];
+            float end = right;
+            if (item.batchInstanceCount) {
+                ImFormatString(count, sizeof(count), "× %u", item.batchInstanceCount);
+                const float width = ImGui::CalcTextSize(count).x;
+                if (right - textX > width + 2 * side) {
+                    end -= width + style.ItemSpacing.x;
+                    draw->AddText({right - width, middle - ImGui::GetFontSize() * .5f}, iconColor, count);
+                }
+            }
+            if (textX < end) {
+                auto* face = item.selected ? EditorWidgets::headingFont(label, BrandStyle::labelScale) : nullptr;
+                if (face)
+                    ImGui::PushFont(face);
+                ImGui::RenderTextEllipsis(draw, {textX, middle - ImGui::GetFontSize() * .5f},
+                                          {end, start.y + height}, end, end, label, nullptr, nullptr);
+                if (face)
+                    ImGui::PopFont();
+            }
+        }
+    } else {
+        open = item.batchInstanceCount
+            ? ImGui::TreeNodeEx("##Prim", flags, "%s%s × %u", prefix, label, item.batchInstanceCount)
             : ImGui::TreeNodeEx("##Prim", flags, "%s%s", prefix, label);
+    }
     const bool select = ImGui::IsItemClicked(ImGuiMouseButton_Left);
-    if (muted || item.external)
-        ImGui::PopStyleColor();
+    tree.dragDrop(item);
 
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+    if (lockHovered && hierarchyLock) {
         ImGui::BeginTooltip();
+        hierarchyLockNotice(hierarchyLock, noticeText);
+        ImGui::EndTooltip();
+    } else if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+        ImGui::BeginTooltip();
+        if (editorTheme().brand)
+            ImGui::TextDisabled("%s", resource ? "Scene resource" : item.type);
         ImGui::TextUnformatted(item.path.c_str());
+        if (item.batchInstanceCount)
+            ImGui::Text("%u instances", item.batchInstanceCount);
+        if (item.movable)
+            ImGui::TextUnformatted("Drag onto a parent or drop at Root.");
         if (item.external)
             ImGui::TextUnformatted("External Buffer (read-only transform)");
         if (item.unusedResource)
             ImGui::TextUnformatted("Unused resource");
+        if (hierarchyLock && !brand)
+            hierarchyLockNotice(hierarchyLock, noticeText);
         ImGui::EndTooltip();
     }
-    if (allowDelete && ImGui::BeginPopupContextItem("PrimContextMenu")) {
-        const char* reason =
+    if (ImGui::BeginPopupContextItem("PrimContextMenu")) {
+        const char* reason = hierarchyLock ? hierarchyLock :
             resource ? "Managed by SceneResourceManager." : deleteReason();
         if (ImGui::MenuItem("Delete...", nullptr, false, !reason))
             tree.requestDelete(item.path);
-        if (reason)
+        if (hierarchyLock) {
+            ImGui::Separator();
+            hierarchyLockNotice(hierarchyLock, noticeText);
+        } else if (reason)
             ImGui::TextDisabled("%s", reason);
         ImGui::EndPopup();
     }
     ImGui::TableSetColumnIndex(1);
-    ImGui::TextDisabled("%s", item.type);
+    if (brand) {
+        const auto& style = ImGui::GetStyle();
+        const float side = BrandStyle::treeHeight * panelScale() - 2 * style.CellPadding.y;
+        const char* description = resource ? "Resource visibility is managed by the scene."
+            : !item.editable ? "Visibility is read-only."
+            : item.visible ? "Hide in viewport" : "Show in viewport";
+        ImGui::BeginDisabled(resource || !item.editable);
+        toggle = EditorWidgets::iconButton("##Visible", description, side);
+        if (ImGui::IsItemVisible()) {
+            const auto min = ImGui::GetItemRectMin();
+            const float size = BrandStyle::icon * panelScale();
+            const float pad = (side - size) * .5f;
+            EditorWidgets::drawIcon(item.visible ? EditorWidgets::Icon::Eye : EditorWidgets::Icon::Hidden,
+                {min.x + pad, min.y + pad}, size, ImGui::GetColorU32(
+                    ImGui::IsItemHovered() ? ImGuiCol_Text :
+                    item.selected && item.visible ? ImGuiCol_CheckMark : ImGuiCol_TextDisabled));
+        }
+        ImGui::EndDisabled();
+    } else {
+        ImGui::TextDisabled("%s", item.type);
+    }
     ImGui::PopID();
     if (branch && open)
         ImGui::TreePush(item.path.c_str());
     return {toggle, select, branch && open};
 }
 
+inline bool beginDetails(const char* id) {
+    if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchProp))
+        return false;
+    if (editorTheme().brand) {
+        ImGui::TableSetupColumn("Field", ImGuiTableColumnFlags_WidthStretch, .36f);
+        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, .64f);
+    }
+    return true;
+}
+
+inline void detailLabel(const char* label) {
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    EditorWidgets::hint(label);
+    ImGui::TableSetColumnIndex(1);
+}
+
 inline void primSummary(const char* name, const char* path, const char* type,
                         bool external, const char* parent,
                         const char* renderable) {
-    ImGui::SeparatorText("Prim");
-    if (ImGui::BeginTable("PrimSummary", 2,
-                          ImGuiTableFlags_SizingStretchProp)) {
-        const auto property = [](const char* label) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::TextDisabled("%s", label);
-            ImGui::TableSetColumnIndex(1);
-        };
-
-        property("Name");
-        ImGui::TextUnformatted(name);
-        property("Path");
+    if (!editorTheme().brand)
+        ImGui::SeparatorText("Prim");
+    if (beginDetails("PrimSummary")) {
+        detailLabel("Name");
+        ImGui::TextWrapped("%s", name);
+        detailLabel("Path");
         ImGui::TextWrapped("%s", path);
-        property("Type");
+        detailLabel("Type");
         ImGui::TextUnformatted(type);
-        property("Source");
+        detailLabel("Source");
         if (external) {
             ImGui::TextColored(editorTheme().primary,
                                ICON_FA_LOCK "  ExternalBuffer");
         } else {
             ImGui::TextUnformatted("SceneGraph");
         }
-        property("Parent");
-        ImGui::TextUnformatted(parent);
-        property("Renderable");
+        detailLabel("Parent");
+        ImGui::TextWrapped("%s", parent);
+        detailLabel("Renderable");
         ImGui::TextUnformatted(renderable);
         ImGui::EndTable();
     }
@@ -709,6 +1000,13 @@ inline bool decomposeTransform(const glm::mat4& matrix, glm::vec3& translation,
     return true;
 }
 
+inline void transformFields(glm::vec3& translation, glm::vec3& rotationDegrees,
+                            glm::vec3& scale, bool readOnly) {
+    EditorWidgets::vector3("Translation", &translation.x, positionSpeed, readOnly);
+    EditorWidgets::vector3("Rotation (degrees)", &rotationDegrees.x, rotationSpeed, readOnly);
+    EditorWidgets::vector3("Scale", &scale.x, scaleSpeed, readOnly);
+}
+
 inline void transform(glm::vec3& translation, glm::vec3& rotationDegrees,
                       glm::vec3& scale) {
     constexpr float minControlRatio = 0.55f;
@@ -717,7 +1015,7 @@ inline void transform(glm::vec3& translation, glm::vec3& rotationDegrees,
                              ImGui::GetStyle().ItemInnerSpacing.x;
     ImGui::PushItemWidth(
         std::max(available * minControlRatio, available - labelWidth));
-    ImGui::DragFloat3("Position", &translation.x, positionSpeed);
+    ImGui::DragFloat3("Translation", &translation.x, positionSpeed);
     ImGui::DragFloat3("Rotation(deg)", &rotationDegrees.x, rotationSpeed, 0.0f, 0.0f,
                       "%.2f");
     ImGui::DragFloat3("Scale", &scale.x, scaleSpeed);
@@ -727,23 +1025,23 @@ inline void transform(glm::vec3& translation, glm::vec3& rotationDegrees,
 // Snapshots bake emissive strength into RGB and carry opaque base colors.
 inline bool pbr(float* baseColor, float& metallic, float& roughness,
                 float* emissive, float* strength = nullptr) {
-    bool changed = strength ? ImGui::ColorEdit4("Base Color", baseColor)
-                            : ImGui::ColorEdit3("Base Color", baseColor);
-    changed |= ImGui::SliderFloat("Metallic", &metallic, 0, 1);
+    bool changed = strength ? ImGui::ColorEdit4(EditorWidgets::fieldId("##Base Color", 13), baseColor)
+                            : ImGui::ColorEdit3(EditorWidgets::fieldId("##Base Color", 11), baseColor);
+    changed |= ImGui::SliderFloat(EditorWidgets::fieldId("##Metallic"), &metallic, 0, 1);
     changed |=
-        ImGui::SliderFloat("Roughness", &roughness, strength ? 0.02f : 0.0f, 1);
+        ImGui::SliderFloat(EditorWidgets::fieldId("##Roughness"), &roughness, strength ? 0.02f : 0.0f, 1);
     changed |= ImGui::ColorEdit3(
-        "Emissive Color", emissive,
+        EditorWidgets::fieldId("##Emissive Color", 11), emissive,
         strength ? 0 : ImGuiColorEditFlags_HDR | ImGuiColorEditFlags_Float);
     if (strength)
         changed |=
-            ImGui::DragFloat("Emissive Strength", strength, 0.05f, 0, 100);
+            ImGui::DragFloat(EditorWidgets::fieldId("##Emissive Strength"), strength, 0.05f, 0, 100);
     return changed;
 }
 
 inline bool light(float* color, float& intensity, float speed = 0.05f) {
-    bool changed = ImGui::ColorEdit3("Color", color);
-    changed |= ImGui::DragFloat("Intensity", &intensity, speed, 0, FLT_MAX);
+    bool changed = ImGui::ColorEdit3(EditorWidgets::fieldId("##Color", 11), color);
+    changed |= ImGui::DragFloat(EditorWidgets::fieldId("##Intensity"), &intensity, speed, 0, FLT_MAX);
     return changed;
 }
 

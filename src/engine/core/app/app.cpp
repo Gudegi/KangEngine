@@ -11,6 +11,7 @@
 #include "engine/scene/component/render_component.hpp"
 #include "engine/scene/component/scene_physics_system.hpp"
 #include "engine/scene/component/selection_component.hpp"
+#include "engine/scene/component/transform_component.hpp"
 #include "engine/scene/io/scene_document.hpp"
 #include "engine/scene/native/prim.hpp"
 #include "engine/scene/prim_path.hpp"
@@ -160,13 +161,6 @@ bool isSelectablePrim(const Scene::Prim* prim) {
     return !selection || selection->isSelectable();
 }
 
-bool isManipulatablePrim(const Scene::Prim* prim) {
-    if (!prim)
-        return false;
-    auto selection = prim->getSelectionComponent();
-    return !selection || selection->isManipulatable();
-}
-
 bool allowsForceDragPick(const RayPickResult& pick,
                          bool externalForceDragEnabled) {
     if (!pick.hit)
@@ -212,6 +206,39 @@ Scene::ResourceHandle registerAppTexture(Scene::SceneResourceManager& resources,
                      "&srgb=" + std::to_string(source.srgb);
     return resources.registerTexture(name, texture, uri, std::move(source));
 }
+
+struct RotationStart {
+    std::string path;
+    glm::mat4 local;
+    std::optional<Scene::TransformKey> pose;
+    bool sampled = false;
+    float radians = 0;
+
+    void capture(Scene::Prim& prim, const App& app, float pickup) {
+        path = prim.getPath();
+        local = prim.computeLocalMatrix();
+        radians = pickup;
+        pose = app.editableLocalTRS(prim, local, sampled);
+    }
+
+    // Evaluate from pickup, even if the previous world angle was rejected.
+    glm::mat4 rotatedMatrix(const GizmoController::RotationDrag& drag, const glm::mat3& parent) const {
+        if (drag.radians == 0.f)
+            return local;
+        glm::mat3 basis(local);
+        if (drag.localAxis >= 0) {
+            // Keep any existing local shear by turning all columns together.
+            const auto axis = glm::normalize(basis[drag.localAxis]);
+            basis = glm::mat3_cast(glm::angleAxis(drag.radians, axis)) * basis;
+        } else {
+            const auto turn = glm::mat3_cast(glm::angleAxis(drag.radians, drag.worldAxis));
+            basis = glm::inverse(parent) * turn * parent * basis;
+        }
+        glm::mat4 result(basis);
+        result[3] = local[3];
+        return result;
+    }
+};
 
 } // namespace
 
@@ -268,6 +295,7 @@ void App::registerCallbacks() {
 }
 struct App::IO {
     InputController::Pointer pointer;
+    RotationStart rotationStart;
     glm::vec2 pickNDC{0.0f};
     bool forcePickRequested = false;
     bool isHKeyPressed = false;
@@ -353,6 +381,8 @@ void App::close() {
     _sceneResourceManager.clear();
     _sceneResourceManager.bindScene(nullptr);
     releaseSceneDocumentTextures();
+    if (_editObserver && _sceneDocument)
+        _sceneDocument->scene.getRootPrim()->observeEdits(nullptr);
     _sceneDocument.reset();
     _scene.reset();
     _interaction = InteractionController{};
@@ -571,14 +601,16 @@ void App::initialize(int width, int height, bool hideUI, UpAxis upAxis,
     _sceneRenderSystem.bind(&_renderer, &_sceneResourceManager);
     registerBuiltinRenderResources();
 
-    DirectionalLight defaultLight;
-    defaultLight.direction =
-        (_upAxis == UpAxis::Z) ? glm::normalize(glm::vec3(-0.2f, -0.5f, -1.0f))
-                               : glm::normalize(glm::vec3(-0.5f, -1.0f, -0.2f));
-    if (Scene::Prim* lightPrim = defaultDirectionalLightPrim())
-        lightPrim->setDirectionalLight(defaultLight);
-    else
-        getRenderer().setLight(defaultLight);
+    if (_createDefaultLight) {
+        DirectionalLight defaultLight;
+        defaultLight.direction = glm::normalize(
+            _upAxis == UpAxis::Z ? glm::vec3(-0.2f, -0.5f, -1.0f)
+                                 : glm::vec3(-0.5f, -1.0f, -0.2f));
+        if (Scene::Prim* lightPrim = defaultDirectionalLightPrim())
+            lightPrim->setDirectionalLight(defaultLight);
+        else
+            getRenderer().setLight(defaultLight);
+    }
     if (!hideUI)
         _preferences = std::make_unique<Preferences>(*this);
     _initialized = true;
@@ -862,9 +894,16 @@ void App::start(bool closeOnExit) {
 }
 
 bool App::shouldClose() {
+    if (_closed || !_initialized || _closeRequested)
+        return true;
     GLFWwindow* window = _window.getGlfwWindow();
-    return _closed || !_initialized || _closeRequested ||
-           (window && glfwWindowShouldClose(window));
+    if (!window || !glfwWindowShouldClose(window))
+        return false;
+    if (!_hideUI && _editorAction && _editorAction("exit", "")) {
+        glfwSetWindowShouldClose(window, false);
+        return false;
+    }
+    return true;
 }
 
 void App::requestClose() {
@@ -876,7 +915,7 @@ void App::requestClose() {
 
 void App::renderSceneToFramebuffer(Camera& camera, Backend::Framebuffer* target,
                                    int width, int height, bool clear) {
-    getRenderer().syncSceneLights(getScene());
+    getRenderer().syncSceneLights(getScene(), viewportEditor());
     getRenderer().renderSceneToFramebuffer(camera, target, width, height,
                                            clear);
 }
@@ -897,7 +936,7 @@ Backend::Texture* App::renderCameraPreview(Camera camera, int width, int height,
     if (!_graphicsDevice || !getRasterizer() || width <= 1 || height <= 1)
         return nullptr;
     camera.setAspectRatio(aspect > 0 ? aspect : float(width) / height);
-    _renderer.syncSceneLights(getScene());
+    _renderer.syncSceneLights(getScene(), viewportEditor());
     return _renderer.renderCameraPreview(camera, _upAxis, width, height,
                                          includeDebug, transparent, capture);
 }
@@ -1032,6 +1071,9 @@ void App::executeFrame(bool update, bool displayPaced) {
             _sceneFileError = error.what();
         }
     }
+    // Clear the request before dispatch so a pending job can request another frame.
+    if (std::exchange(_projectStep, false) && _editorAction)
+        _editorAction("project_step", "");
     FrameGuard frameGuard(_inFrame);
 
     auto smoothMetric = [](float& metric, double valueSeconds) {
@@ -1171,12 +1213,18 @@ void App::executeFrame(bool update, bool displayPaced) {
     _viewMatrix = frameCamera.getViewMatrix();
     _projectionMatrix = frameCamera.getProjMatrix();
 
+    const bool drawUI = !_hideUI || _showExitConfirmation || _uiReadback;
+    if (!_hideUI && !_preferences)
+        _preferences = std::make_unique<Preferences>(*this);
+    if (drawUI && _preferences)
+        _preferences->beforeFrame();
+#ifdef __APPLE__
+    // Use the same theme for the native controls and the ImGui toolbar.
+    if (getWindow())
+        _panelManager.syncMacWindow(_hideUI ? nullptr : getWindow(), editorNavigation());
+#endif
     // ImGui::NewFrame() must come before any ImGui widget calls
-    if (!_hideUI || _showExitConfirmation || _uiReadback) {
-        if (!_hideUI && !_preferences)
-            _preferences = std::make_unique<Preferences>(*this);
-        if (_preferences)
-            _preferences->beforeFrame();
+    if (drawUI) {
         // Remote shortcuts run after widgets. Remember who owned the key before
         // NewFrame can dismiss a popup or deactivate a text field.
         _io->remoteWidgetActive = _uiReadback && !_hideUI && widgetOwnsKeyboard();
@@ -1200,17 +1248,23 @@ void App::executeFrame(bool update, bool displayPaced) {
     {
         auto sceneSync = profile.cpuScope("scene_sync");
         _sceneRenderSystem.syncScene(*_scene, _sceneResourceManager);
-        _renderer.syncFrame(getScene(), _viewMatrix, _projectionMatrix);
+        _renderer.syncFrame(getScene(), _viewMatrix, _projectionMatrix,
+                            viewportEditor());
     }
-    // Scene policy changes can move a selected object to another batch.
+    // A selection made before the first sync has no instance yet. A policy
+    // change can also move a selected mesh to another batch.
     const auto& selection = _interaction.selection();
     if (selection.hit && selection.prim &&
         selection.transformSource == TransformSource::SceneGraph &&
         selection.prim->hasRenderComponent() &&
-        selection.handle != InvalidHandle &&
-        _renderer.resolvePick(selection).prim != selection.prim) {
+        (selection.handle == InvalidHandle ||
+         _renderer.resolvePick(selection).prim != selection.prim)) {
+        const auto component = selection.prim->getRenderComponent();
         RayPickResult current;
-        if (_renderer.buildPrimSelection(*selection.prim, current))
+        if (component->transformSource() == TransformSource::SceneGraph &&
+            _sceneRenderSystem.hasBatch(*component) &&
+            selection.prim->isActiveInHierarchy() && selection.prim->isVisibleInHierarchy() &&
+            _renderer.buildPrimSelection(*selection.prim, current))
             _interaction.select(current);
     }
     if (_mousePickRequested && _colliders.picking() && !_physicsInspectorPick &&
@@ -1334,14 +1388,19 @@ void App::executeFrame(bool update, bool displayPaced) {
         frameGuard.device = _graphicsDevice.get();
         _graphicsDevice->beginFrame();
     }
+    const bool editorViewportMode =
+        !_hideUI && _panelManager.getLayoutMode() == UILayoutMode::Editor;
+    if (_sceneAuthoring && getRasterizer()) {
+        // Respect custom clear colors, authored environments and standalone viewers.
+        _renderer.native().viewportGradient = editorViewportMode && editorTheme().brand &&
+            _renderer.settings().background.backgroundColor == ViewportPanel::defaultBackground;
+    }
     _renderer.beginFrame();
     {
         auto scope = profile.cpuScope("render/scene");
         coreRender();
         this->render();
     }
-    const bool editorViewportMode =
-        !_hideUI && _panelManager.getLayoutMode() == UILayoutMode::Editor;
     _renderer.endFrame(_renderer.capabilities().selectionOutline
                            ? _interaction.selection()
                            : RayPickResult{},
@@ -1380,7 +1439,7 @@ void App::executeFrame(bool update, bool displayPaced) {
     }
 
     // Compose panels onto the window or the remote UI target.
-    if (!_hideUI || _showExitConfirmation || _uiReadback) {
+    if (drawUI) {
         auto uiScope = profile.cpuScope("render/ui");
         if (_uiReadback && !editorViewportMode) {
             const bool topDown = presentedImageTopDown();
@@ -1544,11 +1603,14 @@ void App::processPlaybackHotkeys() {
     // Consume key edges even while editing, so held keys do not fire on focus
     // loss.
     if (!_hideUI && ImGui::GetCurrentContext()) {
-        // A comparison button keeps focus in the viewport, above the image.
-        const bool playbackFocus = mode == PlaybackMode::Motion &&
-            (MotionSequencerPanel::hasPlaybackFocus() ||
-             (spacePressed && _editorViewportPanel && _editorViewportPanel->isOpen() &&
-              _editorViewportPanel->isFocused()));
+        // The viewport also owns its comparison header and the margins around a
+        // fitted image. Keep mouse picking restricted to the image itself.
+        const bool viewportFocus = _editorViewportPanel && _editorViewportPanel->isOpen() &&
+                                   _editorViewportPanel->isFocused();
+        const bool playbackFocus = preview
+            ? viewportFocus && getUILayoutMode() == UILayoutMode::Editor
+            : mode == PlaybackMode::Motion &&
+              (MotionSequencerPanel::hasPlaybackFocus() || (spacePressed && viewportFocus));
         const bool captured = playbackFocus ? _io->remoteWidgetActive || widgetOwnsKeyboard()
                                             : isKeyboardInputCaptured();
         if (captured || _gizmo.isUsing() ||
@@ -1805,6 +1867,80 @@ bool App::isPreviewPrim(const Scene::Prim* prim) const {
     return prim && _sceneDocument && _sceneDocument->editor.isPreview(prim->getPath());
 }
 
+const Scene::SceneEditorState* App::viewportEditor() const {
+    return _sceneDocument && _sceneDocument->editor.lighting
+               ? &_sceneDocument->editor
+               : nullptr;
+}
+
+std::pair<double, bool> App::sceneViewportInfo() const {
+    if (!_sceneDocument)
+        throw std::runtime_error("Viewport requires a native scene");
+    return {_sceneDocument->metersPerUnit,
+            _sceneDocument->editor.viewport.has_value()};
+}
+
+Geometry::AABB App::sceneBounds(bool selection) const {
+    requireOwnerThread();
+    auto bounds = Geometry::AABB::empty();
+    if (!_scene)
+        return bounds;
+    auto* root = selection ? getSelection().prim : _scene->getRootPrim();
+    if (!root)
+        return bounds;
+
+    // Shared meshes need one local box, but each prim has its own world pose.
+    std::unordered_map<const Scene::MeshData*, Geometry::AABB> boxes;
+    root->traverse([&](Scene::Prim* prim) {
+        if (isPreviewPrim(prim) || SceneTree::isResource(prim->getPath()) ||
+            !prim->isActiveInHierarchy() || !prim->isVisibleInHierarchy())
+            return;
+        const auto interaction = prim->getSelectionComponent();
+        if (interaction &&
+            (interaction->interactionKind() == Scene::InteractionKind::Helper ||
+             interaction->interactionKind() ==
+                 Scene::InteractionKind::DebugVisual))
+            return;
+        const auto render = prim->getRenderComponent();
+        if (!render || render->transformSource() != TransformSource::SceneGraph)
+            return;
+        const auto mesh = prim->getMeshData();
+        if (!mesh)
+            return;
+        auto [it, inserted] = boxes.try_emplace(mesh.get());
+        if (inserted)
+            it->second = mesh->computeLocalAABB();
+        bounds.expand(
+            Geometry::transformAABB(it->second, prim->computeWorldMatrix()));
+    });
+    return bounds;
+}
+
+void App::setViewportLighting(bool automatic, const DirectionalLight* key,
+                              const std::vector<PointLight>& points) {
+    requireOwnerThread();
+    if (!_sceneDocument)
+        throw std::runtime_error("Viewport requires a native scene");
+    auto& lighting = _sceneDocument->editor.lighting.emplace();
+    lighting.automatic = automatic;
+    if (key)
+        lighting.preview.lights.push_back({"Key", *key});
+    for (size_t idx = 0; idx < points.size(); ++idx)
+        lighting.preview.lights.push_back(
+            {"Point" + std::to_string(idx), points[idx]});
+}
+
+void App::viewSceneCamera(const std::string& path) {
+    requireOwnerThread();
+    auto* prim = _scene ? _scene->getPrimAtPath(path) : nullptr;
+    if (!prim || isPreviewPrim(prim) || !prim->hasCameraComponent())
+        throw std::invalid_argument("Expected an authored camera");
+    // Copy the current view. Navigation must never edit the camera prim.
+    _camera.setSceneView(prim->computeWorldMatrix(),
+                         prim->getCameraComponent()->projection(),
+                         float(_renderWidth) / _renderHeight);
+}
+
 Scene::Prim& App::editablePrim(const std::string& path) {
     auto* prim = _scene ? _scene->getPrimAtPath(path) : nullptr;
     if (!prim || path == "/" || SceneTree::isResource(path) ||
@@ -1844,8 +1980,9 @@ void App::renderViewMenu() {
     if (editor) {
         if (!_editorViewportPanel || !_editorViewportPanel->isOpen())
             return;
-        origin = _editorViewportPanel->imageMin();
-        size = _editorViewportPanel->imageSize();
+        const auto bounds = _editorViewportPanel->toolBounds();
+        origin = bounds.first;
+        size = bounds.second;
     }
     auto* colliders = sceneColliders();
     // The undocked scene fills the framebuffer behind floating panels.
@@ -1881,7 +2018,10 @@ void App::renderViewMenu() {
         }
     };
     RendererWidgets::viewMenu(origin, size, editor, colliders,
-                              _physicsInspector, renderOutput);
+                              _physicsInspector, renderOutput, [this] {
+                                  if (_editorAction)
+                                      _editorAction("view", "");
+                              });
 }
 
 void App::renderRecordingIndicator() {
@@ -1910,7 +2050,7 @@ void App::renderShortcutHelp() {
         _showShortcutHelp, getCameraKeyboardEnabled(),
         mode == PlaybackMode::Motion,
         mode == PlaybackMode::Simulation || mode == PlaybackMode::Preview,
-        true, true);
+        true, true, editorNavigation());
 }
 
 float App::getDeltaTime() const { return _renderVariable->deltaTime; }
@@ -2058,6 +2198,8 @@ bool App::removePrim(const std::string& path) {
     Scene::Prim* prim = _scene->getPrimAtPath(path);
     if (!prim || prim->containsStagedImport())
         return false;
+    if (hasLinkedStage() && !isPreviewPrim(prim))
+        throw std::invalid_argument("Cannot remove linked USD prims");
 
     if (_sceneDocument && !_sceneDocument->editor.skins.empty()) {
         const auto within = [&](const std::string& name) {
@@ -2600,7 +2742,9 @@ void App::cursorPositionCallback(GLFWwindow*, double xpos, double ypos) {
 
 void App::mouseButtonCallback(GLFWwindow*, int button, int action, int mods) {
     using Action = InputController::Action;
-    if (button != GLFW_MOUSE_BUTTON_LEFT && button != GLFW_MOUSE_BUTTON_RIGHT)
+    const bool middle = button == GLFW_MOUSE_BUTTON_MIDDLE && editorNavigation();
+    if (button != GLFW_MOUSE_BUTTON_LEFT && button != GLFW_MOUSE_BUTTON_RIGHT &&
+        !middle)
         return;
     auto& pointer = _io->pointer;
     const bool right = button == GLFW_MOUSE_BUTTON_RIGHT;
@@ -2609,6 +2753,17 @@ void App::mouseButtonCallback(GLFWwindow*, int button, int action, int mods) {
     if (action == GLFW_PRESS) {
         if (pointer.action != Action::None)
             return;
+        if (middle) {
+            if (shouldBlockMouseInput() || _gizmo.isUsing() || hasActiveSceneCamera())
+                return;
+            const bool docked = !_hideUI && getUILayoutMode() == UILayoutMode::Editor;
+            if (docked && !isEditorViewportInputActive())
+                return;
+            pointer.panHeight = docked ? _editorViewportPanel->imageSize().y
+                                       : float(_logicalHeight);
+            pointer.begin(Action::Pan);
+            return;
+        }
         if (shouldBlockMouseInput()) {
             pointer.begin(Action::Panel, right);
             return;
@@ -2632,10 +2787,11 @@ void App::mouseButtonCallback(GLFWwindow*, int button, int action, int mods) {
         return;
     }
 
-    if (action != GLFW_RELEASE || right != pointer.rightButton)
+    if (action != GLFW_RELEASE || right != pointer.rightButton ||
+        middle != (pointer.action == Action::Pan))
         return;
     if (_input->release(_camera, pointer, right, mods & GLFW_MOD_SHIFT,
-                        shouldBlockMouseInput() || gizmo)) {
+                        shouldBlockMouseInput() || (!middle && gizmo))) {
         _io->pickNDC = getMouseNDC();
         _mousePickRequested = true;
     }
@@ -2687,7 +2843,7 @@ void App::renderExitConfirmation() {
                 _io->isEscKeyPressed = true;
             ImGui::CloseCurrentPopup();
             _showExitConfirmation = false;
-            if (yes || enter)
+            if ((yes || enter) && (!_editorAction || !_editorAction("exit", "")))
                 requestClose();
         }
         ImGui::EndPopup();
@@ -2749,6 +2905,8 @@ void App::processInput() {
                             !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
                             _editorAction("cancel", "");
     if (escape == Shortcut::Cancel && !uiOwnsEscape && !cancelEdit) {
+        if (!_hideUI && _preferences && _preferences->closeWindow())
+            return;
         _renderer.cancelPick();
         _mousePickRequested = false;
         _io->pointer.begin(InputController::Action::None);
@@ -2778,9 +2936,13 @@ void App::processInput() {
 
     const bool modified = !_hideUI &&
         (ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyAlt || ImGui::GetIO().KeySuper);
-    const auto axes = keyboardCaptured || modified ? glm::vec2(0) : _input->movement(keyDown);
+    const bool relative = editorNavigation();
+    const bool blockKeys = keyboardCaptured || modified ||
+                           (relative && hasActiveSceneCamera());
+    const auto axes = blockKeys ? glm::vec2(0) : _input->movement(keyDown);
     _input->navigate(_camera, _io->pointer, axes, float(_eventDeltaTime),
-                     shiftPressed, shouldBlockMouseInput() || _gizmo.isUsing());
+                     shiftPressed, shouldBlockMouseInput() || _gizmo.isUsing(),
+                     relative);
 }
 
 bool App::isEditorViewportInputActive() const {
@@ -2942,14 +3104,14 @@ Scene::Prim* App::manipulationTarget(const RayPickResult& result) const {
     // ExternalBuffer instances are pickable, but only their producer can move
     // them.
     if (!result.hit || result.transformSource != TransformSource::SceneGraph ||
-        !isManipulatablePrim(result.prim))
+        !Scene::isManipulatablePrim(result.prim))
         return nullptr;
     auto* target = result.prim->resolveManipulationTarget();
     // Only explicit control groups accept gizmo edits in a preview subtree.
     if (isPreviewPrim(result.prim) &&
         (!target || target->getManipulationPolicy() != Scene::ManipulationPolicy::Root))
         return nullptr;
-    return isManipulatablePrim(target) && target->isActiveInHierarchy()
+    return Scene::isManipulatablePrim(target) && target->isActiveInHierarchy()
                ? target
                : nullptr;
 }
@@ -3110,19 +3272,91 @@ void App::renderSelectionGizmo(Camera& camera, const ImVec2& rectMin,
         return;
 
     auto* target = manipulationTarget(_interaction.selection());
-    if (!target)
+    if (!target || (!isPreviewPrim(target) &&
+                    !canEditScenePrim(target->getPath(), true))) {
+        _gizmo.hide();
         return;
+    }
+    // setWorldMatrix needs the inverse parent even when a rotated child
+    // obscures the collapsed axis in its rounded world matrix.
+    auto* parent = target->getParent();
+    if (parent && !GizmoController::hasUsableBasis(parent->computeWorldMatrix())) {
+        _gizmo.hide();
+        return;
+    }
+    // A scale tool selected before switching objects can still be active.
+    if ((_gizmo.operation() == GizmoOperation::Scale ||
+         _gizmo.operation() == GizmoOperation::Universal) &&
+        _colliders.requiresRigidTransform(target))
+        _gizmo.setOperation(GizmoOperation::TranslateRotate);
     glm::mat4 transform = target->computeModelMatrix();
 
-    if (_gizmo.manipulateTransform(camera, transform, rectMin.x, rectMin.y,
-                                   rectSize.x, rectSize.y, drawList)) {
-        if (!_editorAction || _editorAction(isPreviewPrim(target) ? "preview" : "transform",
-                                             target->getPath()))
-            target->setWorldMatrix(transform);
-    }
-    if (_gizmo.isUsing() &&
-        _io->pointer.action != InputController::Action::None)
+    const bool wasUsing = _gizmo.isUsing();
+    const bool changed = _gizmo.manipulateTransform(camera, transform, rectMin.x, rectMin.y,
+                                                   rectSize.x, rectSize.y, drawList);
+    if (_gizmo.isUsing() && _io->pointer.action != InputController::Action::None &&
+        _io->pointer.action != InputController::Action::Pan)
         _io->pointer.begin(InputController::Action::Gizmo);
+    if (!changed && !_gizmo.isUsing())
+        return;
+
+    const bool preview = isPreviewPrim(target);
+    const auto begin = [&] {
+        return !_editorAction || _editorAction(preview ? "preview" : "transform", target->getPath());
+    };
+    GizmoController::RotationDrag drag;
+    if (preview || !_gizmo.rotationDrag(drag) || (drag.localAxis < 0 && !_sceneAutoKey)) {
+        if (changed && begin())
+            target->setWorldMatrix(transform);
+        return;
+    }
+
+    auto& start = _io->rotationStart;
+    if (!wasUsing) {
+        start.capture(*target, *this, drag.radians);
+        return;
+    }
+    if (start.path != target->getPath()) {
+        _gizmo.hide();
+        return;
+    }
+    const auto parentBasis = parent ? glm::mat3(parent->computeWorldMatrix()) : glm::mat3(1);
+    drag.radians -= start.radians;
+    // A reflected parent reverses the local direction of a positive turn.
+    if (drag.localAxis >= 0 && glm::determinant(parentBasis) < 0)
+        drag.radians = -drag.radians;
+    if (drag.localAxis >= 0 && start.pose) {
+        if (!changed || !begin())
+            return;
+        auto next = *start.pose;
+        glm::vec3 axis(0);
+        axis[drag.localAxis] = glm::sign(next.scale[drag.localAxis]);
+        next.rotation = glm::normalize(next.rotation * glm::angleAxis(drag.radians, axis));
+        if (start.sampled)
+            next.writeTRS(*target->getTransformComponent());
+        else
+            target->setLocalRotation(next.rotation);
+        return;
+    }
+
+    const auto local = start.rotatedMatrix(drag, parentBasis);
+    if (local == target->computeLocalMatrix())
+        return;
+    Scene::TransformKey key;
+    if (_sceneAutoKey && !key.decompose(local)) {
+        // Keep the angle readout and ring clear while the pointer moves.
+        ImGui::SetNextWindowPos({rectMin.x + rectSize.x * 0.5f, rectMin.y + ImGui::GetFrameHeight()},
+                                ImGuiCond_Always, {0.5f, 0});
+        if (ImGui::BeginTooltip()) {
+            ImGui::TextUnformatted(drag.localAxis < 0
+                ? "Auto Key cannot store shear. Use a colored ring in Local mode."
+                : "This object already has local shear. Turn off Auto Key to rotate it.");
+            ImGui::EndTooltip();
+        }
+        return;
+    }
+    if (changed && begin())
+        target->setLocalMatrix(local);
 }
 
 } // namespace KE

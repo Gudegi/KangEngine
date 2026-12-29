@@ -300,9 +300,11 @@ def motion_commands(frames, joints, evaluation):
             "keys": "array of {frame, channel, axis?, value, interpolation?, in_slope?, out_slope?}"
         }, put, True),
         "motion.put_target": Command("Edit IK target", dict(
-            frame="int", joint="int", start="int", end="exclusive int", position="world XYZ meters",
-            offset="optional local XYZ", pinned="optional bool", rotation_wxyz="optional quaternion",
-            bend_direction="optional XYZ", falloff_frames="optional int"), target, True),
+            frame="int", joint="int", start="int", end="exclusive int",
+            position="XYZ meters in Y-up motion space (see editor_inspect.state.motion_to_scene)",
+            offset="optional joint-local XYZ meters", pinned="optional bool",
+            rotation_wxyz="optional motion-space quaternion",
+            bend_direction="optional motion-space XYZ", falloff_frames="optional int"), target, True),
         "motion.set_solver": Command("Edit solver", dict(lock_root="bool?", smoothing="float?"), _solver, True),
         "motion.set_hinge": Command("Edit hinge", dict(joint="int", axis="XYZ or null to remove",
                                                        lower="radians", upper="radians"), hinge, True),

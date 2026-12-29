@@ -21,6 +21,7 @@ void MeshComponent::detach() {
 void MeshComponent::markGeometryChanged() {
     _resolvedMeshDataCache.reset();
     markChanged();
+    _owner->notifyEdit();
     if (_owner) {
         if (auto render = _owner->getRenderComponent())
             render->markChanged();

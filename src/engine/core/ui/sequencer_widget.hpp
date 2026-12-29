@@ -57,6 +57,7 @@ struct CurveOverlay : CurveSeries {
 };
 
 struct TimelineCurve : CurveSeries {
+    std::string title, shortTitle;
     std::vector<CurveOverlay> overlays;
     // Incoming and outgoing slopes in units per frame, parallel to the key track.
     std::vector<std::array<std::optional<float>, 2>> tangents;
@@ -83,11 +84,14 @@ struct KeyInput {
 using ContactRows = std::vector<std::pair<std::string, std::vector<std::array<int, 2>>>>;
 
 struct SequencerConfig {
+    // Only the motion viewer owns a selection independent of key editing.
+    int* motionTrack = nullptr;
     const ContactRows* contacts = nullptr;
     // Share the time span across different window widths and ImGui ID scopes.
     float* visibleFrames = nullptr;
     // Interactive motion panels can leave fit mode on cursor-centered zoom.
     bool* fitToggle = nullptr;
+    bool cursorMoved = false;
     std::optional<std::pair<int, int>> editRange, loopRange;
     std::optional<std::pair<int, int>> frameSelection;
     const char* dragStatus = nullptr;
@@ -166,6 +170,7 @@ struct SequenceInterface {
     KeyInput keyInput;
     std::optional<std::pair<int, int>> requestedLoop;
     std::optional<std::pair<int, int>> requestedFocus;
+    bool viewEdited = false;
 
     virtual int GetFrameMin() const = 0;
     virtual int GetFrameMax() const = 0;

@@ -20,6 +20,41 @@ def _folder_actions(editor, root):
     return False
 
 
+def _project_records(editor):
+    """Require a separate decision before dropping or replacing opaque bytes."""
+    project = editor.project
+    data = project.addon_data
+    if not data.unavailable:
+        return
+
+    ui.section("Unavailable project data")
+    imgui.text_wrapped("Save and Save As preserve these records unchanged.")
+    session = editor.registry
+    for entry, reason in data.unavailable.items():
+        imgui.text_wrapped(f"{entry}\n{reason}")
+        if editor.files.job or editor.files.dialog or editor.files.intent:
+            continue
+        key = (project.id, entry)
+        if session.remove_record != key:
+            if imgui.button(f"Remove saved data...##{entry}"):
+                session.remove_record = key
+            continue
+
+        imgui.text_wrapped(
+            f"Remove this record and save all project edits to {project.path}? "
+            "Any unsaved edits by its tool will replace the original record."
+        )
+        if imgui.button(f"Remove and save##{entry}"):
+            session.remove_record = None
+            try:
+                editor.files.save(None, omit=entry)
+            except Exception as error:
+                editor.files.error = str(error)
+        ui.same_line_if_fits("Cancel")
+        if imgui.button(f"Cancel##{entry}"):
+            session.remove_record = None
+
+
 def draw_addons(editor):
     session = editor.registry
     ui.heading("Sources")
@@ -38,6 +73,8 @@ def draw_addons(editor):
         imgui.text_wrapped(session.folder_message)
     if session.save_error:
         imgui.text_wrapped(session.save_error)
+
+    _project_records(editor)
 
     for name, tool in editor.tools.items():
         if isinstance(tool, EditorTool) and tool._callback_error:

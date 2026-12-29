@@ -1,25 +1,12 @@
 # Motion Retargeting
 
-KangEngine provides `angle (local-rotation transfer)` and `IK (trajectory optimization)` retargeting.
-Both workflows use three configuration levels:
+Use **Retarget** in the [Scene Editor](../tools/SCENE_EDITOR.md) to transfer
+motion from a character to another skeleton or a robot.
 
-- `MotionSourceProfile`: source format, coordinate system, unit scale, and
-  reference skeleton/motion shared by one motion family.
-- Target profile: target skeleton or articulation structure and target-wide
-  properties.
-- Pair config: the concrete source-to-target mapping, bind calibration,
-  scale/offset, weights, and constraints.
-
-```text
-assets/retarget/
-├── motions/        shared source motion profiles
-├── angle/
-│   ├── targets/    angle target profiles
-│   └── pairs/      angle source-target pair configs
-└── ik/
-    ├── targets/    IK articulation target profiles
-    └── pairs/      IK source-target pair configs
-```
+| Method | How it transfers motion | Output |
+| --- | --- | --- |
+| **Angle** | Copies local joint rotations between the joints you match. | BVH |
+| **Robot IK** | Finds robot poses that follow the motion using your link mappings and constraints. | NPZ |
 
 ## Demos
 
@@ -29,46 +16,74 @@ assets/retarget/
 
 ## Create a config
 
-> TODO: Add a detailed visual guide for the angle and IK editor workflows.
-
-Open the **Retarget** workspace and choose **Angle** or **IK**. To select
-the mode at launch, use either command below.
+Open **Retarget**, choose **Angle** or **Robot IK** and load a source motion.
+Open a saved pair configuration to reuse a mapping, or choose a target to
+start a new one. You can also select the method at launch.
 
 ```bash
 python python/tools/kangengine_editor --retarget angle
 python python/tools/kangengine_editor --retarget ik
 ```
 
-Use `--motion` for the source clip. For Angle, pass the target skeleton with
-`--model`. For IK, pass the pair configuration with `--config`.
+Use `--motion` for the source clip and `--config` for an existing pair.
+For a new Angle pair, use `--model` for the target skeleton.
 Use `--output` to preset the motion export path in Angle or the pair configuration
 path in IK. Save from the editor when ready.
 
-The IK editor expects a Z-up, X-forward target profile (`z_up_x_forward`).
-Set the source axes to match the input file. The editor converts the source
-motion to the target axes on import.
+### Check the source
 
-A source clip can be replaced without changing its motion-family profile or
-pair config. Loading another clip clears the previous IK result. When you solve
-a range, the timeline marks it at its original frame numbers and jumps to the
-first solved frame. The loop range stays unchanged.
+Set the source axes to match the file. Robot IK expects a target with Z up
+and X forward. The editor converts the source motion to the target axes.
 
-For angle retargeting, load source and target references, adjust
-their bind poses, map joints, preview the result, and export the config.
+If the source looks too large or too small, select its file unit (**m**, **cm**
+or **mm**) before calibrating.
+Reimporting clears the result and undo history. Angle saves the unit with
+the source profile. In Robot IK, the change applies only to the current clip.
 
-The reference source contains a skeleton and a reference pose used to calibrate
-the source and target bind poses. Motions processed later may be different
-clips from the same family, but must use the same joint names and hierarchy.
+If a BVH has an extra parent above the skeleton root, enable **Source has
+armature joint**. Its only child, such as `Hips`, becomes the motion root.
+The source profile saves this choice for later conversions.
 
-Enable **Source has armature joint** when a BVH has a top-level container above
-the actual skeleton root. KangEngine removes that container and promotes its
-only child (for example `Hips`) to the motion root. The choice is stored as
-`has_armature_joint` in the shared motion source profile and is also used by
-headless jobs.
+### Map and preview the motion
+
+- **Angle** — Choose **Auto-map joints** and check the pairs. Under
+  **Pose**, choose **T-Pose** or **A-Pose (30°)** to align the arms.
+  This changes the retarget pose and preserves the original bind pose.
+  The presets do not enforce robot joint limits. Choose **Preview full motion**.
+- **Robot IK** — Match source joints to robot links. Choose **Preview frame**
+  to check one pose, then **Solve full motion**. If you solve a range, the
+  timeline marks the original frame numbers and jumps to the first solved
+  frame. The loop range stays unchanged.
+
+In **Result**, choose **Side by side** or **Overlay**. Use the eye beside
+each subject to hide or show it. **Fit to View** centers the camera on the
+visible subjects. In a narrow viewport, open **Retarget view...** for these
+view controls. Enable **Show root paths** to compare travel.
+
+Choose **Save motion...** to export the full result or **Save excerpt...**
+for a partial result. In Angle, choose the coordinate system under **BVH
+output** before saving. Robot IK saves an `ArticulationMotion` NPZ.
+
+### Reuse a mapping
+
+Choose **Save config...** to keep the mapping for other clips with the same
+joint names and hierarchy. Loading another clip clears the previous IK
+result and keeps the mapping. If the source reference is missing, open a
+compatible clip and save the configuration again.
+
+Keep the referenced files together when moving a configuration. The
+included examples are under `assets/retarget/`.
+
+| File | What it stores | Folder |
+| --- | --- | --- |
+| Source profile | File format, axes, units, reference skeleton and armature setting | `motions/` |
+| Target profile | The target skeleton or robot and its settings | `angle/targets/` or `ik/targets/` |
+| Pair configuration | Joint or link pairs, poses, scale, offsets, weights and constraints | `angle/pairs/` or `ik/pairs/` |
 
 ## Headless conversion
 
-Convert one motion without opening a window:
+Use a saved configuration to convert one motion without opening a window.
+Keep the reference motion and target files available.
 
 ```bash
 python \
@@ -78,7 +93,7 @@ python \
   --output walk_kw.bvh
 ```
 
-Convert a directory:
+To convert a folder, specify the input and output folders and a filename suffix.
 
 ```bash
 python \
@@ -89,26 +104,7 @@ python \
   --suffix _kw
 ```
 
-## Python API
-
-```python
-from kangengine.animation import AngleRetargetProcessor
-
-processor = AngleRetargetProcessor("character_angle_retarget.json")
-processor.process_file("walk.bvh", "walk_retargeted.bvh")
-processor.process_files(["run.bvh", "jump.bvh"], "retargeted")
-```
-
-IK uses the corresponding processor and CLI shape:
-
-```python
-from kangengine.animation import IKRetargetProcessor
-
-processor = IKRetargetProcessor("character_ik_retarget.json")
-processor.process_file("walk.bvh", "walk_retargeted.npz")
-```
-
-IK output is saved as an `ArticulationMotion` NPZ.
+For Robot IK, use a robot pair configuration and an NPZ output file.
 
 ```bash
 python python/tools/animation/ik_retarget_motion.py \
@@ -117,5 +113,26 @@ python python/tools/animation/ik_retarget_motion.py \
   --output walk_retargeted.npz
 ```
 
-Input motions are converted to KangEngine's internal coordinate system before
-retargeting and converted to the config's output coordinate system when saved.
+## Python API
+
+Use the same configuration for a single clip or several clips. Angle writes
+BVH files using the output coordinates saved in the configuration.
+
+```python
+from kangengine.animation import AngleRetargetProcessor
+
+processor: AngleRetargetProcessor = AngleRetargetProcessor(
+    config_path="character_angle_retarget.json"
+)
+processor.process_file(input_path="walk.bvh", output_path="walk_retargeted.bvh")
+processor.process_files(input_paths=["run.bvh", "jump.bvh"], output_directory="retargeted")
+```
+
+Use `IKRetargetProcessor` for a robot motion.
+
+```python
+from kangengine.animation import IKRetargetProcessor
+
+processor: IKRetargetProcessor = IKRetargetProcessor(config_path="character_ik_retarget.json")
+processor.process_file(input_path="walk.bvh", output_path="walk_retargeted.npz")
+```

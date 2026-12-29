@@ -11,7 +11,7 @@ namespace KE {
 // states. Override only the actions that differ for a particular app.
 class InputController {
   public:
-    enum class Action { None, Select, Orbit, Look, Gizmo, Force, Panel };
+    enum class Action { None, Select, Orbit, Look, Pan, Gizmo, Force, Panel };
     enum class Shortcut {
         None,
         Cancel,
@@ -33,7 +33,8 @@ class InputController {
     bool invertScroll = false;
     bool selectionEnabled = true;
     bool keyboardEnabled = true;
-    float moveSpeed = 15.f;
+    static constexpr float defaultMoveSpeed = 15.f;
+    float moveSpeed = defaultMoveSpeed;
     // Script hooks return true to consume a single action.
     std::function<bool(const char*, float, float)> cameraInput;
 
@@ -61,6 +62,8 @@ class InputController {
         Action action = Action::None;
         glm::dvec2 position{}, delta{};
         bool rightButton = false;
+        // Height of the viewport image in logical pixels at the start of a pan.
+        float panHeight = 0.f;
 
         void begin(Action next, bool right = false) {
             action = next;
@@ -70,7 +73,7 @@ class InputController {
 
         void move(glm::dvec2 next) {
             if (action == Action::Select || action == Action::Orbit ||
-                action == Action::Look) {
+                action == Action::Look || action == Action::Pan) {
                 delta += next - position;
                 if (action == Action::Select && glm::dot(delta, delta) > 16.0)
                     action = Action::Orbit;
@@ -79,7 +82,8 @@ class InputController {
         }
 
         glm::vec2 takeDrag() {
-            if (action != Action::Orbit && action != Action::Look)
+            if (action != Action::Orbit && action != Action::Look &&
+                action != Action::Pan)
                 return {};
             const glm::vec2 drag(delta);
             delta = {};
@@ -88,13 +92,26 @@ class InputController {
     };
 
     void navigate(Camera& camera, Pointer& pointer, glm::vec2 axes,
-                  float seconds, bool shift, bool blocked) {
+                  float seconds, bool shift, bool blocked, bool relative = false) {
         const auto drag = pointer.takeDrag();
         if (blocked || pointer.action == Action::Gizmo ||
             pointer.action == Action::Panel)
             return;
+        glm::vec2 step(0.f);
         if (axes != glm::vec2(0)) {
-            const auto step = axes * (moveSpeed * seconds);
+            // In the editor, 1x traverses half the viewport height per second.
+            float speed = moveSpeed;
+            if (relative)
+                speed *= viewHeight(camera) * 0.5f / defaultMoveSpeed;
+            step = axes * (speed * seconds);
+        }
+        if (pointer.action == Action::Pan && pointer.panHeight > 0.f &&
+            drag != glm::vec2(0)) {
+            // Keep the point on the target plane under the mouse.
+            step += glm::vec2(-drag.x, drag.y) *
+                    (viewHeight(camera) / pointer.panHeight);
+        }
+        if (step != glm::vec2(0)) {
             const bool fixed = pointer.action == Action::Orbit ||
                                pointer.action == Action::Select;
             if (!consumed("move", step.x, step.y))
@@ -194,6 +211,13 @@ class InputController {
     }
 
   private:
+    static float viewHeight(Camera& camera) {
+        // Clip w at the target is distance in perspective and one in orthographic.
+        const auto projection = camera.getProjMatrix();
+        const float w = projection[3][3] - projection[2][3] * camera.getCamToLookDistance();
+        return 2.f * w / projection[1][1];
+    }
+
     bool consumed(const char* action, float x, float y) const {
         if (!cameraInput)
             return false;

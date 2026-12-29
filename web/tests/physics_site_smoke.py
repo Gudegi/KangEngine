@@ -12,6 +12,7 @@ def validate(page, output, site, root):
         demo = site / "demos" / name
         manifest = json.loads((demo / "manifest.json").read_text())
         assert "licenses/FontAwesome/LICENSE.txt" in manifest
+        assert "licenses/Roboto/LICENSE.txt" in manifest
         assert "licenses/IconFontCppHeaders/LICENSE" in manifest
         assert "licenses/ufbx/LICENSE" in manifest
         assert ("licenses/physx/LICENSE.md" in manifest) == (name == "rigid-body")

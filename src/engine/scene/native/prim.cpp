@@ -117,6 +117,12 @@ void Prim::setStaged(bool staged) {
         _parent->markStructureChanged();
 }
 
+void Prim::observeEdits(const std::function<void(const Prim&)>* observer) {
+    _editObserver = observer;
+    for (auto& child : _children)
+        child->observeEdits(observer);
+}
+
 Prim* Prim::addChild(const std::string& name, PrimType type) {
     if (_childrenMap.count(name))
         throw std::invalid_argument("Child name is occupied or reserved: " + name);
@@ -126,6 +132,8 @@ Prim* Prim::addChild(const std::string& name, PrimType type) {
     _childrenMap[name] = childPtr;
     _children.emplace_back(std::move(child));
     markStructureChanged();
+    childPtr->_editObserver = _editObserver;
+    childPtr->notifyEdit();
 
     return childPtr;
 }
@@ -138,6 +146,7 @@ bool Prim::removeChild(const std::string& name) {
     Prim* target = mapIt->second;
     if (target->containsStagedImport())
         return false;
+    target->notifyEdit();
     _childrenMap.erase(mapIt);
     _children.erase(std::remove_if(_children.begin(), _children.end(),
                                    [target](const auto& child) {
@@ -149,7 +158,35 @@ bool Prim::removeChild(const std::string& name) {
     return true;
 }
 
-bool Prim::reparent(Prim& parent) {
+std::unique_ptr<Prim> Prim::takeChild(Prim& child, size_t& index) {
+    auto it = std::find_if(_children.begin(), _children.end(),
+                           [&](const auto& p) { return p.get() == &child; });
+    if (it == _children.end() || child.containsStagedImport())
+        throw std::invalid_argument("Cannot detach " + child._path);
+    index = size_t(it - _children.begin());
+    auto result = std::move(*it);
+    _children.erase(it);
+    _childrenMap.erase(child._name);
+    child._parent = nullptr;
+    child.observeEdits(nullptr);
+    child.markWorldTransformDirtyRecursive();
+    markStructureChanged();
+    return result;
+}
+
+void Prim::restoreChild(std::unique_ptr<Prim>& child, size_t index) {
+    if (_childrenMap.count(child->_name))
+        throw std::invalid_argument("Object already exists at " + child->_path);
+    _children.reserve(_children.size() + 1);
+    _childrenMap.emplace(child->_name, child.get());
+    child->_parent = this;
+    child->observeEdits(_editObserver);
+    child->markWorldTransformDirtyRecursive();
+    _children.insert(_children.begin() + std::min(index, _children.size()), std::move(child));
+    markStructureChanged();
+}
+
+bool Prim::reparent(Prim& parent, std::optional<size_t> index) {
     // Registered links must stay siblings for the lifetime of their binding.
     if (_rigidBodyComponent && _rigidBodyComponent->isRegistered() &&
         ((_parent && _parent->hasArticulationComponent()) ||
@@ -179,8 +216,11 @@ bool Prim::reparent(Prim& parent) {
                            [this](const auto& p) { return p.get() == this; });
     if (it == siblings.end())
         return false;
+    auto& children = parent._children;
+    const size_t slot = std::min(index.value_or(children.size()), children.size());
+    children.reserve(children.size() + 1);
     parent._childrenMap.emplace(_name, this);
-    parent._children.push_back(std::move(*it));
+    children.insert(children.begin() + slot, std::move(*it));
     siblings.erase(it);
     _parent->_childrenMap.erase(_name);
     _parent->markStructureChanged();
@@ -733,11 +773,17 @@ void Prim::setVisible(bool visible) {
     if (_visible == visible)
         return;
     _visible = visible;
+    notifyEdit();
     if (_renderComponent)
         _renderComponent->markChanged();
 }
 
-void Prim::setActive(bool a) { _active = a; }
+void Prim::setActive(bool active) {
+    if (_active == active)
+        return;
+    _active = active;
+    notifyEdit();
+}
 
 Prim* Prim::resolveManipulationTarget() {
     for (Prim* prim = this; prim; prim = prim->_parent) {
@@ -841,6 +887,7 @@ void Prim::setAttributeValue(const Token& name, AttributeValue value) {
         return;
     }
     _Attributes[name] = std::move(value);
+    notifyEdit();
 }
 
 const AttributeValue* Prim::findAttribute(const Token& name) const {

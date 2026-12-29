@@ -85,7 +85,9 @@ def validate(app, page, root, output, build):
     app.enable_scene_controls()
     time.sleep(0.55)
     settle()
-    click(85, 154)
+    click(702, 17)  # Expand Controls on the compact canvas.
+    click(63, 142)
+    click(702, 17)
     # Hold the App thread while the browser completes a pick behind a status request.
     page.evaluate("sceneInput.command('status')")
     count = page.evaluate("viewer.pickCompleted")

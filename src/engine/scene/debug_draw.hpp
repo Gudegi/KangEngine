@@ -46,18 +46,21 @@ class DebugDraw {
                       int segments = 8);
 
     // Instanced debug geometry uses external world transforms and casts no shadows.
+    // worldScale converts complete line instances, including their rounded caps.
     static RenderableHandle logLines(App* app, Material* material,
                                      const std::string& path,
                                      const std::vector<glm::vec3>& starts,
                                      const std::vector<glm::vec3>& ends,
                                      const std::vector<glm::vec4>& colors = {},
-                                     float radius = 0.005f, int segments = 8);
+                                     float radius = 0.005f, int segments = 8,
+                                     float worldScale = 1.0f);
     static std::shared_ptr<RenderComponent>
     logLineComponent(App* app, Material* material, const std::string& path,
                      const std::vector<glm::vec3>& starts,
                      const std::vector<glm::vec3>& ends,
                      const std::vector<glm::vec4>& colors = {},
-                     float radius = 0.005f, int segments = 8);
+                     float radius = 0.005f, int segments = 8,
+                     float worldScale = 1.0f);
 
     static RenderableHandle logLines(App* app, Material* material,
                                      const std::string& path,
@@ -69,7 +72,8 @@ class DebugDraw {
     static void updateLines(App* app, RenderableHandle handle,
                             const std::vector<glm::vec3>& starts,
                             const std::vector<glm::vec3>& ends,
-                            const std::vector<glm::vec4>& colors = {});
+                            const std::vector<glm::vec4>& colors = {},
+                            float worldScale = 1.0f);
     static void updateLines(App* app, RenderComponent& component,
                             const std::vector<glm::vec3>& starts,
                             const std::vector<glm::vec3>& ends,

@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pytest
 
+import kangengine as ke
 from kangengine._edit_history import EditHistory
 from kangengine.animation._editing.motion_document import Edits, Target, pose_keys
 from kangengine.animation._editing.sample_motion import walking_clip
@@ -22,8 +23,20 @@ def request(doc, command, args, request_id="req"):
                 document_id=doc.id, expected_revision=doc.history.revision)
 
 
+def test_motion_inspection_maps_meters_to_z_up_centimeters():
+    app = Mock(up_axis=ke.UpAxis.Z, preview_units_per_meter=100.0)
+    editor = MotionEditor(app, MotionDocument(walking_clip()))
+    doc = editor.command_doc
+    motion = doc.session.query("editor_inspect", document_id=doc.id)["state"]
+    assert motion["up_axis"] == "Y" and motion["length_unit"] == "meter"
+    np.testing.assert_allclose(
+        np.asarray(motion["motion_to_scene"]) @ [-0.21, 1, -0.3, 1], [-21, 30, 100, 1]
+    )
+
+
 def test_contacts_are_views_and_pin_is_undoable(tmp_path):
-    editor = MotionEditor(Mock(), MotionDocument(walking_clip()))
+    app = Mock(up_axis=ke.UpAxis.Y, preview_units_per_meter=1.0)
+    editor = MotionEditor(app, MotionDocument(walking_clip()))
     doc = editor.command_doc
     commands = doc.session
     assert editor.contacts.data is None

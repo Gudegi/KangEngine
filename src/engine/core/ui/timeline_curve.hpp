@@ -246,7 +246,8 @@ struct CurvePlot {
         const auto grid = ImGui::GetColorU32(ImGuiCol_Separator);
         // Use readable 1, 2, 5 multiples anchored to zero as the plot grows.
         const double span = double(curve.high) - curve.low;
-        const double target = span / ImClamp(int(row.height / (3 * em)), 3, 24);
+        const int minimum = row.height < 4.5f * em ? 1 : 3;
+        const double target = span / ImClamp(int(row.height / (3 * em)), minimum, 24);
         const double decade = std::pow(10., std::floor(std::log10(target)));
         const double ratio = target / decade;
         const double step = decade * (ratio <= 1 ? 1 : ratio <= 2 ? 2 : ratio <= 5 ? 5 : 10);

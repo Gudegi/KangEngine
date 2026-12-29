@@ -12,20 +12,24 @@ import numpy as np
 import kangengine as ke
 from kangengine.sim.run_mode import SimulationRunConfig, SimulationRunMode
 
+SHORTCUT_MODIFIER = ke.keys.LEFT_SUPER if sys.platform == "darwin" else ke.keys.LEFT_CONTROL
+
 
 @contextmanager
-def isolated_preferences(*, font_size=None):
+def isolated_preferences(*, font_size=None, theme=None):
     """Share temporary settings across restarts without loading personal add-ons."""
     with (
         TemporaryDirectory() as folder,
         patch.dict(os.environ, XDG_CONFIG_HOME=folder, APPDATA=folder),
     ):
-        folder = Path(folder)
-        if font_size is not None:
-            # Coordinate-based probes depend on the original widget metrics.
+        # Match resolved asset paths even when macOS uses /var for /private/var.
+        folder = Path(folder).resolve()
+        settings = {"font_size": font_size, "theme": theme}
+        saved = "".join(f"{key}: {value}\n" for key, value in settings.items() if value is not None)
+        if saved:
             path = preferences_path(folder)
             path.parent.mkdir(exist_ok=True)
-            path.write_text(f"font_size: {font_size}\n")
+            path.write_text(saved)
         yield folder
 
 
@@ -194,15 +198,11 @@ def main():
             app.draw_frame()
         assert app.text == "htw42", app.text
         np.testing.assert_array_equal(camera, np.array(app.get_camera().get_camera_pos()))
-        # Native ImGui uses Command for text shortcuts on macOS.
-        shortcut = (
-            ke.keys.LEFT_SUPER if sys.platform == "darwin" else ke.keys.LEFT_CONTROL
-        )
-        app.send_key_event(key=shortcut, down=True)
+        app.send_key_event(key=SHORTCUT_MODIFIER, down=True)
         app.send_key_event(key=ke.keys.A, down=True)
         app.draw_frame()
         app.send_key_event(key=ke.keys.A, down=False)
-        app.send_key_event(key=shortcut, down=False)
+        app.send_key_event(key=SHORTCUT_MODIFIER, down=False)
         app.draw_frame()
         app.send_text_input(text="7")
         app.draw_frame()

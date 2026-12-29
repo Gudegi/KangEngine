@@ -15,8 +15,8 @@
 #include "engine/graphics/material/colors.hpp"
 #include "engine/graphics/renderer/rasterizer.hpp"
 #include <glm/vec4.hpp>
-#include <optional>
 #include <string>
+#include <vector>
 
 namespace KE {
 
@@ -39,6 +39,8 @@ struct SkeletalVisualConfig {
     int segments = 8;
     bool visible = true;
     bool showJoints = true;
+    // ExternalBuffer poses bypass the preview parent and its unit conversion.
+    float displayScale = 1.0f;
 };
 
 class SkeletalVisualBridge {
@@ -60,6 +62,7 @@ class SkeletalVisualBridge {
     void applyMotion(const Animation::SkeletonMotion& motion, double time,
                      bool loop = true);
     void setVisible(bool visible);
+    void setPreviewOpacity(float opacity);
     void setShowJoints(bool showJoints);
     void setPickable(bool pickable);
     void setBonePickable(bool pickable);
@@ -71,11 +74,21 @@ class SkeletalVisualBridge {
     RenderableHandle jointHandle() const { return _jointHandle; }
 
   private:
-    App* _app = nullptr;                // non-owning
-    Material* _material = nullptr;      // non-owning
+    void updateJoints();
+    void upload(RenderableHandle handle, std::vector<glm::vec4>& colors,
+                glm::vec4 color);
+
+    // The app owns both the scene and the material.
+    App* _app = nullptr;
+    Material* _material = nullptr;
     std::string _basePath;
     SkeletalVisualConfig _config;
-    std::optional<Animation::SkeletonState> _lastState;
+    float _previewOpacity = 1.f;
+    Animation::SkeletonState _sample;
+    std::vector<Animation::Transform> _global;
+    // Each upload consumes the matrices before the next batch reuses them.
+    std::vector<glm::mat4> _transforms;
+    std::vector<glm::vec4> _boneColors, _jointColors;
     RenderableHandle _boneHandle = InvalidHandle;
     RenderableHandle _jointHandle = InvalidHandle;
 };

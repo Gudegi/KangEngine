@@ -128,7 +128,7 @@ void Preferences::apply(bool reset) {
     auto toggle = [&](const char* key, bool fallback) {
         return values[key].as<bool>(fallback);
     };
-    _theme = theme.read(values, 0);
+    _theme = theme.read(values, brandThemeIndex);
     _scale = uiScale.read(values, 100);
     _app._panelManager.showTooltips = toggle("tooltips", true);
     _appearanceChanged = true;
@@ -137,8 +137,10 @@ void Preferences::apply(bool reset) {
     if (reset || !_app._inputSet) {
         const InputController defaults;
         if (reset ||
-            (!_app._moveSpeedSet && input.moveSpeed == defaults.moveSpeed))
-            input.moveSpeed = moveSpeed.read(values, defaults.moveSpeed);
+            (!_app._moveSpeedSet && input.moveSpeed == defaults.moveSpeed)) {
+            const float factor = _app.editorNavigation() ? 1.5f : 1.f;
+            input.moveSpeed = moveSpeed.read(values, defaults.moveSpeed * factor);
+        }
         if (reset || input.orbitSensitivity == defaults.orbitSensitivity)
             input.orbitSensitivity =
                 orbit.read(values, defaults.orbitSensitivity);
@@ -236,10 +238,10 @@ void Preferences::beforeFrame() {
     // Changing the atlas is only safe between ImGui frames.
     if (_appearanceChanged) {
         // Workspaces are registered during setup, after preferences load.
-        _fontSize =
-            fontSize.read(_values, _app._panelManager.defaultFontSize());
+        auto& panels = _app._panelManager;
+        _fontSize = fontSize.read(_values, panels.defaultFontSize(_theme));
         _app.getUiScale().setUserScale(_scale / 100.f);
-        _app._panelManager.applyAppearance(_theme, _scale / 100.f, _fontSize);
+        panels.applyAppearance(_theme, _scale / 100.f, _fontSize);
         _appearanceChanged = false;
     }
 }
@@ -252,7 +254,7 @@ void Preferences::setVSync(bool enabled) {
 void Preferences::menu() {
     if (!ImGui::BeginMenu("Settings"))
         return;
-    if (ImGui::MenuItem("Preferences...", "Ctrl+,"))
+    if (ImGui::MenuItem("Preferences...", ImGui::GetIO().ConfigMacOSXBehaviors ? "Cmd+," : "Ctrl+,"))
         _open = true;
     auto& layout = _app.panelLayout();
     if (const auto* addons = layout.findPanel(PanelLayout::PANEL_ADDONS))
@@ -318,7 +320,7 @@ void Preferences::drawPage() {
         auto& input = _app.inputController();
         if (group("Camera")) {
             if (RendererWidgets::cameraMoveSpeed(input.moveSpeed,
-                                                 row("##Move speed")))
+                                                 row("##Move speed"), _app.editorNavigation()))
                 store(moveSpeed.key, input.moveSpeed);
             slider("##Orbit sensitivity", input.orbitSensitivity, orbit,
                    "%.3f deg/px");
@@ -419,8 +421,9 @@ void Preferences::drawWindow() {
             ICON_FA_GEAR "  Preferences", &_open,
             ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings |
                 ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse)) {
+        const float footer = editorTheme().brand ? 3 * ImGui::GetStyle().ItemSpacing.y + 1 : em;
         const float height = ImGui::GetContentRegionAvail().y -
-                             ImGui::GetFrameHeightWithSpacing() - em;
+                             ImGui::GetFrameHeightWithSpacing() - footer;
         const float nav =
             std::min(11 * em, ImGui::GetContentRegionAvail().x * .31f);
         ImGui::PushStyleColor(ImGuiCol_ChildBg,
@@ -465,6 +468,13 @@ void Preferences::drawWindow() {
     }
     ImGui::End();
     ImGui::PopStyleVar();
+}
+
+bool Preferences::closeWindow() {
+    if (!_open)
+        return false;
+    _open = false;
+    return true;
 }
 
 void Preferences::draw() {

@@ -166,11 +166,17 @@ def check_output(app, folder):
     settle(app)
     check_framing(capture(app)[559:887, 8:336], square)
     assert (app.get_render_width(), app.get_render_height()) == (1440, 900)
-    x, y = widget_position(app, "Transparent PNG", "checkbox")
-    click(app, x + 8, y + 8)
+
+    def toggle_transparency():
+        # A long temporary path in the save message can push the checkbox below the panel.
+        output.status = ""
+        x, y = widget_position(app, "Transparent PNG", "checkbox")
+        click(app, x + 8, y + 8)
+
+    toggle_transparency()
     assert output.transparent_png
     assert image("transparent")[0, 0, 3] == 0
-    click(app, x + 8, y + 8)
+    toggle_transparency()
     np.testing.assert_array_equal(image("opaque"), square)
 
     # Compare the preset widget and manual exposure after returning to this tab.
@@ -221,6 +227,17 @@ def check_output(app, folder):
 
     edit = app.open_motion()
     edit._seek(45)
+    output.format = "MP4"
+    output.step = 2
+    settle(app)
+    assert output.capture.recording_fps(app) == 24
+    click_button(app, "Match source speed", colored=True)
+    settle(app)
+    assert output.capture.recording_fps(app) == 15
+    output.step = 1
+    click_button(app, "Match source speed", colored=True)
+    settle(app)
+    assert output.capture.recording_fps(app) == 30 and edit.frame == 45
     output.format = "PNG Sequence"
     output.capture.filename_prefix = "walk"
     settle(app)
@@ -241,6 +258,17 @@ def check_output(app, folder):
     assert output.results.latest is saved
     app.set_video_recording_dir(folder)
     assert image("retry").shape == (512, 512, 3)
+
+    # The unedited original has the same pose with its IK handle and trail hidden.
+    clean = image("edited")
+    output.include_debug = True
+    assert np.count_nonzero(image("helpers") != clean) > 100
+    output.include_debug = False
+    edit.review.view = "A Original"
+    settle(app)
+    np.testing.assert_array_equal(image("original"), clean)
+    edit.review.view = "B Edited"
+    settle(app)
 
 
 def check_results(app, folder):
@@ -327,7 +355,8 @@ def check_results(app, folder):
 
 
 def main():
-    with isolated_preferences(font_size=14) as folder:
+    # The fixed Camera View and Render Result probes use the 14 px Dracula layout.
+    with isolated_preferences(font_size=14, theme=0) as folder:
         app = Editor(parse_args(["--workspace", "Rendering"]))
         try:
             app.initialize(

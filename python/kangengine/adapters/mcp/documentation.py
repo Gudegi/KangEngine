@@ -8,7 +8,8 @@ from ...app.capture import AutomationError
 from ...app.mcp.inspection import _bounded_integer
 
 
-GUIDE_ROOT = Path(__file__).resolve().parents[4] / "docs/sphinx/guide"
+DOCS_ROOT = Path(__file__).resolve().parents[4] / "docs"
+GUIDE_ROOT = DOCS_ROOT / "sphinx/guide"
 MAX_FILE_BYTES = 256 * 1024
 
 
@@ -31,7 +32,21 @@ def _page(root, path):
         raise AutomationError("NOT_FOUND", "Guide page does not exist")
     if resolved.stat().st_size > MAX_FILE_BYTES:
         raise AutomationError("OUTPUT_TOO_LARGE", "Guide page exceeds 256 KiB")
-    return resolved.read_text(encoding="utf-8").splitlines()
+    text = resolved.read_text(encoding="utf-8")
+    # Sphinx wraps public pages in MyST. Only unfold a matching public source
+    # at the same relative path, never arbitrary includes or nested directives.
+    include = re.search(r"^```\{include\} (\S+)$", text, re.MULTILINE)
+    if include and root == (DOCS_ROOT / "sphinx/guide").resolve():
+        source = DOCS_ROOT / resolved.relative_to(root)
+        if source.name == "index.md":
+            source = source.with_name("INDEX.md")
+        if (
+            source == (resolved.parent / include[1]).resolve()
+            and source.is_file()
+            and source.stat().st_size <= MAX_FILE_BYTES
+        ):
+            text = source.read_text(encoding="utf-8")
+    return text.splitlines()
 
 
 def search_docs(*, query, max_results=10):

@@ -449,6 +449,14 @@ class FBXCharacterLoadTask(TaskHandle):
     def on_ready(self, callback: Callable[[FBXCharacterData], None]) -> None: ...
     def result(self) -> FBXCharacterData | None: ...
 
+class _FbxClip:
+    motion: SkeletonMotion | None
+    bind_tree: SkeletonTree
+    meshes: list[FBXSkinnedMeshInfo]
+
+class _FbxClipTask(TaskHandle):
+    def result(self) -> _FbxClip | None: ...
+
 class FBXLoader:
     """Import in meters and right-handed Y-up by default.
 
@@ -456,12 +464,21 @@ class FBXLoader:
     """
 
     @staticmethod
+    def _parse_clip(
+        fbx_path: str, scale: float, *, clip_index: int | None = -1, skin: bool = True
+    ) -> _FbxClip: ...
+    @staticmethod
+    def _parse_clip_async(
+        tasks: BackgroundTasks, fbx_path: str, scale: float, *, clip_index: int | None = -1, skin: bool = True
+    ) -> _FbxClipTask: ...
+    @staticmethod
     def load_skeleton_async(
         tasks: BackgroundTasks,
         fbx_path: str,
         scale: float | None = None,
         *,
         up_axis: UpAxis | None = UpAxis.Y,
+        bind_pose: bool = False,
         priority: TaskPriority = TaskPriority.NORMAL,
         after: Sequence[TaskHandle] = (),
     ) -> SkeletonLoadTask: ...
@@ -516,9 +533,10 @@ class FBXLoader:
 
     @staticmethod
     def load_skeleton(
-        fbx_path: str, scale: float | None = None, *, up_axis: UpAxis | None = UpAxis.Y
+        fbx_path: str, scale: float | None = None, *, up_axis: UpAxis | None = UpAxis.Y,
+        bind_pose: bool = False,
     ) -> SkeletonTree:
-        """Load only the FBX skeleton hierarchy."""
+        """Use node defaults or recover the skin bind pose in parent space."""
         ...
 
     @staticmethod

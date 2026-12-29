@@ -82,6 +82,7 @@ class Registration:
         self.owner = owner
         self.tools = {}
         self.commands = {}
+        self.project_data = {}
         self.panels = {}
         self.workspaces = {}
 
@@ -100,6 +101,25 @@ class Registration:
         if not callable(factory):
             raise TypeError(f"Tool {name} needs a factory")
         self.tools[name] = (self.owner, factory)
+
+    def register_project_data(self, tool, *, key, version, encode, decode, remote_save=False):
+        """Persist the immutable command state of one declared tool.
+
+        The owner and key identify the record across tool renames. Decode receives
+        the stored version and JSON data before the tool creates its preview.
+        Edited records block MCP saves unless the owner opts in with remote_save=True.
+        """
+        from ..project_addons import ProjectCodec
+        from ..project_io import addon_entry
+
+        if tool not in self.tools:
+            raise ValueError("Register the tool before its project data")
+        codec = ProjectCodec(addon_entry(self.owner, key), version, encode, decode, remote_save)
+        if tool in self.project_data or any(
+            item.entry == codec.entry for item in self.project_data.values()
+        ):
+            raise ValueError(f"Duplicate project data for {tool} or {codec.entry}")
+        self.project_data[tool] = codec
 
     def register_command(self, tool, name, apply, *, label, schema, remote=False):
         """Register a pure edit for a tool declared by this add-on."""
@@ -156,6 +176,7 @@ class Registry:
         self.builtin_panels = ()
         self.tools = {}
         self.commands = {}
+        self.project_data = {}
         self.addons = {}
         self.folders = {}
         self.folder_errors = {}
@@ -166,6 +187,7 @@ class Registry:
         self.loaded = {}
         self.errors = {}
         self.panel_errors = {}
+        self.remove_record = None
         self.save_error = ""
 
     def include(self, declarations):
@@ -178,6 +200,11 @@ class Registry:
             for name in new:
                 if name in existing:
                     raise ValueError(f"Duplicate {kind}: {name}")
+        entries = {codec.entry for codec in self.project_data.values()}
+        for codec in declarations.project_data.values():
+            if codec.entry in entries:
+                raise ValueError(f"Duplicate project data: {codec.entry}")
+        self.project_data.update(declarations.project_data)
         self.commands.update(declarations.commands)
         self.tools.update(declarations.tools)
         self.panels.update(declarations.panels)

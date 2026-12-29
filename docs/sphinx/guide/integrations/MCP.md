@@ -98,8 +98,64 @@ interactive preview. A closed document ID never targets a newly opened file.
 
 The integrated editor requires revision-checked writes. Use
 `scene.set_local_transform` for static leaves and `scene.set_state` for visibility
-or active state. Legacy scene write tools are unavailable in this App.
+or active state. In native scenes, `scene.insert_key` records the local transform
+of `path` at the playhead. Use `scene.seek` with a zero-based `frame` to move it.
+Legacy scene write tools are unavailable in this App.
 Ordinary App sessions keep their existing scene tools.
+
+### Save the current editor project
+
+Project access starts read-only. Save a `.kproj` locally, then choose
+**File → Allow MCP Project Save** to let connected editor clients overwrite
+that project. Choose **Revoke MCP Project Save** to stop future requests.
+Opening a project or using **Save Project As** clears permission. File
+selection, relinking and export of a USD layer stay local.
+
+1. Read `editor_documents`. Check that `project.allowed_operations` includes
+   `project.save`. If it is absent, check `project.save_blocker`. A pending
+   preview, another file operation or an add-on with private edits can block
+   a save. Use `project.dirty` to include motion edits with a closed preview.
+2. Submit one `editor_execute` request using the Scene document ID and
+   revision. Supply the project ID and revision separately in `args`.
+   Replace the example IDs and revisions with the values you just read.
+
+```json
+{
+  "app_session_id": "session-a",
+  "document_id": "scene-a",
+  "expected_revision": 3,
+  "request_id": "save-17",
+  "command": "project.save",
+  "args": {"project_id": "project-a", "expected_project_revision": 17}
+}
+```
+
+A `started` receipt includes a `job_id`. Poll `editor_job` until `completed`,
+`failed` or `cancelled`. A completed job wrote `captured_project_revision`.
+Compare it with `project_revision` and check `project_dirty` for later edits.
+An identical retry returns the same receipt. A save cannot be batched or
+undone. Separate Retarget files remain untouched. For linked USD scenes,
+only the project archive is written.
+
+### Place an IK target from a scene point
+
+The Edit document uses Y-up motion coordinates in meters. Scene positions
+use the up axis and `units.meters_per_unit` from `engine_status`.
+Read `state.motion_to_scene` from `editor_inspect` on the Edit document.
+Its four rows form a matrix that converts a motion point to a scene point,
+including the unit conversion.
+
+```python
+import numpy as np
+
+motion_to_scene = np.asarray(state["motion_to_scene"])
+motion_point = np.linalg.solve(motion_to_scene, [world_x, world_y, world_z, 1])
+position = motion_point[:3].tolist()
+```
+
+Pass `position` to `motion.put_target`. The optional `offset` is measured
+in meters relative to the joint. In a Z-up centimeter scene, a motion point
+at `[-0.21, 1, -0.30]` corresponds to scene coordinates `[-21, 30, 100]`.
 
 ### Preview and export a mirror
 

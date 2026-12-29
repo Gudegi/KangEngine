@@ -1,7 +1,7 @@
 """Output controls for the desktop editor. The app owns live capture."""
 
 from dataclasses import dataclass
-from math import isclose
+from math import isclose, isfinite
 from pathlib import Path
 
 from kangengine import imgui
@@ -108,7 +108,7 @@ class _Animation:
 def _choice(label, current, options):
     values = tuple(options.values())
     idx = values.index(current) if current in values else values.index(None)
-    return values[imgui._combo(label, idx, tuple(options))]
+    return values[imgui._combo(ui.input_label(label), idx, tuple(options))]
 
 
 class RenderOutput:
@@ -350,24 +350,24 @@ class RenderOutput:
             self.status = str(error)
 
     def _fields(self, folder, name, size, fps):
-        _, folder = imgui.input_text("Folder", folder)
-        _, name = imgui.input_text("Name", name)
+        _, folder = imgui.input_text(ui.input_label("Folder"), folder)
+        _, name = imgui.input_text(ui.input_label("Name"), name)
         preset = _choice("Size", None if self._custom_size else size, _SIZES)
         self._custom_size = preset is None
         if self._custom_size:
             size = (
-                imgui._input_int("Width", size[0]),
-                imgui._input_int("Height", size[1]),
+                imgui._input_int(ui.input_label("Width"), size[0]),
+                imgui._input_int(ui.input_label("Height"), size[1]),
             )
         else:
             size = preset
-        ui.section("Animation settings")
+        ui.section("Encoding" if imgui._editor_brand() else "Animation settings")
         rate = _choice("FPS", None if self._custom_rate else fps, _RATES)
         self._custom_rate = rate is None
         if self._custom_rate:
             # Preserve fractional rates set by the app until the user edits them.
-            value = imgui._input_int("Custom FPS", int(fps))
-            if value != int(fps):
+            changed, value = ui.curve_value(ui.input_label("Custom FPS"), fps, enter=False)
+            if changed:
                 fps = value
         else:
             fps = rate
@@ -397,7 +397,7 @@ class RenderOutput:
         directory = Path(folder).expanduser()
         if directory.exists() and not directory.is_dir():
             raise ValueError("Choose a directory for the output folder.")
-        if fps <= 0:
+        if not isfinite(fps) or fps <= 0:
             raise ValueError("Output FPS must be positive.")
         self._sync_camera(app, size)
         old_folder, old_name, old_size, old_fps = current
@@ -411,11 +411,16 @@ class RenderOutput:
             app.set_video_recording_resolution(*size)
         self.status = ""
 
-    def _record_button(self, app, *, inline=False):
+    def _record_button(self, app, *, inline=False, row=None):
         label = "Stop recording" if self.capture.is_recording else "Start recording"
-        if inline:
-            ui.same_line_if_fits(label)
-        if imgui.button(label):
+        if row:
+            clicked = row.button(label, "danger" if self.capture.is_recording else "neutral",
+                                 tooltip="Record the viewport as MP4 (Shift+T)")
+        else:
+            if inline:
+                ui.same_line_if_fits(label)
+            clicked = imgui.button(label)
+        if clicked:
             try:
                 app.toggle_video_recording()
                 self.recording_error = ""
@@ -423,9 +428,13 @@ class RenderOutput:
                 self.recording_error = str(error)
 
     def draw_recording(self, app):
-        self._record_button(app)
-        imgui.same_line()
-        ui.hint("Shift+T")
+        if imgui._editor_brand():
+            ui.header("Viewport recording", "Toggle recording with Shift+T", "MP4", ui.MotionIcon.camera)
+            self._record_button(app, row=ui.ButtonRow(("Start recording",)))
+        else:
+            self._record_button(app)
+            imgui.same_line()
+            ui.hint("Shift+T")
         self._recording_details(app)
 
     def _recording_details(self, app):
@@ -450,22 +459,41 @@ class RenderOutput:
 
     def draw(self, app):
         capture = self.capture
-        current = (
-            str(capture.output_dir),
-            capture.filename_prefix,
-            self._size(app),
-            capture.recording_fps(app),
-        )
         timeline = app._active_timeline() if self.available else None
+        brand = imgui._editor_brand()
+        if brand:
+            width, height = self._size(app)
+            detail = f"{width} x {height}   ·   {capture.recording_fps(app):g} fps"
+            formats = self.format if timeline is not None else "PNG + MP4"
+            ui.header("Camera output" if self.available else "Viewport recording", detail,
+                      formats if self.available else "MP4", ui.MotionIcon.camera)
         imgui.begin_disabled(self._draft is not None and not capture.is_recording)
         if timeline is not None:
             imgui.begin_disabled(capture.is_recording or self.animation is not None)
             render = ui.button("Render Animation", "primary", wide=True)
+            if self.format == "MP4" and self.step > 0:
+                _, rate = timeline.panel._frame_spec()
+                target = rate / self.step
+                fps = capture.recording_fps(app)
+                if not isclose(fps, target, rel_tol=1e-6):
+                    if brand:
+                        ui.hint(f"Playback  {fps / target:.3g}x", align=True)
+                        ui.align_end(("Match source speed",))
+                    else:
+                        imgui.text_wrapped(f"MP4 playback {fps / target:.3g}x at {fps:g} FPS")
+                    if ui.button("Match source speed", tooltip=f"Set output to {target:g} FPS"):
+                        app.set_video_recording_fps(target)
+                        self._custom_rate = False
+                        self.status = ""
             imgui.end_disabled()
+        row = None
+        if brand:
+            row = ui.ButtonRow(("Save PNG", "Start recording") if self.available else ("Start recording",))
         if self.available:
-            if ui.button("Save PNG", "primary" if timeline is None else "neutral"):
+            save = row.button if row else ui.button
+            if save("Save PNG", "primary" if timeline is None else "neutral"):
                 self.request_image()
-        self._record_button(app, inline=self.available)
+        self._record_button(app, inline=self.available, row=row)
         if not self.available:
             imgui.text_wrapped("Camera output requires the native renderer.")
         elif self.format == "PNG Sequence" and timeline is not None:
@@ -474,21 +502,35 @@ class RenderOutput:
                 self.request_image(frame)
         imgui.end_disabled()
         if self.status:
-            imgui.text_wrapped(self.status)
+            if brand and self.status.startswith("Saved "):
+                ui.status(self.status, "success", single_line=True)
+            else:
+                imgui.text_wrapped(self.status)
+        if brand and (capture.is_recording or self.recording_error):
+            self._recording_details(app)
 
-        ui.section("Output")
+        ui.section("Destination" if brand else "Output")
         imgui.begin_disabled(capture.is_recording)
+        current = (
+            str(capture.output_dir),
+            capture.filename_prefix,
+            self._size(app),
+            capture.recording_fps(app),
+        )
         fields = self._fields(*(self._draft or current))
-        ui.section("Image options")
-        _, self.include_debug = imgui.checkbox(
-            "Include debug", self.include_debug
-        )
-        imgui.same_line()
-        imgui.begin_disabled(not self.available)
-        _, self.transparent_png = imgui.checkbox(
-            "Transparent PNG", self.transparent_png
-        )
-        imgui.end_disabled()
+        if not brand or imgui._editor_disclosure("Image options"):
+            if brand:
+                self.include_debug = ui.option("Include debug", self.include_debug)
+            else:
+                ui.section("Image options")
+                _, self.include_debug = imgui.checkbox("Include debug", self.include_debug)
+                imgui.same_line()
+            imgui.begin_disabled(not self.available)
+            if brand:
+                self.transparent_png = ui.option("Transparent PNG", self.transparent_png)
+            else:
+                _, self.transparent_png = imgui.checkbox("Transparent PNG", self.transparent_png)
+            imgui.end_disabled()
         imgui.end_disabled()
         if not capture.is_recording:
             try:
@@ -502,26 +544,36 @@ class RenderOutput:
             self._animation_settings(app, timeline, render)
         elif app._physics_preview_active:
             imgui.text_wrapped("Live physics uses Live recording.")
-        ui.section("Live recording")
-        self._recording_details(app)
+        if not brand:
+            ui.section("Live recording")
+            self._recording_details(app)
+        elif not (capture.is_recording or self.recording_error) and imgui._editor_disclosure(
+            "Live recording", "Shift+T"
+        ):
+            self._recording_details(app)
 
     def _range_fields(self, count, loop):
         mode = self._range_mode(loop)
-        imgui.set_next_item_width(120)
+        brand = imgui._editor_brand()
+        if not brand:
+            imgui.set_next_item_width(120)
         selected = _choice("Range", mode, _RANGES)
         if selected != mode:
             self.range_mode = selected
             self.custom_range = None
-        imgui.same_line()
-        imgui.set_next_item_width(48)
-        self.step = imgui._input_int("Step", self.step)
+        if not brand:
+            imgui.same_line()
+            imgui.set_next_item_width(48)
+        self.step = imgui._input_int(ui.input_label("Step"), self.step)
         if selected == "Custom":
             start, end = self.custom_range or loop or (0, count - 1)
-            imgui.set_next_item_width(83)
-            start = imgui._input_int("Start", start)
-            imgui.same_line()
-            imgui.set_next_item_width(83)
-            end = imgui._input_int("End", end)
+            if not brand:
+                imgui.set_next_item_width(83)
+            start = imgui._input_int(ui.input_label("Start"), start)
+            if not brand:
+                imgui.same_line()
+                imgui.set_next_item_width(83)
+            end = imgui._input_int(ui.input_label("End"), end)
             self.custom_range = start, end
 
     def _animation_settings(self, app, timeline, render):

@@ -174,7 +174,9 @@ void checkEditor() {
     timeline.frame = 7;
     timeline.speed = 1.5f;
     timeline.loop = false;
-    timeline.tracks["/spot"][7] = {{2, 3, 4}, {1, 2, 3}, glm::quat(0, 1, 0, 0)};
+    auto keys = std::make_shared<SceneTimeline::Track>();
+    (*keys)[7] = {{2, 3, 4}, {1, 2, 3}, glm::quat(0, 1, 0, 0)};
+    timeline.tracks.emplace("/spot", std::move(keys));
     const auto text =
         SceneArchive::write(doc.resources, UpAxis::Y, 1, {}, doc.editor);
     const auto copy = SceneArchive::read(text);
@@ -193,7 +195,7 @@ void checkEditor() {
             "lost light settings");
     const auto& saved = copy->editor.timeline.value();
     require(saved.frame == 7 && saved.speed == 1.5f && !saved.loop &&
-                saved.tracks.at("/spot").at(7).rotation.x == 1 &&
+                saved.tracks.at("/spot")->at(7).rotation.x == 1 &&
                 copy->editor.viewport.value().scale == 2,
             "lost editor state");
 

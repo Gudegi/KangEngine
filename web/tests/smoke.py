@@ -69,7 +69,7 @@ class Page:
         camera = self.evaluate("viewer.getCamera()")
         return camera["position"] + camera["target"]
 
-    def gesture(self, x, y, dx=0):
+    def gesture(self, x, y, dx=0, dy=0):
         self.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
         self.settle()
         self.call(
@@ -81,13 +81,13 @@ class Page:
             clickCount=1,
         )
         self.settle()
-        if dx:
+        if dx or dy:
             for step in range(1, 6):
                 self.call(
                     "Input.dispatchMouseEvent",
                     type="mouseMoved",
                     x=x + dx * step / 5,
-                    y=y,
+                    y=y + dy * step / 5,
                     buttons=1,
                 )
                 self.settle()
@@ -95,11 +95,36 @@ class Page:
             "Input.dispatchMouseEvent",
             type="mouseReleased",
             x=x + dx,
-            y=y,
+            y=y + dy,
             button="left",
             clickCount=1,
         )
         self.settle()
+
+    def scroll(self, x, y, delta):
+        self.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+        self.settle()
+        self.call("Input.dispatchMouseEvent", type="mouseWheel", x=x, y=y, deltaX=0, deltaY=delta)
+        self.settle()
+
+    def layout(self, mode):
+        # The layout selector sits to the left of the three dock buttons.
+        x = self.evaluate("canvas.clientWidth") - 158
+        self.gesture(x, 17)
+        self.gesture(x, {"Viewer": 51, "Editor": 71, "Overlay": 91}[mode])
+
+    def type_text(self, text):
+        for char in text:
+            code = "Key" + char.upper()
+            self.call("Input.dispatchKeyEvent", type="keyDown", key=char, code=code, text=char)
+            self.call("Input.dispatchKeyEvent", type="keyUp", key=char, code=code)
+        self.settle()
+
+    def menu(self, name, item=None):
+        self.gesture(32, 17)
+        self.gesture(57, {"File": 56, "Add": 76, "View": 96, "Timeline": 116}[name])
+        if item is not None:
+            self.gesture(210, item)
 
     def screenshot(self, path):
         result = self.call("Page.captureScreenshot", format="png")
@@ -275,7 +300,7 @@ def run_chrome(executable, profile, output, validate):
             )
             with connect(target["webSocketDebuggerUrl"], proxy=None) as socket:
                 page = Page(socket)
-                # Match the 800 x 443 canvas used by the input and pixel checks.
+                # Keep the browser viewport fixed for the input and pixel checks.
                 page.call(
                     "Emulation.setDeviceMetricsOverride",
                     width=800,
