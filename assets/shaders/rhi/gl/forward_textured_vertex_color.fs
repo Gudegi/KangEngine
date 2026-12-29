@@ -34,7 +34,7 @@ layout(std140) uniform ke_g3_b3 {
 #define debugCsmCascadeTint int(rhiShadowSamplingParams.x + 0.5)
 #import "shadow_common.glsl"
 
-void main() {
+vec4 shadeForward() {
     vec4 texColor = texture(ke_g3_b0, TexCoord) * vColor;
     if (int(texturedParams.y + 0.5) == 1 && texColor.a < texturedParams.z)
         discard;
@@ -58,5 +58,5 @@ void main() {
     float shadow = ShadowCalculation();
     vec3 lit = lights.ambient.rgb * texColor.rgb +
                (1.0 - shadow) * (diffuse + spec * lights.lightColor.rgb);
-    writeForwardColor(vec4(lit * ShadowCascadeTint(), texColor.a));
+    return vec4(lit * ShadowCascadeTint(), texColor.a);
 }

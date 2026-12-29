@@ -22,7 +22,7 @@ layout(std140) uniform ke_g1_b5 {
 #define debugCsmCascadeTint int(rhiShadowSamplingParams.x + 0.5)
 #import "shadow_common.glsl"
 
-void main() {
+vec4 shadeForward() {
     vec3 N = normalize(Normal);
     if (!gl_FrontFacing)
         N = -N;
@@ -35,5 +35,5 @@ void main() {
     float shadow = ShadowCalculation();
     vec3 lit = lights.ambient.rgb * vColor.rgb +
                (1.0 - shadow) * (diffuse + spec * lights.lightColor.rgb);
-    writeForwardColor(vec4(lit * ShadowCascadeTint(), vColor.a));
+    return vec4(lit * ShadowCascadeTint(), vColor.a);
 }

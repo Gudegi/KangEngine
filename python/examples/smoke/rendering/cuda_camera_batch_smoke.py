@@ -125,6 +125,8 @@ def main():
         compare(app, 7, 340, 561, 4)
         compare(app, 67, 71, 97, 4, subsets=True, tiled=True)
         material.unlit = False
+        # Six 2x2 atlases span two CUDA transfers, ending on a partial tile grid.
+        compare(app, 23, 381, 499, 3, tiled=True)
         check_quality(app)
         material.unlit = True
         compare(app, 1, 53, 81, 3)

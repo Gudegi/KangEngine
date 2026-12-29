@@ -48,7 +48,7 @@ float gridAA(vec2 uv, float lineWidth) {
     return clamp(line.x + line.y, 0.0, 1.0);
 }
 
-void main() {
+vec4 shadeForward() {
     vec2 uv = TexCoord * max(groundFactors.w, 0.0001);
     vec4 base = mix(checkerColor1, checkerColor2, checkerAA(uv)) * vColor;
     float gridMask = groundFactors.x > 0.5
@@ -64,5 +64,5 @@ void main() {
     vec4 color = vec4(base.rgb * lighting * ShadowCascadeTint(), base.a);
     if (groundFactors.x > 0.5)
         color = mix(color, gridColor * vColor, gridMask);
-    writeForwardColor(color);
+    return color;
 }

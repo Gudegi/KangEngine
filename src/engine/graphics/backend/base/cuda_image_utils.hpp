@@ -35,10 +35,13 @@ class CudaInteropDevice {
     int _previous = -1;
 };
 
-// Keep staging bounded even when policy buffers contain thousands of images.
+inline constexpr size_t CudaImageStagingBytes = 16 * 1024 * 1024;
+
+// Aim for four atlases per ownership transfer without growing compact batches.
+// A single oversized image still needs one complete slot.
 inline size_t cudaImageCapacity(const CudaImageBatch& batch) {
     const size_t bytes = size_t(batch.width) * batch.height * 4 * batch.planes();
-    const size_t budget = 16 * 1024 * 1024;
+    const size_t budget = std::clamp(4 * bytes, CudaImageStagingBytes, 4 * CudaImageStagingBytes);
     return std::min({batch.count, size_t(65535), std::max(size_t(1), budget / bytes)});
 }
 

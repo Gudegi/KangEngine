@@ -96,7 +96,7 @@ float attenuation(float distanceToLight, float range) {
 
 #import "rect_lighting.glsl"
 
-void main() {
+vec4 shadeForward() {
     vec4 base = pbrBaseColor * vColor;
     if (pbrTextureFlags0.x > 0.5)
         base *= texture(ke_g3_b1, TexCoord);
@@ -153,6 +153,6 @@ void main() {
             attenuation(len, lights.spotPositionRange[i].w), albedo, metallic, roughness);
     }
     direct += evaluateRectLights(N, V, FragPos, albedo, metallic, roughness);
-    writeForwardColor(vec4((lights.ambient.rgb * albedo * ao + direct + emissive) *
-                    ShadowCascadeTint(), base.a));
+    return vec4((lights.ambient.rgb * albedo * ao + direct + emissive) *
+                ShadowCascadeTint(), base.a);
 }

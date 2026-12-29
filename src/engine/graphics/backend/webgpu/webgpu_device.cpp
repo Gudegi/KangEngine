@@ -728,6 +728,7 @@ struct WebGPUCommandEncoder final : CommandEncoder {
         auto result = handle.Finish();
         state->finished = true;
         context->check();
+        scope.end();
         recordScope.end();
         return result;
     }
@@ -1324,16 +1325,20 @@ class WebGPUImageOutput final : public CudaImageOutput {
         if (!view)
             prepare(batch);
         const size_t slot = view % _capacity;
-        const size_t count = std::min(_capacity, batch.count - (view - slot));
-        const bool flush = slot + 1 == count;
-        // Dawn exports a semaphore on every submit touching a shared texture.
-        // Keep intermediate copies local and transfer ownership once per chunk.
+        const bool flush = slot + 1 == _capacity || view + 1 == batch.count;
         const wgpu::Extent3D extent{uint32_t(batch.width), uint32_t(batch.height), 1};
         auto* group = shared ? &requireWebGPUObject<WebGPUCommandEncoder>(shared, _context) : nullptr;
         auto encoder = group ? group->handle : _context->device.CreateCommandEncoder();
         uint32_t tile = uint32_t(slot * batch.planes());
         wgpu::TexelCopyTextureInfo target;
-        target.texture = count == 1 ? _image->texture : _local;
+        target.texture = _stage && !flush ? _local : _image->texture;
+        // Copy the staged prefix first. The final atlas overwrites any row padding.
+        if (_stage && flush && slot) {
+            wgpu::TexelCopyTextureInfo src;
+            src.texture = _local;
+            const auto used = tileExtent(tile, extent.width, extent.height);
+            encoder.CopyTextureToTexture(&src, &target, &used);
+        }
         auto copy = [&](Texture* source) {
             wgpu::TexelCopyTextureInfo origin;
             origin.texture = requireWebGPUObject<WebGPUTexture>(source, _context).handle;
@@ -1346,26 +1351,24 @@ class WebGPUImageOutput final : public CudaImageOutput {
         if (surfaces)
             for (const auto& attachment : surfaces->getDesc().colorAttachments)
                 copy(attachment.view->getTexture());
-        if (flush && count > 1) {
-            wgpu::TexelCopyTextureInfo src, dst;
-            src.texture = _local;
-            dst.texture = _image->texture;
-            const wgpu::Extent3D used{std::min(tile, _columns) * extent.width,
-                                      ((tile + _columns - 1) / _columns) * extent.height, 1};
-            encoder.CopyTextureToTexture(&src, &dst, &used);
-        }
+
         auto commands = group ? group->finishNative() : encoder.Finish();
         if (group)
             _context->profile->recordDrawCounters(group->state->counters);
-        if (flush)
+        // Direct writes keep WebGPU ownership across ordered submits to disjoint slots.
+        if (_stage ? flush : slot == 0)
             _image->begin();
         _context->queue.Submit(1, &commands);
         _context->check();
         if (flush)
-            _image->finish(batch, view - slot, count, _columns);
+            _image->finish(batch, view - slot, slot + 1, _columns);
     }
 
   private:
+    wgpu::Extent3D tileExtent(uint32_t tiles, uint32_t width, uint32_t height) const {
+        return {std::min(tiles, _columns) * width, ((tiles + _columns - 1) / _columns) * height, 1};
+    }
+
     void prepare(const CudaImageBatch& batch) {
         const uint32_t width = batch.width, height = batch.height;
         const uint32_t planes = batch.planes();
@@ -1385,11 +1388,15 @@ class WebGPUImageOutput final : public CudaImageOutput {
                               width * _columns, height * rows);
             _context->check();
             _image = std::move(image);
-            _local = nullptr;
         }
-        if (_capacity > 1 && !_local) {
+
+        // Dawn exports a semaphore per submit touching shared memory. Combine
+        // small copies locally, but never allocate a second large shared-image-sized texture.
+        const auto prefix = tileExtent(tiles - planes, width, height);
+        _stage = _capacity > 1 && size_t(prefix.width) * prefix.height * 4 <= CudaImageStagingBytes;
+        if (_stage && (!_local || _local.GetWidth() < prefix.width || _local.GetHeight() < prefix.height)) {
             wgpu::TextureDescriptor desc;
-            desc.size = {_image->texture.GetWidth(), _image->texture.GetHeight(), 1};
+            desc.size = prefix;
             desc.format = wgpu::TextureFormat::RGBA8Unorm;
             desc.usage = wgpu::TextureUsage::CopyDst | wgpu::TextureUsage::CopySrc;
             _local = _context->device.CreateTexture(&desc);
@@ -1401,6 +1408,7 @@ class WebGPUImageOutput final : public CudaImageOutput {
     std::unique_ptr<VulkanCudaImage> _image;
     uint32_t _limit = 0, _columns = 0;
     size_t _capacity = 0;
+    bool _stage = false;
     wgpu::Texture _local;
 };
 } // namespace

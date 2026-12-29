@@ -38,7 +38,7 @@ uniform sampler2D ke_g3_b4;
 #define debugCsmCascadeTint int(shadowSamplingParams.x + 0.5)
 #import "shadow_common.glsl"
 
-void main() {
+vec4 shadeForward() {
     bool useDiffuse = materialTextureFlags.x > 0.5;
     bool useSpecular = materialTextureFlags.y > 0.5;
     bool useAlpha = materialTextureFlags.z > 0.5;
@@ -75,5 +75,5 @@ void main() {
                (1.0 - shadow) *
                    (diff * lights.lightColor.rgb * baseDiffuse +
                     spec * lights.lightColor.rgb * baseSpecular);
-    writeForwardColor(vec4(lit * ShadowCascadeTint(), alpha));
+    return vec4(lit * ShadowCascadeTint(), alpha);
 }

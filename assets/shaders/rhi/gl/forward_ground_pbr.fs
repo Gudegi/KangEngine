@@ -86,7 +86,7 @@ float attenuation(float distanceToLight, float range) {
 
 #import "rect_lighting.glsl"
 
-void main() {
+vec4 shadeForward() {
     vec2 uv = TexCoord * max(groundFactors.w, 0.0001);
     float gridMask = groundFactors.x > 0.5
         ? gridAA(uv, clamp(gridFactors.x, 0.0001, 0.49)) : 0.0;
@@ -125,6 +125,6 @@ void main() {
     }
     direct += evaluateRectLights(N, V, FragPos, albedo, metallic, roughness);
     vec3 gridEmission = gridColor.rgb * gridFactors.y * gridMask;
-    writeForwardColor(vec4((lights.ambient.rgb * albedo + direct + gridEmission) *
-                    ShadowCascadeTint(), base.a));
+    return vec4((lights.ambient.rgb * albedo + direct + gridEmission) *
+                ShadowCascadeTint(), base.a);
 }

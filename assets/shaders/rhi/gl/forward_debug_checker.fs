@@ -47,7 +47,7 @@ float checker(vec2 uv) {
     return 0.5 - 0.5 * i.x * i.y;
 }
 
-void main() {
+vec4 shadeForward() {
     float fine = grid(TexCoord * 200.0, 0.025);
     float coarse = grid(TexCoord * 20.0, 0.02);
     float check = checker(TexCoord * 20.0);
@@ -73,5 +73,5 @@ void main() {
     float debugShadow = shadow * 0.6;
     vec3 lit = lights.ambient.rgb * albedo +
                (1.0 - debugShadow) * (diffuse + specular);
-    writeForwardColor(vec4(lit * ShadowCascadeTint(), vColor.a));
+    return vec4(lit * ShadowCascadeTint(), vColor.a);
 }
