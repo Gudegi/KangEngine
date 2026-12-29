@@ -1273,9 +1273,10 @@ void bind_physics(py::module& m) {
         .def("_create_touch_batch", [](const PhysicsWorld& world,
                                        const std::vector<Articulation*>& robots,
                                        const std::vector<int>& bodies,
-                                       const std::vector<std::array<float, 4>>& spheres) {
-            return ArticulationTouchBatch(world, robots, bodies, spheres);
-        })
+                                       const std::vector<std::array<float, 4>>& regions,
+                                       const std::vector<ArticulationTouchBatch::PadDesc>& pads) {
+            return ArticulationTouchBatch(world, robots, bodies, regions, pads);
+        }, py::arg("robots"), py::arg("bodies"), py::arg("regions"), py::arg("pads") = py::tuple())
         .def_property_readonly("_contact_dt", &PhysicsWorld::contactDt)
         .def_property_readonly(
             "_contact_revision",
