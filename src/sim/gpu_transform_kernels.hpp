@@ -50,8 +50,8 @@ void launchRigidStateToMappedMat4CUDA(
     const std::vector<std::array<float, 16>>& localTransforms,
     const std::vector<GpuArrayView>& mappedTransforms);
 
-// Gather selected articulation rows into link-major renderer transforms:
-// [articulation, link, 13] -> [link, selected_articulation, 4, 4].
+// [articulation, link, 13] -> [part, selected_articulation, 4, 4].
+// linkCount counts output parts. Their physical link indices may repeat.
 void launchArticulationLinkStateToMat4CUDA(
     const GpuArrayView& articulationLinkState,
     const GpuArrayView& articulationRows, const GpuArrayView& linkIndices,

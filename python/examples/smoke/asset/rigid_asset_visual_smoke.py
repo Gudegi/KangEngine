@@ -25,6 +25,8 @@ from kangengine.visual.sim import world_visualizer
 @contextmanager
 def _direct_cuda_sync():
     with (
+        # Exercise mapped compound transforms even with this tiny fixture.
+        patch("kangengine.visual._transform_output._DIRECT_MIN_ENVS", 1),
         patch.object(
             RigidQueryMixin,
             "get_root_pose",
@@ -49,6 +51,7 @@ def _mapped_transform_readback():
 
         # Inspect the actual mapped VBO before unmapping invalidates its pointer.
         for output in mapped:
+            assert output.memory_type == ke.physics.SimMemoryType.OPENGL_BUFFER
             borrowed = ke.physics.GpuArrayView()
             borrowed.memory_type = ke.physics.SimMemoryType.CUDA_DEVICE
             for name in (
@@ -557,6 +560,12 @@ def _textured_articulation(device):
                 visual.body_id_from_render_handle(handle)
                 for handle in visual.body_handles
             ] == [0, 0, 1, 1]
+            if device == "cuda":
+                # Two materials on each link share its pose in the staged output.
+                matrices = visual._backend._output.host
+                assert matrices.is_pinned() and matrices.shape == (4, 1, 4, 4)
+                torch.testing.assert_close(matrices[::2], matrices[1::2], atol=0., rtol=0.)
+                assert not torch.equal(matrices[0], matrices[2])
             app.draw_frame()
             before = np.asarray(app.read_rgb_pixels(True)).copy()
             red = before[..., 0].astype(float)

@@ -1,14 +1,74 @@
-"""Submit Newton model shapes in one CUDA batch to the native renderer."""
+"""Batch Newton model transforms for the native renderer."""
 
 from __future__ import annotations
 
+from collections import defaultdict
+
 import numpy as np
 
-from ...visual._transform_output import TransformOutput, transform_stream
+from ...visual._transform_output import (
+    TransformOutput,
+    mapped_transform_buffers,
+    transform_stream,
+    use_mapped_transforms,
+)
 from ._dependency import load_shape_transform_kernel, load_warp
-from .buffers import _write_transform_matrices
+from .buffers import _write_glm_matrix, _write_transform_matrices
 
 wp = load_warp()
+
+# Pass addresses by value like the PhysX articulation kernel. Larger groups
+# need several launches, but still share one CUDA/GL map and unmap.
+_PARTS_PER_LAUNCH = 128
+_PartOffsets = wp.types.vector(_PARTS_PER_LAUNCH, wp.int32)
+_PartPointers = wp.types.vector(_PARTS_PER_LAUNCH, wp.uint64)
+
+
+@wp.kernel(enable_backward=False)
+def _write_mapped_matrices(
+    world: wp.array[wp.transform],
+    scales: wp.array[wp.vec3],
+    offsets: _PartOffsets,
+    pointers: _PartPointers,
+    count: int,
+):
+    part, row = wp.tid()
+    src = offsets[part] + row
+    matrices = wp.array(ptr=pointers[part], shape=(count, 16), dtype=wp.float32)
+    _write_glm_matrix(world[src], scales[src], matrices, row)
+
+
+class _MappedBatch:
+    """Map all visible meshes together, then launch rectangular Warp grids."""
+
+    def __init__(self, handles, counts, groups, world, scales):
+        self.handles = handles
+        self.count = counts[0] if len(groups) == 1 else counts
+        self._launches = []
+        for count, parts in groups.items():
+            for first in range(0, len(parts), _PARTS_PER_LAUNCH):
+                chunk = parts[first:first + _PARTS_PER_LAUNCH]
+                offsets = _PartOffsets()
+                for i, (_, start) in enumerate(chunk):
+                    offsets[i] = start
+                pointers = _PartPointers()
+                command = wp.launch(
+                    _write_mapped_matrices, dim=(len(chunk), count),
+                    inputs=[world, scales, offsets, pointers, count],
+                    device=world.device, record_tape=False, record_cmd=True,
+                )
+                # Warp groups by size, while the mapped views stay in renderer order.
+                self._launches.append((tuple(idx for idx, _ in chunk), pointers, command))
+
+    def submit(self, renderer, stream):
+        with mapped_transform_buffers(
+            renderer, self.handles, self.count, stream.device.ordinal, stream.cuda_stream or 0
+        ) as mapped:
+            # Warp retains the argument storage. Refresh every borrowed address before replay.
+            for ids, pointers, command in self._launches:
+                for i, idx in enumerate(ids):
+                    pointers[i] = mapped[idx].ptr
+                command.launch(stream=stream)
 
 
 @wp.kernel(enable_backward=False)
@@ -78,16 +138,29 @@ class ShapeBatch:
         total = len(self._shape_ids)
         self._world = wp.empty(total, dtype=wp.transform, device=device)
         self._scales = wp.empty(total, dtype=wp.vec3, device=device)
-        self.output = TransformOutput(viewer.app, handles, counts, device.ordinal)
-        self._matrices = wp.from_torch(self.output.transforms.view(total, 16), dtype=wp.float32)
+
+        # World filtering rebuilds the batch. Meshes may have several rows per world.
+        direct = use_mapped_transforms(viewer.app, viewer._get_render_world_count())
+        groups = defaultdict(list) if direct else None
+        self.output = None
+        if groups is None:
+            self.output = TransformOutput(viewer.app, handles, counts, device.ordinal, stage_on_host=True)
+            self._matrices = wp.from_torch(self.output.transforms.view(total, 16), dtype=wp.float32)
+
         start = 0
-        for (shapes, _), part in zip(self._batches, self.output.parts):
-            stop = start + len(part)
+        for i, (shapes, _) in enumerate(self._batches):
+            count = counts[i]
+            stop = start + count
             wp.copy(self._scales, shapes.scales, dest_offset=start)
             shapes.world_xforms = self._world[start:stop]
             shapes.scales = self._scales[start:stop]
-            viewer._instances[shapes.name].transform_buffer = part
+            if groups is not None:
+                # Group only the destinations. Keep Newton's packed rows and camera IDs in order.
+                groups[count].append((i, start))
+            viewer._instances[shapes.name].transform_buffer = None if self.output is None else self.output.parts[i]
             start = stop
+        if groups is not None:
+            self._mapped = _MappedBatch(handles, counts, groups, self._world, self._scales)
 
         # Appearance is setup metadata unless the viewer opts into CUDA readback.
         if self._live_appearance:
@@ -140,12 +213,15 @@ class ShapeBatch:
                     viewer.world_offsets, viewer.layer.xform, self._shape_ids],
             outputs=[self._world], device=model.device, record_tape=False,
         )
-        _write_transform_matrices(self._world, self._scales, self._matrices)
-        self.output.submit(self._renderer, self._producer, None, viewer._frame_version)
+        if self.output is None:
+            self._mapped.submit(self._renderer, stream)
+        else:
+            _write_transform_matrices(self._world, self._scales, self._matrices)
+            self.output.submit(self._renderer.set_renderable_external_buffer, self._producer, None, viewer._frame_version)
 
         if self._live_appearance:
-            # WebGPU has already completed the flag copy with the matrix download.
-            if self.output.host is None:
+            # Host staging has already completed the flag copy with the matrix download.
+            if self.output is None:
                 wp.synchronize_stream(stream)
             changed = self._flag_host[0]
             if changed:

@@ -3,7 +3,7 @@
 This guide describes the Linux/NVIDIA GPU contract for
 `ke.sim.KangSimWorld`. Start with [Simulation](../simulation/INDEX.md) for the
 normal CPU/GPU workflow. Use this page when working with Torch CUDA tensors,
-GPU contact sensors, or CUDA/OpenGL visualization.
+GPU contact sensors, or visualization on OpenGL and WebGPU.
 
 Build requirements, including PhysX 5.8 and CUDA 13 compatibility, are in
 [Build from Source](BUILD_FROM_SOURCE.md).
@@ -19,7 +19,7 @@ The important differences from CPU simulation are:
 | Tensor device | CPU | CUDA device used by PhysX |
 | Adding objects | Before or during setup | Before `world.init_gpu_system()` |
 | Cross-device copies | Caller controlled | Rejected |
-| Renderer sync | SceneGraph or CPU `ExternalBuffer` | CUDA/OpenGL `ExternalBuffer` interop |
+| Renderer sync | SceneGraph or CPU `ExternalBuffer` | Automatic with `SimWorldVisualizer.sync()` |
 
 Typical high-throughput frame:
 
@@ -416,42 +416,29 @@ points, controlled by `GpuPhysicsConfig.max_contact_pairs` and
 
 ## GPU visualization
 
-Enable the GPU visualization backend through `SimWorldVisualizer.add(...)`.
-For each visual batch it:
+Register each rigid body or articulation batch with `SimWorldVisualizer.add()`.
+Call `visualizer.sync()` after stepping or resetting the simulation and before
+drawing the viewport or capturing cameras. You can keep `refresh=False`.
 
-1. Fetches the required PhysX GPU mirror.
-2. Maps the renderer transform buffers.
-3. Runs CUDA gather/conversion kernels.
-4. Unmaps once before drawing.
+The visualizer handles transfers automatically. WebGPU and smaller OpenGL
+batches copy display transforms through the CPU. Simulation state, controls
+and resets stay on the GPU.
 
-The path does not read transforms through the CPU, recreate
-`ExternalBufferDesc` every frame, or allocate an intermediate Torch Mat4
-tensor.
+If you read raw PhysX link data yourself, use PhysX link indices. On branched
+articulations, these can differ from the body order in the MJCF file.
 
-<details>
-<summary>CUDA/OpenGL and articulation link-order details</summary>
+## Examples
 
-The OpenGL backend maps all link VBOs for an articulation batch in one CUDA
-interop transaction. It runs a fused link-major transform kernel and unmaps the
-resources before draw; mapped CUDA pointers are never retained afterward.
-
-PhysX Direct GPU link blocks use breadth-first indices from
-`PxArticulationLink::getLinkIndex()`. These may differ from MJCF or
-`ArticulationVisual` body order. The visual backend therefore applies an
-explicit visual-link to PhysX-link permutation. Directly indexing the GPU block
-with a visual body id is incorrect for branched articulations.
-
-</details>
-
-## Examples and validation
-
-- `python/examples/sim_gpu_root_state_batch.py`: high-level batched root state
-- `python/examples/sim_gpu_mixed_batch.py`: Torch CUDA articulation control
-- `python/examples/smoke/physics/physics_gpu_system_smoke.py`: low-level buffer contract
-
-Run the GPU validation suites:
+Run a headless example that resets selected rigid bodies and reads their
+states as Torch CUDA tensors.
 
 ```bash
-make validate_physx_gpu
-make validate_physx_gpu_cpp
+python python/examples/sim_gpu_root_state_batch.py
+```
+
+The mixed example shows rigid bodies and articulated robots in the same viewer.
+Press Enter to play or pause.
+
+```bash
+python python/examples/sim_gpu_mixed_batch.py --viewer
 ```

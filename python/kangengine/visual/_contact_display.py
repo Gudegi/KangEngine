@@ -4,7 +4,7 @@ import torch
 
 from .._core import _ke
 from ..render import TransformSource
-from ..utils import to_external_transform_desc
+from ._transform_output import TransformOutput
 
 
 CONTACT_COLORS = {
@@ -110,13 +110,13 @@ class ContactDisplay:
         matrices = batch["matrices"]
         if matrices is None or len(matrices) < count or matrices.device != device:
             capacity = max(16, 1 << (count - 1).bit_length())
-            batch["matrices"] = torch.zeros(
-                (capacity, 4, 4), dtype=torch.float32, device=device
-            )
             if device.type == "cuda":
-                batch["descriptor"], batch["owner"] = to_external_transform_desc(
-                    batch["matrices"]
-                )
+                component = batch["view"].component
+                output = TransformOutput(self.app, (component,), capacity, device)
+                batch["output"] = output
+                batch["matrices"] = output.transforms[0]
+            else:
+                batch["matrices"] = torch.empty((capacity, 4, 4), dtype=torch.float32, device=device)
             batch["set_color"] = True
         return batch
 
@@ -239,12 +239,7 @@ class ContactDisplay:
         for name, batch in batches:
             component = batch["view"].component
             if batch["matrices"].is_cuda:
-                desc = batch["descriptor"]
-                view = desc.view
-                view.version = self.version
-                view.ready_event_handle = self.ready.cuda_event
-                desc.view = view
-                system.set_external_buffer(component, desc)
+                batch["output"].submit(system.set_external_buffer, self.stream, self.ready, self.version)
             else:
                 system.update_instances(component, batch["matrices"].numpy())
             if batch.pop("set_color", False):

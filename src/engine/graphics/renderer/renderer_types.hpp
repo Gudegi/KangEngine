@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <functional>
 #include <utility>
+#include <variant>
+#include <vector>
 
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
@@ -27,6 +29,9 @@ class Prim;
 // Removed batches invalidate their handles; released slots may be reused.
 using RenderableHandle = uint32_t;
 static constexpr RenderableHandle InvalidHandle = ~0u;
+
+// A common row count, or one count per renderable in mapping order.
+using TransformCounts = std::variant<int, std::vector<int>>;
 
 // Lightweight RHI escape hatch for examples and renderer experiments. Hooks
 // only record draw commands; create pipelines and resources outside callbacks.

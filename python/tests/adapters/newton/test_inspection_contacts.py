@@ -18,19 +18,22 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _app():
+def _app(backend=None):
     app = ke.App()
     app.initialize(
         width=128,
         height=128,
         headless=True,
+        graphics_backend_type=backend,
         renderer=os.environ.get("KANGENGINE_TEST_RENDERER", "native"),
     )
     return app
 
 
-@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
-def test_contact_geometry_force_and_off(device):
+@pytest.mark.parametrize(
+    "device,backend", [("cpu", None), ("cuda:0", None), ("cuda:0", ke.render.BackendType.WEBGPU)]
+)
+def test_contact_geometry_force_and_off(device, backend):
     builder = newton.ModelBuilder()
     builder.add_ground_plane()
     body = builder.add_body()
@@ -46,8 +49,9 @@ def test_contact_geometry_force_and_off(device):
     contacts.rigid_contact_point1.assign([[0, 0, -0.1], [1, 0, 0.1]])
     contacts.rigid_contact_normal.assign([[0, 0, 1], [0, 0, 1]])
     contacts.force.assign([[0, 0, -12, 0, 0, 0], [0, 0, 0, 0, 0, 0]])
-    app = _app()
-    visualizer = NewtonVisualizer(app)
+    app = _app(backend)
+    webgpu = backend == ke.render.BackendType.WEBGPU
+    visualizer = NewtonVisualizer(app, allow_cuda_readback=webgpu)
     try:
         visualizer.set_model(model)
         inspector = app.physics_inspector
@@ -59,6 +63,8 @@ def test_contact_geometry_force_and_off(device):
             visualizer.log_contacts(contacts, state)
             app.draw_frame()
         assert source._contact_buffers is None
+        if webgpu:
+            inspector.set_dynamic_visible(True)
         inspector.set_contacts_visible(True)
         values, _ = source.contact_data(velocities=True)
         rows = values.cpu().numpy() if isinstance(values, torch.Tensor) else values

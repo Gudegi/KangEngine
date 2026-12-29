@@ -16,7 +16,12 @@ import numpy as np
 from ..._core import _ke
 from ... import render as render_api
 from ...utils.math import quat_xyzw_to_wxyz
-from .._transform_output import TransformOutput, transform_stream
+from .._transform_output import (
+    TransformOutput,
+    mapped_transform_buffers,
+    transform_stream,
+    use_mapped_transforms,
+)
 from ..articulation_visual import ArticulationVisualAsset
 from ..rigid_visual import RigidVisual
 from ..utils import (
@@ -274,16 +279,10 @@ class RigidGPUExternalBackend(_RigidExternalBackend):
                 self._groups, self._row_tensors, self._rows, self._local_transforms
             ):
                 indices.record_stream(stream)
-                handles = visual.body_handles
-                mapped = renderer.map_renderable_cuda_transform_buffers(
-                    handles, len(indices), self.device_id, stream.cuda_stream
-                )
-                try:
+                with mapped_transform_buffers(
+                    renderer, visual.body_handles, len(indices), self.device_id, stream.cuda_stream
+                ) as mapped:
                     _ke.rigid_state_to_mapped_mat4_cuda(state, rows, local, mapped)
-                finally:
-                    renderer.unmap_renderable_cuda_transform_buffers(
-                        handles, self.device_id, stream.cuda_stream
-                    )
         finally:
             # The next physics fetch must wait until these borrowed poses are consumed.
             transform_stream(state.stream_handle, self.device_id).wait_stream(stream)
@@ -301,12 +300,7 @@ class RigidGPUExternalBackend(_RigidExternalBackend):
 
 
 class RigidGPUTransformBufferBackend(RigidGPUExternalBackend):
-    """Build display transforms from CUDA rigid-body state.
-
-    GPU refers to the physics source. Renderers accepting CUDA buffers consume
-    the transforms directly; WebGPU requires CPU readback and re-upload.
-    Direct writes into mapped OpenGL buffers use RigidGPUExternalBackend.
-    """
+    """Publish CUDA rigid transforms through staged or external renderer buffers."""
 
     def __init__(self, *args, **kwargs):
         import torch
@@ -320,7 +314,10 @@ class RigidGPUTransformBufferBackend(RigidGPUExternalBackend):
         self._outputs = []
         self._output_views = []
         for rows, visual in self._groups:
-            output = TransformOutput(self.app, visual.body_handles, len(rows), self.device_id)
+            output = TransformOutput(
+                self.app, visual.body_handles, len(rows), self.device_id,
+                stage_on_host=self.app.render_backend == "native",
+            )
             self._outputs.append(output)
             if output.host is None:
                 self._output_views.append([desc.view for desc in output.descriptors])
@@ -345,7 +342,7 @@ class RigidGPUTransformBufferBackend(RigidGPUExternalBackend):
         self._version += 1
         renderer = self.app.get_renderer()
         for output in self._outputs:
-            output.submit(renderer, self._stream, self._ready, self._version)
+            output.submit(renderer.set_renderable_external_buffer, self._stream, self._ready, self._version)
         return self
 
     def release(self):
@@ -575,25 +572,14 @@ class ArticulationGPUExternalBackend(_VisualLifetime):
         gpu_system = self.world.gpu_system
         gpu_system.fetch_articulation_link_pose()
         link_view = gpu_system.articulation_link_data()
-        renderer = self.app.get_renderer()
-        mapped = renderer.map_renderable_cuda_transform_buffers(
-            self.body_handles,
-            self.num_envs,
-            self.device_id,
-            self.stream_handle,
-        )
-        try:
+        with mapped_transform_buffers(
+            self.app.get_renderer(), self.body_handles, self.num_envs, self.device_id, self.stream_handle
+        ) as mapped:
             _ke.articulation_link_state_to_mapped_mat4_cuda(
                 link_view,
                 self._rows,
                 self._link_indices,
                 mapped,
-            )
-        finally:
-            renderer.unmap_renderable_cuda_transform_buffers(
-                self.body_handles,
-                self.device_id,
-                self.stream_handle,
             )
         return self
 
@@ -644,12 +630,7 @@ class ArticulationGPUExternalBackend(_VisualLifetime):
 
 
 class ArticulationGPUTransformBufferBackend(ArticulationGPUExternalBackend):
-    """Build display transforms from CUDA articulation state.
-
-    GPU refers to the physics source. Renderers accepting CUDA buffers consume
-    the transforms directly; WebGPU requires CPU readback and re-upload.
-    Direct writes into mapped OpenGL buffers use ArticulationGPUExternalBackend.
-    """
+    """Publish CUDA link transforms through staged or external renderer buffers."""
 
     def __init__(self, *args, **kwargs):
         import torch
@@ -657,12 +638,13 @@ class ArticulationGPUTransformBufferBackend(ArticulationGPUExternalBackend):
         from ...utils import to_gpu_array_view
 
         super().__init__(*args, **kwargs)
-        # The gather kernel and the WebGPU staging copy must use the same stream.
+        # The gather kernel and the staging copy must use the same stream.
         self._stream = torch.cuda.current_stream(self.device_id)
         self._ready = torch.cuda.Event()
         self._version = 0
         self._output = TransformOutput(
             self.app, self.body_handles, self.num_envs, self.device_id,
+            stage_on_host=self.app.render_backend == "native",
         )
         self._transform_view = to_gpu_array_view(self._output.transforms)
 
@@ -682,7 +664,8 @@ class ArticulationGPUTransformBufferBackend(ArticulationGPUExternalBackend):
         transform_stream(link_view.stream_handle, self.device_id).wait_event(self._ready)
 
         self._version += 1
-        self._output.submit(self.app.get_renderer(), self._stream, self._ready, self._version)
+        set_buffer = self.app.get_renderer().set_renderable_external_buffer
+        self._output.submit(set_buffer, self._stream, self._ready, self._version)
         return self
 
     def release(self):
@@ -1031,10 +1014,7 @@ class SimWorldVisualizer:
         )
         backend_type = (
             ArticulationGPUExternalBackend
-            if (
-                self.app.render_backend == "native"
-                and self.app.graphics_backend_type != render_api.BackendType.WEBGPU
-            )
+            if use_mapped_transforms(self.app, len(env_ids))
             else ArticulationGPUTransformBufferBackend
         )
         backend = backend_type(
@@ -1171,12 +1151,13 @@ class SimWorldVisualizer:
                     transform_source=render_api.TransformSource.EXTERNAL_BUFFER,
                 )
                 groups.append((tuple(rows), visual))
-            backend_type = RigidGPUExternalBackend if use_gpu else RigidCPUExternalBackend
-            if use_gpu and (
-                self.app.render_backend != "native"
-                or self.app.graphics_backend_type == render_api.BackendType.WEBGPU
-            ):
-                backend_type = RigidGPUTransformBufferBackend
+            backend_type = RigidCPUExternalBackend
+            if use_gpu:
+                backend_type = (
+                    RigidGPUExternalBackend
+                    if use_mapped_transforms(self.app, len(env_ids))
+                    else RigidGPUTransformBufferBackend
+                )
             backend = backend_type(
                 self.app, self.world, obj_id, env_ids, prim_base_path, groups
             )

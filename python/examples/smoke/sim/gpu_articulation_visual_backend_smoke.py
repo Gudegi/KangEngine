@@ -11,7 +11,7 @@ import torch
 import kangengine as ke
 from kangengine.utils.batched_rotations import quat_xyzw_to_matrix
 
-from _visual_backend import buffer_identity, initialize_app, parse_renderer
+from _visual_backend import buffer_identity, initialize_app, parse_renderer, visual_transport
 
 
 MODEL = '''<mujoco><worldbody><body name="base" pos="0 0 1">
@@ -60,11 +60,12 @@ def main():
         for iteration in range(2):
             visualizer = ke.visual.sim.SimWorldVisualizer(app, world)
             stream = creation_stream if iteration else torch.cuda.default_stream()
-            with torch.cuda.stream(stream):
+            with torch.cuda.stream(stream), visual_transport(renderer, iteration) as buffered:
                 batch = visualizer.add(robots, path="/robots")
             backend = batch._backend
             assert batch.body_handles
-            if renderer != "native":
+            assert hasattr(backend, "_output") == buffered
+            if buffered:
                 buffers = buffer_identity(backend._output)
                 assert backend._stream.cuda_stream == backend._transform_view.stream_handle
 
@@ -99,14 +100,15 @@ def main():
             if cuda_depth is not None:
                 np.testing.assert_array_equal(cuda_depth.cpu().numpy(), depth)
 
-            if renderer != "native":
+            if buffered:
                 assert buffers == buffer_identity(backend._output)
                 state = world.gpu_system.articulation_link_data().torch()
                 rows = [world.articulation_gpu_row(i, 0) for i in batch.env_ids]
                 links = backend._link_indices_tensor.long()
                 selected = state[rows][:, links].transpose(0, 1)
                 matrices = backend._output.transforms
-                if renderer == "webgpu":
+                if renderer != "ovrtx":
+                    assert backend._output.host.is_pinned()
                     torch.testing.assert_close(backend._output.host, matrices.cpu(), atol=0., rtol=0.)
                 torch.testing.assert_close(matrices[:, :, 3, :3], selected[:, :, :3])
                 expected_rotation = quat_xyzw_to_matrix(selected[:, :, 3:7]).transpose(-1, -2)

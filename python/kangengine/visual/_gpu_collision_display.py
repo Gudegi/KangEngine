@@ -5,8 +5,8 @@ import torch
 
 from .._core import _ke
 from ..render import TransformSource
-from ..utils import to_external_transform_desc
 from ..utils.batched_rotations import quat_xyzw_to_matrix
+from ._transform_output import TransformOutput
 
 
 def _edge_mesh(points):
@@ -78,12 +78,17 @@ class GPUCollisionDisplay:
                 view.set_casts_shadow(False)
                 view.prim.set_pickable(False)
                 ids = torch.tensor(body_ids, device=device, dtype=torch.long)
-                matrices = torch.zeros(
-                    (len(body_ids), 4, 4), dtype=torch.float32, device=device
-                )
-                matrices[:, 3, 3] = 1
-                desc, owner = to_external_transform_desc(matrices)
-                self.groups.append((view, ids, body_ids, matrices, desc, owner))
+                self.groups.append((view, ids, body_ids))
+
+            # Pack all shapes for one WebGPU staging copy per pose update.
+            if self.groups:
+                counts = [len(ids) for _, ids, _ in self.groups]
+                components = [view.component for view, _, _ in self.groups]
+                self.output = TransformOutput(app, components, counts, device)
+                self.output.transforms.zero_()
+                self.output.transforms[:, 3, 3] = 1
+                self.matrices = (self.output.parts if self.output.host is None
+                                 else self.output.transforms.split(counts))
         except Exception:
             self.release()
             raise
@@ -96,7 +101,7 @@ class GPUCollisionDisplay:
     def _update_colors(self):
         green = _ke.ColorLibrary.get(_ke.ColorType.GREEN)
         yellow = _ke.ColorLibrary.get(_ke.ColorType.YELLOW)
-        for view, ids, body_ids, matrices, desc, owner in self.groups:
+        for view, _, body_ids in self.groups:
             colors = np.tile([green.r, green.g, green.b, 1], (len(body_ids), 1)).astype(
                 np.float32
             )
@@ -112,12 +117,14 @@ class GPUCollisionDisplay:
             )
 
     def sync(self, poses, valid):
+        if not self.groups:
+            return
         self.version += 1
         caller_stream = torch.cuda.current_stream(poses.device)
         if self.stream != caller_stream:
             self.stream.wait_stream(caller_stream)
         with torch.cuda.stream(self.stream):
-            for view, ids, body_ids, matrices, desc, owner in self.groups:
+            for (_, ids, body_ids), matrices in zip(self.groups, self.matrices):
                 selected = poses[ids]
                 matrices[:, :3, :3] = quat_xyzw_to_matrix(selected[:, 3:]).transpose(
                     1, 2
@@ -134,12 +141,8 @@ class GPUCollisionDisplay:
         if caller_stream != self.stream:
             caller_stream.wait_event(self.ready)
 
-        for view, ids, body_ids, matrices, desc, owner in self.groups:
-            data = desc.view
-            data.version = self.version
-            data.ready_event_handle = self.ready.cuda_event
-            desc.view = data
-            self.app.get_scene_render_system().set_external_buffer(view.component, desc)
+        set_buffer = self.app.get_scene_render_system().set_external_buffer
+        self.output.submit(set_buffer, self.stream, self.ready, self.version)
         if self.version == 1:
             self._update_colors()
 
@@ -148,3 +151,4 @@ class GPUCollisionDisplay:
         for view, *_ in self.groups:
             view.remove()
         self.groups.clear()
+        self.output = self.matrices = None

@@ -12,18 +12,15 @@ from ._dependency import load_warp
 wp = load_warp()
 
 
-@wp.kernel
-def _transform_to_glm_kernel(
-    xforms: wp.array(dtype=wp.transform),
-    scales: wp.array(dtype=wp.vec3),
-    scale_count: int,
+@wp.func
+def _write_glm_matrix(
+    transform: wp.transform,
+    scale: wp.vec3,
     matrices: wp.array2d(dtype=float),
+    idx: int,
 ):
-    idx = wp.tid()
-    transform = xforms[idx]
     position = wp.transform_get_translation(transform)
     rotation = wp.normalize(wp.transform_get_rotation(transform))
-    scale = scales[0] if scale_count == 1 else scales[idx]
     x = rotation[0]
     y = rotation[1]
     z = rotation[2]
@@ -48,6 +45,17 @@ def _transform_to_glm_kernel(
     matrices[idx, 13] = position[1]
     matrices[idx, 14] = position[2]
     matrices[idx, 15] = 1.0
+
+
+@wp.kernel
+def _transform_to_glm_kernel(
+    xforms: wp.array(dtype=wp.transform),
+    scales: wp.array(dtype=wp.vec3),
+    scale_count: int,
+    matrices: wp.array2d(dtype=float),
+):
+    idx = wp.tid()
+    _write_glm_matrix(xforms[idx], scales[0] if scale_count == 1 else scales[idx], matrices, idx)
 
 
 def to_numpy(value, *, name: str, allow_cuda_readback: bool = False) -> np.ndarray:

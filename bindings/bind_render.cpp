@@ -770,11 +770,13 @@ void bind_render(py::module& m) {
              &Renderer::mapRenderableCudaTransformBuffers, py::arg("handles"),
              py::arg("count"), py::arg("device_id"),
              py::arg("stream_handle") = 0,
-             "Map multiple renderable transform VBOs for direct CUDA writes.")
+             "Map unique OpenGL handles for CUDA writes. Pass one instance count or one per handle. "
+             "Each view has shape (count, 4, 4). Use its address only until unmap.")
         .def("unmap_renderable_cuda_transform_buffers",
              &Renderer::unmapRenderableCudaTransformBuffers, py::arg("handles"),
              py::arg("device_id"), py::arg("stream_handle") = 0,
-             "Unmap transform VBOs after direct CUDA writes.")
+             "After issuing writes on the mapping stream, unmap with the same handles, "
+             "device and stream before drawing.")
         .def("set_renderable_double_sided", &Renderer::setRenderableDoubleSided,
              py::arg("handle"), py::arg("enabled") = true,
              "Enable or disable double-sided rendering for a renderable.")

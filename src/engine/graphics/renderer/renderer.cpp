@@ -775,8 +775,8 @@ void Renderer::setRenderableExternalBuffer(RenderableHandle handle,
 }
 
 std::vector<Sim::GpuArrayView> Renderer::mapRenderableCudaTransformBuffers(
-    const std::vector<RenderableHandle>& handles, int count, int deviceId,
-    uint64_t streamHandle) {
+    const std::vector<RenderableHandle>& handles, const TransformCounts& count,
+    int deviceId, uint64_t streamHandle) {
     return native().rasterizer().mapRenderableCudaTransformBuffers(
         handles, count, deviceId, streamHandle);
 }

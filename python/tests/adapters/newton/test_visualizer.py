@@ -1,7 +1,7 @@
 """Check embedded and standalone Newton render ownership."""
 
 import os
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import kangengine as ke
 import newton
@@ -242,6 +242,55 @@ def test_inspector_colliders_com_and_state_swap(device):
         app.close()
 
 
+@pytest.mark.parametrize("mixed", [False, True])
+def test_mapped_batch_refreshes_addresses_across_launches(mixed):
+    """Map once even when the mesh count exceeds one kernel argument table."""
+    from kangengine.adapters.newton.shape_batch import _MappedBatch, _PARTS_PER_LAUNCH
+
+    counts = [1] * (_PARTS_PER_LAUNCH + 1)
+    if mixed:
+        counts.insert(1, 3)
+    n = sum(counts)
+    poses = np.zeros((n, 7), dtype=np.float32)
+    poses[:, 0] = np.arange(n)
+    poses[:, 6] = 1.
+    world = wp.array(poses, dtype=wp.transform, device="cuda:0")
+    scales = wp.full(n, value=wp.vec3(1.), dtype=wp.vec3, device=world.device)
+    # Reverse the source ranges to expose any confusion between group and handle order.
+    parts = {}
+    starts = []
+    expected = []
+    first = 0
+    for idx, count in enumerate(counts):
+        starts.append(first)
+        source = n - first - count
+        parts.setdefault(count, []).append((idx, source))
+        expected.extend(range(source, source + count))
+        first += count
+    group = _MappedBatch(list(range(len(counts))), counts, parts, world, scales)
+    stream = wp.get_stream(world.device)
+    renderer = Mock()
+    targets = [wp.zeros((n, 16), dtype=wp.float32, device=world.device) for _ in range(2)]
+    for target in targets:
+        renderer.map_renderable_cuda_transform_buffers.return_value = [target[i] for i in starts]
+        group.submit(renderer, stream)
+        np.testing.assert_array_equal(target.numpy()[:, 12], expected)
+    assert renderer.map_renderable_cuda_transform_buffers.call_count == 2
+    renderer.map_renderable_cuda_transform_buffers.assert_called_with(
+        group.handles, counts if mixed else 1, world.device.ordinal, stream.cuda_stream or 0
+    )
+    assert renderer.unmap_renderable_cuda_transform_buffers.call_count == 2
+
+    # Failed writes must return the entire group to OpenGL on the same stream.
+    renderer.reset_mock()
+    with patch.object(wp.Launch, "launch", side_effect=[None, RuntimeError("launch failed")]):
+        with pytest.raises(RuntimeError, match="launch failed"):
+            group.submit(renderer, stream)
+    renderer.unmap_renderable_cuda_transform_buffers.assert_called_once_with(
+        group.handles, world.device.ordinal, stream.cuda_stream or 0
+    )
+
+
 @pytest.mark.parametrize("backend", [ke.render.BackendType.OPENGL, ke.render.BackendType.WEBGPU])
 def test_cuda_shape_batch_updates_and_storage(backend):
     """Refresh mixed mesh counts, live appearance and world filters on a reused batch."""
@@ -252,8 +301,12 @@ def test_cuda_shape_batch_updates_and_storage(backend):
         world.add_shape_sphere(
             body, radius=0.25, xform=wp.transform(wp.vec3(x, 0., 0.), wp.quat_identity()),
         )
+    world.add_shape_capsule(
+        body, radius=0.2, half_height=0.3, xform=wp.transform(wp.vec3(0., 1., 0.), wp.quat_identity()),
+    )
     builder = newton.ModelBuilder()
-    builder.replicate(world, world_count=2)
+    # Each world contributes two sphere rows. Select the path by world count.
+    builder.replicate(world, world_count=512)
     model = builder.finalize(device="cuda:0")
     state = model.state()
     app = ke.App()
@@ -272,18 +325,40 @@ def test_cuda_shape_batch_updates_and_storage(backend):
             visualizer.log_state(state)
             app.render_camera_batch(["/top", "/top"], env_ids=[0, 1], out=rgb, depth=depth, shadows=False)
 
-        with torch.inference_mode():
+        renderer_type = type(app.get_renderer())
+        map_buffers = renderer_type.map_renderable_cuda_transform_buffers
+        maps = []
+
+        def track_map(renderer, handles, count, device_id, stream_handle):
+            views = map_buffers(renderer, handles, count, device_id, stream_handle)
+            maps.append([tuple(view.shape) for view in views])
+            return views
+
+        with torch.inference_mode(), patch.object(renderer_type, "map_renderable_cuda_transform_buffers", track_map):
             capture()
         before = rgb.copy()
         assert np.all(depth[:, 32, 32] > 0.)
         packed = visualizer._shape_batch
         output = packed.output
-        assert sorted(desc.count for desc in output.descriptors) == [2, 4]
-        assert (output.host is None) == (backend == ke.render.BackendType.OPENGL)
-        descriptors = tuple(output.descriptors)
-        pointer = output.transforms.data_ptr()
-        boxes = next(batch for batch in visualizer._instances.values() if batch.count == 2)
-        spheres = next(batch for batch in visualizer._instances.values() if batch.count == 4)
+        if backend == ke.render.BackendType.OPENGL:
+            assert len(maps) == 1
+            assert maps[0] == [(len(shapes.xforms), 4, 4) for shapes, _ in packed._batches]
+            assert sorted(packed._mapped.count) == [512, 512, 1024]
+            renderer = app.get_renderer()
+            handles = packed._mapped.handles
+            with pytest.raises(ValueError, match="one count per handle"):
+                map_buffers(renderer, handles, [1], 0, 0)
+            with pytest.raises(ValueError, match="invalid CUDA transform count"):
+                map_buffers(renderer, handles, [1, 2, -1], 0, 0)
+            assert output is None
+        else:
+            assert not maps and output.host.is_pinned()
+            assert sorted(desc.count for desc in output.descriptors) == [512, 512, 1024]
+            descriptors = tuple(output.descriptors)
+            pointer = output.transforms.data_ptr()
+        boxes = next(batch for batch in visualizer._instances.values()
+                     if np.array_equal(batch.colors[0, :3], [0., 1., 0.]))
+        spheres = next(batch for batch in visualizer._instances.values() if batch.count == 1024)
         sphere_colors = spheres.colors
         with patch.object(packed, "_publish_appearance", side_effect=AssertionError("unchanged appearance")):
             capture()
@@ -313,23 +388,37 @@ def test_cuda_shape_batch_updates_and_storage(backend):
             state.body_q.assign(poses)
             capture()
         assert packed._producer.cuda_stream == default.cuda_stream
-        if output.host is not None:
+        assert visualizer._shape_batch is packed and packed.output is output
+        if output is not None:
+            assert output.transforms.data_ptr() == pointer
             torch.testing.assert_close(output.host, output.transforms.cpu(), atol=0., rtol=0.)
+            assert all(a is b and b.view.version == visualizer._frame_version
+                       for a, b in zip(descriptors, output.descriptors))
         assert boxes.view.component.alpha_mode == ke.render.AlphaMode.OPAQUE
         assert depth[0, 32, 32] > 0 and depth[1, 32, 32] == 0
-        assert visualizer._shape_batch is packed and output.transforms.data_ptr() == pointer
-        assert all(a is b and b.view.version == visualizer._frame_version
-                   for a, b in zip(descriptors, output.descriptors))
 
         visualizer.show_visual = False
         visualizer.show_collision = False
         capture()
         assert not depth.any()
         visualizer.show_visual = True
+        visualizer.set_visible_worlds(range(511))
+        maps.clear()
+        with patch.object(renderer_type, "map_renderable_cuda_transform_buffers", track_map):
+            capture()
+            staged = visualizer._shape_batch.output
+            assert not maps and staged.host.is_pinned()
+            assert sorted(desc.count for desc in staged.descriptors) == [511, 511, 1022]
+            capture()
+            assert visualizer._shape_batch.output is staged
+
         visualizer.set_visible_worlds([0])
-        capture()
+        maps.clear()
+        with patch.object(renderer_type, "map_renderable_cuda_transform_buffers", track_map):
+            capture()
         assert depth[0, 32, 32] > 0 and not depth[1].any()
-        assert sorted(desc.count for desc in visualizer._shape_batch.output.descriptors) == [1, 2]
+        assert not maps
+        assert sorted(desc.count for desc in visualizer._shape_batch.output.descriptors) == [1, 1, 2]
     finally:
         visualizer.release()
         app.close()

@@ -466,38 +466,64 @@ void Rasterizer::setRenderableExternalBuffer(RenderableHandle handle,
     _handleTable[handle]->setExternalBuffer(desc);
 }
 
-std::vector<Sim::GpuArrayView> Rasterizer::mapRenderableCudaTransformBuffers(
-    const std::vector<RenderableHandle>& handles, int count, int deviceId,
-    uint64_t streamHandle) {
-    std::vector<Backend::Buffer*> buffers;
-    buffers.reserve(handles.size());
-    for (auto handle : handles) {
+void Rasterizer::collectCudaBuffers(const std::vector<RenderableHandle>& handles) {
+    _cudaBuffers.resize(handles.size());
+    _cudaSlots.resize(_handleTable.size());
+    for (size_t i = 0; i < handles.size(); ++i) {
+        const auto handle = handles[i];
         if (handle >= _handleTable.size() || !_handleTable[handle])
-            throw std::out_of_range("invalid renderable handle for CUDA map");
-        auto* instancer = _handleTable[handle];
-        instancer->prepareDirectCudaTransforms(count);
-        buffers.push_back(instancer->transformBuffer());
+            throw std::out_of_range("invalid renderable handle for CUDA mapping");
+        // Only slots already visited in this batch can identify a duplicate.
+        auto& slot = _cudaSlots[handle];
+        if (slot < i && handles[slot] == handle)
+            throw std::invalid_argument("CUDA mapping requires unique renderable handles");
+        slot = i;
+        _cudaBuffers[i] = _handleTable[handle]->transformBuffer();
     }
-    std::vector<Sim::GpuArrayView> views;
-    if (!_graphicsDevice->mapCudaBuffers(
-            buffers, views, static_cast<size_t>(count), sizeof(glm::mat4),
-            deviceId, streamHandle))
-        throw std::runtime_error(
-            "graphics backend cannot map CUDA transform buffers");
+}
+
+std::vector<Sim::GpuArrayView> Rasterizer::mapRenderableCudaTransformBuffers(
+    const std::vector<RenderableHandle>& handles, const TransformCounts& count,
+    int deviceId, uint64_t streamHandle) {
+    const auto* counts = std::get_if<std::vector<int>>(&count);
+    if (counts && counts->size() != handles.size())
+        throw std::invalid_argument("CUDA mapping requires one count per handle");
+    std::vector<Sim::GpuArrayView> views(handles.size());
+    for (size_t i = 0; i < handles.size(); ++i) {
+        const int rows = counts ? (*counts)[i] : std::get<int>(count);
+        if (rows < 0 || rows > std::numeric_limits<int>::max() / 2)
+            throw std::invalid_argument("invalid CUDA transform count");
+        views[i].dtype = Sim::SimDType::Float32;
+        views[i].shape = {rows, 4, 4};
+        views[i].strides = {16, 4, 1};
+    }
+    collectCudaBuffers(handles);
+    // Only growing batches need temporary ownership. A failed map drops the
+    // replacements without publishing new instance counts or detaching CPU poses.
+    std::vector<MeshInstancer::InstanceBuffers> pending;
+    for (size_t i = 0; i < handles.size(); ++i) {
+        auto buffers = _handleTable[handles[i]]->prepareGpuTransforms(int(views[i].shape[0]));
+        if (buffers.transforms) {
+            if (pending.empty())
+                pending.resize(handles.size());
+            _cudaBuffers[i] = buffers.transforms.get();
+            pending[i] = std::move(buffers);
+        }
+    }
+    if (!_graphicsDevice->mapCudaBuffers(_cudaBuffers, views, deviceId, streamHandle))
+        throw std::runtime_error("graphics backend cannot map CUDA transform buffers");
+    for (size_t i = 0; i < handles.size(); ++i) {
+        auto buffers = pending.empty() ? MeshInstancer::InstanceBuffers{} : std::move(pending[i]);
+        _handleTable[handles[i]]->commitDirectCudaTransforms(int(views[i].shape[0]), std::move(buffers));
+    }
     return views;
 }
 
 void Rasterizer::unmapRenderableCudaTransformBuffers(
     const std::vector<RenderableHandle>& handles, int deviceId,
     uint64_t streamHandle) {
-    std::vector<Backend::Buffer*> buffers;
-    buffers.reserve(handles.size());
-    for (auto handle : handles) {
-        if (handle >= _handleTable.size() || !_handleTable[handle])
-            throw std::out_of_range("invalid renderable handle for CUDA unmap");
-        buffers.push_back(_handleTable[handle]->transformBuffer());
-    }
-    _graphicsDevice->unmapCudaBuffers(buffers, deviceId, streamHandle);
+    collectCudaBuffers(handles);
+    _graphicsDevice->unmapCudaBuffers(_cudaBuffers, deviceId, streamHandle);
 }
 
 void Rasterizer::setRenderableColors(RenderableHandle handle,

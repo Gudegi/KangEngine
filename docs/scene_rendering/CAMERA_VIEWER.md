@@ -241,18 +241,14 @@ if app.get_renderer().capabilities["view_environments"]:
     app.render_camera_batch(camera_paths=["/front", "/front"], env_ids=[1, 0], out=rgb)
 ```
 
-For Newton, call `visualizer.set_model(model, view_environments=True)` before
-logging the state. This snapshots each shape's world ID during setup. Keep
-shared and world-local shapes in separate instance batches. For cameras
+For Newton, call `visualizer.set_model(model, view_environments=True)` and
+keep shared and world-local shapes in separate instance batches. For cameras
 attached in physics coordinates, set `visualizer.set_world_offsets((0, 0, 0))`
-before logging the state.
+before logging the state. Log the current state after each solver buffer swap.
 
-For CUDA models the native Newton adapter batches the visible shapes. OpenGL
-uses device transforms directly. WebGPU requires `allow_cuda_readback=True`
-when creating `NewtonVisualizer` so it can stage the transforms on the CPU.
-Enable this option on either backend if the model's colors or opacities
-change during simulation. Otherwise CUDA appearance is read at setup.
-Log the current state after each solver buffer swap.
+For Newton CUDA models, pass `allow_cuda_readback=True` to `NewtonVisualizer`
+when using WebGPU or when colors or opacities change during simulation.
+OpenGL may copy display transforms through the CPU even with this option off.
 
 Each image includes the selected environment and all shared objects.
 With shadows enabled, only these objects cast shadows, including casters

@@ -1,6 +1,8 @@
 """Common setup for simulation visual backend checks."""
 
 import argparse
+from contextlib import contextmanager
+from unittest.mock import patch
 
 import kangengine as ke
 
@@ -23,6 +25,16 @@ def initialize_app(app, renderer, camera_z):
         camera = app.scene.define_prim("/top", ke.scene.PrimType.CAMERA)
         camera.set_local_translation(ke.Vec3(0, 0, camera_z))
         camera.add_camera_component().set_perspective(60, 0.1, 100)
+
+
+@contextmanager
+def visual_transport(renderer, iteration):
+    """Exercise both host staging and direct mapping on the same small GL scene."""
+    if renderer == "native" and iteration:
+        with patch("kangengine.visual._transform_output._DIRECT_MIN_ENVS", 1):
+            yield False
+    else:
+        yield True
 
 
 def buffer_identity(output):

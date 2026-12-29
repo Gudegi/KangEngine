@@ -13,18 +13,18 @@ inline void checkCudaInterop(cudaError_t result, const char* operation) {
         throw std::runtime_error(std::string(operation) + ": " + cudaGetErrorString(result));
 }
 
-class CudaImageDevice {
+class CudaInteropDevice {
   public:
-    explicit CudaImageDevice(int id) noexcept {
+    explicit CudaInteropDevice(int id) noexcept {
         int current;
         status = cudaGetDevice(&current);
-        if (status == cudaSuccess && current != id) {
+        if (status == cudaSuccess && id >= 0 && current != id) {
             status = cudaSetDevice(id);
             if (status == cudaSuccess)
                 _previous = current;
         }
     }
-    ~CudaImageDevice() {
+    ~CudaInteropDevice() {
         if (_previous >= 0)
             cudaSetDevice(_previous);
     }

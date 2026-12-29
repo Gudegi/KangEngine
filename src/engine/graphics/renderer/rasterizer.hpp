@@ -132,6 +132,9 @@ class Rasterizer : public RenderPipeline {
 
     std::map<InstancerKey, RenderableHandle> _handleMap;
     std::vector<MeshInstancer*> _handleTable;
+    std::vector<Backend::Buffer*> _cudaBuffers;
+    std::vector<size_t> _cudaSlots;
+    void collectCudaBuffers(const std::vector<RenderableHandle>& handles);
     std::vector<RenderableHandle> _freeHandles;
     size_t _nextBatchId = 1;
     struct PrimSourceRegistrations {
@@ -443,8 +446,8 @@ class Rasterizer : public RenderPipeline {
     void setRenderableExternalBuffer(RenderableHandle handle,
                                      const ExternalBufferDesc& desc);
     std::vector<Sim::GpuArrayView> mapRenderableCudaTransformBuffers(
-        const std::vector<RenderableHandle>& handles, int count, int deviceId,
-        uint64_t streamHandle);
+        const std::vector<RenderableHandle>& handles, const TransformCounts& count,
+        int deviceId, uint64_t streamHandle);
     void unmapRenderableCudaTransformBuffers(
         const std::vector<RenderableHandle>& handles, int deviceId,
         uint64_t streamHandle);

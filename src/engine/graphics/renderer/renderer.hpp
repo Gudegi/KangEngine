@@ -239,8 +239,8 @@ class Renderer {
     void setRenderableExternalBuffer(RenderableHandle handle,
                                      const ExternalBufferDesc& desc);
     std::vector<Sim::GpuArrayView> mapRenderableCudaTransformBuffers(
-        const std::vector<RenderableHandle>& handles, int count, int deviceId,
-        uint64_t streamHandle);
+        const std::vector<RenderableHandle>& handles, const TransformCounts& count,
+        int deviceId, uint64_t streamHandle);
     void unmapRenderableCudaTransformBuffers(
         const std::vector<RenderableHandle>& handles, int deviceId,
         uint64_t streamHandle);

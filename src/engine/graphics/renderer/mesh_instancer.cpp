@@ -251,17 +251,22 @@ void MeshInstancer::_initOverrideInstanceData() {
     _overrideTransformVBO = _device->createBuffer(desc);
 }
 
-void MeshInstancer::_reallocate(int newMax) {
-    _allocatedInstances = newMax;
+MeshInstancer::InstanceBuffers MeshInstancer::_createInstanceBuffers(int capacity) const {
     Backend::BufferDesc desc;
-    desc.size = sizeof(glm::mat4) * newMax;
+    desc.size = sizeof(glm::mat4) * capacity;
     desc.usage = Backend::BufferUsage::Vertex |
                  Backend::BufferUsage::CopyDst;
     desc.label = "mesh_instance_transforms";
-    _transformVBO = _device->createBuffer(desc);
-    desc.size = sizeof(glm::vec4) * newMax;
+    auto transforms = _device->createBuffer(desc);
+    desc.size = sizeof(glm::vec4) * capacity;
     desc.label = "mesh_instance_colors";
-    _colorVBO = _device->createBuffer(desc);
+    return {std::move(transforms), _device->createBuffer(desc)};
+}
+
+void MeshInstancer::_installInstanceBuffers(InstanceBuffers buffers) {
+    _allocatedInstances = int(buffers.transforms->getSize() / sizeof(glm::mat4));
+    _transformVBO = std::move(buffers.transforms);
+    _colorVBO = std::move(buffers.colors);
 }
 
 void MeshInstancer::_updateWorldBounds(
@@ -309,7 +314,7 @@ void MeshInstancer::_uploadInstanceData(
         return;
 
     if (_visibleCount > _allocatedInstances)
-        _reallocate(_visibleCount * 2);
+        _installInstanceBuffers(_createInstanceBuffers(_visibleCount * 2));
 
     _transformVBO->setData(transforms.data(),
                            sizeof(glm::mat4) * _visibleCount);
@@ -424,14 +429,19 @@ void MeshInstancer::setExternalBuffer(const ExternalBufferDesc& desc) {
     _useExternalTransforms = false;
 }
 
-void MeshInstancer::prepareDirectCudaTransforms(int count) {
-    if (count < 0)
-        throw std::runtime_error(
-            "direct CUDA transform count cannot be negative");
+MeshInstancer::InstanceBuffers MeshInstancer::prepareGpuTransforms(int count) {
+    // Keep the published buffers and their contents intact until mapping succeeds.
+    _colors.reserve(count);
+    if (count > _allocatedInstances || !_transformVBO)
+        return _createInstanceBuffers(std::max(1, count * 2));
+    return {};
+}
+
+void MeshInstancer::_setGpuTransforms(int count, InstanceBuffers buffers) {
     _visibleCount = count;
-    const bool reallocated = _visibleCount > _allocatedInstances;
+    const bool reallocated = buffers.transforms != nullptr;
     if (reallocated)
-        _reallocate(std::max(1, _visibleCount * 2));
+        _installInstanceBuffers(std::move(buffers));
     const bool colorsResized = _colors.size() != static_cast<size_t>(count);
     if (colorsResized)
         _colors.assign(static_cast<size_t>(count), glm::vec4(1.0f));
@@ -442,10 +452,14 @@ void MeshInstancer::prepareDirectCudaTransforms(int count) {
     _transforms.clear();
     _worldBounds.clear();
     _combinedWorldBounds = Geometry::AABB::empty();
+    _usesGpuExternalTransforms = true;
+}
+
+void MeshInstancer::commitDirectCudaTransforms(int count, InstanceBuffers buffers) {
+    _setGpuTransforms(count, std::move(buffers));
     _hasExternalBufferDesc = false;
     _externalBufferLoaded = false;
     _useExternalTransforms = false;
-    _usesGpuExternalTransforms = true;
     _hasDirectCudaTransforms = true;
 }
 
@@ -539,21 +553,7 @@ void MeshInstancer::_consumeExternalBuffer() {
         _updateWorldBounds(_transforms);
         _uploadInstanceData(_transforms, _colors);
     } else {
-        _usesGpuExternalTransforms = true;
-        _transforms.clear();
-        _worldBounds.clear();
-        _combinedWorldBounds = Geometry::AABB::empty();
-        _visibleCount = count;
-        const bool reallocated = _visibleCount > _allocatedInstances;
-        if (reallocated)
-            _reallocate(std::max(1, _visibleCount * 2));
-        const bool colorsResized = _colors.size() != static_cast<size_t>(count);
-        if (colorsResized)
-            _colors.assign(static_cast<size_t>(count), glm::vec4(1.0f));
-        if (reallocated || colorsResized || _colorsDirty) {
-            _colorVBO->setData(_colors.data(), sizeof(glm::vec4) * count);
-            _colorsDirty = false;
-        }
+        _setGpuTransforms(count, prepareGpuTransforms(count));
         if (!_transformVBO->setExternalData(view, static_cast<size_t>(count),
                                             sizeof(glm::mat4),
                                             static_cast<size_t>(strideBytes)))

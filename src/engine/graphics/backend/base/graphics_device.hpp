@@ -375,10 +375,10 @@ class GraphicsDevice {
         throw std::runtime_error("CUDA camera output is unavailable on this device");
     }
 
-    // Short-lived CUDA access to backend buffers. The buffers must be
-    // unmapped before graphics commands consume them.
+    // The caller supplies the element layout of each view. Mapped addresses
+    // are borrowed until unmap, which must precede graphics use.
     virtual bool mapCudaBuffers(const std::vector<Buffer*>&,
-                                std::vector<Sim::GpuArrayView>&, size_t, size_t,
+                                std::vector<Sim::GpuArrayView>&,
                                 int, uint64_t) {
         return false;
     }

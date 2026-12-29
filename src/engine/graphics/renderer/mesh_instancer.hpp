@@ -87,6 +87,9 @@ class MeshInstancer {
         std::vector<glm::vec2> uvs;
         std::vector<glm::vec4> tangents;
     };
+    struct InstanceBuffers {
+        std::unique_ptr<Backend::Buffer> transforms, colors;
+    };
     static Attributes prepareAttributes(const Scene::MeshData& mesh);
 
   private:
@@ -177,7 +180,9 @@ class MeshInstancer {
     void _setupSkinningAttribs(const Scene::SkinnedMeshData& skinnedMesh);
     void _initOverrideInstanceData();
     // Recreate instance VBOs when transform/color capacity grows.
-    void _reallocate(int newMax);
+    InstanceBuffers _createInstanceBuffers(int capacity) const;
+    void _installInstanceBuffers(InstanceBuffers buffers);
+    void _setGpuTransforms(int count, InstanceBuffers buffers);
     // Cache per-instance world AABBs used by frustum culling/debug stats.
     void _updateWorldBounds(const std::vector<glm::mat4>& transforms);
     bool _hasVisibleOwnerPrim() const;
@@ -236,7 +241,8 @@ class MeshInstancer {
     void updateFromTransforms(const std::vector<glm::mat4>& transforms,
                               const std::vector<glm::vec4>* colors = nullptr);
     void setExternalBuffer(const ExternalBufferDesc& desc);
-    void prepareDirectCudaTransforms(int count);
+    InstanceBuffers prepareGpuTransforms(int count);
+    void commitDirectCudaTransforms(int count, InstanceBuffers buffers);
     Backend::Buffer* transformBuffer() { return _transformVBO.get(); }
     bool hasExternalBuffer() const { return _hasExternalBufferDesc; }
     const ExternalBufferDesc& externalBuffer() const {

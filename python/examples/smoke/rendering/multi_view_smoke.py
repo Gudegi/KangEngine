@@ -450,6 +450,17 @@ def main():
         app.render_camera_batch(["/away"], out=other[:1])
         np.testing.assert_array_equal(other[0], out[1])
         np.testing.assert_array_equal(poses, source)
+
+        # Rejected maps must preserve the published version, including after a resize request.
+        handle = app.get_scene_render_system()._handle(batch.component)
+        for count in (0, [1, 0]):
+            with np.testing.assert_raises_regex(ValueError, "unique"):
+                renderer.map_renderable_cuda_transform_buffers([handle, handle], count, 0)
+        if backend == types.WEBGPU:
+            with np.testing.assert_raises_regex(RuntimeError, "cannot map"):
+                renderer.map_renderable_cuda_transform_buffers([handle], 512, 0)
+        app.render_camera_batch(paths[:1], out=out[:1])
+        np.testing.assert_array_equal(out[0], saved[0])
         batch.remove()
         check_environments(app)
         check_shadows(app)

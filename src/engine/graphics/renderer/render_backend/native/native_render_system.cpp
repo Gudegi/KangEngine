@@ -36,7 +36,7 @@ NativeRenderSystem::~NativeRenderSystem() {
 #ifdef KANGENGINE_USE_CUDA
     // Torch may have restored a different current device since the last capture.
     if (_cudaOutput) {
-        Backend::CudaImageDevice device(_cudaOutput->deviceId);
+        Backend::CudaInteropDevice device(_cudaOutput->deviceId);
         _cudaOutput.reset();
     }
 #endif
@@ -767,7 +767,7 @@ void NativeRenderSystem::renderViews(const RenderViewBatch& batch) {
         batch.pixels, batch.withAlpha,
         batch.surfaces.depth, batch.surfaces.normals, batch.surfaces.segmentation,
         batch.cuda.handle, batch.width, batch.height};
-    std::optional<Backend::CudaImageDevice> device;
+    std::optional<Backend::CudaInteropDevice> device;
     if (batch.cuda) {
         Backend::checkCudaInterop(device.emplace(batch.cuda.deviceId).status, "camera CUDA device");
         Backend::validateCudaImages(destination, batch.cuda.deviceId);

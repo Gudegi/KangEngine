@@ -7,6 +7,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 namespace KE {
@@ -122,51 +123,32 @@ __global__ void rigidStateToMappedMat4Kernel(
     }
 }
 
+template <typename Output>
 __global__ void articulationLinkStateToMat4Kernel(
     const float* linkState, const int* articulationRows,
-    const int* linkIndices, float* out, int envCount, int linkCount,
-    int maxLinks) {
+    const int* linkIndices, Output out, int envCount, int partCount,
+    int articulationCount, int maxLinks) {
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
-    const int transformCount = envCount * linkCount;
-    if (index >= transformCount)
+    if (index >= envCount * partCount)
         return;
 
-    const int linkIndex = index / envCount;
-    const int envIndex = index % envCount;
-    const int articulationRow = articulationRows[envIndex];
-    const int stateLinkIndex = linkIndices[linkIndex];
-    const size_t stateRow = static_cast<size_t>(articulationRow) * maxLinks +
-                            stateLinkIndex;
-    const float* row = linkState + stateRow * 13;
-    float* m = out + static_cast<size_t>(index) * 16;
-
-    quatToMat3(row[3], row[4], row[5], row[6], m);
-    m[3] = 0.0f;
-    m[7] = 0.0f;
-    m[11] = 0.0f;
-    m[12] = row[0];
-    m[13] = row[1];
-    m[14] = row[2];
-    m[15] = 1.0f;
-}
-
-__global__ void articulationLinkStateToMappedMat4Kernel(
-    const float* linkState, const int* articulationRows,
-    const int* linkIndices, MappedTransformPointers outputs, int envCount,
-    int linkCount, int maxLinks) {
-    const int index = blockIdx.x * blockDim.x + threadIdx.x;
-    const int transformCount = envCount * linkCount;
-    if (index >= transformCount)
+    // Several material parts can reference the same physical link.
+    const int part = index / envCount;
+    const int env = index % envCount;
+    const int articulation = articulationRows[env];
+    const int link = linkIndices[part];
+    if (articulation < 0 || articulation >= articulationCount ||
+        link < 0 || link >= maxLinks) {
+        __trap();
         return;
-
-    const int linkIndex = index / envCount;
-    const int envIndex = index % envCount;
-    const int articulationRow = articulationRows[envIndex];
-    const int stateLinkIndex = linkIndices[linkIndex];
-    const size_t stateRow = static_cast<size_t>(articulationRow) * maxLinks +
-                            stateLinkIndex;
+    }
+    const size_t stateRow = static_cast<size_t>(articulation) * maxLinks + link;
     const float* row = linkState + stateRow * 13;
-    float* m = outputs.links[linkIndex] + static_cast<size_t>(envIndex) * 16;
+    float* m;
+    if constexpr (std::is_pointer_v<Output>)
+        m = out + static_cast<size_t>(index) * 16;
+    else
+        m = out.links[part] + static_cast<size_t>(env) * 16;
 
     quatToMat3(row[3], row[4], row[5], row[6], m);
     m[3] = 0.0f;
@@ -237,6 +219,47 @@ void waitForInput(const GpuArrayView& view, cudaStream_t stream) {
         checkCUDA(cudaStreamWaitEvent(
                       stream, reinterpret_cast<cudaEvent_t>(view.readyEventHandle), 0),
                   "cudaStreamWaitEvent(mapped rigid transforms)");
+}
+
+int validateArticulationGather(const GpuArrayView& state,
+                               const GpuArrayView& rows,
+                               const GpuArrayView& links, int partCount) {
+    constexpr int limit = std::numeric_limits<int>::max();
+    if (!state.isCUDA() || state.dtype != SimDType::Float32 || !state.data ||
+        state.shape.size() != 3 || state.shape[2] != 13 ||
+        state.shape[0] <= 0 || state.shape[0] > limit ||
+        state.shape[1] <= 0 || state.shape[1] > limit)
+        throw std::runtime_error(
+            "articulation link state must be a non-null CUDA float32 [A, L, 13] view");
+    if (partCount < 0 || rows.shape.size() != 1 || rows.shape[0] < 0 ||
+        rows.shape[0] > limit / std::max(1, partCount))
+        throw std::runtime_error("invalid articulation transform dimensions");
+
+    const int envCount = static_cast<int>(rows.shape[0]);
+    validateIndexView(rows, envCount, state.deviceId);
+    validateIndexView(links, partCount, state.deviceId);
+    return envCount;
+}
+
+template <typename Output>
+void gatherArticulationTransforms(const GpuArrayView& state,
+                                  const GpuArrayView& rows,
+                                  const GpuArrayView& links,
+                                  const GpuArrayView& destination,
+                                  const Output& output, int envCount, int partCount) {
+    if (envCount == 0 || partCount == 0)
+        return;
+    if (state.deviceId >= 0)
+        checkCUDA(cudaSetDevice(state.deviceId), "cudaSetDevice");
+    auto stream = transformStream(state, destination);
+    constexpr int blockSize = 256;
+    const int gridSize = (envCount * partCount - 1) / blockSize + 1;
+    articulationLinkStateToMat4Kernel<<<gridSize, blockSize, 0, stream>>>(
+        static_cast<const float*>(state.data),
+        static_cast<const int*>(rows.data), static_cast<const int*>(links.data),
+        output, envCount, partCount, static_cast<int>(state.shape[0]),
+        static_cast<int>(state.shape[1]));
+    checkCUDA(cudaGetLastError(), "articulationLinkStateToMat4Kernel");
 }
 
 } // namespace
@@ -433,26 +456,8 @@ void launchArticulationLinkStateToMat4CUDA(
     const GpuArrayView& articulationLinkState,
     const GpuArrayView& articulationRows, const GpuArrayView& linkIndices,
     GpuArrayView& transforms, int linkCount) {
-    if (!articulationLinkState.isCUDA() ||
-        articulationLinkState.dtype != SimDType::Float32 ||
-        !articulationLinkState.data ||
-        articulationLinkState.shape.size() != 3 ||
-        articulationLinkState.shape[2] != 13)
-        throw std::runtime_error(
-            "articulation link state must be a non-null CUDA float32 "
-            "[A, L, 13] view");
-    const int envCount = static_cast<int>(articulationRows.shape.empty()
-                                              ? 0
-                                              : articulationRows.shape[0]);
-    const int maxLinks =
-        static_cast<int>(articulationLinkState.shape[1]);
-    if (linkCount < 0 || linkCount > maxLinks)
-        throw std::runtime_error(
-            "articulation link transform count exceeds state max links");
-    validateIndexView(articulationRows, envCount,
-                      articulationLinkState.deviceId);
-    validateIndexView(linkIndices, linkCount,
-                      articulationLinkState.deviceId);
+    const int envCount = validateArticulationGather(
+        articulationLinkState, articulationRows, linkIndices, linkCount);
     if (!transforms.isCUDA() || transforms.dtype != SimDType::Float32 ||
         !transforms.data || transforms.shape.size() != 4 ||
         transforms.shape[0] < linkCount ||
@@ -464,22 +469,9 @@ void launchArticulationLinkStateToMat4CUDA(
         articulationLinkState.deviceId != transforms.deviceId)
         throw std::runtime_error(
             "articulation state and transforms must use the same CUDA device");
-    if (envCount == 0 || linkCount == 0)
-        return;
-
-    if (articulationLinkState.deviceId >= 0)
-        checkCUDA(cudaSetDevice(articulationLinkState.deviceId),
-                  "cudaSetDevice");
-    auto stream = transformStream(articulationLinkState, transforms);
-    const int count = envCount * linkCount;
-    const int blockSize = 256;
-    const int gridSize = (count + blockSize - 1) / blockSize;
-    articulationLinkStateToMat4Kernel<<<gridSize, blockSize, 0, stream>>>(
-        static_cast<const float*>(articulationLinkState.data),
-        static_cast<const int*>(articulationRows.data),
-        static_cast<const int*>(linkIndices.data),
-        static_cast<float*>(transforms.data), envCount, linkCount, maxLinks);
-    checkCUDA(cudaGetLastError(), "articulationLinkStateToMat4Kernel");
+    gatherArticulationTransforms(
+        articulationLinkState, articulationRows, linkIndices, transforms,
+        static_cast<float*>(transforms.data), envCount, linkCount);
 }
 
 void launchArticulationLinkStateToMappedMat4CUDA(
@@ -491,22 +483,9 @@ void launchArticulationLinkStateToMappedMat4CUDA(
     if (mappedTransforms.size() > kMaxMappedArticulationLinks)
         throw std::runtime_error(
             "mapped articulation link count exceeds kernel limit");
-    if (!articulationLinkState.isCUDA() ||
-        articulationLinkState.dtype != SimDType::Float32 ||
-        !articulationLinkState.data ||
-        articulationLinkState.shape.size() != 3 ||
-        articulationLinkState.shape[2] != 13)
-        throw std::runtime_error(
-            "articulation link state must be CUDA float32 [A, L, 13]");
-
     const int linkCount = static_cast<int>(mappedTransforms.size());
-    const int envCount = static_cast<int>(articulationRows.shape[0]);
-    const int maxLinks =
-        static_cast<int>(articulationLinkState.shape[1]);
-    validateIndexView(articulationRows, envCount,
-                      articulationLinkState.deviceId);
-    validateIndexView(linkIndices, linkCount,
-                      articulationLinkState.deviceId);
+    const int envCount = validateArticulationGather(
+        articulationLinkState, articulationRows, linkIndices, linkCount);
 
     MappedTransformPointers outputs{};
     uint64_t streamHandle = mappedTransforms[0].streamHandle;
@@ -522,26 +501,9 @@ void launchArticulationLinkStateToMappedMat4CUDA(
         outputs.links[link] = static_cast<float*>(output.data);
     }
 
-    if (articulationLinkState.deviceId >= 0)
-        checkCUDA(cudaSetDevice(articulationLinkState.deviceId),
-                  "cudaSetDevice");
-    auto stream = reinterpret_cast<cudaStream_t>(streamHandle);
-    if (articulationLinkState.readyEventHandle != 0) {
-        auto event = reinterpret_cast<cudaEvent_t>(
-            articulationLinkState.readyEventHandle);
-        checkCUDA(cudaStreamWaitEvent(stream, event, 0),
-                  "cudaStreamWaitEvent(mapped articulation transforms)");
-    }
-    const int count = envCount * linkCount;
-    const int blockSize = 256;
-    const int gridSize = (count + blockSize - 1) / blockSize;
-    articulationLinkStateToMappedMat4Kernel<<<gridSize, blockSize, 0, stream>>>(
-        static_cast<const float*>(articulationLinkState.data),
-        static_cast<const int*>(articulationRows.data),
-        static_cast<const int*>(linkIndices.data), outputs, envCount, linkCount,
-        maxLinks);
-    checkCUDA(cudaGetLastError(),
-              "articulationLinkStateToMappedMat4Kernel");
+    gatherArticulationTransforms(
+        articulationLinkState, articulationRows, linkIndices, mappedTransforms.front(),
+        outputs, envCount, linkCount);
 }
 
 } // namespace Sim

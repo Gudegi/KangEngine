@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from enum import Enum
 from typing import Any, Callable, overload
 from pathlib import Path
+
+from ..physics import GpuArrayView as _GpuArrayView
 
 def export_scene_clip(
     app: Any,
@@ -713,11 +716,20 @@ class Renderer:
     def set_renderable_external_buffer(self, handle: int, descriptor: ExternalBufferDesc) -> None:
         """Attach externally owned transform storage."""
         ...
-    def map_renderable_cuda_transform_buffers(self, handles: Any, count: int, device_id: int, stream_handle: int = 0) -> Any:
-        """Map transform buffers for direct CUDA writes."""
+    def map_renderable_cuda_transform_buffers(
+        self, handles: Sequence[int], count: int | Sequence[int], device_id: int,
+        stream_handle: int = 0,
+    ) -> list[_GpuArrayView]:
+        """Map unique OpenGL handles for CUDA writes.
+
+        Pass a common instance count or one per handle. Each (count, 4, 4)
+        view is valid only until unmap. Read its address on every map.
+        """
         ...
-    def unmap_renderable_cuda_transform_buffers(self, handles: Any, device_id: int, stream_handle: int = 0) -> None:
-        """Unmap transform buffers after CUDA writes."""
+    def unmap_renderable_cuda_transform_buffers(
+        self, handles: Sequence[int], device_id: int, stream_handle: int = 0,
+    ) -> None:
+        """Unmap with the same handles, device and stream before drawing."""
         ...
     def set_renderable_double_sided(self, handle: int, enabled: bool = True) -> None:
         """Set whether both triangle faces are rendered."""

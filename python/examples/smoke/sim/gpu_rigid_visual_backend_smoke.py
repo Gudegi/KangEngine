@@ -9,7 +9,7 @@ import torch
 import kangengine as ke
 from kangengine.utils.batched_rotations import quat_xyzw_to_matrix
 
-from _visual_backend import buffer_identity, initialize_app, parse_renderer
+from _visual_backend import buffer_identity, initialize_app, parse_renderer, visual_transport
 
 
 def main():
@@ -58,13 +58,14 @@ def main():
             background = views[3].copy()
         for iteration in range(2):
             visualizer = ke.visual.sim.SimWorldVisualizer(app, world)
-            with torch.cuda.stream(creation_stream):
+            with torch.cuda.stream(creation_stream), visual_transport(renderer, iteration) as buffered:
                 batch = visualizer.add(rigids, path="/rigids")
             backend = batch._backend
+            assert hasattr(backend, "_outputs") == buffered
             assert len(backend._groups) == 2
             before = capture()
             assert np.abs(before - empty).mean() > 0.2
-            if renderer != "native":
+            if buffered:
                 pointers = [buffer_identity(output) for output in backend._outputs]
 
             positions = torch.tensor([[1.2, 0, 1.5], [-1, 0, 1], [0, 2, 1]], device="cuda:0")
@@ -96,10 +97,13 @@ def main():
                             assert abs(rows.mean() - (60 - 18 * y)) < 9
             torch.cuda.synchronize()
 
-            if renderer != "native":
+            if buffered:
                 assert pointers == [buffer_identity(output) for output in backend._outputs]
                 for (rows, visual), output in zip(backend._groups, backend._outputs):
                     matrices = output.transforms
+                    if renderer != "ovrtx":
+                        assert output.host.is_pinned()
+                        torch.testing.assert_close(output.host, matrices.cpu(), atol=0., rtol=0.)
                     env_ids = [batch.env_ids[row] for row in rows]
                     local_source = sources[env_ids[0]]
                     root = torch.eye(4, device="cuda:0").repeat(len(rows), 1, 1)

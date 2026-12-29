@@ -303,6 +303,10 @@ class OpenGLDevice : public GraphicsDevice {
     uint64_t _profileFrameIndex = 0;
     // Borrowed texture wrappers may outlive the device and its window.
     std::unordered_set<OpenGLTexture*> _textures;
+#ifdef KANGENGINE_USE_CUDA_GL_INTEROP
+    std::vector<cudaGraphicsResource*> _cudaResources;
+    void collectCudaResources(const std::vector<Buffer*>& buffers);
+#endif
 
     std::unique_ptr<Texture>
     trackTexture(std::unique_ptr<OpenGLTexture> texture);
@@ -415,8 +419,7 @@ class OpenGLDevice : public GraphicsDevice {
     createFramebuffer(const FramebufferDesc& desc) override;
 #ifdef KANGENGINE_USE_CUDA_GL_INTEROP
     bool mapCudaBuffers(const std::vector<Buffer*>& buffers,
-                        std::vector<Sim::GpuArrayView>& views, size_t count,
-                        size_t elementSize, int deviceId,
+                        std::vector<Sim::GpuArrayView>& views, int deviceId,
                         uint64_t streamHandle) override;
     void unmapCudaBuffers(const std::vector<Buffer*>& buffers, int deviceId,
                           uint64_t streamHandle) override;

@@ -414,68 +414,49 @@ bool OpenGLBuffer::setExternalData(const Sim::GpuArrayView& view, size_t count,
     return true;
 }
 
+void OpenGLDevice::collectCudaResources(const std::vector<Buffer*>& buffers) {
+    _cudaResources.clear();
+    _cudaResources.reserve(buffers.size());
+    for (auto* buffer : buffers) {
+        auto* glBuffer = dynamic_cast<OpenGLBuffer*>(buffer);
+        if (!glBuffer)
+            throw std::invalid_argument("CUDA mapping requires OpenGL buffers");
+        _cudaResources.push_back(glBuffer->cudaResource());
+    }
+}
+
 bool OpenGLDevice::mapCudaBuffers(const std::vector<Buffer*>& buffers,
                                   std::vector<Sim::GpuArrayView>& views,
-                                  size_t count, size_t elementSize,
                                   int deviceId, uint64_t streamHandle) {
-    views.clear();
+    if (views.size() != buffers.size())
+        throw std::invalid_argument("CUDA mapping requires one view per buffer");
     if (buffers.empty())
         return true;
 
-    int previousDevice = 0;
-    checkCudaInterop(cudaGetDevice(&previousDevice), "cudaGetDevice");
-    if (deviceId >= 0 && deviceId != previousDevice)
-        checkCudaInterop(cudaSetDevice(deviceId), "cudaSetDevice");
-
-    std::vector<cudaGraphicsResource*> resources;
-    resources.reserve(buffers.size());
-    for (auto* buffer : buffers) {
-        auto* glBuffer = dynamic_cast<OpenGLBuffer*>(buffer);
-        if (!glBuffer || count * elementSize > glBuffer->size()) {
-            if (deviceId >= 0 && deviceId != previousDevice)
-                cudaSetDevice(previousDevice);
-            return false;
-        }
-        resources.push_back(glBuffer->cudaResource());
-    }
-
+    CudaInteropDevice device(deviceId);
+    checkCudaInterop(device.status, "select CUDA mapping device");
+    collectCudaResources(buffers);
     auto stream = reinterpret_cast<cudaStream_t>(streamHandle);
-    checkCudaInterop(
-        cudaGraphicsMapResources(static_cast<int>(resources.size()),
-                                 resources.data(), stream),
-        "cudaGraphicsMapResources(batch)");
+    const int size = static_cast<int>(_cudaResources.size());
+    checkCudaInterop(cudaGraphicsMapResources(size, _cudaResources.data(), stream),
+                     "cudaGraphicsMapResources(batch)");
     try {
-        views.reserve(resources.size());
-        for (auto* resource : resources) {
-            void* pointer = nullptr;
+        for (size_t i = 0; i < views.size(); ++i) {
+            auto& view = views[i];
             size_t mappedSize = 0;
             checkCudaInterop(cudaGraphicsResourceGetMappedPointer(
-                                 &pointer, &mappedSize, resource),
+                                 &view.data, &mappedSize, _cudaResources[i]),
                              "cudaGraphicsResourceGetMappedPointer(batch)");
-            if (count * elementSize > mappedSize)
-                throw std::runtime_error(
-                    "mapped OpenGL transform buffer is too small");
-            Sim::GpuArrayView view;
-            view.data = pointer;
+            if (view.byteSize() > mappedSize)
+                throw std::runtime_error("mapped OpenGL transform buffer is too small");
             view.memoryType = Sim::SimMemoryType::OpenGLBuffer;
-            view.dtype = Sim::SimDType::Float32;
-            view.lifetime = Sim::SimLifetimePolicy::Borrowed;
             view.deviceId = deviceId;
-            view.shape = {static_cast<int64_t>(count), 4, 4};
-            view.strides = {16, 4, 1};
             view.streamHandle = streamHandle;
-            views.push_back(std::move(view));
         }
     } catch (...) {
-        cudaGraphicsUnmapResources(static_cast<int>(resources.size()),
-                                   resources.data(), stream);
-        if (deviceId >= 0 && deviceId != previousDevice)
-            cudaSetDevice(previousDevice);
+        cudaGraphicsUnmapResources(size, _cudaResources.data(), stream);
         throw;
     }
-
-    if (deviceId >= 0 && deviceId != previousDevice)
-        checkCudaInterop(cudaSetDevice(previousDevice), "cudaSetDevice");
     return true;
 }
 
@@ -483,27 +464,14 @@ void OpenGLDevice::unmapCudaBuffers(const std::vector<Buffer*>& buffers,
                                     int deviceId, uint64_t streamHandle) {
     if (buffers.empty())
         return;
-    int previousDevice = 0;
-    checkCudaInterop(cudaGetDevice(&previousDevice), "cudaGetDevice");
-    if (deviceId >= 0 && deviceId != previousDevice)
-        checkCudaInterop(cudaSetDevice(deviceId), "cudaSetDevice");
-
-    std::vector<cudaGraphicsResource*> resources;
-    resources.reserve(buffers.size());
-    for (auto* buffer : buffers) {
-        auto* glBuffer = dynamic_cast<OpenGLBuffer*>(buffer);
-        if (!glBuffer)
-            throw std::runtime_error(
-                "CUDA transform unmap requires OpenGL buffers");
-        resources.push_back(glBuffer->cudaResource());
-    }
+    CudaInteropDevice device(deviceId);
+    checkCudaInterop(device.status, "select CUDA unmapping device");
+    collectCudaResources(buffers);
     auto stream = reinterpret_cast<cudaStream_t>(streamHandle);
     checkCudaInterop(
-        cudaGraphicsUnmapResources(static_cast<int>(resources.size()),
-                                   resources.data(), stream),
+        cudaGraphicsUnmapResources(static_cast<int>(_cudaResources.size()),
+                                   _cudaResources.data(), stream),
         "cudaGraphicsUnmapResources(batch)");
-    if (deviceId >= 0 && deviceId != previousDevice)
-        checkCudaInterop(cudaSetDevice(previousDevice), "cudaSetDevice");
 }
 #endif
 
