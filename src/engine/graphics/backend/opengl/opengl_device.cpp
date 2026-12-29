@@ -178,10 +178,11 @@ OpenGLBuffer::OpenGLBuffer(const BufferDesc& desc, const void* data,
       _profileContext(std::move(profileContext)) {
     if (_size == 0 || _usage == BufferUsage::None)
         throw std::invalid_argument("portable buffer requires size and usage");
-    if (hasFlag(_usage, BufferUsage::Storage))
+    if (hasFlag(_usage, BufferUsage::Storage) && !GLAD_GL_VERSION_4_3)
         throw std::invalid_argument(
             "OpenGL 4.1 does not support storage buffers");
-    if (hasFlag(_usage, BufferUsage::Vertex)) {
+    if (hasFlag(_usage, BufferUsage::Vertex) || hasFlag(_usage, BufferUsage::Storage) ||
+        hasFlag(_usage, BufferUsage::Indirect)) {
         _target = GL_ARRAY_BUFFER;
     } else if (hasFlag(_usage, BufferUsage::Index)) {
         _target = GL_ELEMENT_ARRAY_BUFFER;
@@ -477,6 +478,18 @@ void OpenGLDevice::unmapCudaBuffers(const std::vector<Buffer*>& buffers,
 
 // OpenGLShader Implementation
 OpenGLShader::OpenGLShader(const ShaderDesc& desc) : _desc(desc) {
+    if (desc.stages.size() == 1 && desc.stages[0].type == ShaderType::Compute) {
+        GLuint shader = compile(desc.stages[0].source, GL_COMPUTE_SHADER);
+        _shaderProgram = link(shader, 0);
+        glDeleteShader(shader);
+        GLint linked;
+        glGetProgramiv(_shaderProgram, GL_LINK_STATUS, &linked);
+        if (!linked) {
+            glDeleteProgram(_shaderProgram);
+            throw std::runtime_error("OpenGL compute shader failed to link");
+        }
+        return;
+    }
     GLuint vertexShader = 0, fragmentShader = 0;
 
     for (const auto& stage : desc.stages) {
@@ -528,7 +541,8 @@ GLuint OpenGLShader::compile(const std::string& source, GLenum type) {
 GLuint OpenGLShader::link(GLuint vertexShader, GLuint fragmentShader) {
     GLuint shaderProgram = glCreateProgram();
     glAttachShader(shaderProgram, vertexShader);
-    glAttachShader(shaderProgram, fragmentShader);
+    if (fragmentShader)
+        glAttachShader(shaderProgram, fragmentShader);
     glLinkProgram(shaderProgram);
     checkLinkError(shaderProgram);
     return shaderProgram;
@@ -1108,9 +1122,12 @@ OpenGLRenderTarget::OpenGLRenderTarget(const RenderPassDesc& desc)
                             return texture != nullptr;
                         })) {
             glGenFramebuffers(1, &_resolveFbo);
-            if (glObjectLabel != nullptr && !_desc.label.empty())
+            if (glObjectLabel != nullptr && !_desc.label.empty()) {
+                // A generated name must be bound before it can be labelled.
+                glBindFramebuffer(GL_FRAMEBUFFER, _resolveFbo);
                 glObjectLabel(GL_FRAMEBUFFER, _resolveFbo, -1,
                               (_desc.label + "_resolve").c_str());
+            }
         }
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     } catch (...) {
@@ -1227,11 +1244,12 @@ OpenGLBindGroupLayout::OpenGLBindGroupLayout(BindGroupLayoutDesc desc)
     std::vector<uint32_t> bindings;
     uint32_t samplerCount = 0;
     for (const auto& entry : _desc.entries) {
-        if (entry.type == BindingType::StorageBuffer ||
-            entry.type == BindingType::ReadOnlyStorageBuffer ||
-            hasFlag(entry.visibility, ShaderStageVisibility::Compute))
-            throw std::invalid_argument(
-                "OpenGL 4.1 does not support compute/storage bindings");
+        const bool storage = entry.type == BindingType::StorageBuffer ||
+                             entry.type == BindingType::ReadOnlyStorageBuffer;
+        if ((storage || hasFlag(entry.visibility, ShaderStageVisibility::Compute)) &&
+            (!storage || !GLAD_GL_VERSION_4_3 || entry.binding >= 8 ||
+             entry.visibility != ShaderStageVisibility::Compute))
+            throw std::invalid_argument("OpenGL compute supports storage slots 0..7");
         if (entry.visibility == ShaderStageVisibility::None)
             throw std::invalid_argument("bind-group entry visibility is empty");
         if (std::find(bindings.begin(), bindings.end(), entry.binding) !=
@@ -1270,7 +1288,14 @@ OpenGLBindGroup::OpenGLBindGroup(BindGroupDesc desc) : _desc(std::move(desc)) {
         if (it == _desc.entries.end())
             throw std::invalid_argument(
                 "bind group is missing a required binding");
-        if (layoutEntry.type == BindingType::UniformBuffer) {
+        if (layoutEntry.type == BindingType::StorageBuffer ||
+            layoutEntry.type == BindingType::ReadOnlyStorageBuffer) {
+            if (!dynamic_cast<OpenGLBuffer*>(it->buffer) ||
+                !hasFlag(it->buffer->getUsage(), BufferUsage::Storage) ||
+                it->offset >= it->buffer->getSize() ||
+                it->size > it->buffer->getSize() - it->offset)
+                throw std::invalid_argument("Invalid storage buffer binding");
+        } else if (layoutEntry.type == BindingType::UniformBuffer) {
             if (!it->buffer ||
                 !hasFlag(it->buffer->getUsage(), BufferUsage::Uniform))
                 throw std::invalid_argument(
@@ -1298,6 +1323,34 @@ OpenGLBindGroup::OpenGLBindGroup(BindGroupDesc desc) : _desc(std::move(desc)) {
             throw std::invalid_argument("sampler binding is null");
         }
     }
+}
+
+class OpenGLComputePipeline final : public ComputePipeline {
+  public:
+    explicit OpenGLComputePipeline(const ComputePipelineDesc& desc)
+        : _desc(desc), _shader(ShaderDesc{{desc.shader}, desc.label}) {}
+
+    const ComputePipelineDesc& getDesc() const override { return _desc; }
+    void bind() { _shader.bind(); }
+
+  private:
+    ComputePipelineDesc _desc;
+    OpenGLShader _shader;
+};
+
+bool OpenGLDevice::supportsCompute() const { return GLAD_GL_VERSION_4_3; }
+
+std::unique_ptr<ComputePipeline>
+OpenGLDevice::createComputePipeline(const ComputePipelineDesc& desc) {
+    auto* layout = dynamic_cast<OpenGLPipelineLayout*>(desc.pipelineLayout);
+    if (!supportsCompute() || !layout ||
+        layout->getDesc().bindGroupLayouts.size() != 1 ||
+        desc.shader.type != ShaderType::Compute || desc.shader.entryPoint != "main")
+        throw std::invalid_argument("Expected one OpenGL compute bind group and main()");
+    for (auto& entry : layout->getDesc().bindGroupLayouts[0]->getDesc().entries)
+        if (entry.visibility != ShaderStageVisibility::Compute)
+            throw std::invalid_argument("OpenGL compute requires storage bindings");
+    return std::make_unique<OpenGLComputePipeline>(desc);
 }
 
 OpenGLGraphicsPipeline::OpenGLGraphicsPipeline(const GraphicsPipelineDesc& desc)
@@ -1701,6 +1754,65 @@ struct DrawCommand {
     uint32_t firstVertex = 0;
     PrimitiveTopology topology = PrimitiveTopology::TriangleList;
 };
+struct DispatchCommand {
+    OpenGLComputePipeline* pipeline;
+    OpenGLBindGroup* group;
+    uint32_t x, y, z;
+};
+
+struct StorageBarrier {};
+struct BufferCopyCommand {
+    GLuint source, destination;
+    size_t sourceOffset, destinationOffset, size;
+};
+
+// Save indexed bindings once per submission, including any subranges.
+struct ComputeBindings {
+    struct Binding {
+        GLint buffer;
+        GLint64 offset, size;
+    };
+    Binding previous[8];
+    unsigned saved = 0;
+    GLint generic = 0;
+
+    void dispatch(const DispatchCommand& command) {
+        if (!saved)
+            glGetIntegerv(GL_SHADER_STORAGE_BUFFER_BINDING, &generic);
+        command.pipeline->bind();
+        for (const auto& entry : command.group->getDesc().entries) {
+            while (saved <= entry.binding) {
+                auto& b = previous[saved];
+                glGetIntegeri_v(GL_SHADER_STORAGE_BUFFER_BINDING, saved, &b.buffer);
+                glGetInteger64i_v(GL_SHADER_STORAGE_BUFFER_START, saved, &b.offset);
+                glGetInteger64i_v(GL_SHADER_STORAGE_BUFFER_SIZE, saved, &b.size);
+                ++saved;
+            }
+            const auto handle = static_cast<OpenGLBuffer*>(entry.buffer)->getHandle();
+            if (!entry.offset && !entry.size)
+                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, entry.binding, handle);
+            else
+                glBindBufferRange(GL_SHADER_STORAGE_BUFFER, entry.binding, handle,
+                                  entry.offset, entry.size ? entry.size :
+                                      entry.buffer->getSize() - entry.offset);
+        }
+        glDispatchCompute(command.x, command.y, command.z);
+    }
+
+    ~ComputeBindings() {
+        if (!saved)
+            return;
+        for (unsigned i = 0; i < saved; ++i) {
+            const auto& b = previous[i];
+            if (b.buffer && b.size)
+                glBindBufferRange(GL_SHADER_STORAGE_BUFFER, i, b.buffer, b.offset, b.size);
+            else
+                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, b.buffer);
+        }
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, generic);
+    }
+};
+
 struct DrawIndexedCommand {
     uint32_t indexCount = 0;
     uint32_t instanceCount = 1;
@@ -1709,6 +1821,7 @@ struct DrawIndexedCommand {
     IndexFormat format = IndexFormat::Uint32;
     uint64_t bufferOffset = 0;
     PrimitiveTopology topology = PrimitiveTopology::TriangleList;
+    OpenGLBuffer* indirect = nullptr;
 };
 struct EndPassCommand {
     OpenGLRenderTarget* target = nullptr;
@@ -1720,7 +1833,7 @@ using OpenGLCommand =
                  LineWidthCommand, PolygonModeCommand, SetPipelineCommand,
                  SetBindGroupCommand, SetVertexBufferCommand,
                  SetIndexBufferCommand, DrawCommand, DrawIndexedCommand,
-                 EndPassCommand>;
+                 EndPassCommand, DispatchCommand, StorageBarrier, BufferCopyCommand>;
 
 struct OpenGLRecordingState {
     std::vector<OpenGLCommand> commands;
@@ -1921,9 +2034,7 @@ class OpenGLRenderPassEncoder final : public RenderPassEncoder {
                         _state->activePipeline->getDesc().primitive.topology});
     }
 
-    void drawIndexed(uint32_t indexCount, uint32_t instanceCount,
-                     uint32_t firstIndex, int32_t baseVertex,
-                     uint32_t firstInstance) override {
+    void checkIndexedDraw() const {
         requireActive();
         if (!_state->pipelineSet)
             throw std::logic_error("drawIndexed requires a pipeline");
@@ -1939,6 +2050,23 @@ class OpenGLRenderPassEncoder final : public RenderPassEncoder {
                       false) != _state->bindGroupsSet.end())
             throw std::logic_error(
                 "drawIndexed requires every pipeline bind group");
+    }
+
+    void drawIndexedIndirect(Buffer* arguments, uint64_t offset) override {
+        checkIndexedDraw();
+        validateIndirect(arguments, offset);
+        auto* buffer = dynamic_cast<OpenGLBuffer*>(arguments);
+        if (!buffer || _state->indexBufferOffset)
+            throw std::invalid_argument("Indirect draw needs GL buffers and index offset zero");
+        _state->commands.emplace_back(DrawIndexedCommand{
+            0, 0, 0, 0, _state->indexFormat, offset,
+            _state->activePipeline->getDesc().primitive.topology, buffer});
+    }
+
+    void drawIndexed(uint32_t indexCount, uint32_t instanceCount,
+                     uint32_t firstIndex, int32_t baseVertex,
+                     uint32_t firstInstance) override {
+        checkIndexedDraw();
         if (indexCount == 0 || instanceCount == 0)
             throw std::invalid_argument("drawIndexed counts must be non-zero");
         if (firstInstance != 0)
@@ -1984,6 +2112,51 @@ class OpenGLRenderPassEncoder final : public RenderPassEncoder {
     bool _ended = false;
 };
 
+class OpenGLComputePassEncoder final : public ComputePassEncoder {
+    std::shared_ptr<OpenGLRecordingState> _state;
+    OpenGLComputePipeline* _pipeline = nullptr;
+    OpenGLBindGroup* _group = nullptr;
+
+    void check() const {
+        if (!_state || !_state->passActive || _state->finished)
+            throw std::logic_error("compute pass is not active");
+    }
+
+  public:
+    explicit OpenGLComputePassEncoder(std::shared_ptr<OpenGLRecordingState> state)
+        : _state(std::move(state)) { _state->passActive = true; }
+
+    void setPipeline(ComputePipeline* pipeline) override {
+        check();
+        _pipeline = dynamic_cast<OpenGLComputePipeline*>(pipeline);
+        if (!_pipeline)
+            throw std::invalid_argument("Expected OpenGL compute pipeline");
+    }
+
+    void setBindGroup(uint32_t index, BindGroup* group) override {
+        check();
+        _group = dynamic_cast<OpenGLBindGroup*>(group);
+        if (!_group || index != 0)
+            throw std::invalid_argument("Expected OpenGL compute group 0");
+    }
+
+    void dispatch(uint32_t x, uint32_t y, uint32_t z) override {
+        check();
+        if (!_pipeline || !_group || !x || !y || !z ||
+            _group->getDesc().layout !=
+                _pipeline->getDesc().pipelineLayout->getDesc().bindGroupLayouts[0])
+            throw std::invalid_argument("Invalid OpenGL compute dispatch");
+        _state->commands.emplace_back(DispatchCommand{_pipeline, _group, x, y, z});
+    }
+
+    void end() override {
+        check();
+        _state->commands.emplace_back(StorageBarrier{});
+        _state->passActive = false;
+        _state.reset();
+    }
+};
+
 class OpenGLCommandEncoder final : public CommandEncoder {
   public:
     explicit OpenGLCommandEncoder(
@@ -1993,6 +2166,25 @@ class OpenGLCommandEncoder final : public CommandEncoder {
           _profile(std::move(profile)),
           _recordScope(_profile->cpuScope("command_record")),
           _timestampPool(std::move(timestampPool)) {}
+
+    void copyBufferToBuffer(Buffer& source, size_t sourceOffset, Buffer& destination,
+                            size_t destinationOffset, size_t size) override {
+        requireRecording();
+        if (_state->passActive)
+            throw std::logic_error("Cannot copy buffers during a pass");
+        validateCopy(source, sourceOffset, destination, destinationOffset, size);
+        _state->commands.emplace_back(BufferCopyCommand{
+            dynamic_cast<OpenGLBuffer&>(source).getHandle(),
+            dynamic_cast<OpenGLBuffer&>(destination).getHandle(),
+            sourceOffset, destinationOffset, size});
+    }
+
+    std::unique_ptr<ComputePassEncoder> beginComputePass() override {
+        requireRecording();
+        if (!GLAD_GL_VERSION_4_3 || _state->passActive)
+            throw std::logic_error("Cannot begin OpenGL compute pass");
+        return std::make_unique<OpenGLComputePassEncoder>(_state);
+    }
 
     std::unique_ptr<RenderPassEncoder>
     beginRenderPass(RenderTarget* target) override {
@@ -2088,6 +2280,11 @@ void OpenGLDevice::initialize() {
     glFrontFace(GL_CCW);
     _renderThread = std::this_thread::get_id();
     _timestampSupported = OpenGLTimestampPool::supported();
+    if (supportsCompute()) {
+        GLint64 bytes = 0;
+        glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &bytes);
+        _maxStorageBufferBindingSize = bytes;
+    }
     auto glString = [](GLenum name) {
         const auto* value = glGetString(name);
         return value ? std::string(reinterpret_cast<const char*>(value))
@@ -2543,7 +2740,16 @@ void OpenGLDevice::submit(CommandBuffer& commandBuffer) {
         uniformBindingStates.push_back(static_cast<GLuint>(buffer));
     }
     glActiveTexture(previousActiveTexture);
+    GLint previousIndirect = -1;
+    GLuint boundIndirect = 0;
+    GLint previousRead = -1, previousWrite = -1;
     auto restoreBindings = [&] {
+        if (previousRead >= 0) {
+            glBindBuffer(GL_COPY_READ_BUFFER, previousRead);
+            glBindBuffer(GL_COPY_WRITE_BUFFER, previousWrite);
+        }
+        if (previousIndirect >= 0)
+            glBindBuffer(GL_DRAW_INDIRECT_BUFFER, previousIndirect);
         for (size_t index = 0; index < usedTextureSlots.size(); ++index) {
             glActiveTexture(GL_TEXTURE0 + usedTextureSlots[index]);
             glBindTexture(GL_TEXTURE_2D, textureBindingStates[index].texture2D);
@@ -2560,12 +2766,35 @@ void OpenGLDevice::submit(CommandBuffer& commandBuffer) {
 
     bool passActive = false;
     OpenGLGraphicsPipeline* activePipeline = nullptr;
+    ComputeBindings compute;
     try {
         for (const OpenGLCommand& command : glCommands->commands) {
             std::visit(
                 [&](const auto& value) {
                     using T = std::decay_t<decltype(value)>;
-                    if constexpr (std::is_same_v<T, BeginPassCommand>) {
+                    if constexpr (std::is_same_v<T, BufferCopyCommand>) {
+                        if (GLAD_GL_VERSION_4_5) {
+                            glCopyNamedBufferSubData(value.source, value.destination,
+                                                     value.sourceOffset, value.destinationOffset,
+                                                     value.size);
+                            return;
+                        }
+                        if (previousRead < 0) {
+                            glGetIntegerv(GL_COPY_READ_BUFFER_BINDING, &previousRead);
+                            glGetIntegerv(GL_COPY_WRITE_BUFFER_BINDING, &previousWrite);
+                        }
+                        glBindBuffer(GL_COPY_READ_BUFFER, value.source);
+                        glBindBuffer(GL_COPY_WRITE_BUFFER, value.destination);
+                        glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER,
+                                            value.sourceOffset, value.destinationOffset, value.size);
+                    } else if constexpr (std::is_same_v<T, DispatchCommand>) {
+                        compute.dispatch(value);
+                    } else if constexpr (std::is_same_v<T, StorageBarrier>) {
+                        glMemoryBarrier(GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT |
+                                        GL_COMMAND_BARRIER_BIT |
+                                        GL_SHADER_STORAGE_BARRIER_BIT |
+                                        GL_BUFFER_UPDATE_BARRIER_BIT);
+                    } else if constexpr (std::is_same_v<T, BeginPassCommand>) {
                         if (value.timing) {
                             if (!_timestampPool)
                                 throw std::logic_error(
@@ -2637,6 +2866,19 @@ void OpenGLDevice::submit(CommandBuffer& commandBuffer) {
                         const GLenum type = value.format == IndexFormat::Uint16
                                                 ? GL_UNSIGNED_SHORT
                                                 : GL_UNSIGNED_INT;
+                        if (value.indirect) {
+                            if (previousIndirect < 0)
+                                glGetIntegerv(GL_DRAW_INDIRECT_BUFFER_BINDING, &previousIndirect);
+                            if (boundIndirect != value.indirect->getHandle()) {
+                                boundIndirect = value.indirect->getHandle();
+                                glBindBuffer(GL_DRAW_INDIRECT_BUFFER, boundIndirect);
+                            }
+                            glDrawElementsIndirect(toGLTopology(value.topology), type,
+                                                   reinterpret_cast<const void*>(value.bufferOffset));
+                            // The indirect instance count stays on the device.
+                            profileContext()->recordDrawCounters(RenderCounters{1, 1});
+                            return;
+                        }
                         const uint64_t elementSize =
                             value.format == IndexFormat::Uint16 ? 2u : 4u;
                         const auto* indices = reinterpret_cast<const void*>(

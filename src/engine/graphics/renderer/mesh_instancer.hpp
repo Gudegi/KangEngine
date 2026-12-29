@@ -1,6 +1,7 @@
 #ifndef _MESH_INSTANCER_HPP_
 #define _MESH_INSTANCER_HPP_
 
+#include "engine/graphics/renderer/frustum_culling_pass.hpp"
 #include "engine/graphics/backend/base/graphics_device.hpp"
 #include "engine/graphics/material/material.hpp"
 #include "engine/graphics/renderer/renderer_types.hpp"
@@ -81,6 +82,7 @@ struct TileInstances {
 
 // Instanced renderer for one mesh/material combination.
 class MeshInstancer {
+    friend class FrustumCullingPass;
   public:
     // Derived upload data stays separate from authored mesh attributes.
     struct Attributes {
@@ -116,6 +118,10 @@ class MeshInstancer {
     // Instance data shared by the shadow and scene passes.
     std::unique_ptr<Backend::Buffer> _transformVBO; // mat4 × N  (loc 3-6)
     std::unique_ptr<Backend::Buffer> _colorVBO;     // vec4 × N  (loc 7)
+    const CulledInstances* _culled = nullptr;
+    uint32_t _cullFirst = 0, _cullCount = 0, _cullDraw = 0;
+    // Only a single-source dispatch binds the original VBOs directly.
+    uint64_t _cullBinding = 0;
     int _allocatedInstances = 0;
     int _visibleCount = 0;
     // A camera selects ranges of the original buffers. Picking keeps its own rows.
@@ -180,6 +186,28 @@ class MeshInstancer {
     void _setupSkinningAttribs(const Scene::SkinnedMeshData& skinnedMesh);
     void _initOverrideInstanceData();
     // Recreate instance VBOs when transform/color capacity grows.
+    template<class Append>
+    void _visitSelection(int row, const Append& append) const {
+        if (_viewCount < 0) {
+            append(row, 0, _visibleCount);
+        } else if (_viewCount) {
+            append(row, _firstViewRange.first, _firstViewRange.count);
+            for (const auto& range : _extraViewRanges)
+                append(row, range.first, range.count);
+        }
+    }
+
+    template<class Append>
+    void _visitTiles(int rows, const int* envIds, const Geometry::Frustum* frusta,
+                     const Append& append) {
+        for (int row = 0; row < rows; ++row) {
+            // Start each camera with the full input, including shared instances.
+            _viewCount = -1;
+            selectEnvironment(envIds ? envIds[row] : -1, frusta ? &frusta[row] : nullptr);
+            _visitSelection(row, append);
+        }
+    }
+
     InstanceBuffers _createInstanceBuffers(int capacity) const;
     void _installInstanceBuffers(InstanceBuffers buffers);
     void _setGpuTransforms(int count, InstanceBuffers buffers);
@@ -196,7 +224,8 @@ class MeshInstancer {
     void _bindGeometry(Backend::RenderPassEncoder& pass, bool includeTexCoord,
                        bool includeSkinning) const;
     void _drawInstances(Backend::RenderPassEncoder& pass, uint32_t indexCount,
-                        bool withColor, Backend::Buffer* labels = nullptr) const;
+                        bool withColor, Backend::Buffer* labels = nullptr,
+                        bool shadow = false) const;
     void _updateTransparency();
     void _updateAlphaParamsBuffer();
     void _recordGeometry(Backend::RenderPassEncoder& pass,
@@ -266,9 +295,11 @@ class MeshInstancer {
     // Select before shadows, then narrow the same selection with the color frustum.
     void selectEnvironment(int envId, const Geometry::Frustum* frustum = nullptr);
     void selectTiles(TileInstances& tiles, int rows, const int* envIds,
-                     const int32_t* labels, const Geometry::Frustum* frusta);
+                     const int32_t* labels, const Geometry::Frustum* frusta,
+                     std::vector<glm::uvec4>* candidates = nullptr);
     void clearTiles() {
         _tiles = nullptr;
+        _culled = nullptr;
         _viewCount = -1;
     }
     bool findRayIntersection(const Geometry::Ray& ray,

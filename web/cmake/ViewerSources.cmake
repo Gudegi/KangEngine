@@ -60,6 +60,7 @@ set(VIEWER_SOURCES
     "${RENDERER_DIR}/renderer.cpp"
     "${RENDERER_DIR}/renderer_profiler.cpp"
     "${RENDERER_DIR}/rasterizer.cpp"
+    "${RENDERER_DIR}/frustum_culling_pass.cpp"
     "${RENDERER_DIR}/mesh_instancer.cpp"
     "${RENDERER_DIR}/shader_library.cpp"
     "${RENDERER_DIR}/raster_pipeline_library.cpp"

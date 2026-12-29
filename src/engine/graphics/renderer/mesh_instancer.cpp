@@ -256,6 +256,8 @@ MeshInstancer::InstanceBuffers MeshInstancer::_createInstanceBuffers(int capacit
     desc.size = sizeof(glm::mat4) * capacity;
     desc.usage = Backend::BufferUsage::Vertex |
                  Backend::BufferUsage::CopyDst;
+    if (_transformSource == TransformSource::ExternalBuffer && _device->supportsCompute())
+        desc.usage = desc.usage | Backend::BufferUsage::CopySrc | Backend::BufferUsage::Storage;
     desc.label = "mesh_instance_transforms";
     auto transforms = _device->createBuffer(desc);
     desc.size = sizeof(glm::vec4) * capacity;
@@ -264,6 +266,8 @@ MeshInstancer::InstanceBuffers MeshInstancer::_createInstanceBuffers(int capacit
 }
 
 void MeshInstancer::_installInstanceBuffers(InstanceBuffers buffers) {
+    _culled = nullptr;
+    _cullBinding = 0;
     _allocatedInstances = int(buffers.transforms->getSize() / sizeof(glm::mat4));
     _transformVBO = std::move(buffers.transforms);
     _colorVBO = std::move(buffers.colors);
@@ -566,6 +570,7 @@ void MeshInstancer::_consumeExternalBuffer() {
 }
 
 void MeshInstancer::update() {
+    _culled = nullptr;
     if (usesSceneData()) {
         const bool instancesChanged =
             _sceneInstances->version == 0 ||
@@ -677,11 +682,13 @@ void MeshInstancer::updateRenderableSkinningMatrices(
 }
 
 void MeshInstancer::restoreCulledInstances() {
+    _culled = nullptr;
     if (_instanceDataCulled && !_usesGpuExternalTransforms)
         _uploadInstanceData(transforms(), colors());
 }
 
 void MeshInstancer::selectEnvironment(int envId, const Geometry::Frustum* frustum) {
+    _culled = nullptr;
     if ((envId < 0 && !frustum) || !_visibleCount) {
         _viewCount = -1;
         return;
@@ -788,7 +795,8 @@ void TileInstances::setLayout(Backend::GraphicsPipelineDesc& desc, bool labels) 
 }
 
 void MeshInstancer::selectTiles(TileInstances& tiles, int rows, const int* envIds,
-                                const int32_t* labels, const Geometry::Frustum* frusta) {
+                                const int32_t* labels, const Geometry::Frustum* frusta,
+                                std::vector<glm::uvec4>* candidates) {
     _tiles = &tiles;
     _tileFirst = tiles.attributes.size();
     _runFirst = tiles.runs.size();
@@ -802,24 +810,17 @@ void MeshInstancer::selectTiles(TileInstances& tiles, int rows, const int* envId
             tiles.runs.back().count += count;
         else
             tiles.runs.push_back({first, count});
-        for (int i = first; i < first + count; ++i)
+        for (int i = first; i < first + count; ++i) {
+            const int32_t label = labels ? labels[i] : 0;
             tiles.attributes.push_back({i < int(tint.size()) ? tint[i] : glm::vec4(1),
-                                        float(row), labels ? labels[i] : 0});
+                                        float(row), label});
+            // Collect the camera candidates in the same walk as the full shadow runs.
+            if (candidates)
+                candidates->emplace_back(i, row, label, 0);
+        }
     };
 
-    // Keep source order within each view, including disjoint transparent runs.
-    for (int row = 0; row < rows; ++row) {
-        // Each camera starts with the full input, never the preceding selection.
-        _viewCount = -1;
-        selectEnvironment(envIds ? envIds[row] : -1, frusta ? &frusta[row] : nullptr);
-        if (_viewCount < 0) {
-            append(row, 0, _visibleCount);
-        } else if (_viewCount) {
-            append(row, _firstViewRange.first, _firstViewRange.count);
-            for (const auto& range : _extraViewRanges)
-                append(row, range.first, range.count);
-        }
-    }
+    _visitTiles(rows, envIds, frusta, append);
     if (tiles.attributes.size() - _tileFirst > size_t(std::numeric_limits<int>::max()))
         throw std::overflow_error("Too many instances in a camera tile group");
     _viewCount = int(tiles.attributes.size() - _tileFirst);
@@ -1046,7 +1047,19 @@ void MeshInstancer::_bindGeometry(Backend::RenderPassEncoder& pass,
 
 void MeshInstancer::_drawInstances(Backend::RenderPassEncoder& pass,
                                    uint32_t indexCount, bool withColor,
-                                   Backend::Buffer* labels) const {
+                                   Backend::Buffer* labels, bool shadow) const {
+    if (_culled && !shadow) {
+        const size_t offset = size_t(_cullFirst) * sizeof(TileInstances::Attribute);
+        pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::InstanceTransform),
+                             _culled->poses.get(), size_t(_cullFirst) * sizeof(glm::mat4));
+        pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::InstanceColor),
+                             _culled->attributes.get(), offset);
+        if (labels && !_tiles)
+            pass.setVertexBuffer(vertexBufferSlot(MeshVertexBufferSlot::Normal),
+                                 _culled->attributes.get(), offset + _cullCount * sizeof(glm::vec4));
+        pass.drawIndexedIndirect(_culled->arguments.get(), _cullDraw * CulledInstances::DrawBytes);
+        return;
+    }
     if (_tiles) {
         size_t offset = _tileFirst;
         auto drawTile = [&](Backend::Buffer* transforms, size_t first, int count) {
@@ -1078,13 +1091,7 @@ void MeshInstancer::_drawInstances(Backend::RenderPassEncoder& pass,
                                  labels, size_t(first) * sizeof(int32_t));
         pass.drawIndexed(indexCount, static_cast<uint32_t>(count));
     };
-    if (_viewCount < 0)
-        draw(0, _visibleCount);
-    else if (_viewCount > 0) {
-        draw(_firstViewRange.first, _firstViewRange.count);
-        for (const auto& range : _extraViewRanges)
-            draw(range.first, range.count);
-    }
+    _visitSelection(0, [&](int, int first, int count) { draw(first, count); });
 }
 
 void MeshInstancer::recordDraw(Backend::RenderPassEncoder& pass,
@@ -1093,7 +1100,7 @@ void MeshInstancer::recordDraw(Backend::RenderPassEncoder& pass,
     if (visibleCount() <= 0)
         return;
     _bindGeometry(pass, includeTexCoord, includeSkinning);
-    _drawInstances(pass, static_cast<uint32_t>(_numIndices), includeTexCoord);
+    _drawInstances(pass, static_cast<uint32_t>(_numIndices), includeTexCoord, nullptr, true);
 }
 
 void MeshInstancer::prepareWireframe() {

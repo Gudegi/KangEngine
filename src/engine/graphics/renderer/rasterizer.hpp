@@ -181,6 +181,7 @@ class Rasterizer : public RenderPipeline {
     int _tileRows = 0, _activeTiles = 0;
     bool _tileShadowsCleared = false;
     TileInstances _tileInstances;
+    FrustumCullingPass _gpuCulling;
     std::unique_ptr<Backend::Buffer> _tileCameraUBO, _tileLightUBO, _tileShadowUBO;
     size_t tileLimit(const RenderViewBatch& batch) const;
     void beginTiles(int rows, bool color);
@@ -417,6 +418,8 @@ class Rasterizer : public RenderPipeline {
         bool _overlay, _wireframe, _tint, _transparent;
     };
     void setWireframeEnabled(bool enabled) { _wireframeEnabled = enabled; }
+    std::optional<bool> gpuFrustumCulling() const { return _gpuCulling.enabled; }
+    void setGpuFrustumCulling(std::optional<bool> enabled) { _gpuCulling.enabled = enabled; }
     bool isFrustumCullingEnabled() const { return _frustumCullingEnabled; }
     void setBackgroundSettings(const BackgroundSettings& settings);
     void setDebugRenderAABB(bool enabled) { _debugRenderAABB = enabled; }
@@ -485,6 +488,7 @@ class Rasterizer : public RenderPipeline {
                                         const glm::mat4& projection, int width,
                                         int height, const RenderViewSettings& settings);
     void releaseInspection() { _inspectionPass.reset(); }
+    void cullSurfaceView(Camera& camera, const RenderViewBatch& batch);
     PickingPass& prepareSurfaces(const RenderViewBatch& batch, const CameraTiles& tiles);
     int32_t segmentationId(RenderableHandle handle, Scene::Prim& prim, int row) const;
     bool getRenderableInstanceTransform(RenderableHandle handle,

@@ -810,6 +810,8 @@ void NativeRenderSystem::renderViews(const RenderViewBatch& batch) {
             _rasterizer->restoreCulledInstances();
         }
 
+        if (surfaces && capacity == 1)
+            _rasterizer->cullSurfaceView(_tileCameras.front(), batch);
         auto* attachments = surfaces
             ? surfaces->captureSurfaces(_tileCameras.data(), batch, tiles, strip)
             : nullptr;

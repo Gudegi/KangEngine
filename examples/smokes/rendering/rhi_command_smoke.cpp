@@ -69,6 +69,33 @@ std::array<float, 4> readPixel(RenderTarget* target) {
     return pixel;
 }
 
+void checkBufferCopy(OpenGLDevice& device) {
+    const std::array<uint32_t, 4> data{1, 2, 3, 4};
+    const BufferDesc desc{sizeof(data), BufferUsage::Vertex | BufferUsage::CopySrc |
+                                           BufferUsage::CopyDst, "copy"};
+    auto source = device.createBuffer(desc, data.data());
+    auto destination = device.createBuffer(desc, data.data());
+    auto encoder = device.createCommandEncoder();
+    expectLogicError([&] { encoder->copyBufferToBuffer(*source, 0, *destination, 12, 8); },
+                     "out-of-bounds copy was accepted");
+    expectLogicError([&] { encoder->copyBufferToBuffer(*source, 2, *destination, 0, 4); },
+                     "unaligned copy was accepted");
+    encoder->copyBufferToBuffer(*source, 4, *destination, 8, 8);
+    auto commands = encoder->finish();
+
+    // Reverse the legacy bindings so a leak from the copy changes the readback.
+    glBindBuffer(GL_COPY_READ_BUFFER, static_cast<OpenGLBuffer&>(*destination).getHandle());
+    glBindBuffer(GL_COPY_WRITE_BUFFER, static_cast<OpenGLBuffer&>(*source).getHandle());
+    device.submit(*commands);
+    std::array<uint32_t, 4> result{};
+    glGetBufferSubData(GL_COPY_READ_BUFFER, 0, sizeof(result), result.data());
+    require(result == std::array<uint32_t, 4>{1, 2, 2, 3}, "buffer copy or read binding mismatch");
+    glGetBufferSubData(GL_COPY_WRITE_BUFFER, 0, sizeof(result), result.data());
+    require(result == data, "buffer copy corrupted source or write binding");
+    glBindBuffer(GL_COPY_READ_BUFFER, 0);
+    glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+}
+
 } // namespace
 
 int main() {
@@ -79,6 +106,7 @@ int main() {
 
     OpenGLDevice device;
     device.initialize();
+    checkBufferCopy(device);
     device.profileContext()->beginFrame(1, 0, BackendType::OpenGL);
     std::array<uint8_t, 64> upload{};
     BufferDesc uploadDesc;

@@ -249,6 +249,7 @@ class GraphicsDevice {
     virtual void shutdown() = 0;
     virtual BackendType getBackendType() const = 0;
     virtual bool supportsCompute() const { return false; }
+    uint64_t maxStorageBufferBindingSize() const { return _maxStorageBufferBindingSize; }
     // Native polygon-line rasterization; scene rendering may emulate edges.
     virtual bool supportsWireframe() const { return false; }
     // Texture coordinates (0, 0) address the top row of rendered attachments.
@@ -387,6 +388,9 @@ class GraphicsDevice {
             "CUDA buffer unmap is unsupported by this graphics backend");
     }
 
+  protected:
+    uint64_t _maxStorageBufferBindingSize = 0;
+
   private:
     std::shared_ptr<ProfileContext> _profileContext =
         std::make_shared<ProfileContext>();
@@ -437,7 +441,17 @@ class RenderPassEncoder {
     virtual void drawIndexed(uint32_t indexCount, uint32_t instanceCount = 1,
                              uint32_t firstIndex = 0, int32_t baseVertex = 0,
                              uint32_t firstInstance = 0) = 0;
+    // Five 32-bit fields in DrawElementsIndirectCommand order.
+    virtual void drawIndexedIndirect(Buffer* arguments, uint64_t offset = 0) = 0;
     virtual void end() = 0;
+
+  protected:
+    static void validateIndirect(Buffer* arguments, uint64_t offset) {
+        if (!arguments || !hasFlag(arguments->getUsage(), BufferUsage::Indirect) ||
+            offset % sizeof(uint32_t) || offset > arguments->getSize() ||
+            arguments->getSize() - offset < 5 * sizeof(uint32_t))
+            throw std::invalid_argument("invalid indexed indirect arguments");
+    }
 };
 
 class CommandBuffer {
@@ -469,6 +483,9 @@ class ComputePassEncoder {
 class CommandEncoder {
   public:
     virtual ~CommandEncoder() = default;
+    virtual void copyBufferToBuffer(Buffer&, size_t, Buffer&, size_t, size_t) {
+        throw std::runtime_error("buffer copies are unsupported");
+    }
     virtual std::unique_ptr<ComputePassEncoder> beginComputePass() {
         throw std::runtime_error("compute passes are unsupported");
     }
@@ -482,6 +499,18 @@ class CommandEncoder {
         return beginRenderPass(target);
     }
     virtual std::unique_ptr<CommandBuffer> finish() = 0;
+
+  protected:
+    static void validateCopy(Buffer& source, size_t sourceOffset, Buffer& destination,
+                             size_t destinationOffset, size_t size) {
+        if (&source == &destination || !hasFlag(source.getUsage(), BufferUsage::CopySrc) ||
+            !hasFlag(destination.getUsage(), BufferUsage::CopyDst) ||
+            (sourceOffset | destinationOffset | size) % 4 || !size ||
+            sourceOffset > source.getSize() || size > source.getSize() - sourceOffset ||
+            destinationOffset > destination.getSize() ||
+            size > destination.getSize() - destinationOffset)
+            throw std::invalid_argument("invalid buffer copy range or usage");
+    }
 };
 
 // CPU framebuffer reads return tightly packed RGB8 or RGBA8.

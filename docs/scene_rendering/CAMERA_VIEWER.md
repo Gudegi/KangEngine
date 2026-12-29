@@ -276,6 +276,22 @@ An ID with no matching objects shows only shared objects. Omitting
 `env_ids` on capture preserves the full scene, as do viewport rendering
 and picking.
 
+### Frustum culling for external instances
+
+With frustum culling enabled, the native renderer can skip opaque, rigid
+instances outside each camera's view. Set `app.get_renderer().gpu_frustum_culling`
+to choose how to cull `ExternalBuffer` instances.
+
+| Value | Behavior |
+| --- | --- |
+| `None` (default) | Use GPU culling for GPU-only transforms and CPU culling for host data. |
+| `True` | Request GPU culling for both kinds of transforms. |
+| `False` | Use only CPU culling where possible. |
+
+GPU culling requires OpenGL 4.3 or WebGPU. If a batch exceeds the device
+limit or GPU culling is unavailable, the renderer uses CPU culling when
+possible and draws GPU-only instances without culling.
+
 ## World-space ray queries
 
 Call `app.raycast(origin=..., direction=...)` with world-space `ke.Vec3` values.

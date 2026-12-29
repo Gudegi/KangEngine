@@ -347,6 +347,9 @@ class OpenGLDevice : public GraphicsDevice {
     void endFrame() override;
     void clear(float r, float g, float b, float a) override;
     void setViewport(int x, int y, int width, int height) override;
+    bool supportsCompute() const override;
+    std::unique_ptr<ComputePipeline>
+    createComputePipeline(const ComputePipelineDesc& desc) override;
     void drawIndexed(size_t indexCount) override;
     void drawLines(size_t vertexCount) override;
     void drawPoints(size_t vertexCount) override;

@@ -146,6 +146,101 @@ def check_tiles(app, paths):
         app.set_bloom(False)
 
 
+def check_gpu_culling(app, material):
+    # Exercise both halves of the visibility mask, a second workgroup-sized
+    # chunk and a short tail. Labels must still reference the original rows.
+    renderer = app.get_renderer()
+    assert renderer.gpu_frustum_culling is None
+    batch = app.scene.add_mesh(
+        "/culling", ke.geometry.create_cube_data(0.4), material,
+        transform_source=ke.render.TransformSource.EXTERNAL_BUFFER,
+    )
+    poses = np.tile(np.eye(4, dtype=np.float32), (131, 1, 1))
+    poses[:, 3, 0] = 500
+    rows = [0, 31, 32, 63, 64, 130]
+    poses[rows, 3, 0] = np.linspace(-1.5, 1.5, len(rows))
+    poses[32, 0, 0] = -1.3
+    poses[63, 1, 1] = 2.5
+    batch.set_transform_buffer(poses, sync_policy=ke.render.ExternalSyncPolicy.VERSIONED, version=1)
+    # A second draw exercises nonzero offsets in every compacted stream.
+    other = app.scene.add_mesh(
+        "/other", ke.geometry.create_cube_data(0.6), material,
+        transform_source=ke.render.TransformSource.EXTERNAL_BUFFER,
+    )
+    extra = np.eye(4, dtype=np.float32)[None]
+    extra[0, 3, 1] = 1
+    other.set_transform_buffer(extra, sync_policy=ke.render.ExternalSyncPolicy.VERSIONED, version=1)
+    app.get_scene_render_system().set_instance_colors(other.component, [[1, 0, 0, 1]])
+    paths = ["/away", "/rig/a", "/rig/b", "/rig/a"]
+    shape = (len(paths), 96, 128)
+
+    def capture(tiled):
+        images = dict(out=np.empty((*shape, 3), np.uint8), depth=np.empty(shape, np.float32),
+                      normals=np.empty((*shape, 3), np.float32), segmentation=np.empty(shape, np.int32))
+        app.render_camera_batch(paths, shadows=False, tiled=tiled, **images)
+        return images
+
+    for tiled in (False, True):
+        renderer.gpu_frustum_culling = False
+        reference = capture(tiled)
+        renderer.gpu_frustum_culling = True
+        images = capture(tiled)
+        assert not images["segmentation"][0].any()
+        expected_ids = {batch.segmentation_id(i) for i in rows}
+        expected_ids.add(other.segmentation_id())
+        assert set(np.unique(images["segmentation"][1])) == {0, *expected_ids}
+        for key, expected in reference.items():
+            np.testing.assert_array_equal(images[key], expected)
+
+        # RGB alone has no preceding surface pass to prepare the next frustum.
+        app.render_camera_batch(paths, out=images["out"], shadows=False, tiled=tiled)
+        np.testing.assert_array_equal(images["out"], reference["out"])
+
+    # The first strip has no rows for the second mesh. Its input must still
+    # be available when the last camera selects both meshes.
+    other.set_view_environments([1])
+    labels = np.empty((65, 48, 64), np.int32)
+    app.render_camera_batch(["/rig/a"] * len(labels), env_ids=[0] * 64 + [1],
+                            tiled=True, segmentation=labels)
+    assert other.segmentation_id() not in labels[:-1]
+    assert set(np.unique(labels[-1])) == {0, *expected_ids}
+    other.remove()
+    batch.remove()
+    if app.graphics_backend_type == ke.render.BackendType.WEBGPU:
+        check_culling_capacity(app, material)
+    renderer.gpu_frustum_culling = None
+
+
+def check_culling_capacity(app, material):
+    mesh = app.scene.add_mesh(
+        "/capacity", ke.geometry.create_cube_data(1), material,
+        transform_source=ke.render.TransformSource.EXTERNAL_BUFFER,
+    )
+    poses = np.tile(np.eye(4, dtype=np.float32), (32769, 1, 1))
+    poses[1:, 3, 0] = 500
+    depth = np.empty((65, 32, 32), np.float32)
+    paths = ["/rig/a"] * len(depth)
+
+    # Growing from 70 to 80 MiB must not bind 140 MiB on a 128 MiB device.
+    mesh.set_transform_buffer(poses[:20480], sync_policy=ke.render.ExternalSyncPolicy.VERSIONED, version=1)
+    for count in (56, 64, 1):
+        app.render_camera_batch(paths[:count], depth=depth[:count], tiled=True)
+        np.testing.assert_allclose(depth[:count, 16, 16], 3.5, atol=1e-5)
+
+    # The full strip exceeds the binding limit even without growth. Its tail fits.
+    mesh.set_transform_buffer(poses, sync_policy=ke.render.ExternalSyncPolicy.VERSIONED, version=2)
+    for env_ids in (None, [0] * len(paths)):
+        app.render_camera_batch(paths, depth=depth, env_ids=env_ids, tiled=True)
+        np.testing.assert_allclose(depth[:, 16, 16], 3.5, atol=1e-5)
+
+    # Filtering can bring the same strip back within budget.
+    mesh.set_view_environments([0] + [1] * (len(poses) - 1))
+    app.render_camera_batch(paths, depth=depth, env_ids=[0, 2] * 32 + [0], tiled=True)
+    np.testing.assert_allclose(depth[::2, 16, 16], 3.5, atol=1e-5)
+    assert not depth[1::2].any()
+    mesh.remove()
+
+
 def check_environments(app):
     material = app.create_pbr_material(base_color=[1, 1, 1, 1])
     material.unlit = True
@@ -462,8 +557,11 @@ def main():
         app.render_camera_batch(paths[:1], out=out[:1])
         np.testing.assert_array_equal(out[0], saved[0])
         batch.remove()
+        check_gpu_culling(app, material)
+        renderer.gpu_frustum_culling = True
         check_environments(app)
         check_shadows(app)
+        renderer.gpu_frustum_culling = None
         print("PASS", backend, "batch color, depth, normals, instance IDs and isolated shadows")
     finally:
         app.close()

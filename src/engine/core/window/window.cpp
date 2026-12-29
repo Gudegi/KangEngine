@@ -54,8 +54,22 @@ void Window::init(int width, int height, bool headless,
         // Avoid asynchronous resizing from a temporary default window size.
         if (_startMaximized && !headless)
             glfwWindowHint(GLFW_MAXIMIZED, GLFW_TRUE);
-        _window = glfwCreateWindow(windowWidth, windowHeight, "KangEngine",
-                                   nullptr, nullptr);
+        auto create = [&] {
+            return glfwCreateWindow(windowWidth, windowHeight, "KangEngine", nullptr, nullptr);
+        };
+#ifndef __APPLE__
+        // Some drivers expose exactly the requested version. Prefer compute
+        // when available, retaining the 4.1 renderer on older systems.
+        if (_graphicsBackend == Backend::BackendType::OpenGL) {
+            glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+            _window = create();
+            glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
+            if (!_window)
+                glfwGetError(nullptr);
+        }
+#endif
+        if (!_window)
+            _window = create();
         if (!_window) {
             glfwTerminate();
             throw std::runtime_error("Failed to create GLFW window");

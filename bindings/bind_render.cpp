@@ -6,6 +6,7 @@
 #include "py_array_view.hpp"
 #include "py_render_image.hpp"
 #include "utils/asset_path.hpp"
+#include "engine/graphics/renderer/render_backend/native/native_render_extension.hpp"
 #include "engine/scene/render/render_scene_data.hpp"
 
 #include <pybind11/pybind11.h>
@@ -567,6 +568,15 @@ void bind_render(py::module& m) {
     py::class_<Renderer>(
         m, "Renderer",
         "Renderer facade for updating renderable resources and draw settings.")
+        .def_property(
+            "gpu_frustum_culling",
+            [](const Renderer& renderer) {
+                return renderer.native().rasterizer().gpuFrustumCulling();
+            },
+            [](Renderer& renderer, std::optional<bool> enabled) {
+                renderer.native().rasterizer().setGpuFrustumCulling(enabled);
+            },
+            "Use compute for external instances. None selects GPU-owned poses only.")
         .def_property_readonly(
             "capabilities",
             [](const Renderer& renderer) {

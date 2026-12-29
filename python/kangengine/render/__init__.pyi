@@ -610,6 +610,10 @@ class ProfileSummary:
 
 class Renderer:
     """Facade for custom pipelines and renderable resource updates."""
+    gpu_frustum_culling: bool | None
+    """Native renderer only. None uses compute for GPU-owned external transforms,
+    True also requests it for CPU-uploaded external instances, False disables compute.
+    """
     def set_exposure(self, exposure: float) -> None:
         """Set a nonnegative linear brightness multiplier; 1 is unchanged."""
         ...

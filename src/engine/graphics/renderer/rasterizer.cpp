@@ -604,6 +604,23 @@ Backend::Texture* Rasterizer::renderInspection(const glm::mat4& view,
                                     width, height, settings);
 }
 
+void Rasterizer::cullSurfaceView(Camera& camera, const RenderViewBatch& batch) {
+    if (!_frustumCullingEnabled || _gpuCulling.enabled == false)
+        return;
+    const auto frustum = Geometry::Frustum::fromViewProjection(
+        camera.getProjMatrix() * camera.getViewMatrix());
+    FrustumCullingPass::Batch gpu(_gpuCulling, *_graphicsDevice, _shaderLibrary, &frustum);
+    for (size_t i = 0; i < _handleTable.size(); ++i) {
+        auto* inst = _handleTable[i];
+        if (!inst || !inst->visibleCount())
+            continue;
+        if (!batch.envIds)
+            inst->clearTiles();
+        gpu.select(*inst, batch.surfaces.segmentation ? _surfacePass->tileLabels(i) : nullptr);
+    }
+    gpu.submit();
+}
+
 PickingPass& Rasterizer::prepareSurfaces(const RenderViewBatch& batch, const CameraTiles& tiles) {
     if (!_surfacePass) {
         _surfacePass = std::make_unique<PickingPass>();
@@ -1010,6 +1027,7 @@ void Rasterizer::beginTiles(int rows, bool color) {
 }
 
 void Rasterizer::endTiles() {
+    _gpuCulling.endTiles();
     for (auto& [key, inst] : _instancers)
         inst.clearTiles();
     _tileRows = 0;
@@ -1039,6 +1057,7 @@ void Rasterizer::updateTiles(Camera* cameras, const CameraTiles& tiles, size_t s
     _tileCameraUBO->setData(frame, active * sizeof(TileCamera));
 
     const int* envIds = batch.envIds ? batch.envIds + strip * tiles.capacity : nullptr;
+    FrustumCullingPass::Batch gpu(_gpuCulling, *_graphicsDevice, _shaderLibrary, frusta, active);
     _tileInstances.clear();
     for (size_t i = 0; i < _handleTable.size(); ++i) {
         auto* inst = _handleTable[i];
@@ -1048,10 +1067,14 @@ void Rasterizer::updateTiles(Camera* cameras, const CameraTiles& tiles, size_t s
         if (!inst->visibleCount())
             continue;
         // Offscreen casters may still shadow visible receivers.
-        const bool cull = _frustumCullingEnabled && !(shadows && inst->castsShadow());
+        const bool keepCasters = shadows && inst->castsShadow();
         const auto* labels = batch.surfaces.segmentation ? _surfacePass->tileLabels(i) : nullptr;
-        inst->selectTiles(_tileInstances, active, envIds, labels, cull ? frusta : nullptr);
+        if (_frustumCullingEnabled && gpu.select(*inst, labels, &_tileInstances, envIds, keepCasters))
+            continue;
+        inst->selectTiles(_tileInstances, active, envIds, labels,
+                          _frustumCullingEnabled && !keepCasters ? frusta : nullptr);
     }
+    gpu.submit();
     _tileInstances.upload(*_graphicsDevice);
     if (!batch.pixels)
         return;
@@ -1112,7 +1135,8 @@ void Rasterizer::updateInstanceData() {
 }
 
 void Rasterizer::restoreCulledInstances() {
-    if (_cullingCulledInstances == 0)
+    // A fully GPU-culled view has no CPU count to test here.
+    if (_cullingCulledInstances == 0 && !_gpuCulling.initialized())
         return;
     for (auto& [key, inst] : _instancers)
         inst.restoreCulledInstances();
@@ -1246,6 +1270,7 @@ void Rasterizer::renderOpaquePass(Backend::Texture* shadowTexture,
         !_shadowPass.samplingBindGroup())
         return;
 
+    FrustumCullingPass::Batch gpu(_gpuCulling, *_graphicsDevice, _shaderLibrary, &_viewFrustum);
     auto& drawables = beginDrawList();
     for (auto& entry : _instancers) {
         MeshInstancer& inst = entry.second;
@@ -1256,10 +1281,12 @@ void Rasterizer::renderOpaquePass(Backend::Texture* shadowTexture,
             ++_cullingTotalBatches;
             const int total = inst.visibleCount();
             _cullingTotalInstances += total;
-            if (_viewEnvId >= 0)
-                inst.selectEnvironment(_viewEnvId, &_viewFrustum);
-            else
-                inst.applyFrustumCulling(&_viewFrustum);
+            if (_wireframeEnabled || !gpu.select(inst)) {
+                if (_viewEnvId >= 0)
+                    inst.selectEnvironment(_viewEnvId, &_viewFrustum);
+                else
+                    inst.applyFrustumCulling(&_viewFrustum);
+            }
             const int culled = total - inst.visibleCount();
             _cullingCulledInstances += culled;
             if (inst.visibleCount() == 0) {
@@ -1269,6 +1296,7 @@ void Rasterizer::renderOpaquePass(Backend::Texture* shadowTexture,
         }
         drawables.push_back(&inst);
     }
+    gpu.submit();
     if (drawables.empty())
         return;
 

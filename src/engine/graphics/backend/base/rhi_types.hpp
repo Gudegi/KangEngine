@@ -21,6 +21,7 @@ enum class BufferUsage : uint32_t {
     CopySrc = 1u << 3,
     CopyDst = 1u << 4,
     Storage = 1u << 5,
+    Indirect = 1u << 6,
 };
 
 enum class TextureUsage : uint32_t {

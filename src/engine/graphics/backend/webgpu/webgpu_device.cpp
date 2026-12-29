@@ -62,8 +62,14 @@ struct WebGPUContext {
     wgpu::Adapter adapter;
     wgpu::Device device;
     wgpu::Queue queue;
+    wgpu::Limits limits{};
 
     ~WebGPUContext() { destroyDevice(); }
+
+    void initializeQueue() {
+        queue = device.GetQueue();
+        device.GetLimits(&limits);
+    }
 
     void destroyDevice() {
         if (device) {
@@ -192,6 +198,8 @@ wgpu::BufferUsage toWGPUBufferUsage(BufferUsage value) {
         result |= wgpu::BufferUsage::CopyDst;
     if (hasFlag(value, BufferUsage::Storage))
         result |= wgpu::BufferUsage::Storage;
+    if (hasFlag(value, BufferUsage::Indirect))
+        result |= wgpu::BufferUsage::Indirect;
     return result;
 }
 
@@ -533,6 +541,17 @@ struct WebGPURenderPassEncoder final : RenderPassEncoder {
         state->counters.recordDraw(topology, count, instances, true);
     }
 
+    void drawIndexedIndirect(Buffer* arguments, uint64_t offset) override {
+        check();
+        validateIndirect(arguments, offset);
+        bindVertices();
+        handle.DrawIndexedIndirect(
+            requireWebGPUObject<WebGPUBuffer>(arguments, context).handle, offset);
+        // The indirect instance count stays on the device.
+        ++state->counters.drawCalls;
+        ++state->counters.indexedDrawCalls;
+    }
+
     void end() override {
         check();
         handle.End();
@@ -605,6 +624,16 @@ struct WebGPUCommandEncoder final : CommandEncoder {
                 "command encoder is finished or has an active pass");
         if (context->validationEnabled)
             context->check();
+    }
+
+    void copyBufferToBuffer(Buffer& source, size_t sourceOffset, Buffer& destination,
+                            size_t destinationOffset, size_t size) override {
+        check();
+        validateCopy(source, sourceOffset, destination, destinationOffset, size);
+        handle.CopyBufferToBuffer(requireWebGPUObject<WebGPUBuffer>(&source, context).handle,
+                                  sourceOffset,
+                                  requireWebGPUObject<WebGPUBuffer>(&destination, context).handle,
+                                  destinationOffset, size);
     }
 
     std::unique_ptr<ComputePassEncoder> beginComputePass() override {
@@ -1170,7 +1199,8 @@ void WebGPUDevice::initialize(GLFWwindow* window) {
         }));
     if (!ctx->device)
         throw std::runtime_error("Dawn device request failed: " + failure);
-    ctx->queue = ctx->device.GetQueue();
+    ctx->initializeQueue();
+    _maxStorageBufferBindingSize = ctx->limits.maxStorageBufferBindingSize;
 
     // Scene output is already gamma encoded before presentation.
     if (impl->surface) {
@@ -1221,7 +1251,8 @@ void WebGPUDevice::initializeCanvas(wgpu::Instance instance,
     ctx->instance = std::move(instance);
     ctx->adapter = std::move(adapter);
     ctx->device = std::move(device);
-    ctx->queue = ctx->device.GetQueue();
+    ctx->initializeQueue();
+    _maxStorageBufferBindingSize = ctx->limits.maxStorageBufferBindingSize;
     ctx->profile = profileContext();
     ctx->validationEnabled = _validationEnabled;
     impl->context = ctx;
@@ -1285,9 +1316,7 @@ class WebGPUImageOutput final : public CudaImageOutput {
   public:
     WebGPUImageOutput(std::shared_ptr<WebGPUContext> context, int deviceId)
         : CudaImageOutput(deviceId), _context(std::move(context)) {
-        wgpu::Limits limits{};
-        _context->device.GetLimits(&limits);
-        _limit = limits.maxTextureDimension2D;
+        _limit = _context->limits.maxTextureDimension2D;
     }
 
     void capture(const CudaImageBatch& batch, size_t view, Framebuffer* color,
