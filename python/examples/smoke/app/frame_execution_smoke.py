@@ -1,5 +1,6 @@
-"""Check frame scheduling ownership and capture with a real hidden GL window."""
+"""Check frame scheduling and capture with the default native backend."""
 
+import json
 from pathlib import Path
 import tempfile
 from unittest import mock
@@ -38,9 +39,12 @@ class ProbeApp(ke.App):
 
 
 def main():
+    build = json.loads(Path(ke.__file__).with_name("_build_config.json").read_text())
+    expected = (ke.render.BackendType.WEBGPU if build["webgpu_backend"] == "metal"
+                else ke.render.BackendType.OPENGL)
     app: ke.App = ProbeApp()
     app.initialize(width=64, height=64, hide_ui=True, headless=True)
-    assert app.graphics_backend_type == ke.render.BackendType.OPENGL
+    assert app.graphics_backend_type == expected
     app.set_vsync(enabled=False)
     app.set_fixed_update_hz(update_hz=60.0)
     app.set_simulation_paused(paused=True)
@@ -61,6 +65,7 @@ def main():
             assert app.calls == render_calls * 2
             assert writer.append_data.call_count == 2
             frame = renderer.latest_frame_profile()
+            assert frame.backend == expected
             assert frame.metadata["frame_execution"] == "draw_frame"
             assert frame.metadata["fixed_update_count"] == "0"
             assert not {"event_poll", "simulation/pre_update", "simulation/fixed_update"} & {
@@ -75,7 +80,9 @@ def main():
             frame = renderer.latest_frame_profile()
             assert frame.metadata["frame_execution"] == "update_and_draw"
             assert frame.metadata["fixed_update_count"] == "1"
-            assert "event_poll" in {sample.path for sample in frame.samples}
+            # Only headless OpenGL polls a hidden GLFW window.
+            polled = any(sample.path == "event_poll" for sample in frame.samples)
+            assert polled == (expected == ke.render.BackendType.OPENGL)
             assert not app.consume_simulation_step()
             app.calls.clear()
             app.update_and_draw()
@@ -132,12 +139,12 @@ def main():
     else:
         raise AssertionError("capture accepted a closed App")
 
-    # Optional backend forwarding must preserve the Native OpenGL default.
+    # Forwarding None must select the same backend as omitting the argument.
     app = ke.App()
     try:
         app.initialize(width=64, height=64, hide_ui=True, headless=True,
                        graphics_backend_type=None)
-        assert app.graphics_backend_type == ke.render.BackendType.OPENGL
+        assert app.graphics_backend_type == expected
         app.draw_frame()
     finally:
         app.close()

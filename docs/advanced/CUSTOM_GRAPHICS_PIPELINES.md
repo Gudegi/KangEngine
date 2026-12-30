@@ -11,7 +11,8 @@ commands, and resource lifetime.
 Examples on this page assume `import kangengine as ke` and run inside an `App`
 subclass after graphics initialization.
 
-The example below uses OpenGL GLSL.
+For this GLSL example, pass `graphics_backend_type=ke.render.BackendType.OPENGL`
+to `app.initialize()`.
 
 ## Minimal triangle
 

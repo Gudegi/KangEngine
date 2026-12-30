@@ -19,7 +19,7 @@ class PBRMaterial;
 class ShaderLibrary;
 struct BackgroundSettings;
 
-// Owns forward descriptors, immutable pipeline variants, shared material
+// Owns forward descriptors, immutable pipeline variants, per-batch material
 // resources, preparation caches, and read-only draw recording. Rasterizer only
 // supplies the visible opaque/transparent draw lists and submits commands.
 class ForwardPass : public RenderPassBase {
@@ -98,35 +98,42 @@ class ForwardPass : public RenderPassBase {
                 Backend::BindGroup* shadowBindGroup) const;
 
   private:
-    struct UnlitResources {
-        struct alignas(16) Params {
-            glm::vec4 baseColor{1.0f};
-            // x: alpha mode, y: cutoff, z: separate red-channel opacity.
-            glm::vec4 alpha{0.0f};
-        } values;
-        std::unique_ptr<Backend::Buffer> params;
-        std::array<std::unique_ptr<Backend::TextureView>, 2> views;
-        std::unique_ptr<Backend::BindGroup> bindGroup;
-        std::array<uint64_t, 2> textureIds{};
+    struct alignas(16) UnlitParams {
+        glm::vec4 baseColor;
+        // x: alpha mode, y: cutoff, z: separate red-channel opacity.
+        glm::vec4 alpha;
     };
-    struct TexturedColorResources {
-        std::unique_ptr<Backend::Buffer> params;
-        std::array<std::unique_ptr<Backend::TextureView>, 2> views;
-        std::unique_ptr<Backend::BindGroup> bindGroup;
-        std::array<uint64_t, 2> textureIds{};
+    struct alignas(16) PhongParams {
+        glm::vec4 ambientShininess;
+        glm::vec4 diffuseAlphaCutoff;
+        glm::vec4 specularAlphaMode;
+        glm::vec4 textureFlags;
     };
-    struct PhongResources {
-        std::unique_ptr<Backend::Buffer> params;
-        std::array<std::unique_ptr<Backend::TextureView>, 4> views;
-        std::unique_ptr<Backend::BindGroup> bindGroup;
-        std::array<uint64_t, 4> textureIds{};
+    struct alignas(16) PbrParams {
+        glm::vec4 baseColor;
+        glm::vec4 factors;
+        glm::vec4 emissiveAlpha;
+        glm::vec4 textureFlags0;
+        glm::vec4 textureFlags1;
+        glm::vec4 textureFlags2;
     };
-    struct PbrResources {
+
+    template <typename Params, size_t TextureCount>
+    struct MaterialResources {
+        void updateParams(Backend::GraphicsDevice& device, const char* label,
+                          const Params& next);
+
+        Params values;
         std::unique_ptr<Backend::Buffer> params;
-        std::array<std::unique_ptr<Backend::TextureView>, 9> views;
+        std::array<std::unique_ptr<Backend::TextureView>, TextureCount> views;
         std::unique_ptr<Backend::BindGroup> bindGroup;
-        std::array<uint64_t, 9> textureIds{};
+        std::array<uint64_t, TextureCount> textureIds{};
     };
+
+    // Each batch needs its own alpha settings until all prepared draws finish.
+    template <typename Params, size_t TextureCount>
+    using MaterialCache = std::unordered_map<
+        const MeshInstancer*, MaterialResources<Params, TextureCount>>;
 
     Backend::BindGroupLayout* _texturedColorLayout = nullptr;
     Backend::BindGroupLayout* _phongLayout = nullptr;
@@ -167,12 +174,10 @@ class ForwardPass : public RenderPassBase {
     ShaderLibrary* _shaderLibrary = nullptr;
     uint64_t _shaderGeneration = 0;
     bool _useGroundPbr = false;
-    // Per-batch alpha settings can differ even when the material is shared.
-    std::unordered_map<const MeshInstancer*, UnlitResources> _unlitResources;
-    std::unordered_map<const MeshInstancer*, TexturedColorResources>
-        _texturedColorResources;
-    std::unordered_map<const PhongMaterial*, PhongResources> _phongResources;
-    std::unordered_map<const PBRMaterial*, PbrResources> _pbrResources;
+    MaterialCache<UnlitParams, 2> _unlitResources;
+    MaterialCache<glm::vec4, 2> _texturedColorResources;
+    MaterialCache<PhongParams, 4> _phongResources;
+    MaterialCache<PbrParams, 9> _pbrResources;
     // A batch keeps its bone buffer until releaseBatch().
     std::unordered_map<const MeshInstancer*, std::unique_ptr<Backend::BindGroup>>
         _skinBindGroups;

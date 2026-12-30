@@ -408,17 +408,13 @@ void checkSceneBatchReuse(Backend::GraphicsDevice& device) {
 }
 
 void checkExternalGeometryBounds(Backend::GraphicsDevice& device) {
+    Scene::NativeScene scene;
+    auto* owner = scene.definePrim("/external", Scene::PrimType::Mesh);
     ColorMaterial material(ColorStyle::Unlit);
     const auto mesh = Scene::Prim::createCubeData(1);
-    std::vector<glm::mat4> transforms(1, glm::mat4(1));
-    Sim::GpuArrayView view;
-    view.data = transforms.data();
-    view.version = 1;
-    auto source = makeExternalMat4BufferDesc(view, 1);
     MeshInstancer batch;
     batch.init(&device, mesh, TransformSource::ExternalBuffer, &material);
-    batch.setExternalBuffer(source);
-    batch.update();
+    batch.addPrim(owner);
 
     auto update = [&] {
         auto profile = device.profileContext();
@@ -433,6 +429,39 @@ void checkExternalGeometryBounds(Backend::GraphicsDevice& device) {
                              });
     };
 
+    // Direct uploads must survive frame sync unless a camera compacted the rows.
+    glm::mat4 outside(1);
+    outside[3].x = 100;
+    const std::vector<glm::vec4> colors(2, glm::vec4(1));
+    batch.updateFromTransforms({glm::mat4(1), outside}, &colors);
+    const auto synced = update();
+    require(synced->counters.bufferUploadBytes == 0 &&
+                boundsUpdates(*synced) == 0,
+            "frame sync repeated a direct instance update");
+
+    const auto frustum = Geometry::Frustum::fromViewProjection(glm::mat4(1));
+    batch.applyFrustumCulling(&frustum);
+    require(batch.visibleCount() == 1, "camera did not cull the outside instance");
+    const auto restored = update();
+    require(restored->counters.bufferUploadBytes > 0 && batch.visibleCount() == 2,
+            "direct instances stayed culled before shadows");
+
+    owner->setVisible(false);
+    update();
+    require(batch.visibleCount() == 0 && batch.worldBounds().empty(),
+            "hidden direct instances retained bounds or visibility");
+    owner->setVisible(true);
+    update();
+    require(batch.visibleCount() == 2 && batch.worldBounds().size() == 2,
+            "shown direct instances did not recover");
+
+    std::vector<glm::mat4> transforms(1, glm::mat4(1));
+    Sim::GpuArrayView view;
+    view.data = transforms.data();
+    view.version = 1;
+    auto source = makeExternalMat4BufferDesc(view, 1);
+    batch.setExternalBuffer(source);
+    batch.update();
     const auto initialBounds = batch.worldBounds().front();
     auto positions = mesh.vertices;
     for (auto& position : positions)

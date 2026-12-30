@@ -22,7 +22,9 @@ class InspectorApp(ke.App):
 def run(renderer):
     app = InspectorApp()
     try:
-        app.initialize(width=320, height=240, hide_ui=True, renderer=renderer)
+        app.initialize(width=320, height=240, hide_ui=True, renderer=renderer,
+                       graphics_backend_type=ke.render.BackendType.OPENGL
+                       if renderer == "native" else None)
         app.set_frame_capture_active(True)
         app.set_camera_view(position=[3, 2, 5], target=[0, 0, 0])
         sim_world = ke.sim.KangSimWorld(num_envs=2, add_ground=False)

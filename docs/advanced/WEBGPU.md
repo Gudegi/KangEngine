@@ -1,8 +1,8 @@
 # WebGPU
 
-Native rendering can use OpenGL or WebGPU. OpenGL remains the default;
-WebGPU uses Dawn with Vulkan on Linux and Metal on macOS. This selects the
-graphics backend for Native, independently of the Native/OVRTX renderer choice.
+The Native renderer defaults to WebGPU on macOS and OpenGL on Linux.
+Builds without WebGPU use OpenGL on both platforms. WebGPU uses Dawn
+with Metal on macOS and Vulkan on Linux.
 
 ## Requirements
 
@@ -24,6 +24,7 @@ app.initialize(graphics_backend_type=ke.render.BackendType.WEBGPU)
 app.start()
 ```
 
+To select OpenGL instead, use `graphics_backend_type=ke.render.BackendType.OPENGL`.
 Existing scene, material, animation, and debug APIs work with either graphics
 backend. Custom shaders use WGSL on WebGPU; GLSL is not translated automatically.
 

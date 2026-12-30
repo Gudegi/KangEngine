@@ -30,7 +30,7 @@ NATIVE_CASES = (
     Case(PY + "api/public_api_surface_smoke.py", ("core",)),
     Case(PY + "api/public_stub_surface_smoke.py", ("core",)),
     Case(PY + "api/quaternion_binding_smoke.py", ("core",)),
-    Case(PY + "app/frame_execution_smoke.py", ("app",), ("opengl",)),
+    Case(PY + "app/frame_execution_smoke.py", ("app",), ("native",)),
     Case(PY + "asset/mjcf_visual_duplicate_mesh_smoke.py", ("asset",)),
     Case(PY + "asset/mjcf_visual_rgba_smoke.py", ("asset",)),
     Case(PY + "asset/obj_material_loader_smoke.py", ("asset",)),

@@ -94,8 +94,7 @@ void ProfileContext::beginFrame(uint64_t captureId, uint64_t frameIndex,
     _frame->backend = backend;
     _frame->metadata = {{"timing_coverage", "cpu_only"},
                         {"counter_coverage", "rhi_draws_and_device_uploads"},
-                        {"counter_exclusions",
-                         "imgui,native_blit,cubemap_upload,mapped_cuda_writes"},
+                        {"counter_exclusions", "cubemap_upload,mapped_cuda_writes"},
                         {"outside_frame_uploads", "excluded"}};
     _frame->metadata["gpu_timing_exclusions"] =
         "frame,ui,native_blit,cuda,worker_recording";

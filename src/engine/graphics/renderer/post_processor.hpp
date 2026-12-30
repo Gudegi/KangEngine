@@ -81,6 +81,12 @@ class PostProcessor {
     std::unique_ptr<Backend::BindGroup> _toneMapBindGroup;
     Backend::Texture* _boundToneMapSource = nullptr;
 
+    // Only the windowed OpenGL path samples the LDR output for presentation.
+    std::unique_ptr<Backend::BindGroupLayout> _screenGroupLayout;
+    std::unique_ptr<Backend::PipelineLayout> _screenPipelineLayout;
+    std::unique_ptr<Backend::GraphicsPipeline> _screenPipeline;
+    std::unique_ptr<Backend::BindGroup> _screenBindGroup;
+
     std::array<std::unique_ptr<Backend::BindGroupLayout>, 4>
         _brightExtractGroupLayouts;
     std::unique_ptr<Backend::PipelineLayout> _brightExtractPipelineLayout;
@@ -133,6 +139,7 @@ class PostProcessor {
     void initToneMapRhi();
     void rebuildToneMapOutputTarget();
     void ensureToneMapBindings(Backend::Texture* source);
+    void ensureScreenBindings();
     void initBrightExtractRhi();
     void rebuildBrightExtractOutputTarget();
     void ensureBrightExtractBindings(Backend::Texture* source);

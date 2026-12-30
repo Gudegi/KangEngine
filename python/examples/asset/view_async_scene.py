@@ -93,7 +93,7 @@ def main():
         args.source.expanduser().resolve(), args.scale, character=args.character,
         bind_fbx_path=args.bind_fbx_path.expanduser() if args.bind_fbx_path else None,
     )
-    backend = ke.render.BackendType.WEBGPU if args.webgpu else ke.render.BackendType.OPENGL
+    backend = ke.render.BackendType.WEBGPU if args.webgpu else None
     app.initialize(width=1280, height=800, up_axis=ke.UpAxis.Y, graphics_backend_type=backend)
     app.start()
 

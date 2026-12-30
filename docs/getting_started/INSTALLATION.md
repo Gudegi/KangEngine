@@ -23,8 +23,9 @@ Linux also requires an NVIDIA driver version 580+ and a compatible GPU
 (tested on RTX 4090). pip installs the CUDA runtime and PhysX GPU packages
 automatically; a separate CUDA Toolkit is not required for wheel installation.
 
-Both wheels include OpenUSD. Opening a viewer requires a graphical session
-with OpenGL 4.1 support.
+Both wheels include OpenUSD. Opening a viewer requires a graphical session.
+
+- **Graphics defaults:** WebGPU (Metal) on macOS, OpenGL 4.1 on Linux
 
 ## Verify installation
 

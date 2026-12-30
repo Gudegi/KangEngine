@@ -159,13 +159,15 @@ def main():
                     surface.set_casts_shadow(False)
                     surface.set_local_scale(ke.Vec3(.5, .5, .5))
                 left.set_alpha_mode(ke.render.AlphaMode.MASK, cutoff=.2)
-                right.set_alpha_mode(ke.render.AlphaMode.MASK, cutoff=.8)
-                masked = capture()
-                right.set_visible(False)
-                np.testing.assert_allclose(capture(), masked, atol=1)
-                right.set_visible(True)
-                right.set_alpha_mode(ke.render.AlphaMode.MASK, cutoff=.2)
-                assert np.mean(np.abs(capture() - masked)) > 1
+                for unlit in (True, False):
+                    material.unlit = unlit
+                    right.set_alpha_mode(ke.render.AlphaMode.MASK, cutoff=.8)
+                    masked = capture()
+                    right.set_visible(False)
+                    np.testing.assert_allclose(capture(), masked, atol=1)
+                    right.set_visible(True)
+                    right.set_alpha_mode(ke.render.AlphaMode.MASK, cutoff=.2)
+                    assert np.mean(np.abs(capture() - masked)) > 1
                 app.scene.remove_prim("/left")
                 app.scene.remove_prim("/right")
         print("PASS: common unlit colors/textures, skinning, live edits, opacity and per-batch alpha")

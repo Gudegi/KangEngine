@@ -32,8 +32,12 @@ public:
         }
     }
 
-    static BackendType getDefaultBackend() {
+    static constexpr BackendType getDefaultBackend() {
+#if defined(__APPLE__) && defined(KANGENGINE_USE_WEBGPU)
+        return BackendType::WebGPU;
+#else
         return BackendType::OpenGL;
+#endif
     }
 
     static const char* getBackendName(BackendType type) {

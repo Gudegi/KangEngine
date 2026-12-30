@@ -14,11 +14,15 @@ def parse_renderer(description):
 
 
 def initialize_app(app, renderer, camera_z):
-    webgpu = renderer == "webgpu"
+    backend = {
+        "native": ke.render.BackendType.OPENGL,
+        "webgpu": ke.render.BackendType.WEBGPU,
+        "ovrtx": None,
+    }[renderer]
     app.initialize(
         width=320, height=240, hide_ui=True, headless=True, up_axis=ke.UpAxis.Z,
-        renderer="native" if webgpu else renderer,
-        graphics_backend_type=ke.render.BackendType.WEBGPU if webgpu else None,
+        renderer="native" if renderer == "webgpu" else renderer,
+        graphics_backend_type=backend,
     )
     app.set_camera_view(position=(5, -8, 5), target=(0, 0, 1))
     if app.get_renderer().capabilities["view_environments"]:

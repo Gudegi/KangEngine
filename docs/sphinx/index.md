@@ -7,6 +7,8 @@ simulation, and interactive visualization, with NVIDIA PhysX integration.
 pip install kangengine
 ```
 
+- **Graphics defaults:** WebGPU (Metal) on macOS, OpenGL 4.1 on Linux
+
 Start with [Installation](guide/getting_started/INSTALLATION.md) for supported
 platforms, then run [Hello App](guide/getting_started/HELLO_APP.md).
 Explore [KELab benchmarks](guide/KELAB_BENCHMARKS.md) for GPU simulation

@@ -2765,6 +2765,7 @@ void OpenGLDevice::submit(CommandBuffer& commandBuffer) {
     };
 
     bool passActive = false;
+    bool stencilSuspended = false;
     OpenGLGraphicsPipeline* activePipeline = nullptr;
     ComputeBindings compute;
     try {
@@ -2803,6 +2804,13 @@ void OpenGLDevice::submit(CommandBuffer& commandBuffer) {
                         }
                         value.target->beginPass();
                         passActive = true;
+                        // The window can have a stencil buffer even though the
+                        // presentation pass has no stencil attachment.
+                        if (!value.target->getHandle() &&
+                            glIsEnabled(GL_STENCIL_TEST)) {
+                            glDisable(GL_STENCIL_TEST);
+                            stencilSuspended = true;
+                        }
                         if (glPushDebugGroup != nullptr) {
                             const std::string& label =
                                 value.label.empty()
@@ -2897,6 +2905,10 @@ void OpenGLDevice::submit(CommandBuffer& commandBuffer) {
                         if (glPopDebugGroup != nullptr)
                             glPopDebugGroup();
                         value.target->endPass();
+                        if (stencilSuspended) {
+                            glEnable(GL_STENCIL_TEST);
+                            stencilSuspended = false;
+                        }
                         if (value.timing)
                             _timestampPool->write(value.timing, true);
                         passActive = false;
@@ -2909,6 +2921,8 @@ void OpenGLDevice::submit(CommandBuffer& commandBuffer) {
     } catch (...) {
         if (passActive && glPopDebugGroup != nullptr)
             glPopDebugGroup();
+        if (stencilSuspended)
+            glEnable(GL_STENCIL_TEST);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previousDrawFbo);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, previousReadFbo);
         glViewport(previousViewport[0], previousViewport[1],

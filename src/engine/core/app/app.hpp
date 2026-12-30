@@ -258,7 +258,7 @@ class App {
     // Windowed CUDA-image backends use OpenGL only for presentation and UI.
     void initialize(
         int width, int height, bool hideUi, UpAxis upAxis = UpAxis::Y,
-        Backend::BackendType graphicsBackendType = Backend::BackendType::OpenGL,
+        Backend::BackendType graphicsBackendType = Backend::GraphicsFactory::getDefaultBackend(),
         Scene::BackendType sceneBackendType = Scene::BackendType::Native,
         bool headless = false,
         std::unique_ptr<RenderBackend> renderBackend = nullptr);

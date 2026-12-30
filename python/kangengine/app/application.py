@@ -1100,7 +1100,7 @@ class App(_NativeApp):
         self.materials = []
         self.textures = []
         self.up_axis = _ke.UpAxis.Y
-        self.graphics_backend_type = None  # render_api.BackendType.OPENGL
+        self.graphics_backend_type = None
         self.scene_backend_type = scene.BackendType.NATIVE
         self.headless = False
         self.render_backend = "native"
@@ -2242,7 +2242,10 @@ class App(_NativeApp):
         # TODO: Remove the legacy render_backend keyword.
         render_backend=None,
     ):
-        """Initialize the selected renderer; Native with OpenGL is the default.
+        """Initialize the selected renderer and viewer.
+
+        Native uses WebGPU on macOS when built with WebGPU support and OpenGL
+        otherwise. Set ``graphics_backend_type`` to select a backend explicitly.
 
         ``viewer="web"`` uses Native WebGPU without a window and serves the
         scene and panels when ``start()`` or ``process_events()`` runs.
@@ -2342,10 +2345,7 @@ class App(_NativeApp):
             )
         elif renderer == "native":
             if self.graphics_backend_type is None:
-                self.graphics_backend_type = (
-                    render_api.BackendType.OPENGL
-                    # render_api.BackendType.WEBGPU
-                )
+                self.graphics_backend_type = self._default_graphics_backend()
             result = super().initialize(
                 self.initial_width,
                 self.initial_height,

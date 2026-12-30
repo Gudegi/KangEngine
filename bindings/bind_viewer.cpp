@@ -2246,6 +2246,7 @@ void bind_viewer(py::module& m) {
              "Sample local transforms and skinning at 60 fps.")
         .def("_add_scene_prim", &MenuBarPanel::addScenePrim, py::arg("kind"))
         .def("_maximize_on_start", [](App& app) { app._window.maximizeOnStart(); })
+        .def_static("_default_graphics_backend", &Backend::GraphicsFactory::getDefaultBackend)
         .def(
             "initialize",
             [](App& self, int width, int height, bool hideUI, UpAxis upAxis,
@@ -2256,7 +2257,7 @@ void bind_viewer(py::module& m) {
             },
             py::arg("width"), py::arg("height"), py::arg("hide_ui") = false,
             py::arg("up_axis") = UpAxis::Y,
-            py::arg("graphics_backend_type") = Backend::BackendType::OpenGL,
+            py::arg("graphics_backend_type") = Backend::GraphicsFactory::getDefaultBackend(),
             py::arg("scene_backend_type") = Scene::BackendType::Native,
             py::arg("headless") = false,
             "Initialize the window, renderer, input, and scene backend.")

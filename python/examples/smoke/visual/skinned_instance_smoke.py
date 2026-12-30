@@ -8,7 +8,7 @@ import numpy as np
 import kangengine as ke
 
 
-def main(*, graphics_backend_type=None):
+def main(*, graphics_backend_type=ke.render.BackendType.OPENGL):
     app = ke.App()
     app.initialize(
         width=256,

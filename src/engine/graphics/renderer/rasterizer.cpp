@@ -994,7 +994,7 @@ size_t Rasterizer::tileLimit(const RenderViewBatch& batch) const {
         return TileCamera::Capacity;
     const bool shadows = batch.shadows && _shadowDistance > 0;
     // Custom draws receive single-view bindings from their owner.
-    if (!_renderHooks[0].empty() || !_renderHooks[1].empty())
+    if (hasRenderHooks())
         return 1;
     // Four full-resolution maps fit a 2 x 2 depth atlas.
     return shadows ? MaxShadowCascades : TileCamera::Capacity;
@@ -1154,13 +1154,16 @@ std::vector<MeshInstancer*>& Rasterizer::beginDrawList() {
     return _drawList;
 }
 
-void Rasterizer::render(const glm::mat4& view, const glm::mat4& proj,
-                        Backend::RenderTarget* sceneDrawTarget) {
+void Rasterizer::resetCullingStats() {
     _cullingTotalBatches = 0;
     _cullingCulledBatches = 0;
     _cullingTotalInstances = 0;
     _cullingCulledInstances = 0;
+}
 
+void Rasterizer::render(const glm::mat4& view, const glm::mat4& proj,
+                        Backend::RenderTarget* sceneDrawTarget) {
+    resetCullingStats();
     Backend::Texture* shadowTexture = activeShadowTexture();
     if (!_tileRows)
         rebuildShadowSamplingBindings(shadowTexture);
@@ -1233,8 +1236,8 @@ Backend::Texture* Rasterizer::activeShadowTexture() const {
 // -------------------------------------------------------------------------
 // Opaque Scene Pipeline
 // -------------------------------------------------------------------------
-// Camera batches record the three scene stages into the same pass. The
-// viewer retains separate passes and hook boundaries.
+// Camera batches and WebGPU viewports can share a pass. Custom draws keep
+// separate passes so a hook's state cannot leak into the next stage.
 template <typename Record>
 static void scenePass(Backend::GraphicsDevice& device, Backend::RenderTarget* target,
                       Backend::RenderPassEncoder* shared, const char* label, Record record) {
@@ -1377,7 +1380,7 @@ void Rasterizer::renderTransparentPass(Backend::Texture* shadowTexture,
 // Debug Overlay Pipeline
 // -------------------------------------------------------------------------
 void Rasterizer::renderDebugOverlayPass(
-    Backend::RenderTarget* sceneDrawTarget) {
+    Backend::RenderTarget* sceneDrawTarget, Backend::RenderPassEncoder* shared) {
     auto scope = _graphicsDevice->profileContext()->cpuScope("render/debug");
     updateDebugRenderAABB();
     _debugRenderer.prepare(_viewportWidth, _viewportHeight);
@@ -1385,16 +1388,13 @@ void Rasterizer::renderDebugOverlayPass(
     if (!sceneDrawTarget ||
         (!_debugRenderer.hasDraws() && !_textRenderer.hasDraws()))
         return;
-    auto encoder = _graphicsDevice->createCommandEncoder();
-    auto pass = encoder->beginRenderPass(
-        sceneDrawTarget, _graphicsDevice->profilePass("render/debug"));
-    pass->setViewport(0.0f, 0.0f, static_cast<float>(_viewportWidth),
-                      static_cast<float>(_viewportHeight));
-    _debugRenderer.record(*pass);
-    _textRenderer.record(*pass);
-    pass->end();
-    auto commands = encoder->finish();
-    _graphicsDevice->submit(*commands);
+    scenePass(*_graphicsDevice, sceneDrawTarget, shared, "render/debug",
+              [&](Backend::RenderPassEncoder& pass) {
+        pass.setViewport(0.0f, 0.0f, static_cast<float>(_viewportWidth),
+                         static_cast<float>(_viewportHeight));
+        _debugRenderer.record(pass);
+        _textRenderer.record(pass);
+    });
 }
 
 void Rasterizer::initShadowRhi() {
@@ -1786,9 +1786,6 @@ void Rasterizer::renderShadowMap(Camera& camera, UpAxis upAxis, bool enabled) {
 
     auto scope = _graphicsDevice->profileContext()->cpuScope("render/shadow");
     computeShadowMatrices(camera, upAxis);
-    _shadowMap = _useCsm && _cascadeFbos[0] ? _cascadeFbos[0]->getDepthTexture()
-                                            : _shadowFbo->getDepthTexture();
-    updateShadowUBO(_shadowMap ? _activeShadowOrthoHalfSize : 0.0f);
 
     if (_useCsm) {
         for (int i = 0; i < _cascadeCount; ++i) {
@@ -1805,10 +1802,12 @@ void Rasterizer::renderShadowMap(Camera& camera, UpAxis upAxis, bool enabled) {
                 _shadowPass.cascadeDepthTarget(static_cast<size_t>(i)),
                 mapSize, mapSize);
         }
+        // The forward pass needs all cascades after the per-cascade depth draws.
         _lightSpaceMatrix = _cascadeLightMatrices[0];
         _shadowMap = _cascadeMaps[0];
         updateShadowUBO(_shadowMap ? _activeShadowOrthoHalfSize : 0.0f);
     } else {
+        _shadowMap = _shadowFbo->getDepthTexture();
         updateShadowPassUBO(_lightSpaceMatrix, _activeShadowOrthoHalfSize);
         drawShadowCasters(_shadowPass.singleDepthTarget(), _shadowMapWH, _shadowMapWH);
     }

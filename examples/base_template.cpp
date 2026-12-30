@@ -10,10 +10,6 @@ const unsigned int SCR_HEIGHT = 1080;
 
 class MyApp : public App {
   public:
-    void initialize(int width, int height, Backend::BackendType backendType) {
-        App::initialize(width, height, false, UpAxis::Y, backendType);
-    }
-
     void setup() override {}
 
     void preRender() override {}
@@ -25,8 +21,7 @@ class MyApp : public App {
 
 int main() {
     MyApp app;
-    Backend::BackendType backend = Backend::BackendType::OpenGL;
-    app.initialize(SCR_WIDTH, SCR_HEIGHT, backend);
+    app.initialize(SCR_WIDTH, SCR_HEIGHT, false);
     app.start();
     return 0;
 }

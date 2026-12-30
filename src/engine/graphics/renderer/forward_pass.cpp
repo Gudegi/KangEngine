@@ -10,6 +10,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 
@@ -238,27 +239,32 @@ void ForwardPass::configureMaterialBindings(
     _normalTexture = normalTexture;
 }
 
-Backend::BindGroup*
-ForwardPass::updatePhongMaterial(PhongMaterial& material,
-                                 const MeshInstancer& inst,
-                                 const Scene::RenderMaterialData& input) {
-    struct alignas(16) Params {
-        glm::vec4 ambientShininess;
-        glm::vec4 diffuseAlphaCutoff;
-        glm::vec4 specularAlphaMode;
-        glm::vec4 textureFlags;
-    };
-    auto [it, inserted] = _phongResources.try_emplace(&material);
-    PhongResources& resources = it->second;
-    if (inserted) {
+template <typename Params, size_t TextureCount>
+void ForwardPass::MaterialResources<Params, TextureCount>::updateParams(
+    Backend::GraphicsDevice& device, const char* label, const Params& next) {
+    if (!params) {
         Backend::BufferDesc desc;
         desc.size = sizeof(Params);
         desc.usage =
             Backend::BufferUsage::Uniform | Backend::BufferUsage::CopyDst;
-        desc.label = "phong_material_params";
-        resources.params = _device->createBuffer(desc);
+        desc.label = label;
+        params = device.createBuffer(desc, &next);
+    } else {
+        // These uniform blocks contain only fully initialized vec4s. Rewriting
+        // an unchanged buffer can stall the driver on an outstanding draw.
+        if (std::memcmp(&values, &next, sizeof(Params)) == 0)
+            return;
+        params->setData(&next, sizeof(Params));
     }
-    const Params params{
+    values = next;
+}
+
+Backend::BindGroup*
+ForwardPass::updatePhongMaterial(PhongMaterial& material,
+                                 const MeshInstancer& inst,
+                                 const Scene::RenderMaterialData& input) {
+    auto& resources = _phongResources[&inst];
+    const PhongParams params{
         glm::vec4(input.ambient, input.shininess),
         glm::vec4(glm::vec3(input.baseColor), inst.alphaCutoff()),
         glm::vec4(input.specular,
@@ -267,7 +273,7 @@ ForwardPass::updatePhongMaterial(PhongMaterial& material,
                   material.specularMap ? 1.0f : 0.0f,
                   material.alphaMap ? 1.0f : 0.0f,
                   material.normalMap ? 1.0f : 0.0f)};
-    resources.params->setData(&params, sizeof(params));
+    resources.updateParams(*_device, "phong_material_params", params);
 
     std::array<Backend::Texture*, 4> textures{
         material.diffuseMap ? material.diffuseMap : _whiteTexture,
@@ -290,7 +296,7 @@ ForwardPass::updatePhongMaterial(PhongMaterial& material,
         desc.layout = _phongLayout;
         desc.label = "phong_material_bind_group";
         desc.entries = {
-            {0, resources.params.get(), 0, sizeof(Params), nullptr, nullptr},
+            {0, resources.params.get(), 0, sizeof(params), nullptr, nullptr},
             {1, nullptr, 0, 0, resources.views[0].get(), nullptr},
             {2, nullptr, 0, 0, resources.views[1].get(), nullptr},
             {3, nullptr, 0, 0, resources.views[2].get(), nullptr},
@@ -306,25 +312,8 @@ ForwardPass::updatePhongMaterial(PhongMaterial& material,
 Backend::BindGroup*
 ForwardPass::updatePbrMaterial(PBRMaterial& material, const MeshInstancer& inst,
                                const Scene::RenderMaterialData& input) {
-    struct alignas(16) Params {
-        glm::vec4 baseColor;
-        glm::vec4 factors;
-        glm::vec4 emissiveAlpha;
-        glm::vec4 textureFlags0;
-        glm::vec4 textureFlags1;
-        glm::vec4 textureFlags2;
-    };
-    auto [it, inserted] = _pbrResources.try_emplace(&material);
-    PbrResources& resources = it->second;
-    if (inserted) {
-        Backend::BufferDesc desc;
-        desc.size = sizeof(Params);
-        desc.usage =
-            Backend::BufferUsage::Uniform | Backend::BufferUsage::CopyDst;
-        desc.label = "pbr_material_params";
-        resources.params = _device->createBuffer(desc);
-    }
-    const Params params{
+    auto& resources = _pbrResources[&inst];
+    const PbrParams params{
         input.baseColor,
         glm::vec4(input.metallic, input.roughness,
                   input.emissiveStrength, inst.alphaCutoff()),
@@ -339,7 +328,7 @@ ForwardPass::updatePbrMaterial(PBRMaterial& material, const MeshInstancer& inst,
                   material.ormTexture ? 1.0f : 0.0f,
                   material.emissiveTexture ? 1.0f : 0.0f),
         glm::vec4(material.opacityTexture ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f)};
-    resources.params->setData(&params, sizeof(params));
+    resources.updateParams(*_device, "pbr_material_params", params);
 
     std::array<Backend::Texture*, 9> textures{
         material.baseColorTexture ? material.baseColorTexture : _whiteTexture,
@@ -368,7 +357,7 @@ ForwardPass::updatePbrMaterial(PBRMaterial& material, const MeshInstancer& inst,
         desc.layout = _pbrLayout;
         desc.label = "pbr_material_bind_group";
         desc.entries.push_back(
-            {0, resources.params.get(), 0, sizeof(Params), nullptr, nullptr});
+            {0, resources.params.get(), 0, sizeof(params), nullptr, nullptr});
         for (uint32_t binding = 1; binding <= 9; ++binding)
             desc.entries.push_back({binding, nullptr, 0, 0,
                                     resources.views[binding - 1].get(),
@@ -384,27 +373,13 @@ void ForwardPass::releaseBatch(const MeshInstancer& inst) {
     _skinBindGroups.erase(&inst);
     _unlitResources.erase(&inst);
     _texturedColorResources.erase(&inst);
-    const Material* material = inst.material();
-    if (!material)
-        return;
-    if (material->shadingModel() == MaterialShadingModel::PBR)
-        _pbrResources.erase(static_cast<const PBRMaterial*>(material));
-    else if (material->shadingModel() == MaterialShadingModel::Phong)
-        _phongResources.erase(static_cast<const PhongMaterial*>(material));
+    _phongResources.erase(&inst);
+    _pbrResources.erase(&inst);
 }
 
 Backend::BindGroup*
 ForwardPass::updateTexturedColorMaterial(const MeshInstancer& inst) {
-    auto [it, inserted] = _texturedColorResources.try_emplace(&inst);
-    TexturedColorResources& resources = it->second;
-    if (inserted) {
-        Backend::BufferDesc desc;
-        desc.size = sizeof(glm::vec4);
-        desc.usage =
-            Backend::BufferUsage::Uniform | Backend::BufferUsage::CopyDst;
-        desc.label = "textured_vertex_color_params";
-        resources.params = _device->createBuffer(desc);
-    }
+    auto& resources = _texturedColorResources[&inst];
 
     Backend::Texture* baseColor =
         inst.textureAtSlot(RendererTextureSlot::BaseColor);
@@ -413,7 +388,7 @@ ForwardPass::updateTexturedColorMaterial(const MeshInstancer& inst) {
         normal && inst.hasTangents() ? 1.0f : 0.0f,
         static_cast<float>(static_cast<int>(inst.alphaMode())),
         inst.alphaCutoff(), 0.0f};
-    resources.params->setData(&params, sizeof(params));
+    resources.updateParams(*_device, "textured_vertex_color_params", params);
 
     std::array<Backend::Texture*, 2> textures{baseColor ? baseColor
                                                         : _whiteTexture,
@@ -436,7 +411,7 @@ ForwardPass::updateTexturedColorMaterial(const MeshInstancer& inst) {
             {0, nullptr, 0, 0, resources.views[0].get(), nullptr},
             {1, nullptr, 0, 0, resources.views[1].get(), nullptr},
             {2, nullptr, 0, 0, nullptr, _materialSampler},
-            {3, resources.params.get(), 0, sizeof(glm::vec4), nullptr, nullptr},
+            {3, resources.params.get(), 0, sizeof(params), nullptr, nullptr},
         };
         resources.bindGroup = _device->createBindGroup(desc);
         resources.textureIds = textureIds;
@@ -447,7 +422,7 @@ ForwardPass::updateTexturedColorMaterial(const MeshInstancer& inst) {
 Backend::BindGroup* ForwardPass::updateUnlitMaterial(
     const MeshInstancer& inst, const Scene::RenderMaterialData& input) {
     const Material* material = inst.material();
-    UnlitResources::Params values;
+    UnlitParams values;
     values.baseColor = input.baseColor;
     Backend::Texture* baseTexture = nullptr;
     Backend::Texture* opacityTexture = nullptr;
@@ -467,17 +442,7 @@ Backend::BindGroup* ForwardPass::updateUnlitMaterial(
                              0.0f);
 
     auto& resources = _unlitResources[&inst];
-    if (!resources.params) {
-        Backend::BufferDesc desc;
-        desc.size = sizeof(values);
-        desc.usage = Backend::BufferUsage::Uniform | Backend::BufferUsage::CopyDst;
-        desc.label = "unlit_material_params";
-        resources.params = _device->createBuffer(desc, &values);
-    } else if (resources.values.baseColor != values.baseColor ||
-               resources.values.alpha != values.alpha) {
-        resources.params->setData(&values, sizeof(values));
-    }
-    resources.values = values;
+    resources.updateParams(*_device, "unlit_material_params", values);
 
     const std::array<Backend::Texture*, 2> textures{
         baseTexture ? baseTexture : _whiteTexture,

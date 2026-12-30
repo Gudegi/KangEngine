@@ -608,13 +608,81 @@ Backend::Framebuffer* PostProcessor::getOutputFramebuffer() {
     return _outputFBO.get();
 }
 
+void PostProcessor::ensureScreenBindings() {
+    if (_screenBindGroup)
+        return;
+    if (!_screenPipeline) {
+        Backend::BindGroupLayoutDesc groupDesc;
+        groupDesc.label = "screen_copy_group_layout";
+        groupDesc.entries = {
+            {0, Backend::BindingType::SampledTexture,
+             Backend::ShaderStageVisibility::Fragment,
+             Backend::TextureFormat::RGBA8Unorm},
+            {1, Backend::BindingType::Sampler,
+             Backend::ShaderStageVisibility::Fragment},
+        };
+        _screenGroupLayout = _device->createBindGroupLayout(groupDesc);
+
+        // Reuse the empty groups preceding the fullscreen pass bindings.
+        Backend::PipelineLayoutDesc layoutDesc;
+        layoutDesc.label = "screen_copy_pipeline_layout";
+        layoutDesc.bindGroupLayouts = {
+            _toneMapGroupLayouts[0].get(), _toneMapGroupLayouts[1].get(),
+            _toneMapGroupLayouts[2].get(), _screenGroupLayout.get()};
+        _screenPipelineLayout = _device->createPipelineLayout(layoutDesc);
+
+        Backend::GraphicsPipelineDesc pipelineDesc;
+        pipelineDesc.label = "screen_copy_pipeline";
+        pipelineDesc.shader = _shaders.loadGraphics(
+            _device->getBackendType(),
+            KE::getAssetPath("shaders/rhi/gl/fullscreen.vs"),
+            KE::getAssetPath("shaders/rhi/gl/offscreen_copy.fs"),
+            KE::getAssetPath("shaders/rhi/webgpu/offscreen_copy.wgsl"));
+        pipelineDesc.primitive.cullMode = Backend::CullMode::None;
+        pipelineDesc.colorTargets = {{Backend::TextureFormat::RGBA8Unorm}};
+        pipelineDesc.pipelineLayout = _screenPipelineLayout.get();
+        _screenPipeline = _device->createGraphicsPipeline(pipelineDesc);
+    }
+
+    Backend::BindGroupDesc bindDesc;
+    bindDesc.layout = _screenGroupLayout.get();
+    bindDesc.label = "screen_copy_bind_group";
+    bindDesc.entries = {
+        {0, nullptr, 0, 0, _toneMapOutputView.get(), nullptr},
+        {1, nullptr, 0, 0, nullptr, _toneMapSampler.get()},
+    };
+    _screenBindGroup = _device->createBindGroup(bindDesc);
+}
+
 void PostProcessor::blitToScreen(int width, int height) {
-    _outputFBO->blitToScreen(width, height);
+    if (_device->getBackendType() != Backend::BackendType::OpenGL) {
+        _outputFBO->blitToScreen(width, height);
+        return;
+    }
+
+    // On macOS a framebuffer blit followed by the UI draw stalls the GL path.
+    // Copy without blending so translucent scene pixels keep their original RGBA.
+    if (!_toneMapOutputView || width <= 0 || height <= 0)
+        return;
+    auto target = _device->createPresentationTarget();
+    if (!target)
+        return;
+    ensureScreenBindings();
+    auto encoder = _device->createCommandEncoder();
+    auto pass = encoder->beginRenderPass(target.get());
+    pass->setScissor(0, 0, target->getWidth(), target->getHeight());
+    pass->setPolygonMode(Backend::PolygonMode::Fill);
+    FullscreenPass::record(*pass, _screenPipeline.get(), width, height,
+                           _screenBindGroup.get());
+    pass->end();
+    auto commands = encoder->finish();
+    _device->submit(*commands);
 }
 
 void PostProcessor::resize(int width, int height) {
     _width = width;
     _height = height;
+    _screenBindGroup.reset();
     _toneMapBindGroup.reset();
     _toneMapSourceView.reset();
     _boundToneMapSource = nullptr;

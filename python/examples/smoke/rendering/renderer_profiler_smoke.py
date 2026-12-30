@@ -12,7 +12,8 @@ import numpy as np
 
 def main(*, ui=False):
     app: ke.App = ke.App()
-    app.initialize(width=64, height=64, hide_ui=not ui, headless=True)
+    app.initialize(width=64, height=64, hide_ui=not ui, headless=True,
+                   graphics_backend_type=ke.render.BackendType.OPENGL)
     app.set_vsync(enabled=False)
     renderer: ke.render.Renderer = app.get_renderer()
     assert not renderer.profiler_enabled

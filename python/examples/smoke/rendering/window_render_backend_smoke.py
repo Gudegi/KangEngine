@@ -19,6 +19,7 @@ class WindowApp(ke.App):
     viewport_size = None
     split_viewport = False
     show_resize_panel = False
+    test_stencil = False
 
     def pre_render(self):
         if self.hide_ui or self.get_ui_layout_mode() != ke.UILayoutMode.EDITOR:
@@ -35,7 +36,20 @@ class WindowApp(ke.App):
             ke.imgui.begin("Resize Test")
             ke.imgui.end()
 
+    def render(self):
+        # Window presentation must draw even when user code rejects every fragment.
+        if self.test_stencil:
+            GL.glEnable(GL.GL_STENCIL_TEST)
+            GL.glStencilFunc(GL.GL_NEVER, 0, 0xFF)
+
     def post_render(self):
+        if self.test_stencil:
+            assert GL.glIsEnabled(GL.GL_STENCIL_TEST)
+            assert GL.glGetIntegerv(GL.GL_STENCIL_FUNC) == GL.GL_NEVER
+            GL.glDisable(GL.GL_STENCIL_TEST)
+            GL.glStencilFunc(GL.GL_ALWAYS, 0, 0xFF)
+            self.test_stencil = False
+
         # Render passes restore GL_VIEWPORT, which can predate a window resize.
         width, height = self.get_width(), self.get_height()
         GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, 0)
@@ -125,6 +139,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--renderer", choices=("native", "ovrtx"), default="native")
     args = parser.parse_args()
+    backend = ke.render.BackendType.OPENGL if args.renderer == "native" else None
     maps = []
     progress = []
     if args.renderer == "ovrtx":
@@ -155,9 +170,11 @@ def main():
     glfw.glfwGetFramebufferSize.argtypes = glfw.glfwGetWindowSize.argtypes
     app = WindowApp()
     try:
-        app.initialize(width=257, height=193, hide_ui=True, renderer=args.renderer)
+        app.initialize(width=257, height=193, hide_ui=True, renderer=args.renderer,
+                       graphics_backend_type=backend)
         app.set_vsync(enabled=False)
         build_scene(app)
+        app.test_stencil = args.renderer == "native"
         app.draw_frame()
         first = app.window_pixels.copy()
         if args.renderer == "ovrtx":
@@ -201,7 +218,7 @@ def main():
         app.close()
 
         app = WindowApp()
-        app.initialize(width=800, height=600, renderer=args.renderer)
+        app.initialize(width=800, height=600, renderer=args.renderer, graphics_backend_type=backend)
         app.set_vsync(False)
         app.set_ui_layout_mode(mode=ke.UILayoutMode.EDITOR)
         build_scene(app)
@@ -219,7 +236,17 @@ def main():
             pixel_size = resize_window(app, glfw, *size)
             for _ in range(3):
                 app.draw_frame()
-            check_render_size(app, glfw, args.renderer)
+            scene = check_render_size(app, glfw, args.renderer)
+            if args.renderer == "native" and mode == ke.UILayoutMode.VIEWER:
+                # Presentation must not blend translucent scene pixels a second time.
+                app.debug.overlay.lines("/alpha", [[-0.5, 0, 0]], [[0.5, 0, 0]],
+                                        [1, 0, 0, 0.5], width=16, overlay=True)
+                app.draw_frame()
+                center = scene.shape[0] // 2, scene.shape[1] // 2
+                blended = app.read_rgb_pixels()[center]
+                assert blended[0] > scene[center][0]
+                np.testing.assert_allclose(app.window_pixels[center], blended, atol=1)
+                app.debug.overlay.remove("/alpha")
 
         original_size = app.get_render_width(), app.get_render_height()
         app.split_viewport = True
@@ -248,7 +275,8 @@ def main():
 
         app.close()
         app = WindowApp()
-        app.initialize(width=257, height=193, hide_ui=True, renderer=args.renderer)
+        app.initialize(width=257, height=193, hide_ui=True, renderer=args.renderer,
+                       graphics_backend_type=backend)
         app.set_vsync(False)
         _, _, material = build_scene(app)
         check_textures(app, material)

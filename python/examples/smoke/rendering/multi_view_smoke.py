@@ -476,6 +476,11 @@ def main():
         for i, path in enumerate(paths[:2]):
             app.set_active_scene_camera(app.scene.get_prim_at_path(path))
             app.draw_frame()
+            # HiDPI windows can round odd pixel sizes to whole logical points.
+            size = (app.get_render_height(), app.get_render_width())
+            if i == 0 and size != out.shape[1:3]:
+                out = np.empty((len(paths), *size, 3), dtype=np.uint8)
+                app.render_camera_batch(paths, out=out)
             np.testing.assert_array_equal(out[i], app.read_rgb_pixels())
         check_readback(app, paths)
         check_surfaces(app, paths, cube, out)

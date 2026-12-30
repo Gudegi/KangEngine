@@ -553,17 +553,32 @@ void NativeRenderSystem::beginFrame() {
     else if (_captureUse == CaptureUse::Export)
         _captureUse = CaptureUse::Idle;
 
-    const glm::vec4& color = _renderer.settings().background.backgroundColor;
-    rebuildSceneClearTarget(color);
+    _sceneClearColor = _renderer.settings().background.backgroundColor;
+    if (_device.getBackendType() == Backend::BackendType::WebGPU &&
+        _viewSettings.mode == RenderViewMode::RGB) {
+        _scenePass = ScenePass::ClearPending;
+        return;
+    }
+
+    _scenePass = ScenePass::Split;
+    clearScene();
+}
+
+void NativeRenderSystem::clearScene() {
+    rebuildSceneClearTarget(_sceneClearColor);
     auto encoder = _device.createCommandEncoder();
     auto pass = encoder->beginRenderPass(_sceneClearTarget.get(),
                                          _device.profilePass("render/clear"));
-    if (_renderer.native().viewportGradient && _viewSettings.mode == RenderViewMode::RGB &&
-        !_rasterizer->transparentBackground())
-        _renderer.native().recordViewportGradient(*pass);
+    recordSceneBackground(*pass);
     pass->end();
     auto commands = encoder->finish();
     _device.submit(*commands);
+}
+
+void NativeRenderSystem::recordSceneBackground(Backend::RenderPassEncoder& pass) {
+    if (_renderer.native().viewportGradient && _viewSettings.mode == RenderViewMode::RGB &&
+        !_rasterizer->transparentBackground())
+        _renderer.native().recordViewportGradient(pass);
 }
 
 void NativeRenderSystem::renderScene(const glm::mat4& view,
@@ -576,7 +591,30 @@ void NativeRenderSystem::renderScene(const glm::mat4& view,
     }
     _rasterizer->setWireframeEnabled(wireframe);
     _renderer.applyBackgroundSettings();
-    _rasterizer->render(view, projection, _sceneDrawTarget.get());
+
+    // Hooks can be registered after beginFrame() and removed before endFrame().
+    if (_scenePass != ScenePass::Split && _rasterizer->hasRenderHooks()) {
+        _scenePass = ScenePass::Split;
+        clearScene();
+    }
+    if (_scenePass == ScenePass::Split) {
+        _rasterizer->render(view, projection, _sceneDrawTarget.get());
+        return;
+    }
+
+    rebuildSceneClearTarget(_sceneClearColor);
+    auto encoder = _device.createCommandEncoder();
+    auto* target = _sceneClearTarget.get();
+    auto pass = encoder->beginRenderPass(target, _device.profilePass("render/scene"));
+    recordSceneBackground(*pass);
+    _rasterizer->resetCullingStats();
+    _rasterizer->recordCamera(view, projection, target, *pass);
+    if (_rasterizer->_debugOverlayEnabled)
+        _rasterizer->renderDebugOverlayPass(target, pass.get());
+    pass->end();
+    auto commands = encoder->finish();
+    _device.submit(*commands);
+    _scenePass = ScenePass::Resolved;
 }
 
 void NativeRenderSystem::requestPick(const RenderPickRequest& request) {
@@ -635,7 +673,10 @@ void NativeRenderSystem::endFrame(const RenderPickHit& selection,
             present();
         return;
     }
-    {
+    if (_scenePass == ScenePass::ClearPending) {
+        // A frame without renderScene() still needs its own resolved background.
+        clearScene();
+    } else if (_scenePass == ScenePass::Split) {
         auto encoder = _device.createCommandEncoder();
         auto pass = encoder->beginRenderPass(
             _sceneRenderTarget.get(),
@@ -752,7 +793,7 @@ NativeRenderSystem::renderCameraPreview(const glm::mat4& view,
 
 void NativeRenderSystem::renderViews(const RenderViewBatch& batch) {
     const bool bloom = batch.pixels && batch.postprocess && _renderer.settings().bloom.enabled;
-    const bool hooks = !_rasterizer->_renderHooks[0].empty() || !_rasterizer->_renderHooks[1].empty();
+    const bool hooks = _rasterizer->hasRenderHooks();
     if (hooks && batch.pixels && (!batch.msaa || !batch.postprocess))
         throw std::invalid_argument("Custom draws require the default camera color format and MSAA");
     const CameraTiles tiles(batch, batch.tiled ? _rasterizer->tileLimit(batch) : 1,
@@ -968,29 +1009,31 @@ void NativeRenderSystem::rebuildSceneRenderTarget() {
 void NativeRenderSystem::rebuildSceneClearTarget(const glm::vec4& clearColor) {
     if (!_sceneMsaaColorView || !_sceneMsaaDepthStencilView)
         return;
+    auto* resolve = _scenePass == ScenePass::Split ? nullptr : _sceneResolveColorView.get();
     if (_sceneClearTarget) {
-        const auto& current =
-            _sceneClearTarget->getDesc().colorAttachments.front().clearValue;
-        if (current.r == clearColor.r && current.g == clearColor.g &&
-            current.b == clearColor.b && current.a == clearColor.a)
+        const auto& color = _sceneClearTarget->getDesc().colorAttachments.front();
+        const auto& current = color.clearValue;
+        if (color.resolveTarget == resolve && current.r == clearColor.r &&
+            current.g == clearColor.g && current.b == clearColor.b && current.a == clearColor.a)
             return;
     }
 
+    const auto store = resolve ? Backend::StoreOp::Discard : Backend::StoreOp::Store;
     Backend::RenderPassDesc passDesc;
-    passDesc.label = "main_scene_clear_pass";
+    passDesc.label = resolve ? "main_scene_pass" : "main_scene_clear_pass";
     passDesc.colorAttachments = {
         {_sceneMsaaColorView.get(),
-         nullptr,
+         resolve,
          Backend::LoadOp::Clear,
-         Backend::StoreOp::Store,
+         store,
          {clearColor.r, clearColor.g, clearColor.b, clearColor.a}}};
     passDesc.depthStencilAttachment =
         Backend::DepthStencilAttachmentDesc{_sceneMsaaDepthStencilView.get(),
                                             Backend::LoadOp::Clear,
-                                            Backend::StoreOp::Store,
+                                            store,
                                             1.0f,
                                             Backend::LoadOp::Clear,
-                                            Backend::StoreOp::Store,
+                                            store,
                                             0};
     _sceneClearTarget = _device.createRenderTarget(passDesc);
 }

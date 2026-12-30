@@ -125,7 +125,8 @@ def main():
     stop = threading.Event()
     errors = []
     app: ke.App = ObservationApp(stop)
-    app.initialize(width=320, height=240, hide_ui=True, headless=True)
+    app.initialize(width=320, height=240, hide_ui=True, headless=True,
+                   graphics_backend_type=ke.render.BackendType.OPENGL)
     app.set_vsync(enabled=False)
     app.set_render_hz(hz=60.0)
     with tempfile.TemporaryDirectory() as directory:

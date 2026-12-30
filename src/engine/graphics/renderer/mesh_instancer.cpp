@@ -312,18 +312,20 @@ void MeshInstancer::_uploadInstanceData(
     const std::vector<glm::mat4>& transforms,
     const std::vector<glm::vec4>& colors) {
     auto scope = _device->profileContext()->cpuScope("upload/instance_data");
+    // A failed upload must not leave a full count that frame sync can reuse.
+    const int count = static_cast<int>(transforms.size());
     _instanceDataCulled = false;
-    _visibleCount = static_cast<int>(transforms.size());
-    if (_visibleCount == 0)
+    _visibleCount = 0;
+    if (count == 0)
         return;
 
-    if (_visibleCount > _allocatedInstances)
-        _installInstanceBuffers(_createInstanceBuffers(_visibleCount * 2));
+    if (count > _allocatedInstances)
+        _installInstanceBuffers(_createInstanceBuffers(count * 2));
 
-    _transformVBO->setData(transforms.data(),
-                           sizeof(glm::mat4) * _visibleCount);
+    _transformVBO->setData(transforms.data(), sizeof(glm::mat4) * count);
     if (!colors.empty())
-        _colorVBO->setData(colors.data(), sizeof(glm::vec4) * _visibleCount);
+        _colorVBO->setData(colors.data(), sizeof(glm::vec4) * count);
+    _visibleCount = count;
 }
 
 void MeshInstancer::_uploadOverrideTransform(const glm::mat4& transform) {
@@ -614,8 +616,13 @@ void MeshInstancer::update() {
             _uploadInstanceData(emptyTransforms, emptyColors);
             return;
         }
-        _updateWorldBounds(_transforms);
-        _uploadInstanceData(_transforms, _colors);
+
+        // Direct setters already uploaded every row. Hiding clears the bounds
+        // and count, while CPU frustum culling only compacts the draw buffers.
+        if (_worldBoundsDirty || _worldBounds.size() != _transforms.size())
+            _updateWorldBounds(_transforms);
+        if (_visibleCount != static_cast<int>(_transforms.size()))
+            _uploadInstanceData(_transforms, _colors);
         return;
     }
 

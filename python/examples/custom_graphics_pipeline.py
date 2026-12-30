@@ -120,7 +120,9 @@ class CustomGraphicsPipelineApp(ke.App):
 
 def main():
     app = CustomGraphicsPipelineApp()
-    app.initialize(width=1920, height=1080, hide_ui=False, up_axis=ke.UpAxis.Y)
+    # The custom pipeline supplies GLSL shaders.
+    app.initialize(width=1920, height=1080, hide_ui=False, up_axis=ke.UpAxis.Y,
+                   graphics_backend_type=ke.render.BackendType.OPENGL)
     app.start()
 
 

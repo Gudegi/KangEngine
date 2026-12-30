@@ -284,6 +284,10 @@ class Rasterizer : public RenderPipeline {
     // =====================================================================
     // Scene / Skybox / Transparent / Debug Pipelines - private operations
     // =====================================================================
+    bool hasRenderHooks() const {
+        return !_renderHooks[0].empty() || !_renderHooks[1].empty();
+    }
+    void resetCullingStats();
     void updateDebugRenderAABB();
     Backend::Texture* activeShadowTexture() const;
     void renderOpaquePass(Backend::Texture* shadowTexture,
@@ -295,7 +299,8 @@ class Rasterizer : public RenderPipeline {
     void renderTransparentPass(Backend::Texture* shadowTexture,
                                Backend::RenderTarget* sceneDrawTarget,
                           Backend::RenderPassEncoder* shared = nullptr);
-    void renderDebugOverlayPass(Backend::RenderTarget* sceneDrawTarget);
+    void renderDebugOverlayPass(Backend::RenderTarget* sceneDrawTarget,
+                                Backend::RenderPassEncoder* shared = nullptr);
     void recordRenderHooks(RenderHookPhase phase,
                            Backend::RenderTarget* sceneDrawTarget);
 

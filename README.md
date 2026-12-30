@@ -44,7 +44,7 @@ Single runs with differing software stacks and simulation implementations.
   [MimicKit](https://gudegi.github.io/KangEngine/guide/MIMICKIT.html).
 - **Character motion:** BVH/FBX motion visualization, SMPL/AMASS workflows,
   skeletal animation, and retargeting.
-- **Visualization:** Interactive C++/OpenGL rendering for KangEngine and
+- **Visualization:** Interactive WebGPU and OpenGL rendering for KangEngine and
   [Newton](https://gudegi.github.io/KangEngine/guide/NEWTON.html) simulation workflows.
 
 ## Quick Start
@@ -60,7 +60,8 @@ uv pip install kangengine
 - **OS:** macOS 26+ (Apple Silicon), Ubuntu 24.04 (x86-64)
 - **Python:** 3.12
 - **Simulation:** PhysX 5.8 CPU on macOS (Apple Silicon); PhysX 5.8 CPU/GPU on Ubuntu
-- **Dependencies:** OpenGL 4.1+ for visualization; NVIDIA driver 580+ for CUDA 13 on Ubuntu
+- **Graphics defaults:** WebGPU (Metal) on macOS, OpenGL 4.1 on Linux
+- **Dependencies:** NVIDIA driver 580+ for CUDA 13 on Ubuntu
 
 See [Installation](https://gudegi.github.io/KangEngine/guide/getting_started/INSTALLATION.html) for details.
 

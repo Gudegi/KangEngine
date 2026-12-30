@@ -224,12 +224,13 @@ void main() { color=vec4(1,.1,.8,1); })",
                                Backend::ShaderType::Fragment, "main"}};
     }
     auto pipeline = renderer.createSceneHookPipeline(desc);
-    const auto hook = renderer.addRenderHook(
-        RenderHookPhase::AfterTransparent, [&](RenderHookContext& context) {
-            context.pass.setPipeline(pipeline.get());
-            context.pass.setBindGroup(0, context.frameBindings);
-            context.pass.draw(3);
-        });
+    const auto drawHook = [&](RenderHookContext& context) {
+        context.pass.setPipeline(pipeline.get());
+        context.pass.setBindGroup(0, context.frameBindings);
+        context.pass.draw(3);
+    };
+    const auto hook = renderer.addRenderHook(RenderHookPhase::AfterTransparent,
+                                             drawHook);
     const auto hooked = capture();
     require(difference(baseline, hooked) > 1, "WGSL scene hook did not render");
     images.push_back(hooked);
@@ -239,6 +240,44 @@ void main() { color=vec4(1,.1,.8,1); })",
             "hook is missing from camera preview");
     require(renderer.removeRenderHook(hook), "hook removal failed");
     require(difference(baseline, capture()) == 0, "removed hook still renders");
+
+    // Only the hooks registered at draw time should affect the resolved image.
+    const auto view = camera.getViewMatrix();
+    const auto projection = camera.getProjMatrix();
+    const auto beginFrame = [&] {
+        renderer.syncFrame(app.getScene(), view, projection);
+        renderer.prepareFrame(camera, UpAxis::Y);
+        renderer.beginFrame();
+    };
+    for (bool drawBeforeHook : {false, true}) {
+        beginFrame();
+        if (drawBeforeHook)
+            renderer.renderScene(view, projection, false);
+        int calls = 0;
+        const auto lateHook = renderer.addRenderHook(
+            RenderHookPhase::AfterOpaque, [&](RenderHookContext& context) {
+                ++calls;
+                drawHook(context);
+            });
+        renderer.renderScene(view, projection, false);
+        require(renderer.removeRenderHook(lateHook), "late hook removal failed");
+        renderer.endFrame({}, false);
+        require(calls == 1, "hook added after beginFrame did not run exactly once");
+        require(difference(hooked, renderer.readImage(true)) == 0,
+                "removing a hook before endFrame lost the hook draw");
+    }
+
+    // A frame without a scene draw must still replace the previous image.
+    renderer.settings().background.backgroundColor = {1, 1, 1, 1};
+    beginFrame();
+    renderer.settings().background.backgroundColor = {0, 0, 0, 1};
+    renderer.endFrame({}, false);
+    const auto cleared = renderer.readImage(true);
+    require(cleared.hasPackedPixels() &&
+                std::all_of(cleared.pixels.begin(), cleared.pixels.end(),
+                            [](uint8_t value) { return value >= 254; }),
+            "clear-only frame did not resolve the new background");
+
     pipeline.reset();
     app.close();
     return images;

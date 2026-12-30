@@ -13,7 +13,7 @@ This guide contains the detailed build setup for KangEngine. The root README kee
 
 Pass `-DUSE_WEBGPU=OFF` when configuring an OpenGL build without the experimental
 Dawn dependency. CMake enables that dependency by default.
-The default application renderer uses OpenGL.
+Native apps use WebGPU on macOS and OpenGL on Linux.
 Dawn integration sources use C++20; the rest of KangEngine uses C++17.
 See [WebGPU](WEBGPU.md) for runtime requirements and usage.
 
@@ -495,7 +495,7 @@ After `make pack_docs`, run `make validate_docs` to test the packaged site.
 | `physics` | CPU physics and simulation | PhysX. Scene runtime checks also use Newton, USD and OpenGL |
 | `gpu` | CUDA physics and CUDA/OpenGL interop | CUDA-enabled build and supported NVIDIA GPU. Visual checks use OpenGL, and the Newton scene runtime check uses USD and OpenGL |
 | `webgpu` | Desktop WebGPU rendering and editor controls | WebGPU build. Some cases need a native window or OpenGL. Physics UI checks use PhysX and Newton |
-| `app` | Frame execution | OpenGL |
+| `app` | Frame execution | Default native backend (WebGPU on macOS when enabled, OpenGL otherwise) |
 | `mcp` | Application automation | OpenGL and MCP dependencies |
 | `ovrtx` | Optional renderer adapter | ovrtx environment and supported GPU; some cases also require OpenGL or PhysX |
 | `stress` | Fixed-update catch-up under stalls | CUDA physics and OpenGL |

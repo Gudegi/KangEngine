@@ -177,6 +177,24 @@ Samples render(Backend::BackendType backend, const Fixture& fixture) {
             throw std::runtime_error("Material rendered an empty image: " +
                                      std::to_string(variant));
 
+        if (variant == 1 || variant == 3 || variant == 4) {
+            // The same textured, Phong or PBR batch must pick up an edit once.
+            renderer.setProfilerEnabled(true);
+            app.setRenderableAlphaMode(handle, AlphaMode::Mask, 0.25f);
+            const auto before = sample(app);
+            app.setRenderableAlphaMode(handle, AlphaMode::Mask, 0.75f);
+            const auto edited = sample(app);
+            const auto editProfile = renderer.latestFrameProfile();
+            const auto repeated = sample(app);
+            const auto repeatProfile = renderer.latestFrameProfile();
+            renderer.setProfilerEnabled(false);
+            if (edited == before || repeated != edited)
+                throw std::runtime_error("Material alpha cutoff did not persist");
+            if (repeatProfile->counters.bufferUploadBytes >=
+                editProfile->counters.bufferUploadBytes)
+                throw std::runtime_error("Unchanged material was uploaded again");
+        }
+
         if (variant == 5) {
             // Exercise every tone map and both bloom blur directions on scene
             // HDR.

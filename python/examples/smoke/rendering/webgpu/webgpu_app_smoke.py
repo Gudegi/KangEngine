@@ -87,8 +87,16 @@ def check_headless_rendering():
         app.draw_frame()
         empty = app.read_rgb_pixels().copy()
         assert not np.array_equal(blue, empty)
+
+        # Debug geometry and text should share the scene's MSAA pass.
+        def submissions():
+            return sum(s.path == "submit" for s in renderer.latest_frame_profile().samples)
+
+        empty_submits = submissions()
+        assert empty_submits > 0
         app.debug.overlay.lines("/line", [[-0.5, 0, 0]], [[0.5, 0, 0]], width=6)
         app.draw_frame()
+        assert submissions() == empty_submits
         assert not np.array_equal(empty, app.read_rgb_pixels())
         app.debug.overlay.remove_all()
         app.draw_frame()
@@ -96,11 +104,13 @@ def check_headless_rendering():
         # Verify font rendering independently of the debug line.
         app.debug.screen_text.set("/text", "WebGPU", ke.Vec2(12, 12))
         app.draw_frame()
+        assert submissions() == empty_submits
         assert not np.array_equal(empty, app.read_rgb_pixels())
         app.debug.screen_text.remove_all()
         app.draw_frame()
         np.testing.assert_array_equal(empty, app.read_rgb_pixels())
         paths = [sample.path for sample in renderer.latest_frame_profile().samples]
+        assert "render/clear" not in paths and "render/final_resolve" not in paths
         assert "device/end_frame" in paths
         assert "webgpu/process_events" in paths
         assert "webgpu/acquire_surface" not in paths and "present" not in paths

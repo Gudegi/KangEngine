@@ -1,7 +1,7 @@
 """Fixed renderer workloads with optional native CPU/GPU pass capture.
 
 Run with PYTHONPATH=python python python/tools/benchmark_renderer.py --output result.json.
-Headless uses a hidden GLFW window and still requires a working display.
+Headless OpenGL uses a hidden GLFW window. Headless WebGPU needs no display.
 Use rendering/compare_renderer.py for guarded ABBA runs against a saved build.
 """
 from __future__ import annotations
@@ -60,7 +60,8 @@ def camera_capture(app, args, frame_metadata):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--graphics-backend", choices=("opengl", "webgpu"), default="opengl")
+    parser.add_argument("--graphics-backend", choices=("opengl", "webgpu"),
+                        help="Override the native backend for this platform.")
     parser.add_argument("--fixture", choices=("static", "external_cpu", "dynamic_geometry", "camera"),
                         default="static", help="Camera enables UI and captures the grid at the requested RGB size.")
     parser.add_argument("--instances", type=int, default=64)
@@ -82,8 +83,8 @@ def main() -> None:
     if args.samples > 240 and args.profiler:
         parser.error("native history currently retains at most 240 frames")
 
-    backend = (ke.render.BackendType.WEBGPU if args.graphics_backend == "webgpu"
-               else ke.render.BackendType.OPENGL)
+    backend = {"opengl": ke.render.BackendType.OPENGL,
+               "webgpu": ke.render.BackendType.WEBGPU}.get(args.graphics_backend)
     if args.fixture == "camera":
         if args.profiler:
             parser.error("camera capture does not record the frame profiler")
@@ -94,7 +95,8 @@ def main() -> None:
                    headless=not args.windowed, graphics_backend_type=backend)
     try:
         if app.should_close():
-            raise RuntimeError("renderer fixture requires a valid GLFW display/context")
+            raise RuntimeError("renderer fixture closed during initialization")
+        args.graphics_backend = app.graphics_backend_type.name.lower()
         app.set_vsync(enabled=args.vsync)
         result = cube_grid(app, args)
     finally:
@@ -212,9 +214,10 @@ def completed_interval(samples, duration, pixels, coverage):
 
 
 def make_result(args, elapsed, metadata):
+    headless_mode = "windowless" if args.graphics_backend == "webgpu" else "hidden_glfw"
     result = {"schema_version": 1, "metadata": vars(args) | metadata | {
         "output": str(args.output), "python": platform.python_version(), "workload": "cube_grid",
-        "headless_mode": "hidden_glfw" if not args.windowed else "windowed",
+        "headless_mode": "windowed" if args.windowed else headless_mode,
         "measured_at": datetime.now(timezone.utc).isoformat(),
     }, "wall_ms": {"mean": statistics.mean(elapsed), "median": statistics.median(elapsed),
                    "p95": sorted(elapsed)[math.ceil(len(elapsed) * 0.95) - 1],

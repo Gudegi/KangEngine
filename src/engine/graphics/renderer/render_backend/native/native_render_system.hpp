@@ -119,6 +119,8 @@ class NativeRenderSystem final : public RenderBackend {
 
   private:
     std::optional<RenderPickResult> _pickResult;
+    void clearScene();
+    void recordSceneBackground(Backend::RenderPassEncoder& pass);
     void present();
     Backend::GraphicsDevice& _device;
     Renderer& _renderer;
@@ -169,9 +171,12 @@ class NativeRenderSystem final : public RenderBackend {
     std::unique_ptr<Backend::TextureView> _sceneMsaaColorView;
     std::unique_ptr<Backend::TextureView> _sceneResolveColorView;
     std::unique_ptr<Backend::TextureView> _sceneMsaaDepthStencilView;
+    // WebGPU can defer the clear until the first draw. Split passes keep
+    // MSAA data alive through the last custom draw.
+    enum class ScenePass { ClearPending, Split, Resolved };
+    ScenePass _scenePass = ScenePass::Split;
+    glm::vec4 _sceneClearColor{};
     std::unique_ptr<Backend::RenderTarget> _sceneClearTarget;
-    // RHI passes append into the MSAA attachments without resolving. A final
-    // empty pass performs the frame's single resolve.
     std::unique_ptr<Backend::RenderTarget> _sceneDrawTarget;
     std::unique_ptr<Backend::RenderTarget> _sceneRenderTarget;
     std::unique_ptr<Backend::Framebuffer> _selectionMaskFramebuffer;
