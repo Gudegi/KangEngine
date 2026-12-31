@@ -1,3 +1,8 @@
+---
+myst:
+  heading_anchors: 3
+---
+
 ```{include} ../../../../docs/scene_rendering/BROWSER_SCENE.md
 :end-before: <!-- Scene demo -->
 ```
@@ -5,7 +10,9 @@
 ```{raw} html
 <div id="kang-scene-section" hidden>
 <p>Try the recording without installing anything. Click <strong>Start interactive demo</strong>,
-then <strong>Play</strong>. Drag to orbit and scroll to zoom.</p>
+then focus the viewer and press <strong>Space</strong> to play or pause.
+Drag to orbit and scroll to zoom. If the timeline is hidden, open the
+standalone viewer in a wider window.</p>
 <p><button type="button" onclick="const frame = document.getElementById('kang-scene-demo'); frame.src = frame.dataset.src; frame.hidden = false; this.hidden = true;">Start interactive demo</button>
 <a href="../../demos/scene/" target="_blank" rel="noopener">Open standalone viewer</a></p>
 <iframe id="kang-scene-demo" title="KangEngine recorded scene viewer"

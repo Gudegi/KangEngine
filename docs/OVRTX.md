@@ -1,14 +1,14 @@
 # OVRTX Renderer
 
-KangEngine supports two renderers: **Native** (the default renderer, using OpenGL
-or WebGPU) and
-**OVRTX** ([NVIDIA Omniverse RTX](https://github.com/nvidia-omniverse/ovrtx)).
-Select a renderer when initializing your App; scene creation, animation, and
-simulation APIs stay the same within the supported features below.
+**Related API** · {py:obj}`app.create_pbr_material <kangengine.App.create_pbr_material>`
+
+Choose a renderer when initializing your App. **Native** (default) uses
+OpenGL or WebGPU. **OVRTX** uses [NVIDIA Omniverse RTX](https://github.com/nvidia-omniverse/ovrtx).
+Both share the scene, animation, and simulation APIs for supported features.
 
 ## Requirements and installation
 
-Linux only; NVIDIA RTX GPU required.
+Requires Linux and an NVIDIA RTX GPU.
 
 After installing [KangEngine](getting_started/INSTALLATION.md):
 
@@ -59,15 +59,15 @@ OVRTX does not change the physics backend.
 From a source checkout, run the interactive comparison scene:
 
 ```bash
-python ./python/examples/rendering/view_scene_renderer.py --renderer native
-python ./python/examples/rendering/view_scene_renderer.py --renderer ovrtx
+python python/examples/rendering/view_scene_renderer.py --renderer native
+python python/examples/rendering/view_scene_renderer.py --renderer ovrtx
 ```
 
 The Scene Controls panel toggles animation, materials, lights, and debug overlays.
 Click objects to test picking. For an HDRI environment:
 
 ```bash
-python ./python/examples/rendering/view_scene_renderer.py --renderer ovrtx --hdri-path environment.hdr
+python python/examples/rendering/view_scene_renderer.py --renderer ovrtx --hdri-path environment.hdr
 ```
 
 In your own App, pass `renderer="ovrtx"` to `initialize()`:
@@ -106,7 +106,7 @@ initialization.
 To save a scene image without an App, run:
 
 ```bash
-python ./python/examples/rendering/static_scene_renderer.py --renderer ovrtx --output scene.png
+python python/examples/rendering/static_scene_renderer.py --renderer ovrtx --output scene.png
 ```
 
 This uses `ke.render.SceneRenderer`, which returns an owned, top-down RGB

@@ -1,9 +1,10 @@
 # Batch Finite State Machine
 
-`ke.utils.BatchFSM` selects states from named signals for independent batch
-entries. Use it for task stages, environment control, or character behavior.
-`num_envs` sets the batch size; use `1` for a single state machine. It runs on
-CPU or CUDA and has no dependency on animation or physics.
+**Related API** · {py:obj}`utils.BatchFSM <kangengine.utils.BatchFSM>`
+
+`ke.utils.BatchFSM` uses named signals to update independent state machines
+on CPU or CUDA without animation or physics dependencies.
+Set `num_envs` to the batch size or `1` for a single state machine.
 
 The caller computes signals -> `fsm.step()` updates states -> the caller performs
 actions. **The FSM does not call those actions automatically.**
@@ -22,7 +23,7 @@ separate from runtime tensors, so they can also be inspected or drawn as a graph
 
 ## Example: motion playback
 
-Each edge below shows its transition ID and signal. This matches the code example.
+Each edge shows its transition ID and signal.
 
 ```mermaid
 stateDiagram-v2
@@ -71,13 +72,8 @@ The positional arguments of `FSMTransition` are `id`, `source`, `target`,
 and `condition`. For example, `"restart", "stopping", "moving", "move_requested"`
 names an edge that leaves Stopping for Moving when `move_requested` is true.
 
-**Larger `priority` numbers win: `2` before `1` before `0`.** The default is `0`;
-equal priorities use definition order. In the example, `restart` has priority
-`1` and `stand` has priority `0`, so a new movement request wins when both
-transitions are eligible. Each environment takes at most one edge per call.
-`min_duration` measures time in the source state, including this step's `dt`.
-Entry resets `elapsed` to zero. Self-transitions
-also reset the clock and report `changed=True`.
+- Each environment takes at most one transition per call. Highest `priority` wins (default `0`). Ties follow definition order. Here `restart` (`1`) beats `stand` (`0`).
+- `min_duration` includes this step's `dt`. Entry resets `elapsed` to zero, even for self-transitions, which report `changed=True`.
 
 `transitions` retains immutable edge definitions in their original order.
 Runtime `state_ids` and `transition_ids` are integer indices, not stable IDs.
@@ -86,9 +82,8 @@ read-only views; clone them to keep history. No editor or graph executor is need
 
 ### Update states and perform actions
 
-The code below connects the FSM above to an already prepared **CPU**
-`MotionMatchingBatchController` named `batch`, also with four environments.
-This minimal policy holds or resumes the currently selected clips.
+Use a four-environment **CPU** `MotionMatchingBatchController` named `batch`
+to hold or resume the selected clips.
 
 ```python
 # Once at setup: match playback to the FSM's initial Idle state.

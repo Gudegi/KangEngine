@@ -7,7 +7,7 @@ Use a `.kproj` to resume work. Export a scene to share geometry, or [export BVH]
 **Reopen a motion project.** A blank viewport is normal while editing is paused.
 Click **Resume Editing** and check the [Pose track](TIMELINE.md) before making another change.
 
-If the project used USD, keep its source accessible. See Recover a linked project.
+If the project used USD, keep its source accessible. See [Recover a linked project](../../troubleshooting/EDITOR_RECOVERY.md).
 
 ## Save a project or export a scene
 

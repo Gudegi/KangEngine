@@ -1,13 +1,50 @@
 # Changelog
 
-<details open>
-<summary><strong>Unreleased</strong></summary>
+## Release 0.5.0
 
-**Added**
+**Editor and animation**
+
+- Switch between [KE workspaces](tools/editor/SHORTCUTS.md#switch-workspaces)
+  without losing the current scene or selection.
+- Save a [project](tools/editor/PROJECTS.md) as `.kproj` to resume editing.
+  Keep linked USD files available. A scene export omits editable motion keys.
+- [Move a pose key](tools/editor/TIMELINE.md), undo the edit and reopen the saved project.
+- [Retarget motion](animation/RETARGETING.md) with Angle for skeletons or Robot IK for robots.
+- [Load assets in the background](scene_rendering/LOAD_ASSETS.md#load-assets-while-drawing)
+  while the viewport keeps drawing.
+
+**Simulation and rendering**
 
 - Support rotational D6 joints and capsule colliders in USD articulations.
+- Measure loads at [articulation joints](simulation/ARTICULATION.md#joint-wrench-sensors)
+  and [D6 attachments](simulation/D6_JOINTS.md#d6-wrench-sensors) on CPU and CUDA.
+- [Capture multiple camera views](scene_rendering/CAMERA_VIEWER.md#capture-several-cameras-at-once)
+  with optional tiling, depth, normals and instance IDs. OpenGL 4.3+ and WebGPU can
+  [cull off-screen instances](scene_rendering/CAMERA_VIEWER.md#frustum-culling-for-external-instances) on the GPU.
+- [Cast depth and range rays](simulation/PROCEDURAL_TERRAIN.md#measure-depth-and-range-from-moving-poses)
+  from moving sensors on CPU or CUDA.
+- Run eight interactive examples in the WebGPU gallery or [edit a scene in the browser](scene_rendering/BROWSER_SCENE.md).
+  Standalone viewer builds omit the examples. Use `make docs` for the guide and gallery.
 
-</details>
+**Contact sensor migration**
+
+Replace `add_force_sensor()` with [`add_contact_sensor()`](simulation/CONTACT_SENSORS.md).
+For the previous normal-only measurements, read `sensor.data.normal_force`
+and `sensor.normal_impulse`. The new `net_force` and `net_impulse` include
+friction by default. With `include_friction=False`, both net properties raise
+`RuntimeError`.
+
+## Move from 0.3 to 0.4 or later
+
+| Task | 0.3 code | Current code | Check the result |
+| --- | --- | --- | --- |
+| Import an FBX motion | `FBXLoader.load_motion(fbx_path=path)` | `FBXLoader.load_motion(fbx_path=path, scale=0.01, up_axis=None)` to reproduce the old defaults | Omitting both options now reads file units and converts to meters and right-handed Y-up. Check a known length and the vertical axis before adding another scale. |
+| Create a vertex color material | `app.create_vertex_color_material()` | `app.create_color_material()` | Use `ColorMaterial` and `ColorStyle` where you used `VertexColorMaterial` and `VertexColorStyle`. Existing aliases still resolve. |
+| Test a world ray | `app.ray_pick(origin, direction)` | `app.raycast(origin, direction)` | A ray through empty space inside a bounding box can miss the triangles. This query requires undeformed CPU-transformed geometry. The old name remains an alias. |
+
+See [FBX troubleshooting](troubleshooting/FBX_SCALE.md) and [materials](scene_rendering/MATERIALS_TEXTURES.md).
+
+## Previous versions
 
 <details>
 <summary><strong>0.4.0</strong></summary>
@@ -131,10 +168,10 @@
 
 </details>
 
-<details>
+<details id="id1">
 <summary><strong>0.3.0</strong></summary>
 
-**Added**
+<strong id="added">Added</strong>
 
 - Generic CPU/CUDA `BatchFSM` with per-environment states and prioritized transitions.
   See [Batch State Machine](utils/BATCH_FSM.md).
@@ -154,7 +191,7 @@
 - Contact snapshots and expanded collision comparison visualization.
   See [Contact Sensors](simulation/CONTACT_SENSORS.md).
 
-**Changed**
+<strong id="changed">Changed</strong>
 
 - Motion adapters prepare engine coordinates once; sampling and FK use batched
   tensor operations. Body kinematics are now precomputed by default.
@@ -165,7 +202,7 @@
   quaternion fields use SLERP. Scalar angles are not wrapped to the shortest path.
   See [Interpolation](animation/ARTICULATION_MOTION.md#interpolation).
 
-**Upgrade notes**
+<strong id="upgrade-notes">Upgrade notes</strong>
 
 Update motion-library calls from the **0.2.0 API**:
 
@@ -191,10 +228,10 @@ include `animation/motion_matching_search.hpp`.
 
 </details>
 
-<details>
+<details id="id2">
 <summary><strong>0.2.0</strong></summary>
 
-**Added**
+<strong id="id3">Added</strong>
 
 - Motion matching databases and playback controllers, pose-history queries,
   and kinematic foot-contact detection.
@@ -212,7 +249,7 @@ include `animation/motion_matching_search.hpp`.
 - Local MCP inspection, scene editing, frame capture, recording, and profiling.
 - Motion conversion/viewing tools and isolated wheel validation for Linux and macOS.
 
-**Changed**
+<strong id="id4">Changed</strong>
 
 - Improved MJCF/URDF import, fixed articulation frames, and visualization of
   attachments and links without meshes.
@@ -246,7 +283,7 @@ include `animation/motion_matching_search.hpp`.
 
 </details>
 
-<details>
+<details id="id6">
 <summary><strong>0.1.0</strong></summary>
 
 Initial release.

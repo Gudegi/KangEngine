@@ -1,7 +1,11 @@
 # Articulations
 
+**Related API** · {py:obj}`world.load_mjcf <kangengine.sim.KangSimWorld.load_mjcf>`
+
 MJCF, URDF, and USD loaders produce a common `ArticulationDesc`.
 Load a robot, then pass its data to `world.add_articulation()`.
+
+Try the bundled [cartpole](DOF_CONTROL.md) to check the robot's response.
 
 To create a robot without an asset file, use [ArticulationBuilder](ARTICULATION_BUILDER.md).
 
@@ -283,7 +287,7 @@ only to this PhysX articulation and leaves the source asset unchanged.
 Run the complete control example with an MJCF file:
 
 ```bash
-python ./python/examples/mjcf_dof_control.py /path/to/robot.xml
+python python/examples/mjcf_dof_control.py /path/to/robot.xml
 ```
 
 <details>

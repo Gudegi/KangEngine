@@ -1,5 +1,7 @@
 # Procedural Terrain and Collision
 
+**Related API** · {py:obj}`terrain.TerrainGrid <kangengine.terrain.TerrainGrid>`
+
 KangEngine can generate tiled height-field terrain in Python, render it as one
 continuous mesh, and use the same height samples for PhysX collision.
 
@@ -7,7 +9,7 @@ The complete example mixes stairs, slopes, waves, random ground, and discrete
 obstacles:
 
 ```bash
-python ./python/examples/view_procedural_terrain.py
+python python/examples/view_procedural_terrain.py
 ```
 
 It also drops dynamic spheres and boxes onto the terrain to verify that the
@@ -407,13 +409,11 @@ all environments in the view. Queries follow the selected environment order.
 | `raycast()` / `sample_height()` with CPU poses | CPU or CUDA float32 tensors | CPU IDs or `None` |
 | `raycast()` / `sample_height()` with CUDA poses | CUDA float32 tensors | CPU IDs or `None` |
 
-With CPU physics, poses use `state_device` (CPU by default).
-CUDA dynamic/kinematic queries return poses on the simulation GPU;
-static-only queries use `state_device`. CUDA poses require CUDA ray inputs
-and are never implicitly downloaded. Apply queued resets before queries;
-ordinary `world.state` snapshots need an explicit refresh. See
-[State and Reset](STATE_AND_RESET.md#read-current-rigid-poses) and
-[PhysX GPU Simulation](../advanced/PHYSX_GPU.md) for state and initialization rules.
+Apply queued resets before querying. CPU and static-only queries use
+`state_device` (default CPU). CUDA dynamic or kinematic poses stay on the
+simulation GPU and require CUDA rays. Refresh `world.state` separately.
+See [State and Reset](STATE_AND_RESET.md#read-current-rigid-poses) and
+[PhysX GPU Simulation](../advanced/PHYSX_GPU.md).
 
 ## Try the interactive stair raycast example
 

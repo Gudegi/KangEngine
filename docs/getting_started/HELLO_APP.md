@@ -1,7 +1,9 @@
 # Hello App
 
-After `pip install kangengine`, save this as `hello_app.py`. It creates a cube
-and ground plane using built-in geometry and materials.
+**Related API** · {py:obj}`app.scene.add_mesh <kangengine.SceneContext.add_mesh>`
+
+[Install KangEngine](INSTALLATION.md), then save this script as `hello_app.py`.
+In this Y-up scene, the center of the one-meter cube sits at Y = 0.5 m.
 
 ```python
 import kangengine as ke
@@ -9,36 +11,33 @@ import kangengine as ke
 
 class HelloApp(ke.App):
     def setup(self):
-        self.materials = self.create_standard_materials()
-        self.scene.add_ground("/ground", scale=10.0)
-        box = self.scene.add_mesh(
-            "/box",
-            ke.geometry.create_cube_data(1.0),
-            self.materials.common,
+        self.standard_materials = self.create_standard_materials()
+        self.scene.add_ground(path="/ground", scale=10.0)
+        box: ke.RenderablePrimView = self.scene.add_mesh(
+            path="/box",
+            mesh_data=ke.geometry.create_cube_data(scale=1.0),
+            material=self.standard_materials.common,
             color=ke.Vec4(0.8, 0.3, 0.02, 1.0),
         )
-        box.set_local_translation(ke.Vec3(0.0, 0.5, 0.0))
-        self.set_camera_view([3.0, 2.5, 4.0], [0.0, 0.5, 0.0])
+        box.set_local_translation(translation=ke.Vec3(0.0, 0.5, 0.0))
+        self.set_camera_view(position=[3.0, 2.5, 4.0], target=[0.0, 0.5, 0.0])
 
 
 app = HelloApp()
-app.initialize(1280, 720, False, ke.UpAxis.Y)
+app.initialize(width=1280, height=720, hide_ui=False, up_axis=ke.UpAxis.Y)
 app.start()
 ```
-
-Run in a graphical session:
 
 ```bash
 python hello_app.py
 ```
 
-`setup()` creates the scene once; `start()` runs the window and render loop.
-Close the window to exit. No external assets or repository checkout are needed.
+Look for an orange cube touching the ground. Close the window to exit.
+If the scene stays empty, check the [camera and object](../troubleshooting/BLANK_VIEWPORT.md).
 
 ## Lifecycle callbacks
 
-Override these methods in your `ke.App` subclass using the Python names below.
-Only implement the callbacks your application needs.
+Override only the callbacks your `ke.App` subclass needs.
 
 | Callback | When it runs and what to put there |
 | --- | --- |
@@ -50,12 +49,6 @@ Only implement the callbacks your application needs.
 | `post_render()` | After rendering; perform end-of-frame work. |
 | `cleanup()` | When `start()` exits, including on exceptions; release resources owned by your application. |
 
-Within each frame, callbacks run in this order:
-`pre_update()` → `fixed_update()` (zero or more calls) → `pre_render()` →
-`render()` → `post_render()`.
-
-Advance physics in `fixed_update()`. See
-[Fixed Timestep and Rendering](../simulation/FIXED_TIMESTEP.md) for timing
-configuration and simulation examples.
+For physics timing, see [Fixed Timestep and Rendering](../simulation/FIXED_TIMESTEP.md).
 
 Next: [First Scene](FIRST_SCENE.md) or [First Simulation](FIRST_SIMULATION.md).

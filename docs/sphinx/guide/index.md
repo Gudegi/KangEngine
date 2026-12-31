@@ -9,6 +9,7 @@ scene_rendering/INDEX
 simulation/INDEX
 animation/INDEX
 utils/INDEX
+troubleshooting/INDEX
 advanced/INDEX
 CHANGELOG
 ```

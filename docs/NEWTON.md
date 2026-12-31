@@ -1,5 +1,7 @@
 # Newton Viewer
 
+**Related API** · {py:obj}`physics.create_scene_runtime <kangengine.physics.create_scene_runtime>`
+
 Run a saved KangEngine scene with Newton or use `NewtonViewer` to render
 an existing Newton simulation.
 

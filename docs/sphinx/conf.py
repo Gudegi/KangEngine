@@ -92,7 +92,7 @@ html_extra_path = [
     "google90ea93bc97b66e82.html",
 ]
 html_css_files = ["kangengine.css"]
-html_js_files = ["kangengine-toc.js"]
+html_js_files = ["kangengine-toc.js", "reset-reads.js"]
 
 
 def gallery_examples():

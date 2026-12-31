@@ -1,12 +1,12 @@
 # Scene Lighting
 
-Create lights as prims, then use the prim to position, rotate,
-scale or hide them. Changes appear on the next rendered frame.
-`/lights` is a convenient group; lights may also belong to other scene hierarchies.
+**Related API** · {py:obj}`scene.DirectionalLight <kangengine.scene.DirectionalLight>`
 
-Examples assume `import kangengine as ke` and run in `App.setup()`, using
-`self.scene`. The manual examples use **Y-up**, with one scene unit treated as
-one meter. The USD example keeps the imported stage's axes and units.
+Transform or hide a light through its prim. Changes appear on the next
+frame. Group lights under `/lights` or any other parent.
+
+Examples use `import kangengine as ke` and `self.scene` in `App.setup()`.
+Manual scenes use **Y-up** and meters. USD keeps the stage axes and units.
 
 ## Choose a light
 
@@ -60,12 +60,12 @@ walls and floors. Hidden or inactive lights do not show guides.
 | Rect | Local dimensions and local -Z follow the prim transform, including parent scale | Original dimensions and emission values |
 | Dome | Translation, rotation and scale have no effect on uniform illumination | Original emission values |
 
-All `get_*_light()` methods return copies of local values. Read a light, edit
-its properties and pass it back to the matching setter; no world-to-local
-conversion is needed, even under transformed parents. Directional and Spot
-`direction` both point along emitted rays. Point and Spot `position` reflects
-the prim's current local translation. Setting an older copy can overwrite a
-position edit made since that copy was read.
+`get_*_light()` returns a local copy, even under a transformed parent.
+Edit a fresh copy and pass it to the matching setter without converting
+coordinates. A stale copy can overwrite a newer position.
+
+- Directional and Spot `direction` follows emitted rays.
+- Point and Spot `position` matches the prim's local translation.
 
 For a world-space position, use the prim's `get_world_translation()` rather
 than the light getter.
@@ -105,6 +105,15 @@ The example intensities are starting values for these dimensions and distances,
 not universal presets. For a manually authored scene, fix viewing exposure,
 place the light, then adjust its intensity. For imported USD, start with the
 source light values and camera exposure together.
+
+## Studio lighting
+
+Run `python python/examples/view_pbr_studio.py` to compare a directional light,
+a spot and two point lights across three rows of materials.
+
+```{raw} html
+<div data-ke-example></div>
+```
 
 ## Directional lights
 

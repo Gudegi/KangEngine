@@ -1,11 +1,21 @@
 # State and Reset
 
+**Related API** · {py:obj}`boxes.set_root_state <kangengine.sim.SimRigidBatch.set_root_state>`
+
 Reset selected objects or change their velocities between simulation steps.
-This guide explains coordinate frames, application order, and CPU/CUDA inputs.
 
 Rigid and articulation records and batches share root reset and velocity APIs.
 A world call also selects `obj_id`; a record or batch already identifies its
 object. `env_ids=None` selects the environments in that view.
+
+```text
+CPU reset ── queued ──→ apply_resets() ──┐
+          └─ immediate ──────────────────┴→ actor pose → get_root_pose()
+                                                └→ refresh() → get_root_pos()
+                                                              └→ viewer.sync()
+```
+
+If a previous value persists, [compare the actor pose with the state cache](../troubleshooting/RESET_POSITION.md).
 
 ## Reset selected poses
 
@@ -23,15 +33,24 @@ quat_xyzw = torch.tensor([[0.0, 0.0, 0.38268343, 0.92387953]])  # 45° yaw.
 rigids.set_root_state(env_ids=[1], pos=position, quat_xyzw=quat_xyzw, immediate=True)
 ```
 
-This changes environment 1 only. `env_ids=None` selects every environment in
-the view. Position and optional `linear_velocity`/`angular_velocity` inputs
-have shape `[N, 3]`; rotations have shape `[N, 4]`. Linear velocities use m/s
-and angular velocities use rad/s.
+Positions (m) and optional `linear_velocity` (m/s) and `angular_velocity`
+(rad/s) use `[N, 3]`. XYZW rotations use `[N, 4]`.
 
-A queued reset (`immediate=False`, the default) takes effect when the world
-applies resets or steps. Physics and surface queries then use the applied pose;
-call `viewer.sync()` before rendering it. See
-[Simulation Visualization](VISUALIZATION.md) for viewer setup.
+Actor poses, cached state, and visuals update separately.
+
+| Goal | Operation | Result |
+| --- | --- | --- |
+| Apply a CPU reset now | `set_root_state(..., immediate=True)` | Changes the actor pose. Cached positions can still hold the previous pose. |
+| Apply a queued reset (the default) | `world.apply_resets()` or `world.step()` | Both clear buffered forces on reset objects. Only `step()` advances time. |
+| Read current rigid poses | `rigids.get_root_pose()` | Reads applied positions and rotations directly, including static actors. |
+| Read cached positions | `world.refresh()` then `rigids.get_root_pos()` | Updates `world.state` without stepping. A default `world.step()` already refreshes the cache. |
+| Display the result | `viewer.sync()` before drawing | Updates the visuals for the applied poses. |
+
+`apply_resets()` returns `True` only for GPU resets. A successful CPU reset
+and an empty queue both return `False`.
+
+See [Multi-Environment Simulation](MULTI_ENV.md#reset-and-read-all-16-positions)
+for both read paths and [Simulation Visualization](VISUALIZATION.md) for viewer setup.
 
 ### CPU and CUDA inputs
 

@@ -1,15 +1,17 @@
 # Attaching bodies with D6 joints
 
-A D6 joint lets you lock, limit, or free each of six relative degrees of freedom: three translations and three rotations.
-For details, see the [PhysX D6 joint guide](https://nvidia-omniverse.github.io/PhysX/physx/5.8.0/docs/Joints.html#d6-joint).
+**Related API** · {py:obj}`physics.D6JointConfig <kangengine.physics.D6JointConfig>`
 
-Use a D6 joint to attach a robot hand or foot to a fixed point, or connect it to
-another body. You can disable and re-enable the attachment without rebuilding the robot.
+A [D6 joint](https://nvidia-omniverse.github.io/PhysX/physx/5.8.0/docs/Joints.html#d6-joint)
+can lock, limit, or free each of three relative translations and three rotations.
+
+Attach a hand or foot to a fixed point or another body.
+Toggle the attachment without rebuilding the robot.
 
 ## Try the interactive example
 
 ```bash
-python ./python/examples/kw_d6_control.py
+python python/examples/kw_d6_control.py
 ```
 
 KW5 starts hanging from its wrists. J/K toggle the hands, N/M toggle the feet,

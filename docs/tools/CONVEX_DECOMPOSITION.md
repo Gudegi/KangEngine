@@ -1,5 +1,7 @@
 # Convex Decomposition
 
+**Related API** · {py:obj}`asset.load_obj <kangengine.asset.load_obj>`
+
 Split a mesh into convex parts with [CoACD](https://github.com/SarahWeiii/CoACD)
 and save them for reuse.
 

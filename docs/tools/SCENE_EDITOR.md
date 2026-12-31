@@ -1,6 +1,6 @@
 # Scene Editor
 
-With the [0.5.0 wheel](../getting_started/INSTALLATION.md),
+With the [0.5.0 wheel](../getting_started/INSTALLATION.md#install-the-editor),
 run `python -m kangengine_editor` in a desktop session.
 From the source checkout, run
 

@@ -12,17 +12,14 @@
 | `KANGENGINE_MCP_TOKEN` | Supplied credential; otherwise generated at each server start. |
 | `KANGENGINE_MCP_TOOLS` | Comma-separated tool groups; replaces the defaults. |
 
-One active App per process is supported. For multiple Apps, use separate processes
-and ports: `serve --port 8766` or `serve --port 0` for an available port.
+Run each App in a separate process and on its own port.
+Use `serve --port 8766` or `serve --port 0` for an available port.
 
 ### Tool groups
 
-Default groups are `scene,camera,capture,recording,profile,docs`: **24 tools
-including `engine_status`**. Without guide files, `search_docs` and `get_doc` are
-omitted at startup, leaving **22 tools**; `get_api_docs` remains available.
-The optional `scenario` group adds five tools and requires registered MCP targets
-for playback. The optional `editor` group adds seven tools for the integrated
-editor. See the **Group** column below for membership.
+- **Default** — `scene,camera,capture,recording,profile,docs` provide 24 tools including `engine_status`.
+- **Without guide files at startup** — 22 tools. `get_api_docs` stays available, but `search_docs` and `get_doc` are omitted.
+- **Optional** — `scenario` adds five tools and requires registered MCP targets for playback. `editor` adds seven integrated editor tools.
 
 ```bash
 KANGENGINE_MCP_TOOLS=scene,camera,capture python -m kangengine.adapters.mcp serve
@@ -149,9 +146,9 @@ replace the linear part.
 
 ## Common response fields
 
-Fields below describe successful responses; documentation tools do not carry an
-App session ID. Frame IDs are zero-based native frame indices, comparable only
-within the same `app_session_id`, and share the profiler's `frame_index` numbering.
+Successful responses use zero-based native frame IDs matching the profiler's
+`frame_index`. Compare them only within one `app_session_id`.
+Documentation tools omit the App session ID.
 
 | Field | Returned by | Meaning |
 | --- | --- | --- |

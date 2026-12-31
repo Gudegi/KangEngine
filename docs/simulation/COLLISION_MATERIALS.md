@@ -1,18 +1,25 @@
 # Set Collision Materials
 
+**Related API** · {py:obj}`asset.RigidDesc <kangengine.asset.RigidDesc>`
+
 Collision materials control friction and restitution. They are independent of
 render materials such as `ke.material.PBRMaterial`.
 
-`ke.physics.PhysicsMaterialDesc` contains `static_friction`, `dynamic_friction`,
-`restitution`, `friction_combine_mode`, and `restitution_combine_mode`.
-Friction is non-negative; restitution is between zero and one. All three
-coefficients must be finite. The defaults are `(1, 1, 0)`, with `MIN` friction
-and `AVERAGE` restitution.
+`ke.physics.PhysicsMaterialDesc` requires finite friction and restitution
+coefficients.
+
+| Coefficient | Range | Default |
+| --- | --- | --- |
+| `static_friction` | ≥ 0 | `1` |
+| `dynamic_friction` | ≥ 0 | `1` |
+| `restitution` | 0 to 1 | `0` |
+
+The default `MaterialCombineMode` values are `MIN` for
+`friction_combine_mode` and `AVERAGE` for `restitution_combine_mode`.
 
 ## Change selected shapes
 
-This example changes one shape of one instance. The other instance keeps its
-original material, and the shared description is unchanged.
+Changing one shape leaves the other instance and the shared description unchanged.
 
 ```python
 import kangengine as ke

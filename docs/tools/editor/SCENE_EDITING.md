@@ -1,7 +1,7 @@
 # Scene editing
 
 Open **Layout** and create a sphere. Select its name on the right to inspect
-its transform. If a padlock blocks a change, check the editing mode and source.
+its transform. If a padlock blocks a change, [check the editing mode and source](../../troubleshooting/EDITOR_RECOVERY.md).
 
 ![Selected sphere above stairs with Scene Graph and transform controls on the right](../../images/editor/stairs.png)
 

@@ -1,9 +1,8 @@
 # Rigid Bodies
 
-A rigid body is a physical object that moves without deforming. This guide
-shows how to define its geometry, add it to a simulation, and synchronize its
-visual representation. You can also reuse the same description to create
-bodies across multiple environments.
+**Related API** · {py:obj}`world.add_rigid <kangengine.sim.KangSimWorld.add_rigid>`
+
+A rigid body moves without deforming. Reuse one description across environments.
 
 - To draw an object at supplied poses, [render without physics](#render-without-physics).
 - To simulate it, [register one body](#register-a-body) or
@@ -11,14 +10,23 @@ bodies across multiple environments.
 - For a runnable viewer with surface queries, see the
   [interactive stair raycast example](PROCEDURAL_TERRAIN.md#try-the-interactive-stair-raycast-example).
 
-The basic example below needs no asset files. Later snippets name the objects
-they reuse; rendering snippets require an initialized `app`, as described in
-[Hello App](../getting_started/HELLO_APP.md).
+The basic example needs no asset files. Rendering requires an initialized
+`app` (see [Hello App](../getting_started/HELLO_APP.md)).
 
 ```{note}
 Simulation snippets use CPU PhysX with Z-up unless stated otherwise.
 When attaching simulated visuals, initialize
 the App with `up_axis=ke.UpAxis.Z` instead of the Y-up setting in Hello App.
+```
+
+## Drop a ball
+
+Run `python python/examples/sim_world_minimal.py` to drop a ball from 1.8 m in a Z-up world.
+The [ten-box reset script](../scene_rendering/BROWSER_SCENE.md#reset-the-ten-boxes)
+uses a separate Y-up scene.
+
+```{raw} html
+<div data-ke-example></div>
 ```
 
 ## Prepare a rigid description
@@ -244,9 +252,8 @@ and environment collision groups isolate bodies from other environments.
 For different sources per environment and batch layout constraints, see
 [Multi-Environment Simulation](MULTI_ENV.md#different-rigid-sources-per-environment).
 
-To display this batch, create a new `SimWorldVisualizer` for the new `world`
-using the setup above, and pass `sim_handle=rigids` to `viewer.add()` instead
-of `sim_handle=box`.
+For the new `world`, create a new `SimWorldVisualizer` and call
+`viewer.add()` with `sim_handle=rigids`.
 
 ## Reset selected poses
 
@@ -261,10 +268,13 @@ quat_xyzw = torch.tensor([[0.0, 0.0, 0.38268343, 0.92387953]])  # 45° yaw.
 rigids.set_root_state(env_ids=[1], pos=position, quat_xyzw=quat_xyzw, immediate=True)
 ```
 
-This CPU example changes environment 1 immediately. Positions are meters and
-rotations are unit XYZW quaternions; `env_ids=None` selects every environment
-in the view. With the default `immediate=False`, resets take effect when
-`world.apply_resets()` or `world.step()` runs.
+This CPU example changes environment 1 immediately. Read its new pose with
+`rigids.get_root_pose(env_ids=[1])`. If you use `get_root_pos()`, call
+`world.refresh()` first to update the cached positions.
+Positions are in meters and rotations are unit XYZW quaternions.
+`env_ids=None` selects every environment in the view. With the default
+`immediate=False`, resets take effect when `world.apply_resets()` or
+`world.step()` runs.
 
 GPU resets use `immediate=False`; supported input devices, velocity changes,
 and reset ordering are described in [State and Reset](STATE_AND_RESET.md).

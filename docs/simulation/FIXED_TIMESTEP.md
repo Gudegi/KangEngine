@@ -1,7 +1,9 @@
 # Fixed Timestep and Rendering
 
-KangEngine separates wall-clock scheduling, fixed simulation updates, and
-render preparation. A simulation `App` should use this lifecycle:
+**Related API** · {py:obj}`app.configure_timing <kangengine.App.configure_timing>`
+
+In a simulation `App`, elapsed wall time determines how many fixed
+updates run before each frame.
 
 ```text
 rendered frame
@@ -30,25 +32,17 @@ def setup(self):
     )
 ```
 
-Rates are the writable source of truth. `physics_dt`, `sim_dt`, `fixed_dt`,
-and `decimation` are derived properties, so contradictory Hz and dt settings
-cannot be supplied. General App loops may use fractional ratios because
-`world.advance()` retains fractional time. Decimation-based RL environments
-validate their integer decimation in their environment configuration.
+Set rates in Hz. `physics_dt`, `sim_dt`, `fixed_dt`, and `decimation`
+are derived. App loops allow fractional ratios because `world.advance()`
+retains the remainder. Decimation-based RL environments require integer
+decimation in their configuration.
 
 ## App timing VS runner policy
 
-`SimulationTimingConfig` and `SimulationRunConfig` configure different loop
-owners:
+- **Native App** — Pass `SimulationTimingConfig` to `configure_timing()`. `App.start()` schedules `fixed_update()` through `FixedStepClock` and takes no `SimulationRunConfig`.
+- **External loop** — Runners such as KELab derive `step_dt` from timing and use `SimulationRunConfig` for rendering and pacing.
 
-- A native `App` passes `SimulationTimingConfig` to `configure_timing()`.
-  `App.start()` then schedules `fixed_update()` with its internal
-  `FixedStepClock`. It does not accept or use `SimulationRunConfig`.
-- An externally stepped runner, such as KELab, uses its timing configuration
-  to determine `step_dt` and uses `SimulationRunConfig` independently to
-  choose rendering and wall-clock pacing.
-
-The connection in an external loop is the duration passed to the pacer:
+Pass the step duration to the pacer.
 
 ```python
 timing = ke.SimulationTimingConfig(
@@ -95,11 +89,10 @@ Enable the top bar and keyboard shortcuts in `setup()`:
 self.set_simulation_hotkeys_enabled(True)
 ```
 
-- **Play/Pause** toggles playback. **Step** advances one fixed update and pauses.
-- Enter or keypad Enter toggles play/pause.
-- Space pauses a running simulation.
-- Space advances one fixed update when already paused.
-- `is_simulation_paused()` returns the authoritative state.
+- **Play/Pause** or **Enter** (including keypad Enter) toggles playback.
+- **Step** advances one fixed update and pauses.
+- **Space** pauses playback or advances one fixed update when paused.
+- `is_simulation_paused()` returns the current pause state.
 
 The same key meanings are used by KELab and its MimicKit-style viewer.
 

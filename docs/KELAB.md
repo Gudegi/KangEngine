@@ -4,18 +4,14 @@
 |:---:|:---:|
 | ![KELab parallel humanoid environments](images/KELAB/demo1.png) | ![KELab humanoid simulation debug view](images/KELAB/demo2.png) |
 
-[KELab](https://github.com/Gudegi/KELab) is a reinforcement-learning framework
-built on KangEngine. It connects KangEngine simulation and rendering to
-Gymnasium tasks and training workflows for RL Games, RSL-RL, and MimicKit.
-
-KELab is maintained as a separate project. Use its repository for task and
-training documentation; this page covers the shortest KangEngine setup path.
+[KELab](https://github.com/Gudegi/KELab) connects KangEngine simulation and
+rendering to Gymnasium tasks for RL Games, RSL-RL, and MimicKit.
 
 ## Install
 
-From a KELab checkout, install KangEngine and the training dependencies into
-the same environment. See [KangEngine requirements](getting_started/INSTALLATION.md)
-for supported Linux/NVIDIA systems.
+Check the [Linux and NVIDIA requirements](getting_started/INSTALLATION.md).
+From a KELab checkout, install KangEngine and the training dependencies
+in the same environment.
 
 ```bash
 # KELab
@@ -48,9 +44,8 @@ For headless training, increase `--num_envs`, omit `--render`, and use one of
 the training scripts under `scripts/rl_games`, `scripts/rsl_rl`, or
 `scripts/mimickit`.
 
-KELab currently targets PhysX, with its high-throughput training path intended
-for Linux systems with NVIDIA CUDA. CPU execution remains useful for small
-smoke tests and debugging.
+KELab uses PhysX. Use Linux with NVIDIA CUDA for high-throughput training
+or CPU for small tests and debugging.
 
 See the [KELab repository](https://github.com/Gudegi/KELab) for available
 tasks, training commands, and optional integrations.

@@ -1,8 +1,10 @@
 # Building an articulation in Python
 
-Use `ArticulationBuilder` to create a robot or mechanism from links and joints
-without writing an MJCF or URDF file. It supports boxes and spheres connected
-by hinge, slider, spherical, or fixed joints.
+**Related API** · {py:obj}`physics.ArticulationBuilder.add_link <kangengine.physics.ArticulationBuilder.add_link>`
+
+Build a mechanism from boxes and spheres with `ArticulationBuilder`.
+Connect links with hinge, slider, spherical, or fixed joints without
+an MJCF or URDF file.
 
 ## Create a base and hinged arm
 
@@ -131,7 +133,7 @@ to the link axes. The builder does not calculate mass or inertia from shapes.
 ## Try the scissor mechanism
 
 ```bash
-python ./python/examples/procedural_articulation.py
+python python/examples/procedural_articulation.py
 ```
 
 Move the GUI slider to raise or lower the three-stage mechanism. It combines

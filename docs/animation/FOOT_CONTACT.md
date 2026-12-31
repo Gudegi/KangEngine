@@ -1,13 +1,13 @@
 # Foot Contact
 
-`ke.animation.FootContactDetector` estimates planted contact points from their
-distance to a surface and their speed. It accepts one sample at a time and works
-with Motion Matching, ordinary playback, or robot poses. It does not require a
-physics world or a complete motion clip.
+**Related API** · {py:obj}`animation.FootContactDetector.update <kangengine.animation.FootContactDetector.update>`
 
-This is a motion-based estimate, not a measured collision or force. A fast
-sliding foot can be classified as non-contact. Foot locking, terrain adaptation,
-and IK correction are separate steps and are not applied by this detector.
+`ke.animation.FootContactDetector` estimates planted contacts from surface
+distance and speed, one sample at a time. Use it with Motion Matching,
+playback, or robot poses without a physics world or a complete clip.
+
+The detector measures neither collisions nor forces. A fast sliding foot
+may count as non-contact. Apply foot locking, terrain adaptation, and IK separately.
 
 ## Detect contacts
 

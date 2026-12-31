@@ -1,17 +1,20 @@
 # Load Assets
 
+**Related API** · {py:obj}`app.load_scene <kangengine.App.load_scene>`
+
+If an FBX looks too large or tilted, [verify units and axes](../troubleshooting/FBX_SCALE.md).
+
 For simulated MJCF, URDF, and USD robots, see
 [Articulations](../simulation/ARTICULATION.md).
 
-Asset loaders parse files into data. Scene helpers or visual classes decide how
-that data is displayed.
+Loaders parse asset data. Scene helpers and visuals display it.
 
 ## Editable scenes
 
-Use **File → Open** or **Save As** in the [Scene Editor](../tools/SCENE_EDITOR.md)
-for `.kscene` files. Switching a regular App to the Editor layout only rearranges panels.
-USD-enabled builds also open and save USD scenes. Choose `.usda` for text
-or `.usd` and `.usdc` for binary output.
+Open or save `.kscene` files with **File → Open** or **Save As** in the
+[Scene Editor](../tools/SCENE_EDITOR.md). An App's Editor layout only
+rearranges panels. USD-enabled builds also read and write `.usda` (text)
+and `.usd` or `.usdc` (binary).
 
 In Python, call these methods between frames after initializing the App.
 Look up prims again after loading.
@@ -82,7 +85,7 @@ result.root.set_local_scale(scale=ke.Vec3(scale, scale, scale))
 Run:
 
 ```bash
-python ./python/examples/view_obj_scene.py --obj-file /path/to/model.obj
+python python/examples/view_obj_scene.py --obj-file /path/to/model.obj
 ```
 
 <details>
@@ -242,12 +245,12 @@ locations:
 python python/examples/view_usd_scene.py /path/to/scene.usda
 ```
 
-The viewer uses the stage's Y-up or Z-up axis and starts at its first authored
-perspective camera. Use **Reset camera** to return there or **Frame scene** to
-see the whole scene. Hold the right mouse button to look around; **WASD** moves
-parallel to the floor, **Q/E** moves down/up, and **Shift** increases speed.
-Movement is free of collision constraints. Physics and articulation loading
-are separate from this viewer.
+The viewer follows the stage's Y-up or Z-up axis and starts at its first
+authored perspective camera. Movement ignores collisions. Load physics
+and articulations separately.
+
+- **Reset camera** returns to the starting view. **Frame scene** shows the whole scene.
+- Hold the right mouse button to look around. **WASD** moves parallel to the floor, **Q/E** moves down/up, and **Shift** increases speed.
 
 USD RectLight and DomeLight objects are created as scene lights, with the
 source camera's exposure and ACES tone mapping. The **Exposure compensation**

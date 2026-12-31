@@ -1,17 +1,14 @@
 # Runtime Architecture
 
-KangEngine has two paths for updating rendered objects. They differ in **who
-owns the transform state and how changes reach the renderer**. Both paths can
-coexist in one scene.
+Choose how to update each object based on who owns its transforms.
+Both paths can coexist in one scene.
 
 | What you need | Choose | Start with |
 | --- | --- | --- |
 | Build a scene and edit individual objects or parent-child groups. | **SceneGraph** | `app.scene.add_mesh()` — [First Scene](../getting_started/FIRST_SCENE.md). |
 | Display pose arrays produced by simulation, animation, or another application. | **ExternalBuffer** | `SimWorldVisualizer.add()` for simulation, or `RigidVisual.apply_pose()` for supplied poses — [Visualization](../simulation/VISUALIZATION.md). |
 
-Start with SceneGraph unless another system already manages the poses. Simulation
-can also use `SimWorldVisualizer.add_scene_graph()` when individual scene prims
-are needed for inspection.
+To inspect individual simulated prims, use `SimWorldVisualizer.add_scene_graph()`.
 
 ```mermaid
 %%{init: {"theme": "base", "htmlLabels": false, "themeVariables": {"primaryColor": "#ffffff", "primaryTextColor": "#274237", "primaryBorderColor": "#325546", "lineColor": "#7fb39c", "clusterBkg": "#eaf0ed", "clusterBorder": "#9bc6b4", "titleColor": "#274237"}}}%%

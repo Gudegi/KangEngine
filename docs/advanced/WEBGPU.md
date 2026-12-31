@@ -1,18 +1,21 @@
 # WebGPU
 
+**Related API** · {py:obj}`app.initialize <kangengine.App.initialize>`
+
+If initialization fails, [check for an available adapter](../troubleshooting/BLANK_VIEWPORT.md#no-webgpu-adapter).
+
 The Native renderer defaults to WebGPU on macOS and OpenGL on Linux.
 Builds without WebGPU use OpenGL on both platforms. WebGPU uses Dawn
 with Metal on macOS and Vulkan on Linux.
 
 ## Requirements
 
-- A build with `USE_WEBGPU=ON` (the default source build).
-- Linux: a working Vulkan GPU driver and an X11 session for local windows.
-  XWayland can provide X11; native Wayland windows are not supported.
-- macOS: a Metal-capable GPU. Windows is not supported.
+- `USE_WEBGPU=ON` (default for source builds)
+- Linux — Vulkan driver and X11 for local windows. XWayland works. Native Wayland windows are unsupported.
+- macOS — Metal-capable GPU
+- Windows — Unsupported
 
-Source builds require a C++20-capable compiler for Dawn integration. See the
-[Build Guide](BUILD_FROM_SOURCE.md).
+[Source builds](BUILD_FROM_SOURCE.md) require C++20 for Dawn.
 
 ## Select WebGPU
 
@@ -26,7 +29,7 @@ app.start()
 
 To select OpenGL instead, use `graphics_backend_type=ke.render.BackendType.OPENGL`.
 Existing scene, material, animation, and debug APIs work with either graphics
-backend. Custom shaders use WGSL on WebGPU; GLSL is not translated automatically.
+backend. Custom shaders use WGSL on WebGPU. GLSL is not translated automatically.
 
 [Asynchronous asset loading](../scene_rendering/LOAD_ASSETS.md#load-assets-while-drawing)
 uses the same API on both backends. Add `--webgpu` to the preview command.
@@ -75,7 +78,6 @@ in the page. OVRTX is not supported by the remote viewer.
   require an explicit RHI pipeline.
 - WebGPU GPU timestamp profiling is not implemented.
 
-WebGPU is not necessarily faster. Linux/Vulkan window presentation has shown
-additional CPU overhead in the tested Dawn/driver combination. Windowless
-rendering avoids that surface presentation path. Compare the same scene and
-output settings on your hardware before choosing a backend for performance.
+Compare identical scenes and settings on your hardware. Linux/Vulkan
+window presentation added CPU overhead with the tested Dawn and driver
+combination. Windowless rendering skips this step.

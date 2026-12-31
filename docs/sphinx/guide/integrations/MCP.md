@@ -1,9 +1,11 @@
 # MCP
 
-Connect an AI client to a running `App` to create and edit
-static objects, position the camera, capture PNGs and record video. The optional
-`editor` group provides undoable edits in the integrated editor. Scene file
-operations and physics editing stay local.
+**Related API** · {py:obj}`app.enable_mcp <kangengine.App.enable_mcp>` for a Python server. The point conversion below uses NumPy
+
+Connect an AI client to a running `App` to edit static objects, position
+the camera, capture PNGs, and record video. Enable `editor` for undoable
+edits in the integrated editor. Scene file operations and physics editing
+stay local.
 
 ## Quickstart
 

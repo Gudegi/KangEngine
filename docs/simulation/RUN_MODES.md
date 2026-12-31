@@ -1,24 +1,19 @@
 # Simulation Run Modes
 
-Choose the execution path based on who advances the simulation:
+**Related API** · {py:obj}`sim.SimulationRunConfig <kangengine.sim.SimulationRunConfig>`
 
 - **KangEngine App:** `app.start()` or `app.update_and_draw()` uses
   `FixedStepClock` to schedule `fixed_update()` callbacks from elapsed wall time.
 - **KELab:** `env.step()` advances the simulation explicitly.
   `SimulationRunConfig` selects rendering and wall-clock waiting behavior.
 
-An App can also display an externally stepped simulation using
-`process_events()` and `draw_frame()`. See
-[Fixed Timestep and Rendering](FIXED_TIMESTEP.md)
-for the distinction between `SimulationTimingConfig` rates and
-`SimulationRunConfig` execution policy.
+External loops can display results with `process_events()` and `draw_frame()`.
+For update rates, see [Fixed Timestep and Rendering](FIXED_TIMESTEP.md).
 
 ## Shared execution policies
 
-`SimulationRunConfig` describes rendering and wall-clock waiting for external
-loops, including KELab and manually stepped App loops. The loop or runner must
-apply the policy; constructing the config does not execute steps or create a
-viewer.
+The external loop must apply `SimulationRunConfig`. Creating the config
+alone neither steps physics nor opens a viewer.
 
 `mode` accepts these strings or the corresponding `ke.SimulationRunMode` values:
 
@@ -28,36 +23,29 @@ viewer.
 | `OFFSCREEN_FAST` | `"offscreen_fast"` | Offscreen, on request | No | Image capture, evaluation, and datasets |
 | `PACED` | `"paced"` | Human window | Yes | Policy playback at real-time pace |
 
-KELab creates its viewer according to this policy. In a manual App loop, you
-choose rendering through App initialization (`headless=True` for offscreen)
-and frame calls. Changing the policy neither creates nor removes a renderer,
-and `HEADLESS_FAST` does not block an explicit `draw_frame()` call.
-`SimulationPacer` controls waiting; `app.configure_run()` controls App recording
-behavior as described below.
+KELab creates a viewer according to the policy. In a manual App loop,
+initialize rendering yourself (`headless=True` for offscreen). Changing
+policy leaves the renderer intact. Even in `HEADLESS_FAST`, an explicit
+`draw_frame()` still draws.
 
-`SimulationPacer` implements the waiting part: in `PACED` mode, it waits when
-the loop is ahead of wall time. If a step takes too long, it continues without
-adding catch-up steps, so playback becomes slower than real time. In the other
-modes, it does not wait. **Catch-up** means running multiple fixed updates in
-one rendered frame to recover simulation time lost during a delay. The App's
-`FixedStepClock` supports this, bounded by `max_catch_up_steps` and
-`max_frame_delta`; see [Fixed Timestep and Rendering](FIXED_TIMESTEP.md).
+`SimulationPacer` waits only in `PACED` mode when ahead of wall time.
+Slow steps slow playback. The pacer adds no catch-up steps.
+
+The App's `FixedStepClock` can run multiple updates per frame to catch up,
+subject to `max_catch_up_steps` and `max_frame_delta`.
+See [Fixed Timestep and Rendering](FIXED_TIMESTEP.md).
 
 ## KangEngine App
 
 ### App-scheduled updates
 
-`App.start()` repeatedly calls `update_and_draw()`. `FixedStepClock` accumulates
-wall time and may invoke `fixed_update()` zero or more times per rendered frame.
-Put App-owned physics updates in `fixed_update()`; `SimulationRunConfig` does
-not select or replace this scheduler.
+Put physics in `fixed_update()`. `App.start()` repeats `update_and_draw()`,
+running zero or more fixed updates per frame.
 
-Do not use `SimulationPacer` inside an App `fixed_update()` callback. Let
-`FixedStepClock` schedule the updates.
+`FixedStepClock` handles scheduling regardless of `SimulationRunConfig`.
+Keep `SimulationPacer` out of `fixed_update()`.
 
 ### Manually driven frames
-
-Choose the frame method based on who owns simulation updates:
 
 | Method | Behavior |
 | --- | --- |
@@ -65,12 +53,11 @@ Choose the frame method based on who owns simulation updates:
 | `process_events()` | Poll window events and handle camera input and simulation hotkeys. No update or render callbacks. |
 | `draw_frame()` | Call `pre_render()`, `render()`, and `post_render()`, render the scene/UI, capture screenshots/video, and present. No event polling or fixed-step scheduling. |
 
-When your loop or an external simulator steps physics explicitly, sync its
-visual state, then call `process_events()` and `draw_frame()`. This path does not
-run the App fixed-update scheduler. For a responsive paused viewer, continue
-calling both methods while simulation is paused. If simulation hotkeys are
-enabled, `consume_simulation_step()` consumes a paused single-step request
-exactly once; it does not step physics or require a fixed-update rate.
+For external stepping, sync visuals, call `process_events()`, then
+`draw_frame()`. Keep calling both while paused so the viewer responds.
+With simulation hotkeys enabled, `consume_simulation_step()` consumes
+each paused step request once. It requires no fixed rate and leaves
+the physics step to you.
 
 Manual loops call `setup()` themselves if their App subclass needs it. Render
 callbacks may change state if user code explicitly does so. Do not call frame

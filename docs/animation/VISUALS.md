@@ -1,5 +1,7 @@
 # Pose Visualization
 
+**Related API** · {py:obj}`visual.SkinVisual.from_fbx <kangengine.visual.SkinVisual.from_fbx>`
+
 Choose a visual type by how its displayed pose is updated.
 
 ## How pose reaches geometry

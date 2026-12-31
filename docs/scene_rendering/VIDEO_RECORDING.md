@@ -1,22 +1,21 @@
 # Video Recording
 
-KangEngine can record the framebuffer of an `App` to MP4. Recording captures
-the rendered scene, while the red `REC` status shown in the viewer is not
-included in the output.
+**Related API** · {py:obj}`recording.VideoRecorder.write <kangengine.recording.VideoRecorder.write>`
 
-By default, recordings use `libx264` through `imageio-ffmpeg`, are written to
-`tmp/recordings`, and are capped at `1920x1080`. Larger framebuffers are scaled
-before capture, while smaller framebuffers are not enlarged.
-`imageio` and `imageio-ffmpeg` are included in the package dependencies.
+Record the `App` framebuffer to MP4 with these defaults.
+
+- Folder — `tmp/recordings`
+- Codec — `libx264` via `imageio-ffmpeg`
+- Size limit — `1920x1080`, no upscaling
+
+KangEngine installs `imageio` and `imageio-ffmpeg` as dependencies.
 
 ## Viewer shortcuts
 
-- `T`: save a PNG screenshot with a frame index and timestamp under `./tmp`.
-- `Shift+T`: start or stop video recording.
+- `T` saves a PNG with a frame index and timestamp under `./tmp`.
+- `Shift+T` starts or stops recording. The red `REC` indicator appears only in the viewer.
 
 ## Configure recording
-
-Configure the output directory, frame rate, or resolution before recording:
 
 ```python
 import kangengine as ke
@@ -28,17 +27,16 @@ app.set_video_recording_fps(60)
 app.set_video_recording_resolution(1920, 1080)
 ```
 
-The resolution is a maximum size, not an exact output size. Images are scaled
-down proportionally to fit. With a cap enabled, each dimension is rounded down
-to an even number even when no downscaling is needed.
-With the recording cap set to `1920x1080`:
+With a `1920x1080` cap, larger frames scale down proportionally before
+capture. Each output dimension rounds down to an even number, including
+on smaller frames. The framebuffer stays unchanged.
 
-- Original framebuffer `1280x720` → video `1280x720`
-- Original framebuffer `1281x721` → video `1280x720`
-- Original framebuffer `1920x1080` → video `1920x1080`
-- Original framebuffer `2560x1600` → video `1728x1080`
-
-The original framebuffer size is unchanged.
+| Framebuffer | Video |
+| --- | --- |
+| `1280x720` | `1280x720` |
+| `1281x721` | `1280x720` |
+| `1920x1080` | `1920x1080` |
+| `2560x1600` | `1728x1080` |
 
 Pass `None` to record at the native framebuffer resolution:
 
@@ -49,7 +47,7 @@ app.set_video_recording_resolution(None)
 `None` also disables even-dimension adjustment. Use an even-sized framebuffer
 with the default codec; odd dimensions may cause an encoding error.
 
-App recording selects video FPS in this order, using the first available value:
+App recording uses the first available FPS setting.
 
 1. `app.start_video_recording(..., fps=...)` for this recording.
 2. The value set by `app.set_video_recording_fps(...)`.
@@ -57,8 +55,7 @@ App recording selects video FPS in this order, using the first available value:
    timing configuration.
 4. **60 FPS** otherwise.
 
-Video FPS controls playback timing. Neither `render_hz` nor `physics_hz`
-directly sets video FPS, and setting video FPS does not change those rates.
+Video FPS controls playback independently of `render_hz` and `physics_hz`.
 
 ## Programmatic recording
 
@@ -71,9 +68,8 @@ path = app.stop_video_recording()
 ```
 
 `stop_video_recording()` finalizes the encoder and returns the output path.
-Closing an `App` also finalizes an active recording.
-Calling `start_video_recording()` while recording raises `RuntimeError`;
-stop the current recording before starting another one.
+Closing the App also finalizes recording. Starting a second recording while
+one is active raises `RuntimeError`.
 
 An explicit output path is used as given, relative to the working directory
 unless absolute. It is not appended to the configured recording directory.
@@ -118,22 +114,17 @@ app.stop_video_recording()
 `render_hz=0` disables App render-rate limiting; it is unrelated to resolution.
 This manual loop does not use the rate limiting provided by `app.start()`.
 
-Offscreen recording writes one video frame per rendered frame:
-**video duration = recorded frame count / video FPS**. The loop above
-therefore produces 600 frames at 60 FPS, or 10 seconds of video. Simulation
-updates follow elapsed wall time, so this does not guarantee 600 simulation
-steps or 10 seconds of simulated motion. Playback may be faster or slower than
-the simulation's intended speed.
+Each rendered frame produces one video frame.
+**Duration = frame count / video FPS**, so 600 frames at 60 FPS last
+10 seconds. Physics follows wall time. The simulation step count and
+simulated duration can differ.
 
 ### Record 600 simulation steps
 
-For explicit stepping, use a `ke.sim.KangSimWorld` named `world` configured with
-`sim_dt=1.0 / 120.0`, and a `ke.visual.sim.SimWorldVisualizer` named `visual`
-attached to the headless App above, with simulation objects already registered.
-See [Rigid bodies](../simulation/RIGID_BODIES.md) and
-[Visualization](../simulation/VISUALIZATION.md) for setup.
-Here, `world.sim_dt` sets the physics timestep; the App timing configuration
-does not schedule these explicit steps.
+For 600 explicit steps, create a `ke.sim.KangSimWorld` named `world` with
+`sim_dt=1.0 / 120.0`. [Register bodies](../simulation/RIGID_BODIES.md)
+and attach a [`ke.visual.sim.SimWorldVisualizer`](../simulation/VISUALIZATION.md)
+named `visual` to the headless App. Only `world.sim_dt` sets the step duration.
 
 ```python
 app.set_video_recording_fps(120)
@@ -214,12 +205,10 @@ also accepts `viewer="web"`. CUDA Newton and PhysX visualizers copy display
 transforms to CPU for WebGPU; local CUDA–OpenGL interop remains unchanged.
 Rendering and updates wait while no client is connected.
 
-For your own `ke.App` subclass, pass `viewer="web"` to `initialize()`, then call
-`start()`. Its existing `setup()`, update, and panel callbacks are reused.
-Use `web_host` and `web_port` to change the listening address.
-External simulation loops can instead call `process_events()` followed by
-`draw_frame()`; the first event pump starts the server. Call `close()` in a
-`finally` block to stop the server and release graphics resources.
+- **App loop** — Call `initialize(viewer="web")` and `start()` to reuse setup, update, and panel callbacks. Set `web_host` and `web_port` to change the address.
+- **External loop** — Call `process_events()`, then `draw_frame()`. The first event pump starts the server.
+
+Call `close()` in `finally` to stop the server and release graphics resources.
 
 ### Encode RGB arrays
 

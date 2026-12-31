@@ -1,15 +1,32 @@
 # Multi-Environment Simulation
 
+**Related API** · {py:obj}`sim.GridCloner <kangengine.sim.GridCloner>`
+
 Run multiple independent simulations in one world and read or update their
 state as batches. Objects with the same `obj_id` form a batch across environments.
 
 ## Share one rigid description
 
-Prepare `box_asset` as shown in [Rigid Bodies](RIGID_BODIES.md#prepare-a-rigid-description).
-This CPU example creates a new world; release any previous viewer and world first.
+The boxes share one collider description. Each environment has its own actor.
+For a box with a visible mesh, see [Rigid Bodies](RIGID_BODIES.md#prepare-a-rigid-description).
+
+## Reset and read all 16 positions
+
+Run this CPU example in a fresh Python process. Initial positions are relative
+to each environment origin. Resets take world coordinates, so add the origins
+to the desired offset.
 
 ```python
 import kangengine as ke
+import torch
+
+collider: ke.asset.CollisionGeomDesc = ke.asset.CollisionGeomDesc(
+    type=ke.asset.CollisionGeomDescType.BOX,
+    size=[0.5, 0.3, 0.4],  # Half extents in meters.
+    position=[0.0, 0.0, 0.0],
+    quat_xyzw=[0.0, 0.0, 0.0, 1.0],
+)
+box_asset: ke.asset.RigidDesc = ke.asset.RigidDesc(collision_geoms=[collider])
 
 world: ke.sim.KangSimWorld = ke.sim.KangSimWorld(
     num_envs=16, sim_dt=1.0 / 120.0, add_ground=True
@@ -18,24 +35,46 @@ cloner: ke.sim.GridCloner = ke.sim.GridCloner(world=world, spacing=3.0)
 boxes: ke.sim.SimRigidBatch = cloner.add_rigid(
     box_asset, obj_id=0, initial_root_pos=(0.0, 0.0, 1.8), density=600.0
 )
-```
-
-State and reset values are batched along the first dimension:
-
-```python
-import torch
 
 positions = cloner.env_origins + torch.tensor([0.0, 0.0, 0.8])
 rotations = torch.zeros((16, 4), dtype=torch.float32)
-rotations[:, 3] = 1.0
-
+rotations[:, 3] = 1.0  # Identity in XYZW order.
 boxes.set_root_state(env_ids=None, pos=positions, quat_xyzw=rotations, immediate=True)
-root_pos = boxes.get_root_pos()  # shape: [16, 3]
+
+# Keep a copy of the old cache before refreshing it.
+before = boxes.get_root_pos().clone()
+root_pos, _ = boxes.get_root_pose()
+world.refresh()
+after = boxes.get_root_pos()
+
+torch.testing.assert_close(root_pos, positions)
+torch.testing.assert_close(after, positions)
+print(f"Environment 1 Z (m)  {before[1, 2]:.1f}  {root_pos[1, 2]:.1f}  {after[1, 2]:.1f}")
+world.release()
 ```
 
-Reset positions use world coordinates, so add each environment origin to the
-desired local offset. This reset moves every box to 0.8 meters above its origin.
-See [State and Reset](STATE_AND_RESET.md) for queued resets and CUDA inputs.
+Both checks compare all 16 XYZ rows. Expect heights of
+`1.8`, `0.8` and `0.8` meters for environment 1.
+
+### Read through the state cache
+
+On CPU, `immediate=True` moves the actors immediately. `get_root_pose()`
+reads their positions and XYZW rotations directly. `get_root_pos()` reads
+the cache, which keeps its previous values until `world.refresh()`.
+Neither read advances the physics clock.
+
+## Compare reset reads
+
+Environment 1 starts at `(3, 0, 1.8)` m. Its target is `(3, 0, 0.8)` m.
+
+| After the immediate reset | Target Z (m) | Expected Z (m) | Measured Z (m) |
+| --- | --- | --- | --- |
+| Read the cache before refreshing | 0.8 | 1.8 | 1.8 |
+| Query the actor directly | 0.8 | 0.8 | 0.8 |
+| Refresh, then read the cache | 0.8 | 0.8 | 0.8 |
+
+See [State and Reset](STATE_AND_RESET.md#read-current-rigid-poses) for queued
+resets, viewer updates and CUDA queries, or [check a reset that still looks wrong](../troubleshooting/RESET_POSITION.md).
 
 ## Different rigid sources per environment
 
@@ -81,10 +120,15 @@ environment count. Positions use meters; rotations are unit XYZW quaternions.
 
 ## Try the ramp example
 
-Run:
+After one second, the orange boxes switch to high friction. The blue boxes
+keep sliding.
+
+```{raw} html
+<div data-ke-example></div>
+```
 
 ```bash
-python ./python/examples/sim_world_multi_env.py --num-envs 16
+python python/examples/sim_world_multi_env.py --num-envs 16
 ```
 
 <details>
@@ -96,8 +140,5 @@ python ./python/examples/sim_world_multi_env.py --num-envs 16
 ```
 
 </details>
-
-The example compares low- and high-friction groups on a ramp and displays
-batched state statistics.
 
 ![Batched ramp environments](../images/simulation/multi_env.png)

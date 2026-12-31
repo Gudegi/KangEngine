@@ -1,20 +1,14 @@
 # Debug Visualization and Text Rendering
 
-Use `app.debug` as the entry point for debug visualization and text:
+**Related API** · {py:obj}`DebugOverlay.axes <kangengine.DebugOverlay.axes>`
 
-- `app.debug.overlay` draws lines and points without creating scene Prims or
-  mesh objects. Axes and arrows are built from line segments.
-- `app.debug.geometry` creates triangle-mesh debug objects in the SceneGraph
-  and draws them through the scene renderer, using instancing for batches.
+- `app.debug.overlay` draws lines, points, axes, and arrows. Line widths and point sizes use pixels. Axes and arrows use line segments.
+- `app.debug.geometry` draws triangle meshes in world units and uses instancing for batches.
 - `app.debug.world_text` draws screen-aligned text at a 3D world position.
-- `app.debug.screen_text` draws text in viewport pixel coordinates.
+- `app.debug.screen_text` draws text in viewport pixels.
 
-Overlay uses line widths and point sizes in pixels; geometry uses mesh
-dimensions such as radii in world units.
-
-`app.debug` groups the existing helpers; it is not a SceneGraph node or a
-separate data store. Only `geometry` creates scene objects, owned by the current
-scene. Overlay and text entries do not appear in the scene graph panel.
+`app.debug` groups helpers without storing scene data. Only `geometry`
+creates scene-owned objects visible in the Scene Graph panel.
 
 | Helper | Create or update | Show or hide | Remove |
 | --- | --- | --- | --- |
@@ -185,7 +179,7 @@ retain `set_hidden(path, hidden)` and `clear()` as compatibility spellings of
 Run the complete example:
 
 ```bash
-python ./python/examples/debug_visualization.py
+python python/examples/debug_visualization.py
 ```
 
 The yellow arrow follows the moving box and starts at its center. It uses

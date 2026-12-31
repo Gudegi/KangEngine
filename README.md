@@ -49,21 +49,19 @@ Single runs with differing software stacks and simulation implementations.
 
 ## Quick Start
 
-Use Python 3.12 in a virtual environment:
+- Python 3.12
+- macOS 26+ (Apple Silicon)
+- Ubuntu 24.04 (x86-64, NVIDIA GPU, driver 580+)
+- **Graphics defaults:** WebGPU (Metal) on macOS, OpenGL 4.1 on Linux
+
+If your version is missing from [PyPI](https://pypi.org/project/kangengine/#files),
+[install from source](docs/getting_started/INSTALLATION.md#development-installation).
 
 ```bash
-uv venv --python python3.12
-source .venv/bin/activate
-uv pip install kangengine
+python -m pip install kangengine==0.5.0
 ```
 
-- **OS:** macOS 26+ (Apple Silicon), Ubuntu 24.04 (x86-64)
-- **Python:** 3.12
-- **Simulation:** PhysX 5.8 CPU on macOS (Apple Silicon); PhysX 5.8 CPU/GPU on Ubuntu
-- **Graphics defaults:** WebGPU (Metal) on macOS, OpenGL 4.1 on Linux
-- **Dependencies:** NVIDIA driver 580+ for CUDA 13 on Ubuntu
-
-See [Installation](https://gudegi.github.io/KangEngine/guide/getting_started/INSTALLATION.html) for details.
+Save as `hello_app.py` and run `python hello_app.py` to see an orange cube.
 
 ```python
 import kangengine as ke
@@ -71,20 +69,20 @@ import kangengine as ke
 
 class HelloApp(ke.App):
     def setup(self):
-        self.materials = self.create_standard_materials()
-        self.scene.add_ground("/ground", scale=10.0)
-        box = self.scene.add_mesh(
-            "/box",
-            ke.geometry.create_cube_data(1.0),
-            self.materials.pbr,
+        self.standard_materials = self.create_standard_materials()
+        self.scene.add_ground(path="/ground", scale=10.0)
+        box: ke.RenderablePrimView = self.scene.add_mesh(
+            path="/box",
+            mesh_data=ke.geometry.create_cube_data(scale=1.0),
+            material=self.standard_materials.common,
             color=ke.Vec4(0.8, 0.3, 0.02, 1.0),
         )
-        box.set_local_translation(ke.Vec3(0.0, 0.5, 0.0))
-        self.set_camera_view([3.0, 2.5, 4.0], [0.0, 0.5, 0.0])
+        box.set_local_translation(translation=ke.Vec3(0.0, 0.5, 0.0))
+        self.set_camera_view(position=[3.0, 2.5, 4.0], target=[0.0, 0.5, 0.0])
 
 
 app = HelloApp()
-app.initialize(width=1920, height=1080, hide_ui=False, up_axis=ke.UpAxis.Y)
+app.initialize(width=1280, height=720, hide_ui=False, up_axis=ke.UpAxis.Y)
 app.start()
 ```
 

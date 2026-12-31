@@ -1,7 +1,9 @@
 # Articulation Motion
 
-- `SkeletonMotion` stores character poses as a world-space root translation, a world-space root rotation, and parent-local joint rotations, with all rotations represented as WXYZ quaternions.
-- `ArticulationMotion` stores a sampled articulation trajectory as frame-major generalized configurations `q` and generalized tangent velocities `qd`, arranged according to an `ArticulationCoordinateLayout`.
+**Related API** · {py:obj}`animation.ArticulationCoordinateLayout.from_data <kangengine.animation.ArticulationCoordinateLayout.from_data>`
+
+- `SkeletonMotion` stores the world-space root pose and parent-local joint rotations. All rotations use WXYZ quaternions.
+- `ArticulationMotion` stores frame-major generalized configurations `q` and tangent velocities `qd` in `ArticulationCoordinateLayout` order.
 
 Use this conversion when preparing animation data for robot control, motion
 tracking, or simulation datasets.

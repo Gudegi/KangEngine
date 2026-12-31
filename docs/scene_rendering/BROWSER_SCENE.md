@@ -1,25 +1,83 @@
 # Render a Scene in the Browser
 
+**Related API** · {py:obj}`app.load_scene <kangengine.App.load_scene>`
+
+If either demo fails to load, [check browser support](../troubleshooting/BROWSER_DEMO.md).
+
 Use a WebGPU browser to open and edit models, replay a recording, or view a
 live Python scene. Each browser controls its own camera.
 
 <!-- Scene demo -->
 
+## Reproduce the demos in Python
+
+Use the same **0.5.0 source** as the demo. Open the version
+menu at the bottom of the left sidebar to find the source revision.
+On small screens, open the navigation menu first.
+Follow the [source setup](../advanced/BUILD_FROM_SOURCE.md)
+and install the `remote-viewer` extra for the recording. These commands
+assume a built web viewer and run from the checkout root.
+
+```bash
+python python/examples/web/export_browser_motion.py --output build/web/viewer/demo.kclip
+make run2_web
+```
+
+Open the printed URL and load `demo.kclip`. Check 240 frames at 60 fps.
+Scrub to the middle and back to frame 0. The recording stores animation.
+The independent physics demo advances a new simulation at 60 Hz.
+
+### Reset the ten boxes
+
+This CPU script reproduces the demo's Y-up world, box sizes, positions,
+and timestep without a browser. After two seconds, all ten centers should
+be near 0.26 m. Reset restores 2.0 m and zero velocity.
+In the browser, pause before **Reset Physics** to inspect the starting poses.
+
+```python
+import kangengine as ke
+import numpy as np
+
+config: ke.physics.PhysicsConfig = ke.physics.PhysicsConfig.y_up()
+config.dt = 1.0 / 60.0
+world: ke.physics.PhysicsWorld = ke.physics.PhysicsWorld(config=config)
+world.add_default_ground()
+starts = [((i % 5 - 2) * 0.67, 2.0, (i // 5 - 1) * 0.65) for i in range(10)]
+boxes: list[ke.physics.RigidDynamic] = [
+    world.create_dynamic_box(half_extents=[0.26] * 3, pos=p) for p in starts
+]
+for _ in range(120):
+    world.step()
+heights = [float(box.get_root_position()[1]) for box in boxes]
+np.testing.assert_allclose(heights, 0.26, atol=0.01)
+print(heights)
+for box, start in zip(boxes, starts):
+    box.set_root_state(
+        pos=start, quat_xyzw=[0, 0, 0, 1],
+        linear_velocity=[0, 0, 0], angular_velocity=[0, 0, 0],
+    )
+    np.testing.assert_allclose(box.get_root_position(), start, atol=1e-6)
+```
+
+If the height is wrong, check the Y coordinate and half extents. The
+browser's built-in boxes have full side length 0.52 m. See
+[rigid body construction](../simulation/RIGID_BODIES.md) for Z-up examples.
+
 ## Run locally
 
-From the repository root, run the following command with the
-[web build tools](https://github.com/Gudegi/KangEngine/blob/main/web/README.md#try-it) installed.
+Install the [web build tools](https://github.com/Gudegi/KangEngine/blob/main/web/README.md#try-it),
+then run from the repository root.
 
 ```bash
 make run2_web
 ```
 
-Open the URL printed in the terminal. You should see two cubes. If port
-8000 is busy, use the printed port in place of 8000 in the links below.
+Open the printed URL and look for two cubes. If port 8000 is busy,
+substitute the printed port in the links below.
 
-Keep the server running for local files and recordings. Restart it with
-`make run_web` to reuse the build. Run the examples below from the repository
-root in another terminal. A live Python scene uses its own server on port 8080.
+Keep the server running for local files and recordings. Use `make run_web`
+to restart without rebuilding. Run examples from the repository root in a
+second terminal. Live Python scenes use a separate server on port 8080.
 
 ## Navigate the viewport
 
@@ -27,12 +85,12 @@ Click inside the scene to focus the canvas. Open the **KE** logo at the top
 left for the application menu. The available commands depend on the scene
 and whether you have control of a live App.
 
-Use the layout selector at the top right to choose **Viewer** for a full
-canvas, **Editor** for a separate viewport tab, or **Overlay** for floating
-panels. Reopen panels from **KE → View** or choose **Reset Dock Layout**
-to restore their positions. On narrow screens, the **Controls** panel
-starts folded. Use the left panel button next to the layout selector to
-show playback, simulation, or live App controls.
+Choose a layout at the top right. **Viewer** fills the canvas, **Editor**
+opens a viewport tab, and **Overlay** floats panels over the scene.
+
+Reopen panels from **KE → View** or restore positions with **Reset Dock Layout**.
+On narrow screens, the left panel button beside the layout selector reveals
+the folded **Controls** panel for playback, simulation, or a live App.
 
 | Input | Action |
 | --- | --- |
@@ -148,9 +206,8 @@ The desktop App preserves browser keys. Edit and play them in the browser.
 With `--viewer scene`, Python updates the scene and the browser renders it.
 For an App that renders on the server and streams images, use `--viewer web`.
 
-On the Python host, build the viewer and install the `remote-viewer` extra
-in a Python 3.12 environment. The App serves the viewer itself, so you can
-skip `make run_web` for this example.
+Build the viewer and install `remote-viewer` on the Python 3.12 host.
+The App serves the viewer directly. Skip `make run_web`.
 
 ```bash
 make build_web
@@ -158,9 +215,9 @@ python -m pip install "kangengine[remote-viewer]"
 python python/examples/web/browser_dynamic_scene.py --viewer scene --host 127.0.0.1 --web-root build/web/viewer
 ```
 
-If Python runs on another machine, forward port 8080 before opening the
-viewer. For example, to view a Linux server from a Mac, run this on the Mac
-with your SSH login and leave it running. The viewer has no authentication.
+The viewer has no authentication. For a remote Python host, forward port
+8080 over SSH. On a Mac connecting to Linux, keep this command running
+with your SSH login.
 
 ```bash
 ssh -N -L 8080:127.0.0.1:8080 user@server

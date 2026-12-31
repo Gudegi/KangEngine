@@ -1,18 +1,13 @@
 # Materials and Textures
 
-Materials describe how a mesh surface should look. This page shows how to use
-the built-in materials, create independent Phong and PBR materials, attach
-textures, and assign the result to a scene mesh.
+**Related API** · {py:obj}`app.create_phong_material <kangengine.App.create_phong_material>`
 
-Most applications only need `self.scene` and `ke.material`. The custom graphics
-pipeline section at the end is optional and intended for rendering experiments.
+Use a standard material or create a Phong or PBR material and pass it
+to `self.scene.add_mesh()`.
 
-Examples assume `import kangengine as ke` and run inside an `App` subclass, so
-the current application and its scene are accessed as `self` and `self.scene`.
+Examples run inside an `App` subclass with `import kangengine as ke`.
 
 ## API namespaces
-
-Use these APIs for scene objects, materials, and textures:
 
 | Namespace | Use it for |
 | --- | --- |
@@ -20,24 +15,18 @@ Use these APIs for scene objects, materials, and textures:
 | `ke.material` | Creating and configuring materials |
 | `ke.render` | Working with GPU resources and custom drawing |
 
-For ordinary meshes, create a material and pass it to
-`self.scene.add_mesh()`.
-
 ## Standard materials
 
-`create_standard_materials()` returns a collection of reusable materials for
-meshes, ground planes, and characters. Repeated calls return the same materials;
-`force=True` creates a new collection.
+`create_standard_materials()` reuses the same materials for meshes,
+ground planes, and characters. Pass `force=True` for a new collection.
 
-The simplest ground call automatically uses the shared checkerboard material
-from this collection:
+Ground planes use the shared checkerboard by default.
 
 ```python
 ground = self.scene.add_ground()
 ```
 
-Get the collection directly when you want to reuse one of its materials or
-replace the ground material explicitly:
+To choose a different material, pass it explicitly.
 
 ```python
 materials = self.create_standard_materials()
@@ -46,8 +35,6 @@ ground = self.scene.add_ground(
     material=materials.debug_checker,
 )
 ```
-
-Available materials:
 
 | Name | Purpose |
 | --- | --- |
@@ -58,8 +45,8 @@ Available materials:
 | `phong`, `skinned_phong` | Default Phong surface |
 | `pbr`, `skinned_pbr` | Default PBR surface |
 
-These are shared defaults. Changing one changes every object using that same
-material. Create a separate material to change one object's appearance independently.
+Editing a shared material affects every mesh using it.
+Create a separate material for independent changes.
 
 ## Create a Phong material
 
@@ -103,6 +90,13 @@ mesh: ke.RenderablePrimView = self.scene.add_mesh(
     mesh_data=mesh_data,
     material=material,
 )
+```
+
+Run `python python/examples/view_pbr.py` to compare three roughness values
+with the local lights on and off.
+
+```{raw} html
+<div data-ke-example></div>
 ```
 
 Switching from Phong to PBR does not automatically convert `diffuse` and

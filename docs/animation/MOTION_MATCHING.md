@@ -1,5 +1,7 @@
 # Motion Matching
 
+**Related API** · {py:obj}`animation.MotionMatchingDatabase.from_motions <kangengine.animation.MotionMatchingDatabase.from_motions>`
+
 Motion Matching selects a frame from a motion database using the current pose
 and desired trajectory, then plays the selected clip with root alignment and
 optional transition smoothing.
@@ -8,15 +10,31 @@ The examples play kinematic root motion. Requested speed and direction
 are approximate; physics tracking, collision checks, foot locking,
 Motion Graph, and learned matching are not included.
 
+## Steer Unitree G1
+
+Hold **W** to walk, add **Shift** to run, then press **A** or **D** to turn.
+Watch the selected clip and search cost change. Lower costs indicate closer
+matches, including a small bias toward continuing the current motion.
+
+The WebAssembly demo searches 3,900 frames from 13 generated G1 clips every
+0.15 seconds. **View code** includes the original G1 viewer, its shared controls
+and the script that supplies generated motion in place of the external dataset.
+
+```{raw} html
+<div data-ke-example></div>
+```
+
 ## Quick Start
 
-The example scripts require a repository checkout and an OpenGL graphical
-session. Install the motion-matching extra, then prepare either dataset below.
-Datasets are downloaded separately.
+Use a repository checkout and an OpenGL desktop session.
+Install the motion-matching extra and run the gallery example.
 
 ```bash
 python -m pip install 'kangengine[motion-matching]'
+python python/examples/animation/motion_matching_gallery.py
 ```
+
+For motion capture data, choose one of the following examples.
 
 ### LAFAN / Geno setup
 
@@ -130,8 +148,7 @@ For constant-velocity goals without trajectory springs, use
 | Trajectory `half_life` | Predicted velocity/facing response to goals; larger values respond more gradually | Snap future velocity and facing to goals |
 | `dt` | Elapsed playback time for this step, e.g. `1 / 60` at 60 Hz | Do not advance or search |
 
-All three use seconds. See the query and playback reference below for callback
-inputs, pose history, and search timing.
+All three values use seconds.
 
 ## Save and load
 
@@ -169,29 +186,26 @@ flowchart LR
 
 ### Query inputs
 
-`query_provider(current)` receives this controller at the current playback time
-and must return normalized, weighted query features with shape `[D]`.
-`make_walking_query()` uses the current smoothed output positions and finite-difference velocities,
-with a predicted trajectory from movement goals. `controller.make_query(...)`
-uses the same current pose with caller-supplied trajectory features. External
-physics or IK results are not read automatically; pass world-space
-`joint_positions`, `joint_velocities` (both `[J,3]` in skeleton order),
-`skeleton_tree`, and `reference_position`/`reference_rotation_wxyz` to
-`database.make_query(...)` to use them. Without `joint_positions`, the database
-method samples cached source-clip features.
-The callback must not mutate or re-enter the controller.
+`query_provider(current)` receives the controller at the current playback
+time. Return normalized, weighted features `[D]`. Never mutate or re-enter
+the controller in the callback.
+
+- `make_walking_query()` uses smoothed output positions, finite-difference velocities, and a trajectory predicted from movement goals.
+- `controller.make_query(...)` pairs the same pose with your trajectory features.
+- For physics or IK, pass world-space `joint_positions` and `joint_velocities` (both `[J,3]` in skeleton order), `skeleton_tree`, `reference_position`, and `reference_rotation_wxyz` to `database.make_query(...)`. Omitting `joint_positions` samples cached source-clip features.
 
 ### Pose history
 
-`MotionMatchingController(..., history_size=10)` retains output poses in
-`controller.history`, oldest first. The size must be at least 2. Each positive
-step appends one pose; reset clears the history and stores the initial pose.
-Clip switches preserve it, and `dt=0` adds nothing. No timestamps are stored.
-Query velocities use only the previous output and current joint positions
-divided by their elapsed `dt`; they are zero immediately after reset. Internal
-search boundaries use partial-step time without adding history entries.
-Changing step sizes changes the difference interval and can change search results.
-Smoother and trajectory spring velocities retain their existing calculation.
+`MotionMatchingController(..., history_size=10)` stores output poses in
+`controller.history` oldest first, without timestamps. The minimum history
+size is 2. Each positive step adds
+one pose. Clip switches preserve history. Neither `dt=0` nor internal searches
+add entries. Reset keeps only the initial pose and zeros query velocities.
+
+Query velocities use the difference between current and previous output
+positions divided by elapsed `dt`. Internal searches use partial-step time,
+so step size can affect results. Smoother and trajectory spring velocities
+use their own calculations.
 
 ### Search scheduling
 

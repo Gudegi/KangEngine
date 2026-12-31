@@ -11,8 +11,8 @@ capture and recording do not. Enable the optional `scenario` group at startup:
 KANGENGINE_MCP=1 KANGENGINE_MCP_TOOLS=scene,camera,capture,recording,profile,docs,scenario python path/to/your_app.py
 ```
 
-Run `targets` to find supported targets and scenarios; enabling the group does
-not create them. The example below assumes target `fixture` and scenario `orbit`:
+Run `targets` to list registered targets and scenarios. Enabling the group
+creates none. This example uses target `fixture` and scenario `orbit`.
 
 ```bash
 python -m kangengine.adapters.mcp targets

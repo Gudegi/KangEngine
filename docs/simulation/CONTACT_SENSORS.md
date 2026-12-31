@@ -1,13 +1,13 @@
 # Contact Sensors
 
-Contact sensors attach to a rigid or articulation simulation view. They report
-contact count, contact mask, normal and friction impulses, and total force.
+**Related API** · {py:obj}`sim.ContactSensor <kangengine.sim.ContactSensor>`
 
-The following snippet assumes a CUDA `world` with rigid bodies registered
-under `obj_id=0` and the GPU runtime initialized. See
-[GPU initialization](../advanced/PHYSX_GPU.md#initialization-and-device-rules)
-for setup and [Object identifiers](INDEX.md#object-identifiers) for the
-environment, object, and body identifiers. These sensors require CUDA simulation.
+CUDA contact sensors report contact count, contact mask, normal and friction
+impulses, and total force for a rigid or articulation view.
+
+Register rigid bodies under [`obj_id=0`](INDEX.md#object-identifiers)
+in a CUDA `world` and [initialize the GPU runtime](../advanced/PHYSX_GPU.md#initialization-and-device-rules)
+before running this example.
 
 ```python
 import kangengine as ke

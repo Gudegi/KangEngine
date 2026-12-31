@@ -1,8 +1,9 @@
 # Simulation Visualization
 
-Display simulated objects and keep their visuals aligned with the latest
-physics state. `ke.visual.sim.SimWorldVisualizer` connects a `KangSimWorld`
-to an App and synchronizes poses before rendering.
+**Related API** · {py:obj}`visual.sim.SimWorldVisualizer <kangengine.visual.sim.SimWorldVisualizer>`
+
+`ke.visual.sim.SimWorldVisualizer` syncs poses from a `KangSimWorld` to an
+`App` before rendering. For large scenes, compare [transform ownership and frame cost](../advanced/RUNTIME_ARCHITECTURE.md).
 
 For objects driven by supplied poses without physics, use
 [`ke.visual.RigidVisual`](RIGID_BODIES.md#render-without-physics) and call
@@ -10,13 +11,11 @@ For objects driven by supplied poses without physics, use
 
 ## Batched rendering
 
-Use `add()` for normal simulation rendering, including batched environments.
-The snippets extend an `App` subclass with `import kangengine as ke`, as in
-[First Simulation](../getting_started/FIRST_SIMULATION.md). In `setup()`, create
-`self.world` and register an articulation as shown in
-[Articulations](ARTICULATION.md); keep the returned `SimArticulation` as
-`record`. The following code also belongs in `setup()` and uses that record's
-registered visual geometry and materials:
+Use `add()` for single or batched simulations. Start with the `App` subclass
+and `import kangengine as ke` from [First Simulation](../getting_started/FIRST_SIMULATION.md).
+In `setup()`, create `self.world` and [register a robot](ARTICULATION.md).
+Keep the returned `SimArticulation` as `record` and use its registered
+geometry and materials in the same method.
 
 ```python
 self.visual: ke.visual.sim.SimWorldVisualizer = (

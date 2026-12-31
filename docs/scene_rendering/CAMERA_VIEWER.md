@@ -1,6 +1,8 @@
 # Camera and Viewer
 
-Set an initial camera with the application helper:
+**Related API** · {py:obj}`app.set_camera_view <kangengine.App.set_camera_view>`
+
+Set the camera position and target together.
 
 ```python
 self.set_camera_view(
@@ -9,7 +11,7 @@ self.set_camera_view(
 )
 ```
 
-For direct control:
+Adjust clipping planes, field of view, and pose directly on the camera.
 
 ```python
 camera = self.get_camera()
@@ -33,7 +35,7 @@ Viewer capture shortcuts:
 
 ## Capture several cameras at once
 
-Use `app.render_camera_batch()` on the App thread between frames. The desktop
+Use {py:obj}`app.render_camera_batch <kangengine.App.render_camera_batch>` on the App thread between frames. The desktop
 OpenGL and WebGPU renderers support this operation. Check
 `app.get_renderer().capabilities["multi_view_rgb"]` before use. The current
 OVRTX adapter exposes a single viewport and reports this capability as false.
@@ -279,7 +281,8 @@ and picking.
 ### Frustum culling for external instances
 
 With frustum culling enabled, the native renderer can skip opaque, rigid
-instances outside each camera's view. Set `app.get_renderer().gpu_frustum_culling`
+instances outside each camera's view. Set
+{py:obj}`app.get_renderer().gpu_frustum_culling <kangengine.render.Renderer.gpu_frustum_culling>`
 to choose how to cull `ExternalBuffer` instances.
 
 | Value | Behavior |

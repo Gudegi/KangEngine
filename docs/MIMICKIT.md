@@ -1,9 +1,7 @@
 # RL With MimicKit
 
-KangEngine can be used as a backend engine of
-[MimicKit](https://github.com/xbpeng/MimicKit) through KangEngine's Python
-package. Use the `backend_kangengine` branch of MimicKit and keep MimicKit in a
-separate Python environment.
+Use KangEngine as the physics backend for [MimicKit](https://github.com/xbpeng/MimicKit)
+in a separate Python environment.
 
 Check [Installation](getting_started/INSTALLATION.md) for the wheel's platform
 and NVIDIA driver requirements.
@@ -12,7 +10,7 @@ and NVIDIA driver requirements.
 
 ## MimicKit setup and run commands
 
-1. Clone the KangEngine-enabled MimicKit fork branch.
+1. Clone the `backend_kangengine` branch of the MimicKit fork.
 
     ```bash
     git clone -b backend_kangengine https://github.com/Gudegi/MimicKit.git
@@ -78,7 +76,7 @@ and NVIDIA driver requirements.
       --out_dir output/
     ```
 
-For reference, the MimicKit KangEngine backend uses an engine config like this:
+The fork includes `data/engines/kangengine_engine.yaml`.
 
 ```yaml
 engine_name: "kangengine"
@@ -89,7 +87,3 @@ sim_freq: 120
 env_spacing: 5
 enable_self_collisions: false
 ```
-
-The `backend_kangengine` branch already includes
-`data/engines/kangengine_engine.yaml`, so you usually do not need to create it
-manually.

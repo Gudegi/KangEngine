@@ -25,7 +25,7 @@ changing joint samples.
 - For a snapshot, clone before the next write and keep the producer alive until copying finishes. The test copies a sample for reporting.
 
 If the values do not change, check the row, fetch time, stream and
-gain shape.
+[gain shape](../troubleshooting/RESET_POSITION.md#gpu-gains-have-the-wrong-shape).
 A CPU-only run cannot verify the device path.
 
 ## At a glance

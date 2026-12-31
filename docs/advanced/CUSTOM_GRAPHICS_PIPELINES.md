@@ -1,18 +1,14 @@
 # Custom Graphics Pipelines
 
-Use a custom graphics pipeline when you need to draw geometry that does not fit
-the normal scene-mesh path, such as an experimental particle or procedural
-draw. Most applications do not need this API.
+**Related API** · {py:obj}`render.VertexBufferLayout <kangengine.render.VertexBufferLayout>`
 
-A render-hook draw does not receive automatic scene transforms, batching,
-visibility, or frustum culling. The caller owns its buffers, pipeline, draw
-commands, and resource lifetime.
+Use a render hook for custom draws such as particles or procedural geometry.
 
-Examples on this page assume `import kangengine as ke` and run inside an `App`
-subclass after graphics initialization.
+You own the buffers, pipeline, draw commands, and resource lifetime.
+Handle transforms, batching, visibility, and frustum culling yourself.
 
 For this GLSL example, pass `graphics_backend_type=ke.render.BackendType.OPENGL`
-to `app.initialize()`.
+to `app.initialize()`. Run the code in an `App` subclass after initialization.
 
 ## Minimal triangle
 

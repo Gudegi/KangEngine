@@ -1,9 +1,9 @@
 # SMPL Models
 
-`ke.asset` contains SMPL, SMPL-H, and SMPL-X model assets and their body-shape
-evaluation. Renderable surfaces live under `ke.visual`; see
-[Pose Visualization](VISUALS.md)
-for the boundary between deformation producers and their visual objects.
+**Related API** · {py:obj}`asset.SMPLModel.load <kangengine.asset.SMPLModel.load>`
+
+Load SMPL, SMPL-H, and SMPL-X assets and evaluate body shape with `ke.asset`.
+Render the result with `ke.visual` (see [Pose Visualization](VISUALS.md)).
 
 `ke.asset.SMPLModel` adapts an SMPL NPZ or PKL file to
 `ke.visual.SkinnedSurface`.
@@ -66,9 +66,7 @@ model_path: Path = ke.asset.smpl.repository_smplx_model_path(gender="neutral")
 model: ke.asset.SMPLXModel = ke.asset.SMPLXModel.load(path=model_path)
 ```
 
-Applications outside the repository can pass their own model path to the same
-`load()` methods. Replace the bracketed path below with the location of the
-downloaded model file:
+Replace the bracketed `load()` path with your downloaded model file.
 
 ```python
 model: ke.asset.SMPLModel = ke.asset.SMPLModel.load(

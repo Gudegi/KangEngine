@@ -1,10 +1,40 @@
 # Load and Play Motion
 
-All motion loaders return the same `ke.animation.SkeletonMotion` type. This
-lets playback, sampling, analysis, visualization, and BVH export operate on a
-motion without depending on its source file format.
+**Related API** · {py:obj}`asset.BVHLoader.load_motion <kangengine.asset.BVHLoader.load_motion>`
+
+## Play the KW walk
+
+Run `python python/examples/view_motion.py` from the repository root.
+The viewer applies all 211 frames of `Walking.npy` to the KW skeleton.
+
+```{raw} html
+<div data-ke-example></div>
+```
+
+## Play two generated clips
+
+Run from the matching checkout root with a new output directory.
+The script generates a skeleton and motion with NumPy, then loads,
+converts, and reopens each file. No body model or dataset is required.
+
+```bash
+python python/examples/animation/retarget_roundtrip.py motion-demo
+python python/tools/kangengine_editor --workspace Animation --motion motion-demo/second.bvh --motion-scale 1 --studio
+```
+
+In **Motion Tools**, open `motion-demo/second.bvh` in meters. Press Play,
+then compare frames 0 and 11 in the frame field. The right elbow turns and
+the pelvis moves 0.12 m along +Z, versus 0.06 m in `first.bvh`.
+Both clips use Y-up at 30 fps.
+
+If the figure looks tiny, [check the import unit](../troubleshooting/FBX_SCALE.md).
+Continue with [pose visualization](VISUALS.md) and
+[check the two converted files](RETARGETING.md#check-two-conversions).
 
 ## Load motion
+
+BVH, FBX, and AMASS produce `SkeletonMotion`. AMASS also requires a matching
+body model. For robot trajectories, see [Articulation Motion](ARTICULATION_MOTION.md).
 
 ```python
 from pathlib import Path
@@ -33,13 +63,13 @@ amass_motion: ke.animation.SkeletonMotion = ke.asset.AMASSLoader.load_motion(
 )
 ```
 
-For FBX, `clip_index=-1` selects the longest take with animated properties.
-If all takes are empty, it selects the longest available take. To select a
-specific take, including an empty one, look up its index with
-`ke.asset.FBXLoader.load_animation_clip_infos(fbx_path=...)`. Takes with
-animated properties appear before empty takes. Each sample combines
-the clip's animation layers and stores root translation and local joint rotations.
-Use joint names to match skeletons across files, as sibling order can differ.
+For FBX, `clip_index=-1` selects the longest animated take, or the longest
+take if all are empty. To choose a take, including an empty one, use
+`ke.asset.FBXLoader.load_animation_clip_infos(fbx_path=...)`. Animated takes
+come first.
+
+Each sample combines animation layers into root translation and local joint
+rotations. Match skeletons by joint name because sibling order can differ.
 
 FBX motion, skeletons, and skin bindings use meters and right-handed Y-up
 axes by default. Pass `up_axis=ke.UpAxis.Z` for Z-up or `up_axis=None` to
@@ -149,7 +179,7 @@ if editor.update(dt=app.get_delta_time()):
 Run:
 
 ```bash
-python ./python/examples/view_bvh_character.py /path/to/motion.bvh
+python python/examples/view_bvh_character.py /path/to/motion.bvh
 ```
 
 <details>
@@ -187,7 +217,7 @@ sequencer displays a separate duration bar for each clip and drives all three
 from one playback time.
 
 ```bash
-python ./python/examples/view_motion_party.py \
+python python/examples/view_motion_party.py \
   --bvh-file /path/to/motion.bvh \
   --fbx-file /path/to/character.fbx \
   --smpl-motion /path/to/amass_motion.npz

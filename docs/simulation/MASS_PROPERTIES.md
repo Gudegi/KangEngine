@@ -1,8 +1,9 @@
 # Change Mass, Inertia, and Center of Mass
 
-Use `KangSimWorld` to read or change the physical properties of selected
-instances. Changes affect their PhysX actors and state metadata; shared asset
-descriptions and articulation templates remain unchanged.
+**Related API** · {py:obj}`physics.ArticulationBuilder <kangengine.physics.ArticulationBuilder>`
+
+`KangSimWorld` updates only the selected PhysX actors and their state
+metadata. Shared asset descriptions and articulation templates stay unchanged.
 
 | Property | Getter / setter | CPU tensor shape | Units / frame |
 | --- | --- | --- | --- |
@@ -10,11 +11,9 @@ descriptions and articulation templates remain unchanged.
 | Principal inertia | `get_body_mass_space_inertias` / `set_body_mass_space_inertias` | `(N, B, 3)` | kg·m², diagonal in the COM frame |
 | COM pose | `get_body_local_com_poses` / `set_body_local_com_poses` | `(N, B, 7)` | actor/link-local position XYZ in meters, rotation XYZW |
 
-`N` is the number of selected environments. Getters return all physical bodies;
-setters use the selected body count for `B`. Physical bodies are articulation
-links, or **one actor for a dynamic/kinematic
-rigid**, including a compound rigid with multiple collision shapes. Static
-actors do not have these properties.
+- `N` counts selected environments.
+- `B` counts all bodies for getters and selected bodies for setters.
+- Each articulation link counts as one body. A dynamic or kinematic rigid counts as one even with multiple collision shapes. Static actors have no mass properties.
 
 Argument order is environment selection -> object selection -> values to set:
 getters use `(env_ids=None, obj_id=0)`, and setters use
@@ -28,6 +27,17 @@ Omitting `env_ids` reads all registered instances for that object slot.
 Setters accept CPU tensors, NumPy arrays, or lists with the shapes above.
 They do not broadcast values across environments. `body_ids=None` writes all
 physical bodies; otherwise each row follows the supplied body index order.
+
+```text
+World pose of one actor or link
+├── local center of mass + principal axes → inertia and torque response
+├── local collision shape A               → contact surface
+└── local collision shape B               → another surface on the same body
+```
+
+Moving a center of mass changes the lever arm to each contact. It leaves
+the authored collider offsets in place. Use [collision shape poses](COLLISION_SHAPES.md)
+to inspect the surfaces in world space.
 
 ## Scale mass and inertia together
 

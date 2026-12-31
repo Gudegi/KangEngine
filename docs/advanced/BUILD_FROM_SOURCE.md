@@ -1,31 +1,27 @@
 # Build Guide
 
-This guide contains the detailed build setup for KangEngine. The root README keeps only the short path; use this document when setting up a new machine or enabling optional components.
+Check the [platform and feature matrix](../getting_started/SUPPORT.md) before selecting a build preset.
 
 ## Requirements
 
-- CMake
-- Ninja or a compatible build tool
-- A C++20-capable compiler for the default WebGPU build; OpenGL-only builds require C++17
+- CMake and Ninja or a compatible build tool
+- C++20 compiler for Dawn (WebGPU), C++17 for the rest of KangEngine
 - vcpkg
-- PhysX under `$HOME/Physics/PhysX` (see platform-specific versions and build options below)
+- PhysX under `$HOME/Physics/PhysX` (see platform instructions below)
 - Python 3.12 for Python bindings
 
-Pass `-DUSE_WEBGPU=OFF` when configuring an OpenGL build without the experimental
-Dawn dependency. CMake enables that dependency by default.
+Source builds include experimental [WebGPU](WEBGPU.md) by default.
 Native apps use WebGPU on macOS and OpenGL on Linux.
-Dawn integration sources use C++20; the rest of KangEngine uses C++17.
-See [WebGPU](WEBGPU.md) for runtime requirements and usage.
+Pass `-DUSE_WEBGPU=OFF` for an OpenGL-only build on either platform.
 
 ## vcpkg
 
-KangEngine uses vcpkg manifest mode for most third-party C++ dependencies.
-The manifest installs oneTBB (`tbb`). Reconfigure existing builds after
-updating the manifest. For a separate oneTBB installation (2021 or later),
-set `TBB_DIR` to the directory containing `TBBConfig.cmake`. Keep any
-classic TBB runtime required by OpenUSD in a separate installation prefix.
+The vcpkg manifest installs oneTBB (`tbb`), ImGui, and ImPlot. Reconfigure
+after manifest changes. KangEngine bundles ImGuizmo.
 
-The manifest installs ImGui and ImPlot. ImGuizmo is included in the repository.
+For a separate oneTBB installation (2021 or later), point `TBB_DIR` at the
+directory containing `TBBConfig.cmake`. Keep any classic TBB runtime required
+by OpenUSD in a separate prefix.
 
 1. Clone and bootstrap vcpkg.
 
@@ -184,14 +180,13 @@ These notes document the Linux build that produced a PhysX 5.8.0 GPU library
 with native `sm_89` cubins for RTX 4090. Use this path when the older PhysX
 5.1 GPU binary reports PhysX internal CUDA kernel launch failures on Ada GPUs.
 
-The examples below assume the PhysX checkout lives at:
+Use this PhysX checkout path for the examples.
 
 ```bash
 $HOME/Physics/PhysX
 ```
 
-The build directory name is not special. Use any clean directory outside older
-PhysX build trees; this document uses:
+Choose a clean build directory outside older PhysX build trees.
 
 ```bash
 $HOME/Physics/PhysX/physx/compiler/linux-clang-release-5.8
@@ -455,12 +450,10 @@ The executable target is selected in `CMakeLists.txt` by changing the active `MA
 
 ## Verify the Build
 
-Smoke suites check the current development build. The runner does not build or
-reconfigure the engine. Python cases use the runner's interpreter and the
-repository's Python package, so build the Python extension first. Native targets
-must already exist in `build/release`, or the directory passed to `--build-dir`.
-Enable `KANGENGINE_BUILD_SMOKES=ON` in your CMake configuration to build native
-smoke targets.
+Build before running smoke tests. The runner uses the existing configuration.
+
+- **Python** — Build the extension first. Tests use the runner's interpreter and the repository package.
+- **Native** — Enable `KANGENGINE_BUILD_SMOKES=ON` and build targets in `build/release` or the directory specified by `--build-dir`.
 
 Run from the repository root:
 
@@ -485,7 +478,7 @@ Use `python python/scripts/run_smokes.py --suite all --list` to preview the sele
 
 Run `make validate_web` to build and check both browser viewers. Use
 `make smoke SUITE=web` to repeat the checks on the existing builds.
-After `make pack_docs`, run `make validate_docs` to test the packaged site.
+After `make docs`, run `make validate_docs` to test the packaged site.
 
 | Suite | Checks | Additional requirements |
 | --- | --- | --- |
@@ -585,7 +578,7 @@ platform, and architecture.
 4. Run an example.
 
     ```bash
-    python ./python/examples/view_bvh_character.py
+    python python/examples/render_prim_scene.py
     ```
 
 ## Python Wheels
@@ -646,41 +639,34 @@ Optional Pyroki development dependencies: `uv sync --project python --group pyro
 
 ## Optional Hardware / Resource Usage Monitor
 
-Open **Performance > Resources** to show resource measurements, and expand
-**Hardware details** for render-device information. Linux CPU/RAM monitoring
-requires access to `/proc`.
-Measurements run on a worker at most once per second while the panel requests
-them; the frame profiler does not need to be enabled.
+Open **Performance → Resources** for measurements and **Hardware details**
+for the render device. A worker samples at most once per second on request,
+independently of the frame profiler. Linux CPU and RAM counters require `/proc`.
 
-NVIDIA GPU utilization and VRAM monitoring is optional. CMake looks for `nvml.h`
-in the CUDA toolkit include directories and common installation paths. For a
-custom installation, configure the existing build with:
+For optional NVIDIA GPU and VRAM counters, CMake looks for `nvml.h` in CUDA
+and standard include paths. For a custom location, set the include directory.
 
 ```bash
 cmake -S . -B build/release -DKANGENGINE_NVML_INCLUDE_DIR=/path/to/nvml/include
 cmake --build build/release --target KangEngine _kangengine -j 4
 ```
 
-This feature does not require enabling CUDA interop. At runtime the monitor
-loads `libnvidia-ml.so.1` from the NVIDIA driver. Missing headers, driver library,
-permissions, or unsupported counters produce `N/A`; they do not prevent CPU/RAM
-monitoring or rendering. Device-wide GPU measurements include other processes
-and are listed by device name/index separately from the active render device.
-The CPU table compares **System** and **This process**. RAM and VRAM show both
-scopes as used / total capacity bars with the peak observed while sampling.
-GPU utilization is shown once per device as total activity.
-Percentages and RAM/VRAM used / total capacity use two decimal places. Process
-CPU is normalized to total host CPU capacity for comparison; the per-core value
-is available in the CPU tooltip. Measurement notes and failure reasons are also
-shown in the relevant tooltips. UUIDs are retained internally for device identity
-and are not displayed.
-VRAM prefers NVML v2 allocated memory, excluding driver reservations, to match
-`nvidia-smi`. Legacy-only drivers use the v1 counter and its tooltip notes that
-reservations are included. Values are displayed in GiB (MiB divided by 1024).
+The monitor loads `libnvidia-ml.so.1` from the NVIDIA driver without
+requiring CUDA interop. Missing headers, libraries, permissions, or counters
+show `N/A`. CPU/RAM monitoring and rendering remain available.
+Hover over a value for measurement details or failure reasons.
 
-Process GPU utilization is not queried. Process VRAM is queried from graphics and
-compute process lists without double-counting the same PID. Child processes
-are excluded.
+| Reading | Scope |
+| --- | --- |
+| CPU | **System** and **This process**, normalized to host capacity. Hover for per-core usage. |
+| GPU utilization | Total activity per device, including other processes. Devices appear by name and index separately from the render device. |
+| RAM and VRAM | System and process usage, total capacity, and sampled peak in GiB (MiB / 1024). |
+
+NVML v2 excludes driver reservations from VRAM like `nvidia-smi`.
+Legacy v1 includes them, as indicated in the tooltip.
+
+Process VRAM counts each PID once across graphics and compute lists
+and excludes child processes.
 
 Raw process CPU uses 100% per logical CPU; RAM usage is host `MemTotal - MemAvailable`,
 not a container memory limit. See the [NVML device query reference](https://docs.nvidia.com/deploy/nvml-api/api/group__nvmlDeviceQueries.html)
@@ -697,46 +683,31 @@ cmake --build build/release --target resource_monitor_smoke -j 4
 
 ## Build the Documentation
 
-Build the Python extension first so the API reference can import the pybind11
-module:
+Build the Python extension once with `make build_python` or
+`make build_usd_python` for the USD APIs. Then build and serve the site.
 
 ```bash
-make build_python
 make docs
+python -m http.server 8000 --directory build/docs
 ```
 
-To include APIs that exist only in a USD-enabled build:
-
-```bash
-make build_usd_python
-make docs
-```
-
-Open `docs/sphinx/_build/html/index.html` to preview the guide. `make docs`
-builds the HTML and checks the API reference. It needs neither the web
-toolchain nor Chrome. The demo buttons appear only in the packaged site.
+Open `http://localhost:8000/` in a WebGPU browser.
+The first build downloads the web toolchain. Keep a desktop session and
+WebGPU-enabled Chrome available to generate the gallery thumbnails.
 
 ### Package the guide with interactive demos
 
-With the HTML and Python extension ready, prepare both viewers and the
-example recording once, then package them with the guide.
-
-```bash
-make build_web_demos
-make pack_docs
-```
-
-`make pack_docs` combines the HTML, both viewers and `build/web/docs-demo.kclip`
-in `build/docs/`. It checks both demo manifests before replacing the previous
-site. Your local viewer recordings stay separate.
-
-| What changed | Commands |
+| Task | Command |
 | --- | --- |
-| Documentation only | `make docs`, then `make pack_docs` |
-| Viewer or example | `make validate_web`, then `make pack_docs` |
-| Both | `make docs`, `make validate_web`, then `make pack_docs` |
+| Update the guide or examples | `make docs` |
+| Regenerate all examples and compare Python and WASM in Chrome | `make docs_full` |
+| Preview just the HTML without web builds or Chrome | `make docs_html` |
 
-If you removed or renamed pages, run `make docs_clean` before `make docs`.
-This removes both the Sphinx output and `build/docs/` while keeping the viewer
-builds. Run `make validate_docs` with WebGPU Chrome to test both embedded demos.
-Serve the contents of `build/docs/` over HTTPS or localhost.
+`make docs` checks the guide examples, API reference, links, search index
+and sitemap. It refreshes changed examples before packaging both viewers.
+Editing prose alone reuses the WASM binaries, example data and thumbnails.
+To remove the HTML and packaged site while keeping the web builds,
+run `make docs_clean`.
+
+For a quick source check without a Python extension, run `make docs_source`.
+Use `make docs_graphics` to render one headless WebGPU frame per viewer example.

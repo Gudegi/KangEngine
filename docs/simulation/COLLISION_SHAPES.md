@@ -1,22 +1,15 @@
 # Collision Shapes
 
-A body is a physical object or articulation link whose motion is simulated.
-Collision shapes define the geometry used to detect its contacts. Multiple
-shapes attached to one body move together, while each shape retains its own
-local pose relative to that body.
+**Related API** · {py:obj}`boxes.get_collision_shape_pose <kangengine.sim.SimRigidBatch.get_collision_shape_pose>`
 
-For example, a cup is one rigid body. Its main cup section and handle can be
-represented by separate collision shapes, with several shapes used for either
-part when needed to approximate its geometry. These shapes move together as
-one cup; they are not separate simulated bodies.
+A rigid body or articulation link can have several collision shapes.
+Each shape has a local pose and moves with the body.
 
-This page explains how to read shape world poses and map them back to the
-authored geometry.
+For example, model a cup and its handle with separate shapes on one rigid body.
 
-For an offset box collider, the body's position and the collider's center are
-different. Use the shape pose when placing a collision-debug overlay.
-For creating bodies and their geometry, see [Rigid Bodies](RIGID_BODIES.md) or
-[Articulations](ARTICULATION.md).
+Use the shape's world pose for collision overlays. An offset collider's
+center differs from the body origin. For setup, see [Rigid Bodies](RIGID_BODIES.md)
+or [Articulations](ARTICULATION.md).
 
 ## Read world poses
 

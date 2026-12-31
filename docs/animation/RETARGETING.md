@@ -1,12 +1,46 @@
 # Motion Retargeting
 
+**Related API** · {py:obj}`animation.AngleRetargetProcessor <kangengine.animation.AngleRetargetProcessor>` and {py:obj}`animation.IKRetargetProcessor <kangengine.animation.IKRetargetProcessor>`
+
 Use **Retarget** in the [Scene Editor](../tools/SCENE_EDITOR.md) to transfer
 motion from a character to another skeleton or a robot.
+See [Mixamo to KW5](../tools/editor/MOTION_EDITING.md#retarget-a-motion) for a worked example.
+
+![Mixamo Capoeira and the retargeted KW5 pose at frame 35](../images/editor/mixamo-kw5.png)
 
 | Method | How it transfers motion | Output |
 | --- | --- | --- |
 | **Angle** | Copies local joint rotations between the joints you match. | BVH |
 | **Robot IK** | Finds robot poses that follow the motion using your link mappings and constraints. | NPZ |
+
+## Check two conversions
+
+Run the [two-clip example](LOAD_MOTION.md) with the repository G1 mapping.
+It saves a separate source profile from `first.bvh` and converts both clips
+with `sample_angle_retarget.json`.
+
+Open `second_retargeted.bvh` in the [motion viewer](../tools/editor/MOTION_VIEWER.md)
+in meters. Check for 12 frames at 30 fps, Y-up. Forward travel should be
+about 0.0448 m for the first clip and 0.0896 m for the second.
+
+For Robot IK, install the optional Pyroki dependency group in the source
+environment. Run in a **new** directory. The first solve compiles JAX kernels.
+
+```bash
+uv sync --project python --inexact --group pyroki
+python python/examples/animation/retarget_roundtrip.py motion-ik --ik
+```
+
+The script reuses `sample_ik_retarget.json` for `first.npz` and `second.npz`.
+It loads each trajectory with the G1 layout. For this floating-base robot,
+`q` is `[12, 36]` and `qd` is `[12, 35]`. Expect finite values, Z up
+and forward travel along +X. The optimizer need not reproduce the source
+distance exactly. Contact detection is off for this synthetic movement.
+
+If a mapping rejects the second file, compare joint names and parent order
+against `first.bvh`. A changed hierarchy needs its own configuration.
+If the checkout moves, regenerate the example. Its saved pair points to
+the absolute target profile in that checkout.
 
 ## Demos
 
