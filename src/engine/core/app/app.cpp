@@ -24,6 +24,8 @@
 #include "engine/core/ui/scene_widgets.hpp"
 #if defined(__APPLE__) && defined(KANGENGINE_USE_WEBGPU)
 #include "engine/core/window/mac_display_link.hpp"
+#elif defined(__linux__) && defined(KANGENGINE_USE_WEBGPU)
+#include "engine/core/window/linux_frame_pacer.hpp"
 #endif
 #include "utils/glm_utils.hpp"
 #include "utils/print_debug.hpp"
@@ -838,30 +840,35 @@ void App::start(bool closeOnExit) {
         _lastUpdateTime = -1.0;
         _lastEventTime = -1.0;
         _fixedStepClock.reset();
-#if defined(__APPLE__) && defined(KANGENGINE_USE_WEBGPU)
-        std::optional<MacDisplayLink> displayLink;
+#if defined(KANGENGINE_USE_WEBGPU) && (defined(__APPLE__) || defined(__linux__))
+#ifdef __APPLE__
+        using FramePacer = MacDisplayLink;
+#else
+        using FramePacer = LinuxFramePacer;
+#endif
+        std::optional<FramePacer> framePacer;
         if (getWindow() && _graphicsDevice &&
             _graphicsDevice->getBackendType() == Backend::BackendType::WebGPU)
-            displayLink.emplace(getWindow());
+            framePacer.emplace(getWindow());
 #endif
 
         while (!shouldClose()) {
-#if defined(__APPLE__) && defined(KANGENGINE_USE_WEBGPU)
-            // Let the display schedule VSync frames unless the caller set a render rate.
-            if (displayLink && _vsync && _renderHz == 0.0f) {
-                const auto tick = displayLink->waitForTick();
+#if defined(KANGENGINE_USE_WEBGPU) && (defined(__APPLE__) || defined(__linux__))
+            // An explicit render rate takes precedence over display pacing.
+            if (framePacer && _vsync && _renderHz == 0.0f) {
+                const auto tick = framePacer->waitForTick();
                 if (shouldClose())
                     break;
-                if (tick == MacDisplayLink::Tick::Pending) {
+                if (tick == FramePacer::Tick::Pending) {
                     glfwPollEvents();
                     continue;
                 }
-                if (tick == MacDisplayLink::Tick::Ready) {
+                if (tick == FramePacer::Tick::Ready) {
                     executeFrame(true, true);
                     continue;
                 }
-            } else if (displayLink) {
-                displayLink->pause();
+            } else if (framePacer) {
+                framePacer->pause();
             }
 #endif
             const double currentFrame = currentTimeSeconds();
@@ -1152,8 +1159,13 @@ void App::executeFrame(bool update, bool displayPaced) {
         profile.setMetadata("pacing_coverage", "outside_frame_excluded");
         profile.setMetadata("frame_execution",
                             update ? "update_and_draw" : "draw_frame");
-        if (displayPaced)
+        if (displayPaced) {
+#ifdef __linux__
+            profile.setMetadata("frame_pacing", "refresh_timer");
+#else
             profile.setMetadata("frame_pacing", "display_link");
+#endif
+        }
         if (getRasterizer()) {
             profile.setMetadata("tone_map_mode",
                                 std::to_string(static_cast<int>(

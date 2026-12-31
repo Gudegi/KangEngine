@@ -1,6 +1,7 @@
 #include "engine/core/window/window.hpp"
-#ifdef __APPLE__
 #include "engine/core/app/app.hpp"
+#include "engine/core/window/display_timing.hpp"
+#ifdef __APPLE__
 #include "engine/core/window/mac_display_link.hpp"
 #endif
 #include "engine/graphics/backend/webgpu/webgpu_device.hpp"
@@ -67,19 +68,21 @@ void waitForIconified(GLFWwindow* window, bool iconified) {
                                        : "window did not restore");
 }
 
-#ifdef __APPLE__
-// A 120 Hz callback can be timely when delivered and slightly late when consumed.
-using KE::detail::canConsumeDisplayTarget;
 using KE::detail::nextDisplayStart;
 constexpr double period = 1.0 / 120.0;
 constexpr double firstTarget = 10.0;
 constexpr double nextTarget = firstTarget + period;
+
+#ifdef __APPLE__
+// A 120 Hz callback can be timely when delivered and slightly late when consumed.
+using KE::detail::canConsumeDisplayTarget;
 static_assert(canConsumeDisplayTarget(firstTarget, 0.0, firstTarget - 0.00008, 0.0));
 static_assert(canConsumeDisplayTarget(nextTarget, firstTarget, nextTarget + 0.00039, nextTarget));
 static_assert(!canConsumeDisplayTarget(nextTarget, nextTarget, nextTarget + 0.00039, nextTarget));
 static_assert(!canConsumeDisplayTarget(firstTarget, 0.0, nextTarget, 0.0));
 static_assert(!canConsumeDisplayTarget(nextTarget, firstTarget, firstTarget, nextTarget));
 static_assert(canConsumeDisplayTarget(nextTarget, firstTarget, nextTarget - 0.0005, nextTarget));
+#endif
 
 // A slight delay preserves phase, a missed frame resets it, and a display
 // without an interval still needs an actual tick for every frame.
@@ -117,32 +120,29 @@ class PacingApp final : public App {
 };
 
 void checkAppDisplayPacing() {
-    if (__builtin_available(macOS 14.0, *)) {
-        PacingApp app;
-        app.initialize(160, 120, true, UpAxis::Y, BackendType::WebGPU);
-        waitForVisibility(app.getWindow(), true);
-        app.getRenderer().setProfilerEnabled(true);
-        app.start(false);
+    PacingApp app;
+    app.initialize(160, 120, true, UpAxis::Y, BackendType::WebGPU);
+    waitForVisibility(app.getWindow(), true);
+    app.getRenderer().setProfilerEnabled(true);
+    app.start(false);
 
-        const auto history = app.getRenderer().frameProfileHistory();
-        require(history.size() == 36, "paced App did not reach its close request");
-        bool pacedBefore = false;
-        bool pacedAfter = false;
-        for (const auto& frame : history) {
-            const bool paced = frame->metadata.count("frame_pacing") != 0;
-            if (frame->frameIndex <= 11)
-                pacedBefore |= paced;
-            else if (frame->frameIndex <= 23)
-                require(!paced, "display link overrode a fallback frame");
-            else
-                pacedAfter |= paced;
-        }
-        require(pacedBefore && pacedAfter,
-                "App did not pace visible VSync frames before and after restore");
-        app.close();
+    const auto history = app.getRenderer().frameProfileHistory();
+    require(history.size() == 36, "paced App did not reach its close request");
+    bool pacedBefore = false;
+    bool pacedAfter = false;
+    for (const auto& frame : history) {
+        const bool paced = frame->metadata.count("frame_pacing") != 0;
+        if (frame->frameIndex <= 11)
+            pacedBefore |= paced;
+        else if (frame->frameIndex <= 23)
+            require(!paced, "display pacing overrode a fallback frame");
+        else
+            pacedAfter |= paced;
     }
+    require(pacedBefore && pacedAfter,
+            "App did not pace visible VSync frames before and after restore");
+    app.close();
 }
-#endif
 } // namespace
 
 int main() {
@@ -210,9 +210,12 @@ int main() {
             waitForVisibility(handle, true);
             presentFrame(device, handle);
         }
-#ifdef __APPLE__
         device.shutdown();
         window.close();
+#ifdef __APPLE__
+        if (__builtin_available(macOS 14.0, *))
+            checkAppDisplayPacing();
+#else
         checkAppDisplayPacing();
 #endif
         std::cout << "PASS: deferred surface acquisition, hide/show, "
