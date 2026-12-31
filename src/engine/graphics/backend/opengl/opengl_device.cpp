@@ -473,6 +473,8 @@ void OpenGLDevice::unmapCudaBuffers(const std::vector<Buffer*>& buffers,
         cudaGraphicsUnmapResources(static_cast<int>(_cudaResources.size()),
                                    _cudaResources.data(), stream),
         "cudaGraphicsUnmapResources(batch)");
+    if (profileContext()->active())
+        profileContext()->setMetadata("cuda_transform_path", "opengl_mapped_buffer");
 }
 #endif
 

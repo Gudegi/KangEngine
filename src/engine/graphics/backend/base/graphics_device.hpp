@@ -376,6 +376,10 @@ class GraphicsDevice {
         throw std::runtime_error("CUDA camera output is unavailable on this device");
     }
 
+    // Query once per batch, before choosing GPU mapping or host staging.
+    virtual bool canMapCudaBuffers(int, const std::vector<size_t>&) const {
+        return false;
+    }
     // The caller supplies the element layout of each view. Mapped addresses
     // are borrowed until unmap, which must precede graphics use.
     virtual bool mapCudaBuffers(const std::vector<Buffer*>&,

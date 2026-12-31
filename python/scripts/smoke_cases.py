@@ -163,6 +163,8 @@ NATIVE_CASES = (
     Case(PY + "scene/transform_component_smoke.py", ("core",)),
     Case(PY + "sim/animation_sim_roundtrip_smoke.py", ("physics",), ("physx",)),
     Case(PY + "sim/cuda_gl_visual_smoke.py", ("gpu",), ("physx", "cuda", "opengl"), timeout=600),
+    Case(PY + "sim/gpu_shared_transforms_smoke.py", ("webgpu-physx",),
+         ("physx", "cuda", "webgpu"), timeout=600),
     Case(PY + "sim/gpu_articulation_visual_backend_smoke.py", ("gpu",),
          ("physx", "cuda", "opengl"), timeout=600),
     Case(PY + "sim/gpu_articulation_visual_backend_smoke.py", ("webgpu-physx",),

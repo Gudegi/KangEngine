@@ -421,6 +421,9 @@ class OpenGLDevice : public GraphicsDevice {
     std::unique_ptr<Framebuffer>
     createFramebuffer(const FramebufferDesc& desc) override;
 #ifdef KANGENGINE_USE_CUDA_GL_INTEROP
+    bool canMapCudaBuffers(int, const std::vector<size_t>&) const override {
+        return true;
+    }
     bool mapCudaBuffers(const std::vector<Buffer*>& buffers,
                         std::vector<Sim::GpuArrayView>& views, int deviceId,
                         uint64_t streamHandle) override;

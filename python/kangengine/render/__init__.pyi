@@ -720,12 +720,15 @@ class Renderer:
     def set_renderable_external_buffer(self, handle: int, descriptor: ExternalBufferDesc) -> None:
         """Attach externally owned transform storage."""
         ...
+    def _can_map_cuda_transforms(self, device_id: int, counts: Sequence[int]) -> bool: ...
     def map_renderable_cuda_transform_buffers(
         self, handles: Sequence[int], count: int | Sequence[int], device_id: int,
         stream_handle: int = 0,
     ) -> list[_GpuArrayView]:
-        """Map unique OpenGL handles for CUDA writes.
+        """Map unique handles for CUDA writes.
 
+        OpenGL maps vertex buffers directly. WebGPU copies through a shared
+        Vulkan texture on unmap.
         Pass a common instance count or one per handle. Each (count, 4, 4)
         view is valid only until unmap. Read its address on every map.
         """

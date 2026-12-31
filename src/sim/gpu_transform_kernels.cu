@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -201,9 +202,11 @@ cudaStream_t transformStream(const GpuArrayView& state,
 }
 
 void validateContiguous(const GpuArrayView& view,
-                        const std::vector<int64_t>& strides,
+                        std::initializer_list<int64_t> strides,
                         const char* name) {
-    if (!view.strides.empty() && view.strides != strides)
+    if (!view.strides.empty() &&
+        !std::equal(view.strides.begin(), view.strides.end(), strides.begin(),
+                    strides.end()))
         throw std::runtime_error(std::string(name) + " must be contiguous");
 }
 
@@ -246,7 +249,8 @@ void gatherArticulationTransforms(const GpuArrayView& state,
                                   const GpuArrayView& rows,
                                   const GpuArrayView& links,
                                   const GpuArrayView& destination,
-                                  const Output& output, int envCount, int partCount) {
+                                  const Output& output, int envCount,
+                                  int partCount, int firstPart = 0) {
     if (envCount == 0 || partCount == 0)
         return;
     if (state.deviceId >= 0)
@@ -256,8 +260,9 @@ void gatherArticulationTransforms(const GpuArrayView& state,
     const int gridSize = (envCount * partCount - 1) / blockSize + 1;
     articulationLinkStateToMat4Kernel<<<gridSize, blockSize, 0, stream>>>(
         static_cast<const float*>(state.data),
-        static_cast<const int*>(rows.data), static_cast<const int*>(links.data),
-        output, envCount, partCount, static_cast<int>(state.shape[0]),
+        static_cast<const int*>(rows.data),
+        static_cast<const int*>(links.data) + firstPart, output, envCount,
+        partCount, static_cast<int>(state.shape[0]),
         static_cast<int>(state.shape[1]));
     checkCUDA(cudaGetLastError(), "articulationLinkStateToMat4Kernel");
 }
@@ -480,30 +485,38 @@ void launchArticulationLinkStateToMappedMat4CUDA(
     const std::vector<GpuArrayView>& mappedTransforms) {
     if (mappedTransforms.empty())
         return;
-    if (mappedTransforms.size() > kMaxMappedArticulationLinks)
-        throw std::runtime_error(
-            "mapped articulation link count exceeds kernel limit");
+    if (mappedTransforms.size() > std::numeric_limits<int>::max())
+        throw std::invalid_argument("too many mapped articulation parts");
     const int linkCount = static_cast<int>(mappedTransforms.size());
     const int envCount = validateArticulationGather(
         articulationLinkState, articulationRows, linkIndices, linkCount);
 
-    MappedTransformPointers outputs{};
-    uint64_t streamHandle = mappedTransforms[0].streamHandle;
+    const uint64_t streamHandle = mappedTransforms.front().streamHandle;
     for (int link = 0; link < linkCount; ++link) {
         const auto& output = mappedTransforms[static_cast<size_t>(link)];
         validateMat4Output(output, envCount);
-        if (output.memoryType != SimMemoryType::OpenGLBuffer)
+        validateContiguous(output, {16, 4, 1}, "mapped articulation output");
+        if (output.deviceId != articulationLinkState.deviceId)
             throw std::runtime_error(
-                "direct articulation output must be a mapped OpenGL buffer");
+                "mapped articulation outputs must use the state device");
         if (output.streamHandle != streamHandle)
             throw std::runtime_error(
                 "mapped articulation outputs must use one CUDA stream");
-        outputs.links[link] = static_cast<float*>(output.data);
     }
 
-    gatherArticulationTransforms(
-        articulationLinkState, articulationRows, linkIndices, mappedTransforms.front(),
-        outputs, envCount, linkCount);
+    // Split multi-material robots to fit the kernel's pointer array.
+    for (int first = 0; first < linkCount;) {
+        const int count =
+            std::min(linkCount - first, kMaxMappedArticulationLinks);
+        MappedTransformPointers outputs{};
+        for (int i = 0; i < count; ++i)
+            outputs.links[i] =
+                static_cast<float*>(mappedTransforms[first + i].data);
+        gatherArticulationTransforms(articulationLinkState, articulationRows,
+                                     linkIndices, mappedTransforms.front(),
+                                     outputs, envCount, count, first);
+        first += count;
+    }
 }
 
 } // namespace Sim

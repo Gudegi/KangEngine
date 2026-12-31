@@ -140,7 +140,9 @@ class ShapeBatch:
         self._scales = wp.empty(total, dtype=wp.vec3, device=device)
 
         # World filtering rebuilds the batch. Meshes may have several rows per world.
-        direct = use_mapped_transforms(viewer.app, viewer._get_render_world_count())
+        direct = use_mapped_transforms(
+            viewer.app, viewer._get_render_world_count(), device.ordinal, counts,
+        )
         groups = defaultdict(list) if direct else None
         self.output = None
         if groups is None:

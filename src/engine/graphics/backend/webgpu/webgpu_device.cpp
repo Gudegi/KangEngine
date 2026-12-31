@@ -5,6 +5,7 @@
 #include <webgpu/webgpu_cpp.h>
 #if defined(KANGENGINE_USE_CUDA) && defined(__linux__)
 #include "vulkan_cuda_image.hpp"
+#include "vulkan_cuda_transforms.hpp"
 #endif
 #ifdef __EMSCRIPTEN__
 #include <emscripten/html5.h>
@@ -220,6 +221,10 @@ struct WebGPUBuffer final : Buffer {
     std::shared_ptr<WebGPUContext> context;
     BufferDesc desc;
     wgpu::Buffer handle;
+#if defined(KANGENGINE_USE_CUDA) && defined(__linux__)
+    std::unique_ptr<VulkanCudaTransforms> cudaTransforms;
+    bool cudaMapped = false;
+#endif
 
     WebGPUBuffer(std::shared_ptr<WebGPUContext> ctx, BufferDesc input,
                  const void* data)
@@ -1069,6 +1074,9 @@ void WebGPUTexture::readBatch(const ColorReadback& readback) {
 
 struct WebGPUDevice::Impl {
     std::shared_ptr<WebGPUContext> context;
+#if defined(KANGENGINE_USE_CUDA) && defined(__linux__)
+    std::vector<VulkanCudaTransforms::Part> cudaParts;
+#endif
     std::unique_ptr<WebGPUImageReadback> syncReadback;
     GLFWwindow* window = nullptr;
 #ifdef __EMSCRIPTEN__
@@ -1419,6 +1427,109 @@ bool WebGPUDevice::supportsCudaImageBatch() const {
 
 std::unique_ptr<CudaImageOutput> WebGPUDevice::createCudaImageOutput(int deviceId) {
     return std::make_unique<WebGPUImageOutput>(_impl->context, deviceId);
+}
+
+bool WebGPUDevice::canMapCudaBuffers(int deviceId,
+                                     const std::vector<size_t>& sizes) const {
+    if (!supportsCudaImageBatch() || sizes.empty())
+        return false;
+    const auto& ctx = *_impl->context;
+    size_t remaining = ctx.limits.maxTextureDimension2D;
+    for (size_t bytes : sizes) {
+        const size_t rows = VulkanCudaTransforms::rows(bytes);
+        if (!bytes || bytes > ctx.limits.maxBufferSize || bytes % 4 ||
+            rows > remaining)
+            return false;
+        remaining -= rows;
+    }
+    return VulkanImageExport(ctx.device).findAdapter(deviceId, ctx.adapter) !=
+           VK_NULL_HANDLE;
+}
+
+bool WebGPUDevice::mapCudaBuffers(const std::vector<Buffer*>& buffers,
+                                  std::vector<Sim::GpuArrayView>& views,
+                                  int deviceId, uint64_t streamHandle) {
+    if (buffers.size() != views.size())
+        throw std::invalid_argument(
+            "CUDA mapping requires one view per buffer");
+    if (buffers.empty())
+        return true;
+    if (!supportsCudaImageBatch())
+        return false;
+
+    const auto& ctx = _impl->context;
+    auto& parts = _impl->cudaParts;
+    parts.resize(views.size());
+    size_t height = 0;
+    for (size_t i = 0; i < buffers.size(); ++i) {
+        auto& dst = requireWebGPUObject<WebGPUBuffer>(buffers[i], ctx);
+        const size_t bytes = views[i].byteSize();
+        if (dst.cudaMapped || !hasFlag(dst.desc.usage, BufferUsage::CopyDst) ||
+            !bytes || bytes % 4 || bytes > dst.getSize())
+            throw std::invalid_argument(
+                "Invalid WebGPU CUDA transform destination");
+        parts[i] = {bytes, height};
+        height += VulkanCudaTransforms::rows(bytes);
+    }
+    if (height > ctx->limits.maxTextureDimension2D)
+        throw std::invalid_argument(
+            "CUDA transforms exceed the WebGPU shared texture limit");
+
+    CudaInteropDevice device(deviceId);
+    checkCudaInterop(device.status, "select CUDA mapping device");
+    auto stream = reinterpret_cast<cudaStream_t>(streamHandle);
+    auto& batch = static_cast<WebGPUBuffer*>(buffers.front())->cudaTransforms;
+    if (!batch || batch->capacity() < height || batch->deviceId != deviceId) {
+        auto next = std::make_unique<VulkanCudaTransforms>(deviceId);
+        next->initialize(ctx->device, ctx->adapter, ctx->queue,
+                         uint32_t(height), stream);
+        ctx->check();
+        batch = std::move(next);
+
+        // Retire standalone allocations only when growing the shared batch.
+        // Subsequent individual syncs can keep their own allocations again.
+        for (size_t i = 1; i < buffers.size(); ++i)
+            static_cast<WebGPUBuffer*>(buffers[i])->cudaTransforms.reset();
+    }
+    batch->map(buffers, views, parts, uint32_t(height), stream);
+    for (auto* buffer : buffers)
+        static_cast<WebGPUBuffer*>(buffer)->cudaMapped = true;
+    return true;
+}
+
+void WebGPUDevice::unmapCudaBuffers(const std::vector<Buffer*>& buffers,
+                                    int deviceId, uint64_t streamHandle) {
+    if (buffers.empty())
+        return;
+    const auto& ctx = _impl->context;
+    auto& first = requireWebGPUObject<WebGPUBuffer>(buffers.front(), ctx);
+    auto stream = reinterpret_cast<cudaStream_t>(streamHandle);
+    if (!first.cudaMapped || !first.cudaTransforms ||
+        !first.cudaTransforms->matches(buffers, deviceId, stream))
+        throw std::invalid_argument(
+            "CUDA unmap must match the mapped buffers, device and stream");
+
+    CudaInteropDevice device(deviceId);
+    checkCudaInterop(device.status, "select CUDA unmapping device");
+    for (auto* buffer : buffers)
+        static_cast<WebGPUBuffer*>(buffer)->cudaMapped = false;
+    try {
+        first.cudaTransforms->unmap(
+            ctx->device, ctx->queue, [](Buffer* buffer) {
+                return static_cast<WebGPUBuffer*>(buffer)->handle;
+            });
+        ctx->check();
+        if (ctx->profile->active()) {
+            ctx->profile->setMetadata("cuda_transform_path",
+                                      "vulkan_shared_texture");
+            ctx->profile->recordExternalCopy(
+                first.cudaTransforms->payloadBytes());
+        }
+    } catch (...) {
+        cudaStreamSynchronize(stream);
+        first.cudaTransforms.reset();
+        throw;
+    }
 }
 #endif
 bool WebGPUDevice::supportsImageReadback() const { return true; }

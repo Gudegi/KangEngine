@@ -291,9 +291,15 @@ def test_mapped_batch_refreshes_addresses_across_launches(mixed):
     )
 
 
-@pytest.mark.parametrize("backend", [ke.render.BackendType.OPENGL, ke.render.BackendType.WEBGPU])
-def test_cuda_shape_batch_updates_and_storage(backend):
+@pytest.mark.parametrize("backend,shared", [
+    (ke.render.BackendType.OPENGL, False),
+    (ke.render.BackendType.WEBGPU, False),
+    (ke.render.BackendType.WEBGPU, True),
+])
+def test_cuda_shape_batch_updates_and_storage(backend, shared, monkeypatch):
     """Refresh mixed mesh counts, live appearance and world filters on a reused batch."""
+    if shared:
+        monkeypatch.setattr("kangengine.visual._transform_output._SHARED_MIN_MATRICES", 512 * 4)
     world = newton.ModelBuilder()
     body = world.add_body()
     world.add_shape_box(body, color=(0., 1., 0.))
@@ -305,7 +311,7 @@ def test_cuda_shape_batch_updates_and_storage(backend):
         body, radius=0.2, half_height=0.3, xform=wp.transform(wp.vec3(0., 1., 0.), wp.quat_identity()),
     )
     builder = newton.ModelBuilder()
-    # Each world contributes two sphere rows. Select the path by world count.
+    # Each world contributes four transforms, including two sphere rows.
     builder.replicate(world, world_count=512)
     model = builder.finalize(device="cuda:0")
     state = model.state()
@@ -340,7 +346,7 @@ def test_cuda_shape_batch_updates_and_storage(backend):
         assert np.all(depth[:, 32, 32] > 0.)
         packed = visualizer._shape_batch
         output = packed.output
-        if backend == ke.render.BackendType.OPENGL:
+        if backend == ke.render.BackendType.OPENGL or shared:
             assert len(maps) == 1
             assert maps[0] == [(len(shapes.xforms), 4, 4) for shapes, _ in packed._batches]
             assert sorted(packed._mapped.count) == [512, 512, 1024]

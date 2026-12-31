@@ -8,15 +8,20 @@ from ..utils import to_external_transform_desc
 
 # Favor staging on small batches to avoid the fixed CUDA/GL mapping cost.
 _DIRECT_MIN_ENVS = 512
+# Amortize Vulkan texture ownership transfers over at least 2 MiB of matrices.
+_SHARED_MIN_MATRICES = 32768
 
 
-def use_mapped_transforms(app, num_envs):
-    """Choose the transport once per visual batch, independent of mesh count."""
-    return (
-        num_envs >= _DIRECT_MIN_ENVS
-        and app.render_backend == "native"
-        and app.graphics_backend_type == render_api.BackendType.OPENGL
-    )
+def use_mapped_transforms(app, num_envs, device_id, counts):
+    """Select direct OpenGL mapping or a shared Vulkan texture at registration."""
+    if app.render_backend != "native":
+        return False
+    if app.graphics_backend_type == render_api.BackendType.OPENGL:
+        if num_envs < _DIRECT_MIN_ENVS:
+            return False
+    elif sum(counts) < _SHARED_MIN_MATRICES:
+        return False
+    return app.get_renderer()._can_map_cuda_transforms(device_id, counts)
 
 
 def transform_stream(handle, device_id):
@@ -53,7 +58,7 @@ class TransformOutput:
         with torch.inference_mode(False):
             self.transforms = torch.empty((*shape, 4, 4), dtype=torch.float32, device=device_id)
             self.host = None
-            # Small GL batches and WebGPU share one pinned copy of the final matrices.
+            # Native batches without GPU mapping stage only the final matrices.
             if stage_on_host or app.graphics_backend_type == render_api.BackendType.WEBGPU:
                 self.host = torch.empty_like(self.transforms, device="cpu", pin_memory=True)
         source = self.host if self.host is not None else self.transforms

@@ -155,10 +155,8 @@ class NewtonVisualizer(_ViewerBase):
             self.set_visible_worlds(range(count))
         model_device = getattr(model, "device", None)
         device_is_cuda = bool(getattr(model_device, "is_cuda", False))
-        self._use_shape_batch = (
-            device_is_cuda and self.app.render_backend == "native"
-            and (self.allow_cuda_readback or self.app.graphics_backend_type != render_api.BackendType.WEBGPU)
-        )
+        # ShapeBatch selects the transfer path for all visible model shapes.
+        self._use_shape_batch = device_is_cuda and self.app.render_backend == "native"
         picking_enabled = (
             self._enable_picking
             and model is not None
@@ -458,7 +456,7 @@ class NewtonVisualizer(_ViewerBase):
 
         device = getattr(xforms, "device", None)
         cuda = bool(getattr(device, "is_cuda", False))
-        # WebGPU image interop does not cover CUDA transform inputs.
+        # Standalone instance logs do not participate in the model's mapped batch.
         if cuda and self.app.graphics_backend_type != render_api.BackendType.WEBGPU:
             self._log_cuda_instances(key, mesh, xforms, scales, colors, opacities)
             return

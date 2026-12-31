@@ -94,8 +94,7 @@ class _NewtonApp(App):
 class NewtonViewer(NewtonVisualizer):
     """Render caller-owned Newton state locally or on the web.
 
-    Web viewing copies CUDA display data to CPU for WebGPU and waits for a
-    browser connection in ``end_frame()``.
+    Web viewing waits for a browser connection in ``end_frame()``.
     """
 
     def __init__(

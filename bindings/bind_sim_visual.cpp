@@ -45,7 +45,7 @@ void bind_sim_visual(py::module& m) {
           &launchArticulationLinkStateToMappedMat4CUDA,
           py::arg("articulation_link_state"), py::arg("articulation_rows"),
           py::arg("link_indices"), py::arg("mapped_transforms"),
-          "Write articulation link transforms directly into mapped graphics "
+          "Write articulation link transforms into CUDA-accessible "
           "buffers.");
 #endif
 

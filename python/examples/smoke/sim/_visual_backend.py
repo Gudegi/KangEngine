@@ -33,9 +33,10 @@ def initialize_app(app, renderer, camera_z):
 
 @contextmanager
 def visual_transport(renderer, iteration):
-    """Exercise both host staging and direct mapping on the same small GL scene."""
-    if renderer == "native" and iteration:
-        with patch("kangengine.visual._transform_output._DIRECT_MIN_ENVS", 1):
+    """Exercise both host staging and GPU mapping on the same small scene."""
+    if renderer != "ovrtx" and iteration:
+        limit = "_SHARED_MIN_MATRICES" if renderer == "webgpu" else "_DIRECT_MIN_ENVS"
+        with patch(f"kangengine.visual._transform_output.{limit}", 1):
             yield False
     else:
         yield True

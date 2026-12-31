@@ -776,11 +776,28 @@ void bind_render(py::module& m) {
              &Renderer::setRenderableExternalBuffer, py::arg("handle"),
              py::arg("descriptor"),
              "Attach an external CPU/GPU transform buffer to a renderable.")
+        .def("_can_map_cuda_transforms",
+             [](const Renderer& renderer, int deviceId, const std::vector<int>& counts) {
+                 const auto* device = renderer.device();
+                 if (!device || counts.empty())
+                     return false;
+                 std::vector<size_t> sizes;
+                 sizes.reserve(counts.size());
+                 for (int count : counts) {
+                     if (count <= 0)
+                         return false;
+                     sizes.push_back(size_t(count) * sizeof(glm::mat4));
+                 }
+                 return device->canMapCudaBuffers(deviceId, sizes);
+             },
+             py::arg("device_id"), py::arg("counts"))
         .def("map_renderable_cuda_transform_buffers",
              &Renderer::mapRenderableCudaTransformBuffers, py::arg("handles"),
              py::arg("count"), py::arg("device_id"),
              py::arg("stream_handle") = 0,
-             "Map unique OpenGL handles for CUDA writes. Pass one instance count or one per handle. "
+             "Map unique handles for CUDA writes. OpenGL maps vertex buffers directly. "
+             "WebGPU copies through a shared Vulkan texture on unmap. "
+             "Pass one instance count or one per handle. "
              "Each view has shape (count, 4, 4). Use its address only until unmap.")
         .def("unmap_renderable_cuda_transform_buffers",
              &Renderer::unmapRenderableCudaTransformBuffers, py::arg("handles"),

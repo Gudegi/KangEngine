@@ -45,6 +45,12 @@ class WebGPUDevice : public GraphicsDevice {
 #if defined(KANGENGINE_USE_CUDA) && defined(KANGENGINE_USE_WEBGPU) && defined(__linux__)
     bool supportsCudaImageBatch() const override;
     std::unique_ptr<CudaImageOutput> createCudaImageOutput(int deviceId) override;
+    bool canMapCudaBuffers(int deviceId, const std::vector<size_t>& sizes) const override;
+    bool mapCudaBuffers(const std::vector<Buffer*>& buffers,
+                        std::vector<Sim::GpuArrayView>& views, int deviceId,
+                        uint64_t streamHandle) override;
+    void unmapCudaBuffers(const std::vector<Buffer*>& buffers, int deviceId,
+                          uint64_t streamHandle) override;
 #endif
     bool supportsCompute() const override;
     void setValidationEnabled(bool enabled) override;

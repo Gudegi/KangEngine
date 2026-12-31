@@ -8,6 +8,7 @@ Python API treats them as visualizers, not simulation state owners.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -219,7 +220,7 @@ class RigidCPUExternalBackend(_RigidExternalBackend):
 
 
 class RigidGPUExternalBackend(_RigidExternalBackend):
-    """CUDA rigid poses -> mapped OpenGL transform buffers (native renderer)."""
+    """CUDA rigid poses -> native transform buffers via OpenGL or a Vulkan texture."""
 
     def __init__(self, app, world, obj_id, env_ids, path, groups):
         import torch
@@ -231,6 +232,9 @@ class RigidGPUExternalBackend(_RigidExternalBackend):
         state = world.gpu_system.rigid_data()
         self.device_id = int(state.device_id)
         device = torch.device("cuda", self.device_id)
+        self._stream = torch.cuda.current_stream(device)
+        self.stream_handle = int(self._stream.cuda_stream)
+        self.transform_counts = tuple(len(ids) for ids in self._handle_env_ids.values())
         self._row_tensors = []
         self._rows = []
         self._local_transforms = []
@@ -261,32 +265,42 @@ class RigidGPUExternalBackend(_RigidExternalBackend):
             )
 
         self._rows_ready = torch.cuda.Event()
-        self._rows_ready.record(torch.cuda.current_stream(device))
+        self._rows_ready.record(self._stream)
         for rows in self._rows:
             rows.ready_event_handle = int(self._rows_ready.cuda_event)
 
-    def sync(self):
+    def fetch_state(self):
+        gpu_system = self.world.gpu_system
+        gpu_system.fetch_rigid_data()
+        return gpu_system.rigid_data()
+
+    def sync(self, state=None):
         import torch
 
         self._require_valid()
-        gpu_system = self.world.gpu_system
-        gpu_system.fetch_rigid_data()
-        state = gpu_system.rigid_data()
+        if state is None:
+            state = self.fetch_state()
         stream = torch.cuda.current_stream(self.device_id)
-        renderer = self.app.get_renderer()
+        with mapped_transform_buffers(
+            self.app.get_renderer(), self.body_handles, self.transform_counts,
+            self.device_id, stream.cuda_stream,
+        ) as mapped:
+            self.write_mapped(state, mapped, stream)
+        return self
+
+    def write_mapped(self, state, mapped, stream):
+        start = 0
         try:
             for (_, visual), indices, rows, local in zip(
                 self._groups, self._row_tensors, self._rows, self._local_transforms
             ):
                 indices.record_stream(stream)
-                with mapped_transform_buffers(
-                    renderer, visual.body_handles, len(indices), self.device_id, stream.cuda_stream
-                ) as mapped:
-                    _ke.rigid_state_to_mapped_mat4_cuda(state, rows, local, mapped)
+                stop = start + len(visual.body_handles)
+                _ke.rigid_state_to_mapped_mat4_cuda(state, rows, local, mapped[start:stop])
+                start = stop
         finally:
             # The next physics fetch must wait until these borrowed poses are consumed.
             transform_stream(state.stream_handle, self.device_id).wait_stream(stream)
-        return self
 
     def release(self):
         if not self.is_valid:
@@ -308,7 +322,6 @@ class RigidGPUTransformBufferBackend(RigidGPUExternalBackend):
         from ...utils import to_gpu_array_view
 
         super().__init__(*args, **kwargs)
-        self._stream = torch.cuda.current_stream(self.device_id)
         self._ready = torch.cuda.Event()
         self._version = 0
         self._outputs = []
@@ -324,11 +337,10 @@ class RigidGPUTransformBufferBackend(RigidGPUExternalBackend):
             else:
                 self._output_views.append([to_gpu_array_view(part) for part in output.transforms])
 
-    def sync(self):
+    def sync(self, state=None):
         self._require_valid()
-        gpu_system = self.world.gpu_system
-        gpu_system.fetch_rigid_data()
-        state = gpu_system.rigid_data()
+        if state is None:
+            state = self.fetch_state()
         try:
             for rows, local, outputs in zip(
                 self._rows, self._local_transforms, self._output_views
@@ -491,7 +503,7 @@ class ArticulationCPUExternalBackend(_VisualLifetime):
 
 
 class ArticulationGPUExternalBackend(_VisualLifetime):
-    """CUDA articulation poses -> mapped OpenGL transform buffers (native renderer)."""
+    """CUDA link poses -> native transform buffers via OpenGL or a Vulkan texture."""
 
     def __init__(
         self,
@@ -555,7 +567,12 @@ class ArticulationGPUExternalBackend(_VisualLifetime):
             name=f"gpu_articulation_{self.obj_id}_link_indices",
         )
         self.device_id = int(link_view.device_id)
-        self.stream_handle = int(torch.cuda.current_stream(device).cuda_stream)
+        self._stream = torch.cuda.current_stream(device)
+        self.stream_handle = int(self._stream.cuda_stream)
+
+    @property
+    def transform_counts(self):
+        return (self.num_envs,) * len(self.body_handles)
 
     @property
     def prims(self):
@@ -565,23 +582,29 @@ class ArticulationGPUExternalBackend(_VisualLifetime):
         self._require_valid()
         return self.num_envs
 
-    def sync(self):
+    def fetch_state(self):
+        gpu_system = self.world.gpu_system
+        gpu_system.fetch_articulation_link_pose()
+        return gpu_system.articulation_link_data()
+
+    def sync(self, state=None):
         self._require_valid()
         if not self.body_handles:
             return self
-        gpu_system = self.world.gpu_system
-        gpu_system.fetch_articulation_link_pose()
-        link_view = gpu_system.articulation_link_data()
+        if state is None:
+            state = self.fetch_state()
         with mapped_transform_buffers(
             self.app.get_renderer(), self.body_handles, self.num_envs, self.device_id, self.stream_handle
         ) as mapped:
-            _ke.articulation_link_state_to_mapped_mat4_cuda(
-                link_view,
-                self._rows,
-                self._link_indices,
-                mapped,
-            )
+            self.write_mapped(state, mapped, self._stream)
         return self
+
+    def write_mapped(self, state, mapped, stream):
+        _ke.articulation_link_state_to_mapped_mat4_cuda(
+            state, self._rows, self._link_indices, mapped,
+        )
+        if state.stream_handle != self.stream_handle:
+            transform_stream(state.stream_handle, self.device_id).wait_stream(stream)
 
     def set_visible(self, visible: bool):
         self._require_valid()
@@ -638,8 +661,6 @@ class ArticulationGPUTransformBufferBackend(ArticulationGPUExternalBackend):
         from ...utils import to_gpu_array_view
 
         super().__init__(*args, **kwargs)
-        # The gather kernel and the staging copy must use the same stream.
-        self._stream = torch.cuda.current_stream(self.device_id)
         self._ready = torch.cuda.Event()
         self._version = 0
         self._output = TransformOutput(
@@ -648,20 +669,19 @@ class ArticulationGPUTransformBufferBackend(ArticulationGPUExternalBackend):
         )
         self._transform_view = to_gpu_array_view(self._output.transforms)
 
-    def sync(self):
+    def sync(self, state=None):
         self._require_valid()
         if not self.body_handles:
             return self
-        gpu_system = self.world.gpu_system
-        gpu_system.fetch_articulation_link_pose()
-        link_view = gpu_system.articulation_link_data()
+        if state is None:
+            state = self.fetch_state()
         _ke.articulation_link_state_to_mat4_cuda(
-            link_view, self._rows, self._link_indices,
+            state, self._rows, self._link_indices,
             self._transform_view, len(self.body_handles),
         )
         self._ready.record(self._stream)
         # PhysX must not overwrite borrowed link poses before the gather finishes.
-        transform_stream(link_view.stream_handle, self.device_id).wait_event(self._ready)
+        transform_stream(state.stream_handle, self.device_id).wait_event(self._ready)
 
         self._version += 1
         set_buffer = self.app.get_renderer().set_renderable_external_buffer
@@ -703,6 +723,8 @@ class SimWorldVisualizer:
         self.visual_batches: dict[int, VisualBatch] = {}
         self.cpu_visual_batches: dict[int, VisualBatch] = {}
         self.gpu_visual_batches: dict[int, VisualBatch] = {}
+        self._shared_transforms = None
+        self._gpu_backends = None
         self._articulation_visual_assets = {}
         self._frame_axes = {}
         self._released = False
@@ -751,6 +773,8 @@ class SimWorldVisualizer:
             if hasattr(batch, "release"):
                 batch.release()
         self.gpu_visual_batches.clear()
+        self._shared_transforms = None
+        self._gpu_backends = None
         self.cpu_visual_batches.clear()
         self.visual_batches.clear()
         for record in self.visual_articulation_scene_graphs.values():
@@ -1016,9 +1040,11 @@ class SimWorldVisualizer:
             material if collision_material is None else collision_material,
             show_collision,
         )
+        device_id = self.world.gpu_system.articulation_link_data().device_id
+        counts = [len(env_ids)] * len(body_handles)
         backend_type = (
             ArticulationGPUExternalBackend
-            if use_mapped_transforms(self.app, len(env_ids))
+            if use_mapped_transforms(self.app, len(env_ids), device_id, counts)
             else ArticulationGPUTransformBufferBackend
         )
         backend = backend_type(
@@ -1037,6 +1063,7 @@ class SimWorldVisualizer:
         batch.sync()
         batch.set_color(color)
         self.gpu_visual_batches[obj_id] = batch
+        self._gpu_backends = None
         self.visual_batches[obj_id] = batch
         return batch
 
@@ -1157,9 +1184,11 @@ class SimWorldVisualizer:
                 groups.append((tuple(rows), visual))
             backend_type = RigidCPUExternalBackend
             if use_gpu:
+                device_id = self.world.gpu_system.rigid_data().device_id
+                counts = [len(rows) for rows, visual in groups for _ in visual.body_handles]
                 backend_type = (
                     RigidGPUExternalBackend
-                    if use_mapped_transforms(self.app, len(env_ids))
+                    if use_mapped_transforms(self.app, len(env_ids), device_id, counts)
                     else RigidGPUTransformBufferBackend
                 )
             backend = backend_type(
@@ -1179,6 +1208,8 @@ class SimWorldVisualizer:
             else self.cpu_visual_batches
         )
         target[obj_id] = batch
+        if use_gpu:
+            self._gpu_backends = None
         return batch
 
     def add_rigid_scene_graph(
@@ -1324,6 +1355,76 @@ class SimWorldVisualizer:
         self.visual_articulation_scene_graphs[key] = record
         return record
 
+    def _group_gpu_transforms(self):
+        """Share one Vulkan handoff across compatible visual batches."""
+        backends = [b._backend for b in self.gpu_visual_batches.values() if b.is_valid]
+        self._gpu_backends = backends
+        self._shared_transforms = None
+        if (
+            len(backends) < 2
+            or self.app.render_backend != "native"
+            or self.app.graphics_backend_type != render_api.BackendType.WEBGPU
+        ):
+            return
+
+        # The first buffer owns the texture. Reuse the largest batch's slot.
+        backends = sorted(
+            backends, key=lambda backend: sum(backend.transform_counts), reverse=True
+        )
+        first = backends[0]
+        handles, counts, sections = [], [], []
+        for backend in backends:
+            if (
+                backend.device_id != first.device_id
+                or backend.stream_handle != first.stream_handle
+            ):
+                return
+            start = len(handles)
+            handles.extend(backend.body_handles)
+            counts.extend(backend.transform_counts)
+            sections.append(slice(start, len(handles)))
+
+        if use_mapped_transforms(self.app, first.num_envs, first.device_id, counts):
+            self._gpu_backends = backends
+            self._shared_transforms = handles, counts, first._stream, sections
+
+    def _sync_gpu_batches(self):
+        if not self.gpu_visual_batches:
+            return
+        if self._gpu_backends is None or any(
+            not backend.is_valid for backend in self._gpu_backends
+        ):
+            self._group_gpu_transforms()
+        if len(self._gpu_backends) == 1:
+            self._gpu_backends[0].sync()
+            return
+
+        if self._shared_transforms is None:
+            mapping = nullcontext()
+        else:
+            handles, counts, stream, sections = self._shared_transforms
+            mapping = mapped_transform_buffers(
+                self.app.get_renderer(), handles, counts, stream.device.index, stream.cuda_stream
+            )
+
+        # Each PhysX fetch covers the entire world. Borrow it for this sync only.
+        rigid_state = link_state = None
+        with mapping as mapped:
+            for idx, backend in enumerate(self._gpu_backends):
+                if isinstance(backend, RigidGPUExternalBackend):
+                    if rigid_state is None:
+                        rigid_state = backend.fetch_state()
+                    state = rigid_state
+                else:
+                    if link_state is None:
+                        link_state = backend.fetch_state()
+                    state = link_state
+
+                if mapped is None:
+                    backend.sync(state)
+                else:
+                    backend.write_mapped(state, mapped[sections[idx]], stream)
+
     def sync(self):
         """Update render transforms from applied simulation poses before drawing.
 
@@ -1335,9 +1436,7 @@ class SimWorldVisualizer:
         for batch in self.cpu_visual_batches.values():
             if batch.is_valid:
                 batch.sync()
-        for batch in self.gpu_visual_batches.values():
-            if batch.is_valid:
-                batch.sync()
+        self._sync_gpu_batches()
         self._sync_frame_axes()
 
     def set_frames_visible(
