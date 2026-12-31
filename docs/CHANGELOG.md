@@ -1,14 +1,10 @@
 # Changelog
 
-## Unreleased
-
-- Default to WebGPU on Linux and macOS when available at build time.
-- Keep large CUDA transform batches on the GPU with WebGPU on Linux.
-
 ## Release 0.5.0
 
 **Editor and animation**
 
+- Launch the [Scene Editor](tools/SCENE_EDITOR.md) included in the wheel with `python -m kangengine_editor`.
 - Switch between [KE workspaces](tools/editor/SHORTCUTS.md#switch-workspaces)
   without losing the current scene or selection.
 - Save a [project](tools/editor/PROJECTS.md) as `.kproj` to resume editing.
@@ -20,9 +16,13 @@
 
 **Simulation and rendering**
 
+- Default to WebGPU on Linux and macOS when available at build time.
+- Keep large CUDA transform batches on the GPU with WebGPU on Linux.
 - Support rotational D6 joints and capsule colliders in USD articulations.
 - Measure loads at [articulation joints](simulation/ARTICULATION.md#joint-wrench-sensors)
   and [D6 attachments](simulation/D6_JOINTS.md#d6-wrench-sensors) on CPU and CUDA.
+- Use orthographic cameras, capture [transparent backgrounds](scene_rendering/CAMERA_VIEWER.md#capture-a-transparent-background)
+  and [isolate environments per camera](scene_rendering/CAMERA_VIEWER.md#isolate-environments-and-their-shadows) on OpenGL and WebGPU.
 - [Capture multiple camera views](scene_rendering/CAMERA_VIEWER.md#capture-several-cameras-at-once)
   with optional tiling, depth, normals and instance IDs. OpenGL 4.3+ and WebGPU can
   [cull off-screen instances](scene_rendering/CAMERA_VIEWER.md#frustum-culling-for-external-instances) on the GPU.
@@ -33,7 +33,8 @@
 
 **Contact sensor migration**
 
-Replace `add_force_sensor()` with [`add_contact_sensor()`](simulation/CONTACT_SENSORS.md).
+Replace `ForceSensor` with `ContactSensor` and `add_force_sensor()` with
+[`add_contact_sensor()`](simulation/CONTACT_SENSORS.md).
 For the previous normal-only measurements, read `sensor.data.normal_force`
 and `sensor.normal_impulse`. The new `net_force` and `net_impulse` include
 friction by default. With `include_friction=False`, both net properties raise
