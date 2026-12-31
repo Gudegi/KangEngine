@@ -1,8 +1,9 @@
 # Editor add-ons
 
-Add panels and workspaces to the [Scene Editor](SCENE_EDITOR.md) with
-Python. Start with a panel that displays the current frame, then connect
-your own motion data, editing tools or timeline controls.
+**Related API** · {py:obj}`asset.BVHLoader.load_motion_async <kangengine.asset.BVHLoader.load_motion_async>`
+
+Build a Python panel for the [Scene Editor](SCENE_EDITOR.md) that displays
+the current frame, then add motion data, tools, or a workspace.
 
 ## Build a timeline monitor
 
@@ -58,12 +59,12 @@ python -m pip install -e .
 python -m kangengine_editor --enable-addon monitor --workspace Review
 ```
 
-Reinstall after changing entry points. For a local module in a source
-checkout, you can also put a file such as `training.py` in
-`python/tools/kangengine_editor/addons/`. Run the editor from the repository
-root with `--enable-addon training`. The filename without `.py` is the ID.
-The editor skips symbolic links and names starting with `_`. It loads
-enabled local modules in ID order after the built-in tools.
+Reinstall after changing entry points.
+
+For a local module, save `python/tools/kangengine_editor/addons/training.py`
+and launch the editor from the repository root with `--enable-addon training`.
+The filename stem is the ID. The editor loads enabled modules in ID order
+after built-in tools, skipping symlinks and names starting with `_`.
 
 ## Register panels and workspaces
 
@@ -205,16 +206,20 @@ It returns `None` when hidden, inactive or removed. Use
 `editor.has_preview(visual)` to check whether the clip is still loaded and
 `editor.release_preview(visual)` to remove only that clip.
 
-For an editable document, derive from `kangengine_editor.EditorTool`.
-Declare `editor.register_tool("Review", ReviewTool)` in `register`.
-From a panel action call `editor.open_tool("Review", filename)`. The factory
-receives the current editor, an exclusive scene path and your arguments.
-Call `super().__init__(editor, path)`. Use `setup()` to create objects under
-`self.path` and configure `self.sequencer.set_motion(name, count, fps)`.
-The editor advances playback. Use `pre_render()` for poses,
-`draw_timeline()` for extra controls, `on_ray_picked(result)` for picks and
-`draw_inspector(prim)` for properties. Keep workers in `poll()`, which runs
-even while another tool is active. Clear transient overlays in `clear_debug()`.
+For an editable document, subclass `kangengine_editor.EditorTool`.
+
+1. In `register`, call `editor.register_tool("Review", ReviewTool)`.
+2. From a panel, call `editor.open_tool("Review", filename)`. The factory receives the editor, an exclusive scene path, and your arguments. Call `super().__init__(editor, path)`.
+3. In `setup()`, create objects under `self.path` and call `self.sequencer.set_motion(name, count, fps)`. The editor advances playback.
+
+| Callback | Use |
+| --- | --- |
+| `pre_render()` | Apply poses |
+| `draw_timeline()` | Add controls |
+| `on_ray_picked(result)` | Handle picks |
+| `draw_inspector(prim)` | Show properties |
+| `poll()` | Check workers even while another tool is active |
+| `clear_debug()` | Clear transient overlays |
 
 Switch back with `editor.activate("Viewer")`. Calling
 `editor.open_tool("Review")` resumes the existing document. Report pending

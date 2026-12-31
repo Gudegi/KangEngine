@@ -1,5 +1,7 @@
 # Save add-on data in an editor project
 
+**Related API** · {py:obj}`imgui.button <kangengine.imgui.button>` for the review panel
+
 Use **Save Project** to keep annotations or other small tool settings with
 the scene in a `.kproj` file. The editor tracks unsaved changes and restores
 the tool's last saved state with an empty undo history.

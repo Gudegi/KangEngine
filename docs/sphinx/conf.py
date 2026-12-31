@@ -310,6 +310,13 @@ def select_optional_apis(app, docname, source):
             source[0] = before + rest.partition("\n```")[2]
 
 
+def size_editor_images(app, doctree):
+    # Sphinx links scaled images to their full-resolution originals.
+    for image in doctree.findall(nodes.image):
+        if "/images/editor/" in image["uri"]:
+            image["width"] = "100%"
+
+
 def setup(app):
     app.add_config_value(
         "stub_docstrings_fingerprint", stub_docstrings_fingerprint, "env"
@@ -324,6 +331,7 @@ def setup(app):
     app.connect("autodoc-process-bases", process_bases, priority=100)
     app.connect("source-read", select_optional_apis)
     app.connect("include-read", resolve_example_guide_links)
+    app.connect("doctree-read", size_editor_images)
     app.connect("object-description-transform", process_object_description)
     # Run before Napoleon so Google-style Args/Returns sections sourced from
     # stubs are converted exactly like runtime Python and native docstrings.
