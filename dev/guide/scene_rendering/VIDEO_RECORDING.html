@@ -1,0 +1,754 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Debug Visualization and Text Rendering" href="DEBUG_VISUALIZATION.html"><link rel="prev" title="Render a Scene in the Browser" href="BROWSER_SCENE.html">
+        <link rel="canonical" href="https://gudegi.github.io/KangEngine/dev/guide/scene_rendering/VIDEO_RECORDING.html">
+        <link rel="prefetch" href="../../_static/logo.svg" as="image">
+        <link rel="prefetch" href="../../_static/logo-dark.svg" as="image">
+
+    <link rel="shortcut icon" href="../../_static/favicon.ico"><!-- Generated with Sphinx 9.1.0 and Furo 2025.12.19 -->
+
+<title>Video Recording — KangEngine</title>
+
+<link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/kangengine.css?v=39096edf" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+      }
+    }
+  }
+</style>
+
+<link rel="stylesheet" href="../../_static/ke-versions.css">
+
+
+
+</head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../../index.html"><div class="brand">KangEngine</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+<div class="sidebar-sticky">
+  <a class="sidebar-brand" href="../../index.html">
+  <div class="sidebar-logo-container">
+    <img class="sidebar-logo only-light" src="../../_static/logo.svg" alt="Light Logo"/>
+    <img class="sidebar-logo only-dark" src="../../_static/logo-dark.svg" alt="Dark Logo"/>
+  </div>
+  
+  
+</a><form class="sidebar-search-container" method="get" action="../../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <p class="caption" role="heading"><span class="caption-text">Getting Started</span></p>
+<ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../getting_started/INSTALLATION.html">Installation</a><input aria-label="Toggle navigation of Installation" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../getting_started/SUPPORT.html">Platform and feature support</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../getting_started/VERIFY_INSTALLATION.html">Verify Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../getting_started/index.html">Quickstart</a><input aria-label="Toggle navigation of Quickstart" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../getting_started/HELLO_APP.html">Hello App</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../getting_started/FIRST_SCENE.html">First Scene</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../getting_started/FIRST_SIMULATION.html">First Simulation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../examples/index.html">Examples</a></li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current has-children"><a class="reference internal" href="../index.html">User Guide</a><input aria-label="Toggle navigation of User Guide" checked="" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l2 current has-children"><a class="reference internal" href="INDEX.html">Scene and Rendering</a><input aria-label="Toggle navigation of Scene and Rendering" checked="" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="MATERIALS_TEXTURES.html">Materials and Textures</a></li>
+<li class="toctree-l3"><a class="reference internal" href="LIGHTING.html">Scene Lighting</a></li>
+<li class="toctree-l3"><a class="reference internal" href="LOAD_ASSETS.html">Load Assets</a></li>
+<li class="toctree-l3"><a class="reference internal" href="CAMERA_VIEWER.html">Camera and Viewer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="BROWSER_SCENE.html">Render a Scene in the Browser</a></li>
+<li class="toctree-l3 current current-page"><a class="current reference internal" href="#">Video Recording</a></li>
+<li class="toctree-l3"><a class="reference internal" href="DEBUG_VISUALIZATION.html">Debug Visualization and Text Rendering</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../simulation/INDEX.html">Simulation</a><input aria-label="Toggle navigation of Simulation" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../simulation/RIGID_BODIES.html">Rigid Bodies</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../simulation/STATE_AND_RESET.html">State and Reset</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../simulation/COLLISION_SHAPES.html">Collision Shapes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../simulation/FIXED_TIMESTEP.html">Fixed Timestep and Rendering</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../simulation/ARTICULATION.html">Articulations</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../simulation/ARTICULATION_BUILDER.html">Building an articulation in Python</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../simulation/D6_JOINTS.html">Attaching bodies with D6 joints</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../simulation/DOF_CONTROL.html">Control DOFs</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../simulation/MULTI_ENV.html">Multi-Environment Simulation</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../simulation/MASS_PROPERTIES.html">Change Mass, Inertia, and Center of Mass</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../simulation/COLLISION_MATERIALS.html">Set Collision Materials</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../simulation/PROCEDURAL_TERRAIN.html">Procedural Terrain and Collision</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../simulation/CONTACT_SENSORS.html">Contact Sensors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../simulation/VISUALIZATION.html">Simulation Visualization</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../simulation/RUN_MODES.html">Simulation Run Modes</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../animation/INDEX.html">Animation</a><input aria-label="Toggle navigation of Animation" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../animation/LOAD_MOTION.html">Load and Play Motion</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../animation/ARTICULATION_MOTION.html">Articulation Motion</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../animation/VISUALS.html">Pose Visualization</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../animation/RETARGETING.html">Motion Retargeting</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../animation/MOTION_MATCHING.html">Motion Matching</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../animation/FOOT_CONTACT.html">Foot Contact</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../animation/SMPL.html">SMPL Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../utils/INDEX.html">Utilities</a><input aria-label="Toggle navigation of Utilities" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../utils/BATCH_FSM.html">Batch Finite State Machine</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../advanced/INDEX.html">Advanced Topics</a><input aria-label="Toggle navigation of Advanced Topics" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../advanced/BUILD_FROM_SOURCE.html">Build Guide</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../advanced/WEBGPU.html">WebGPU</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../advanced/RUNTIME_ARCHITECTURE.html">Runtime Architecture</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../advanced/CUSTOM_GRAPHICS_PIPELINES.html">Custom Graphics Pipelines</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../advanced/PHYSX_GPU.html">PhysX GPU Simulation</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../tools/INDEX.html">Tools</a><input aria-label="Toggle navigation of Tools" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../tools/SCENE_EDITOR.html">Scene Editor</a><input aria-label="Toggle navigation of Scene Editor" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/PROJECTS.html">Projects and exports</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/SCENE_EDITING.html">Scene editing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/PHYSICS_PREVIEW.html">Physics preview</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/MOTION_VIEWER.html">Motion viewer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/TIMELINE.html">Timeline keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/GRAPH_EDITOR.html">Graph Editor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/MOTION_EDITING.html">Motion editing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/OUTPUT.html">Render output</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/SHORTCUTS.html">Workspaces and shortcuts</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../tools/EDITOR_ADDONS.html">Editor add-ons</a><input aria-label="Toggle navigation of Editor add-ons" class="toctree-checkbox" id="toctree-checkbox-11" name="toctree-checkbox-11" role="switch" type="checkbox"/><label for="toctree-checkbox-11"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../tools/EDITOR_PROJECT_DATA.html">Save add-on data in an editor project</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../tools/CONVEX_DECOMPOSITION.html">Convex Decomposition</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../integrations/INDEX.html">Integrations</a><input aria-label="Toggle navigation of Integrations" class="toctree-checkbox" id="toctree-checkbox-12" name="toctree-checkbox-12" role="switch" type="checkbox"/><label for="toctree-checkbox-12"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../KELAB.html">KELab</a><input aria-label="Toggle navigation of KELab" class="toctree-checkbox" id="toctree-checkbox-13" name="toctree-checkbox-13" role="switch" type="checkbox"/><label for="toctree-checkbox-13"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../KELAB_BENCHMARKS.html">Performance Benchmarks</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../NEWTON.html">Newton Viewer</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../MIMICKIT.html">RL With MimicKit</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../OVRTX.html">OVRTX Renderer</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../integrations/MCP.html">MCP</a><input aria-label="Toggle navigation of MCP" class="toctree-checkbox" id="toctree-checkbox-14" name="toctree-checkbox-14" role="switch" type="checkbox"/><label for="toctree-checkbox-14"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../integrations/mcp/WORKFLOWS.html">Scene editing, capture and recording</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../integrations/mcp/REFERENCE.html">MCP tool reference</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../integrations/mcp/SCENARIOS.html">Optional MCP scenario jobs</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../API_OVERVIEW.html">API Overview</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../api/index.html">API Reference</a><input aria-label="Toggle navigation of API Reference" class="toctree-checkbox" id="toctree-checkbox-15" name="toctree-checkbox-15" role="switch" type="checkbox"/><label for="toctree-checkbox-15"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../api/python.html">kangengine</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/scene.html">ke.scene</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/geometry.html">ke.geometry</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/tasks.html">ke.tasks</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/asset.html">ke.asset</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/animation.html">ke.animation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/exports.html">ke.exports</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/motion.html">ke.motion_module</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/material.html">ke.material</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/rendering.html">ke.render</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/physics.html">ke.physics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/simulation.html">ke.sim</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/terrain.html">ke.terrain</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/visual.html">ke.visual</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/utils.html">ke.utils</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/app_controls.html">Window, input and playback</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/adapters.html">Simulation and retargeting adapters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/motion_data.html">Motion data and conversion</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/native_physics.html">Native physics and simulation buffers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/coordinates.html">Rotation and joint mapping helpers</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../troubleshooting/INDEX.html">Troubleshooting</a><input aria-label="Toggle navigation of Troubleshooting" class="toctree-checkbox" id="toctree-checkbox-16" name="toctree-checkbox-16" role="switch" type="checkbox"/><label for="toctree-checkbox-16"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../troubleshooting/NO_MATCHING_DISTRIBUTION.html">No matching distribution</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../troubleshooting/BLANK_VIEWPORT.html">Blank viewport</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../troubleshooting/FBX_SCALE.html">FBX scale</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../troubleshooting/RESET_POSITION.html">Reset position</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../troubleshooting/EDITOR_RECOVERY.html">Gizmo is disabled</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../troubleshooting/BROWSER_DEMO.html">Browser demo does not start</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../CHANGELOG.html">Changelog</a></li>
+</ul>
+
+</div>
+</div>
+
+  <details class="ke-version" data-path="guide/scene_rendering/VIDEO_RECORDING.html" data-root="../../index.html">
+    <summary>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+        <path d="M3 3h9l10 10-9 9L3 12Z"/>
+        <circle cx="8" cy="8" r="1.4"/>
+      </svg>
+      <span class="visually-hidden">Documentation version</span>
+      <strong>v0.5.0</strong>
+      <span class="ke-version-channel">Unreleased</span>
+    </summary>
+    <div class="ke-version-panel">
+      <nav id="ke-versions" aria-label="Other documentation versions"></nav>
+      <div class="ke-version-source">Current source · 0.5.0<br>43286ceba1fe + local changes</div>
+    </div>
+  </details>
+</div>
+<script src="../../_static/ke-versions.js" defer></script>
+
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page github-repository-link">
+  <a
+    class="muted-link"
+    href="https://github.com/Gudegi/KangEngine"
+    target="_blank"
+    rel="noopener noreferrer"
+    title="KangEngine on GitHub"
+    aria-label="KangEngine on GitHub"
+  >
+    <svg viewBox="-1 -1 26 26" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58l-.02-2.26c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.21.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18a4.64 4.64 0 0 1 1.24 3.22c0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.22l-.01 3.29c0 .32.22.7.82.58A12 12 0 0 0 12 .5Z"
+      />
+    </svg>
+    <span class="visually-hidden">KangEngine on GitHub</span>
+  </a>
+</div>
+<div class="view-this-page">
+  <a class="muted-link" href="../../_sources/guide/scene_rendering/VIDEO_RECORDING.md.txt" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div><div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          
+
+
+
+
+
+
+<section id="video-recording">
+<h1>Video Recording<a class="headerlink" href="#video-recording" title="Link to this heading">¶</a></h1>
+<p><strong>Related API</strong> · <a class="reference internal" href="../../api/python.html#kangengine.recording.VideoRecorder.write" title="kangengine.recording.VideoRecorder.write"><code class="xref py py-obj docutils literal notranslate"><span class="pre">recording.VideoRecorder.write</span></code></a></p>
+<p>Record the <code class="docutils literal notranslate"><span class="pre">App</span></code> framebuffer to MP4 with these defaults.</p>
+<ul class="simple">
+<li><p>Folder — <code class="docutils literal notranslate"><span class="pre">tmp/recordings</span></code></p></li>
+<li><p>Codec — <code class="docutils literal notranslate"><span class="pre">libx264</span></code> via <code class="docutils literal notranslate"><span class="pre">imageio-ffmpeg</span></code></p></li>
+<li><p>Size limit — <code class="docutils literal notranslate"><span class="pre">1920x1080</span></code>, no upscaling</p></li>
+</ul>
+<p>KangEngine installs <code class="docutils literal notranslate"><span class="pre">imageio</span></code> and <code class="docutils literal notranslate"><span class="pre">imageio-ffmpeg</span></code> as dependencies.</p>
+<section id="viewer-shortcuts">
+<h2>Viewer shortcuts<a class="headerlink" href="#viewer-shortcuts" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">T</span></code> saves a PNG with a frame index and timestamp under <code class="docutils literal notranslate"><span class="pre">./tmp</span></code>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">Shift+T</span></code> starts or stops recording. The red <code class="docutils literal notranslate"><span class="pre">REC</span></code> indicator appears only in the viewer.</p></li>
+</ul>
+</section>
+<section id="configure-recording">
+<h2>Configure recording<a class="headerlink" href="#configure-recording" title="Link to this heading">¶</a></h2>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">kangengine</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">ke</span>
+
+
+<span class="n">app</span><span class="p">:</span> <span class="n">ke</span><span class="o">.</span><span class="n">App</span> <span class="o">=</span> <span class="n">ke</span><span class="o">.</span><span class="n">App</span><span class="p">()</span>
+<span class="n">app</span><span class="o">.</span><span class="n">set_video_recording_dir</span><span class="p">(</span><span class="s2">&quot;captures&quot;</span><span class="p">)</span>
+<span class="n">app</span><span class="o">.</span><span class="n">set_video_recording_fps</span><span class="p">(</span><span class="mi">60</span><span class="p">)</span>
+<span class="n">app</span><span class="o">.</span><span class="n">set_video_recording_resolution</span><span class="p">(</span><span class="mi">1920</span><span class="p">,</span> <span class="mi">1080</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>With a <code class="docutils literal notranslate"><span class="pre">1920x1080</span></code> cap, larger frames scale down proportionally before
+capture. Each output dimension rounds down to an even number, including
+on smaller frames. The framebuffer stays unchanged.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Framebuffer</p></th>
+<th class="head"><p>Video</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">1280x720</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">1280x720</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">1281x721</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">1280x720</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">1920x1080</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">1920x1080</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">2560x1600</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">1728x1080</span></code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Pass <code class="docutils literal notranslate"><span class="pre">None</span></code> to record at the native framebuffer resolution:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">app</span><span class="o">.</span><span class="n">set_video_recording_resolution</span><span class="p">(</span><span class="kc">None</span><span class="p">)</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">None</span></code> also disables even-dimension adjustment. Use an even-sized framebuffer
+with the default codec; odd dimensions may cause an encoding error.</p>
+<p>App recording uses the first available FPS setting.</p>
+<ol class="arabic simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">app.start_video_recording(...,</span> <span class="pre">fps=...)</span></code> for this recording.</p></li>
+<li><p>The value set by <code class="docutils literal notranslate"><span class="pre">app.set_video_recording_fps(...)</span></code>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">SimulationTimingConfig.fixed_update_hz</span></code>, for offscreen recording with a
+timing configuration.</p></li>
+<li><p><strong>60 FPS</strong> otherwise.</p></li>
+</ol>
+<p>Video FPS controls playback independently of <code class="docutils literal notranslate"><span class="pre">render_hz</span></code> and <code class="docutils literal notranslate"><span class="pre">physics_hz</span></code>.</p>
+</section>
+<section id="programmatic-recording">
+<h2>Programmatic recording<a class="headerlink" href="#programmatic-recording" title="Link to this heading">¶</a></h2>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">app</span><span class="o">.</span><span class="n">start_video_recording</span><span class="p">(</span><span class="s2">&quot;captures/run.mp4&quot;</span><span class="p">)</span>
+
+<span class="c1"># Render frames normally.</span>
+
+<span class="n">path</span> <span class="o">=</span> <span class="n">app</span><span class="o">.</span><span class="n">stop_video_recording</span><span class="p">()</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">stop_video_recording()</span></code> finalizes the encoder and returns the output path.
+Closing the App also finalizes recording. Starting a second recording while
+one is active raises <code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code>.</p>
+<p>An explicit output path is used as given, relative to the working directory
+unless absolute. It is not appended to the configured recording directory.
+Omitting the path creates a timestamped filename in that directory. Parent
+directories are created automatically; an existing video at the chosen path is
+overwritten. The recording directory does not affect screenshots.</p>
+<p>Interactive recording follows wall-clock time. Frames are selected or repeated
+as needed so that the video duration matches the elapsed recording time,
+independently of the viewer render rate.</p>
+</section>
+<section id="offscreen-recording">
+<h2>Offscreen recording<a class="headerlink" href="#offscreen-recording" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">app.initialize(...,</span> <span class="pre">headless=True)</span></code> creates a renderer without a visible window.
+<code class="docutils literal notranslate"><span class="pre">SimulationRunConfig(mode=&quot;headless_fast&quot;)</span></code> is a separate run policy: applying
+it with <code class="docutils literal notranslate"><span class="pre">app.configure_run()</span></code> makes video recording start raise <code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code>;
+it does not remove the renderer or block explicit drawing. See
+<a class="reference internal" href="../simulation/RUN_MODES.html"><span class="std std-doc">Run modes</span></a>.</p>
+<section id="record-600-rendered-frames">
+<h3>Record 600 rendered frames<a class="headerlink" href="#record-600-rendered-frames" title="Link to this heading">¶</a></h3>
+<p>Render and capture 600 frames:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">app</span><span class="p">:</span> <span class="n">ke</span><span class="o">.</span><span class="n">App</span> <span class="o">=</span> <span class="n">ke</span><span class="o">.</span><span class="n">App</span><span class="p">()</span>
+<span class="n">app</span><span class="o">.</span><span class="n">initialize</span><span class="p">(</span><span class="mi">1280</span><span class="p">,</span> <span class="mi">720</span><span class="p">,</span> <span class="n">hide_ui</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">headless</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="n">app</span><span class="o">.</span><span class="n">configure_timing</span><span class="p">(</span>
+    <span class="n">ke</span><span class="o">.</span><span class="n">SimulationTimingConfig</span><span class="p">(</span>
+        <span class="n">render_hz</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
+        <span class="n">physics_hz</span><span class="o">=</span><span class="mi">120</span><span class="p">,</span>
+        <span class="n">fixed_update_hz</span><span class="o">=</span><span class="mi">60</span><span class="p">,</span>
+    <span class="p">)</span>
+<span class="p">)</span>
+<span class="n">app</span><span class="o">.</span><span class="n">start_video_recording</span><span class="p">(</span><span class="s2">&quot;captures/offscreen.mp4&quot;</span><span class="p">)</span>
+
+<span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">600</span><span class="p">):</span>
+    <span class="n">app</span><span class="o">.</span><span class="n">update_and_draw</span><span class="p">()</span>
+
+<span class="n">app</span><span class="o">.</span><span class="n">stop_video_recording</span><span class="p">()</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">render_hz=0</span></code> disables App render-rate limiting; it is unrelated to resolution.
+This manual loop does not use the rate limiting provided by <code class="docutils literal notranslate"><span class="pre">app.start()</span></code>.</p>
+<p>Each rendered frame produces one video frame.
+<strong>Duration = frame count / video FPS</strong>, so 600 frames at 60 FPS last
+10 seconds. Physics follows wall time. The simulation step count and
+simulated duration can differ.</p>
+</section>
+<section id="record-600-simulation-steps">
+<h3>Record 600 simulation steps<a class="headerlink" href="#record-600-simulation-steps" title="Link to this heading">¶</a></h3>
+<p>For 600 explicit steps, create a <code class="docutils literal notranslate"><span class="pre">ke.sim.KangSimWorld</span></code> named <code class="docutils literal notranslate"><span class="pre">world</span></code> with
+<code class="docutils literal notranslate"><span class="pre">sim_dt=1.0</span> <span class="pre">/</span> <span class="pre">120.0</span></code>. <a class="reference internal" href="../simulation/RIGID_BODIES.html"><span class="std std-doc">Register bodies</span></a>
+and attach a <a class="reference internal" href="../simulation/VISUALIZATION.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">ke.visual.sim.SimWorldVisualizer</span></code></span></a>
+named <code class="docutils literal notranslate"><span class="pre">visual</span></code> to the headless App. Only <code class="docutils literal notranslate"><span class="pre">world.sim_dt</span></code> sets the step duration.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">app</span><span class="o">.</span><span class="n">set_video_recording_fps</span><span class="p">(</span><span class="mi">120</span><span class="p">)</span>
+<span class="n">app</span><span class="o">.</span><span class="n">start_video_recording</span><span class="p">(</span><span class="s2">&quot;captures/simulation_steps.mp4&quot;</span><span class="p">)</span>
+
+<span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">600</span><span class="p">):</span>
+    <span class="n">world</span><span class="o">.</span><span class="n">step</span><span class="p">(</span><span class="n">substeps</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+    <span class="n">visual</span><span class="o">.</span><span class="n">sync</span><span class="p">()</span>
+    <span class="n">app</span><span class="o">.</span><span class="n">process_events</span><span class="p">()</span>
+    <span class="n">app</span><span class="o">.</span><span class="n">draw_frame</span><span class="p">()</span>
+
+<span class="n">app</span><span class="o">.</span><span class="n">stop_video_recording</span><span class="p">()</span>
+</pre></div>
+</div>
+<p>This records 600 physics steps and 600 frames: 5 seconds of simulation and
+5 seconds of video, regardless of how long rendering takes. <code class="docutils literal notranslate"><span class="pre">process_events()</span></code>
+handles window events and input. <code class="docutils literal notranslate"><span class="pre">draw_frame()</span></code> renders and records without
+running App update callbacks.</p>
+</section>
+</section>
+<section id="record-rgb-frames-directly">
+<h2>Record RGB frames directly<a class="headerlink" href="#record-rgb-frames-directly" title="Link to this heading">¶</a></h2>
+<section id="capture-without-waiting-for-the-gpu">
+<h3>Capture without waiting for the GPU<a class="headerlink" href="#capture-without-waiting-for-the-gpu" title="Link to this heading">¶</a></h3>
+<p>Native WebGPU supports asynchronous scene capture with post-processing (including tone mapping and gamma correction), excluding UI.
+Check <code class="docutils literal notranslate"><span class="pre">renderer.capabilities[&quot;async_image_readback&quot;]</span></code>;
+unsupported backends raise <code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">renderer</span><span class="p">:</span> <span class="n">ke</span><span class="o">.</span><span class="n">render</span><span class="o">.</span><span class="n">Renderer</span> <span class="o">=</span> <span class="n">app</span><span class="o">.</span><span class="n">get_renderer</span><span class="p">()</span>
+
+<span class="n">app</span><span class="o">.</span><span class="n">draw_frame</span><span class="p">()</span>
+<span class="n">request_id</span> <span class="o">=</span> <span class="n">renderer</span><span class="o">.</span><span class="n">request_image</span><span class="p">(</span><span class="n">flip_y</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+<span class="c1"># In subsequent iterations of the application&#39;s loop:</span>
+<span class="n">capture</span> <span class="o">=</span> <span class="n">renderer</span><span class="o">.</span><span class="n">poll_image</span><span class="p">()</span>
+<span class="k">if</span> <span class="n">capture</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="n">completed_id</span><span class="p">,</span> <span class="n">rgb_frame</span> <span class="o">=</span> <span class="n">capture</span>
+    <span class="c1"># Encode or display rgb_frame.</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">request_image()</span></code> returns an ID, or <code class="docutils literal notranslate"><span class="pre">None</span></code> when all three slots are occupied.
+<code class="docutils literal notranslate"><span class="pre">poll_image()</span></code> returns results in request order, or <code class="docutils literal notranslate"><span class="pre">None</span></code> if not ready. Neither
+waits for GPU completion. Keep polling while drawing is paused; it does not
+advance simulation or render frames.</p>
+<p>Call both methods on the App’s creating thread. Results are owned <code class="docutils literal notranslate"><span class="pre">uint8</span></code> RGB
+arrays shaped <code class="docutils literal notranslate"><span class="pre">[height,</span> <span class="pre">width,</span> <span class="pre">3]</span></code>, with top-down rows when <code class="docutils literal notranslate"><span class="pre">flip_y=True</span></code>.
+They retain their captured size and remain valid after resize or App closure;
+closing cancels pending requests. Encoding can run on another thread.</p>
+<p>For windowless Native WebGPU (<code class="docutils literal notranslate"><span class="pre">headless=True,</span> <span class="pre">hide_ui=True</span></code>), call
+<code class="docutils literal notranslate"><span class="pre">app.resize_headless(width=640,</span> <span class="pre">height=480)</span></code> between frames to update size and
+camera aspect.</p>
+<p>For previews, skip captures when full and bound the encoding queue. To record
+every simulation step, use the synchronous recording path above.</p>
+</section>
+<section id="preview-in-a-browser">
+<h3>Preview in a browser<a class="headerlink" href="#preview-in-a-browser" title="Link to this heading">¶</a></h3>
+<p>Web viewing requires a WebGPU-enabled Linux server build. Install the browser
+preview dependencies in the same Python environment:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>websockets<span class="w"> </span>pillow
+python<span class="w"> </span>python/examples/view_fbx_character2.py<span class="w"> </span>--renderer<span class="w"> </span>native<span class="w"> </span>--viewer<span class="w"> </span>web
+</pre></div>
+</div>
+<p>Open <code class="docutils literal notranslate"><span class="pre">http://&lt;server&gt;:8080</span></code> to use the existing panels. One browser controls the
+app at a time.</p>
+<p>Keyboard control is off by default. Enable <code class="docutils literal notranslate"><span class="pre">Keyboard</span> <span class="pre">control</span></code> in
+the web header, then click the remote view. Leaving the view’s focus releases
+held keys. IME, clipboard sharing, and local file dialogs are unsupported.</p>
+<p>Use <code class="docutils literal notranslate"><span class="pre">--port</span></code> to select another port. The default <code class="docutils literal notranslate"><span class="pre">--viewer</span> <span class="pre">local</span></code> keeps the desktop
+window. Web viewing requires Native WebGPU; OVRTX is not supported. NewtonViewer
+also accepts <code class="docutils literal notranslate"><span class="pre">viewer=&quot;web&quot;</span></code>.
+Rendering and updates wait while no client is connected.</p>
+<ul class="simple">
+<li><p><strong>App loop</strong> — Call <code class="docutils literal notranslate"><span class="pre">initialize(viewer=&quot;web&quot;)</span></code> and <code class="docutils literal notranslate"><span class="pre">start()</span></code> to reuse setup, update, and panel callbacks. Set <code class="docutils literal notranslate"><span class="pre">web_host</span></code> and <code class="docutils literal notranslate"><span class="pre">web_port</span></code> to change the address.</p></li>
+<li><p><strong>External loop</strong> — Call <code class="docutils literal notranslate"><span class="pre">process_events()</span></code>, then <code class="docutils literal notranslate"><span class="pre">draw_frame()</span></code>. The first event pump starts the server.</p></li>
+</ul>
+<p>Call <code class="docutils literal notranslate"><span class="pre">close()</span></code> in <code class="docutils literal notranslate"><span class="pre">finally</span></code> to stop the server and release graphics resources.</p>
+</section>
+<section id="encode-rgb-arrays">
+<h3>Encode RGB arrays<a class="headerlink" href="#encode-rgb-arrays" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">VideoRecorder</span></code> can also encode <code class="docutils literal notranslate"><span class="pre">uint8</span></code> RGB arrays shaped
+<code class="docutils literal notranslate"><span class="pre">[height,</span> <span class="pre">width,</span> <span class="pre">3]</span></code> without an <code class="docutils literal notranslate"><span class="pre">App</span></code>. Its constructor’s <code class="docutils literal notranslate"><span class="pre">fps</span></code> sets playback FPS
+and defaults to <strong>30 FPS</strong>, independently of App settings:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">recorder</span><span class="p">:</span> <span class="n">ke</span><span class="o">.</span><span class="n">recording</span><span class="o">.</span><span class="n">VideoRecorder</span> <span class="o">=</span> <span class="n">ke</span><span class="o">.</span><span class="n">recording</span><span class="o">.</span><span class="n">VideoRecorder</span><span class="p">(</span>
+    <span class="n">output_path</span><span class="o">=</span><span class="s2">&quot;output.mp4&quot;</span><span class="p">,</span>
+    <span class="n">fps</span><span class="o">=</span><span class="mi">60</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="k">with</span> <span class="n">recorder</span><span class="p">:</span>
+    <span class="n">recorder</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="n">frame</span><span class="o">=</span><span class="n">rgb_frame</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Pass an FFmpeg encoder name as <code class="docutils literal notranslate"><span class="pre">codec</span></code> to <code class="docutils literal notranslate"><span class="pre">VideoRecorder</span></code> (default: <code class="docutils literal notranslate"><span class="pre">libx264</span></code>).
+Available encoders depend on the FFmpeg binary used by <code class="docutils literal notranslate"><span class="pre">imageio-ffmpeg</span></code>.
+For MP4, the optional <code class="docutils literal notranslate"><span class="pre">quality</span></code> argument sets the imageio encoding quality
+from 0 to 10. Leave it unset to use the encoder default.
+<code class="docutils literal notranslate"><span class="pre">VideoRecorder</span></code> passes input dimensions to the encoder unchanged; the App’s
+resolution cap and even-dimension adjustment do not apply. Use even widths and
+heights with the default codec; odd dimensions may cause an encoding error.
+All frames in one recording must have the same resolution.</p>
+</section>
+</section>
+</section>
+
+
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          <a class="next-page" href="DEBUG_VISUALIZATION.html">
+              <div class="page-info">
+                <div class="context">
+                  <span>Next</span>
+                </div>
+                <div class="title">Debug Visualization and Text Rendering</div>
+              </div>
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+            </a>
+          <a class="prev-page" href="BROWSER_SCENE.html">
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+              <div class="page-info">
+                <div class="context">
+                  <span>Previous</span>
+                </div>
+                
+                <div class="title">Render a Scene in the Browser</div>
+                
+              </div>
+            </a>
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; 2026, KangEngine contributors
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer">
+      
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">Video Recording</a><ul>
+<li><a class="reference internal" href="#viewer-shortcuts">Viewer shortcuts</a></li>
+<li><a class="reference internal" href="#configure-recording">Configure recording</a></li>
+<li><a class="reference internal" href="#programmatic-recording">Programmatic recording</a></li>
+<li><a class="reference internal" href="#offscreen-recording">Offscreen recording</a><ul>
+<li><a class="reference internal" href="#record-600-rendered-frames">Record 600 rendered frames</a></li>
+<li><a class="reference internal" href="#record-600-simulation-steps">Record 600 simulation steps</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#record-rgb-frames-directly">Record RGB frames directly</a><ul>
+<li><a class="reference internal" href="#capture-without-waiting-for-the-gpu">Capture without waiting for the GPU</a></li>
+<li><a class="reference internal" href="#preview-in-a-browser">Preview in a browser</a></li>
+<li><a class="reference internal" href="#encode-rgb-arrays">Encode RGB arrays</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
+      
+      
+    </aside>
+  </div>
+</div><script src="../../_static/documentation_options.js?v=1dd76d02"></script>
+    <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../_static/copybutton.js?v=fd10adb8"></script>
+    <script src="../../_static/kangengine-toc.js?v=f080c76b"></script>
+    <script src="../../_static/reset-reads.js?v=8d71b102"></script>
+    </body>
+</html>

@@ -1,0 +1,255 @@
+version: 1
+upAxis: Z
+metersPerUnit: 1
+resources:
+  meshes:
+    ground:
+      vertices:
+        - [-7, -7, 0]
+        - [7, -7, 0]
+        - [-7, 7, 0]
+        - [7, 7, 0]
+      normals:
+        - [0, 0, 1]
+        - [0, 0, 1]
+        - [0, 0, 1]
+        - [0, 0, 1]
+      uvs:
+        - [0, 0]
+        - [14, 0]
+        - [0, 14]
+        - [14, 14]
+      indices: [0, 1, 3, 0, 3, 2]
+    roughness_0:
+      type: Sphere
+      radius: 0.430000007
+      longitudes: 64
+      latitudes: 32
+    roughness_0_1:
+      type: Sphere
+      radius: 0.430000007
+      longitudes: 64
+      latitudes: 32
+    roughness_0_2:
+      type: Sphere
+      radius: 0.430000007
+      longitudes: 64
+      latitudes: 32
+  materials:
+    Material_PBRMaterial_1:
+      type: PBR
+      baseColor: [0.180000007, 0.180000007, 0.180000007, 1]
+      metallic: 0
+      roughness: 0.819999993
+    Material_PBRMaterial_2:
+      type: PBR
+      baseColor: [0.653999984, 0.685000002, 0.700999975, 1]
+      metallic: 1
+      roughness: 0.0399999991
+    Material_PBRMaterial_3:
+      type: PBR
+      baseColor: [0.653999984, 0.685000002, 0.700999975, 1]
+      metallic: 1
+      roughness: 0.180000007
+    Material_PBRMaterial_4:
+      type: PBR
+      baseColor: [0.653999984, 0.685000002, 0.700999975, 1]
+      metallic: 1
+      roughness: 0.379999995
+    Material_PBRMaterial_5:
+      type: PBR
+      baseColor: [0.653999984, 0.685000002, 0.700999975, 1]
+      metallic: 1
+      roughness: 0.680000007
+    Material_PBRMaterial_6:
+      type: PBR
+      baseColor: [0.550000012, 0.119999997, 0.0549999997, 1]
+      metallic: 0
+      roughness: 0.0399999991
+    Material_PBRMaterial_7:
+      type: PBR
+      baseColor: [0.550000012, 0.119999997, 0.0549999997, 1]
+      metallic: 0
+      roughness: 0.180000007
+    Material_PBRMaterial_8:
+      type: PBR
+      baseColor: [0.550000012, 0.119999997, 0.0549999997, 1]
+      metallic: 0
+      roughness: 0.379999995
+    Material_PBRMaterial_9:
+      type: PBR
+      baseColor: [0.550000012, 0.119999997, 0.0549999997, 1]
+      metallic: 0
+      roughness: 0.680000007
+    Material_PBRMaterial_10:
+      type: PBR
+      baseColor: [0.0549999997, 0.189999998, 0.519999981, 1]
+      metallic: 0
+      roughness: 0.0399999991
+    Material_PBRMaterial_11:
+      type: PBR
+      baseColor: [0.0549999997, 0.189999998, 0.519999981, 1]
+      metallic: 0
+      roughness: 0.180000007
+    Material_PBRMaterial_12:
+      type: PBR
+      baseColor: [0.0549999997, 0.189999998, 0.519999981, 1]
+      metallic: 0
+      roughness: 0.379999995
+    Material_PBRMaterial_13:
+      type: PBR
+      baseColor: [0.0549999997, 0.189999998, 0.519999981, 1]
+      metallic: 0
+      roughness: 0.680000007
+scene:
+  lights:
+    type: Xform
+    children:
+      default_directional:
+        type: Light
+        light:
+          kind: Directional
+          color: [1, 0.980000019, 0.949999988]
+          intensity: 0.649999976
+          direction: [0.380209178, -0.480264246, -0.790434897]
+          ambient: [0.0350000001, 0.0350000001, 0.0350000001]
+      key:
+        type: Light
+        light:
+          kind: Spot
+          color: [1, 0.930000007, 0.839999974]
+          intensity: 115
+          direction: [0.480192065, 0.620248139, -0.620248139]
+          range: 9
+          innerConeRadians: 0.519999981
+          outerConeRadians: 0.920000017
+        transform:
+          translate: [-2.79999995, -3.20000005, 4.19999981]
+          order: [scale, rotateQuaternion, translate]
+      fill:
+        type: Light
+        light:
+          kind: Point
+          color: [0.720000029, 0.819999993, 1]
+          intensity: 34
+          range: 8
+        transform:
+          translate: [3, -1, 2.5999999]
+          order: [scale, rotateQuaternion, translate]
+      rim:
+        type: Light
+        light:
+          kind: Point
+          color: [1, 0.959999979, 0.899999976]
+          intensity: 48
+          range: 7
+        transform:
+          translate: [0, 3, 2.79999995]
+          order: [scale, rotateQuaternion, translate]
+  ground:
+    type: Mesh
+    mesh: ground
+    material: Material_PBRMaterial_1
+  studio:
+    type: Xform
+    children:
+      chromium:
+        type: Xform
+        children:
+          roughness_0:
+            type: Mesh
+            mesh: roughness_0
+            material: Material_PBRMaterial_2
+            transform:
+              translate: [-1.875, 0.550000012, 0.579999983]
+              order: [scale, rotateQuaternion, translate]
+          roughness_1:
+            type: Mesh
+            mesh: roughness_0
+            material: Material_PBRMaterial_3
+            transform:
+              translate: [-0.625, 0.550000012, 0.579999983]
+              order: [scale, rotateQuaternion, translate]
+          roughness_2:
+            type: Mesh
+            mesh: roughness_0
+            material: Material_PBRMaterial_4
+            transform:
+              translate: [0.625, 0.550000012, 0.579999983]
+              order: [scale, rotateQuaternion, translate]
+          roughness_3:
+            type: Mesh
+            mesh: roughness_0
+            material: Material_PBRMaterial_5
+            transform:
+              translate: [1.875, 0.550000012, 0.579999983]
+              order: [scale, rotateQuaternion, translate]
+      dielectric:
+        type: Xform
+        children:
+          roughness_0:
+            type: Mesh
+            mesh: roughness_0_1
+            material: Material_PBRMaterial_6
+            transform:
+              translate: [-1.875, -0.75, 0.579999983]
+              order: [scale, rotateQuaternion, translate]
+          roughness_1:
+            type: Mesh
+            mesh: roughness_0_1
+            material: Material_PBRMaterial_7
+            transform:
+              translate: [-0.625, -0.75, 0.579999983]
+              order: [scale, rotateQuaternion, translate]
+          roughness_2:
+            type: Mesh
+            mesh: roughness_0_1
+            material: Material_PBRMaterial_8
+            transform:
+              translate: [0.625, -0.75, 0.579999983]
+              order: [scale, rotateQuaternion, translate]
+          roughness_3:
+            type: Mesh
+            mesh: roughness_0_1
+            material: Material_PBRMaterial_9
+            transform:
+              translate: [1.875, -0.75, 0.579999983]
+              order: [scale, rotateQuaternion, translate]
+      blue_plastic:
+        type: Xform
+        children:
+          roughness_0:
+            type: Mesh
+            mesh: roughness_0_2
+            material: Material_PBRMaterial_10
+            transform:
+              translate: [-1.875, -2.04999995, 0.579999983]
+              order: [scale, rotateQuaternion, translate]
+          roughness_1:
+            type: Mesh
+            mesh: roughness_0_2
+            material: Material_PBRMaterial_11
+            transform:
+              translate: [-0.625, -2.04999995, 0.579999983]
+              order: [scale, rotateQuaternion, translate]
+          roughness_2:
+            type: Mesh
+            mesh: roughness_0_2
+            material: Material_PBRMaterial_12
+            transform:
+              translate: [0.625, -2.04999995, 0.579999983]
+              order: [scale, rotateQuaternion, translate]
+          roughness_3:
+            type: Mesh
+            mesh: roughness_0_2
+            material: Material_PBRMaterial_13
+            transform:
+              translate: [1.875, -2.04999995, 0.579999983]
+              order: [scale, rotateQuaternion, translate]
+viewport:
+  position: [0, -8.39999962, 3.70000005]
+  target: [0, -0.600000024, 0.720000029]
+  scale: 3
+  verticalFovDegrees: 45
+  nearPlane: 0.100000001
+  farPlane: 300

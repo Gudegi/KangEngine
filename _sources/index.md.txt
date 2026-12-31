@@ -1,25 +1,47 @@
-# KangEngine — Character animation and GPU-parallel physics simulation
+# KangEngine
 
-KangEngine is a C++17/Python engine for character animation, GPU-parallel physics
-simulation, and interactive visualization, with NVIDIA PhysX integration.
+**Character animation and GPU-parallel physics simulation in C++ and Python.**
 
-```bash
-pip install kangengine
+Process motion data, simulate robots, and visualize results in one engine.
+Scale from interactive 3D scenes to thousands of parallel environments for robot learning.
+
+:::{container} home-links
+
+- [Quickstart](guide/getting_started/index.md)
+- [Installation](guide/getting_started/INSTALLATION.md)
+- [API Reference](api/index.md)
+
+:::
+
+## Examples
+
+```{raw} html
+<div data-ke-example></div>
 ```
 
-Start with [Installation](guide/getting_started/INSTALLATION.md) for supported
-platforms, then run [Hello App](guide/getting_started/HELLO_APP.md).
-Explore [KELab benchmarks](guide/KELAB_BENCHMARKS.md) for GPU simulation
-throughput and measurement details.
+## Install and run
 
-| Character Animation | Simulation | Rendering |
-|:---:|:---:|:---:|
-| ![Character animation](../images/Character_animation.png) | ![Parallel simulation](../images/KELAB/demo2.png) | ![KangEngine rendering](../images/Rendering.webp) |
+- Python 3.12
+- macOS 26+ (Apple Silicon)
+- Ubuntu 24.04 (x86-64, NVIDIA GPU, driver 580+)
+- Graphics: WebGPU (default), OpenGL
+
+If your version is missing from [PyPI](https://pypi.org/project/kangengine/#files),
+[install from source](guide/getting_started/INSTALLATION.md#development-installation).
+
+```bash
+python -m pip install kangengine==0.5.0
+```
+
+Run [Hello App](guide/getting_started/HELLO_APP.md) with `python hello_app.py`.
+
+[Platform support](guide/getting_started/SUPPORT.md) ·
+[Verify installation](guide/getting_started/VERIFY_INSTALLATION.md)
 
 ## Overview
 
-Use motion processing, physics simulation, and rendering independently, or
-combine them in an application. KELab builds robot-learning tasks on KangEngine.
+Use motion processing, physics simulation, and rendering together or independently.
+See [KELab benchmarks](guide/KELAB_BENCHMARKS.md) for GPU simulation throughput.
 
 ```{raw} html
 :file: ../images/architecture/overview-light.svg
@@ -30,24 +52,28 @@ combine them in an application. KELab builds robot-learning tasks on KangEngine.
 ```
 
 ```{toctree}
+:maxdepth: 1
+:caption: Getting Started
+
+guide/getting_started/INSTALLATION
+guide/getting_started/index
+examples/index
+```
+
+```{toctree}
 :maxdepth: 2
-:caption: Documentation
 
 guide/index
-guide/integrations/INDEX
 guide/tools/INDEX
+guide/integrations/INDEX
 ```
 
 ```{toctree}
-:maxdepth: 2
-:caption: API Reference
+:maxdepth: 1
+:caption: Reference
 
+guide/API_OVERVIEW
 api/index
-```
-
-```{toctree}
-:maxdepth: 2
-:caption: Examples
-
-examples/index
+guide/troubleshooting/INDEX
+guide/CHANGELOG
 ```

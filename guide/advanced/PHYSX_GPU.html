@@ -3,7 +3,7 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Changelog" href="../CHANGELOG.html"><link rel="prev" title="Custom Graphics Pipelines" href="CUSTOM_GRAPHICS_PIPELINES.html">
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Tools" href="../tools/INDEX.html"><link rel="prev" title="Custom Graphics Pipelines" href="CUSTOM_GRAPHICS_PIPELINES.html">
         <link rel="canonical" href="https://gudegi.github.io/KangEngine/guide/advanced/PHYSX_GPU.html">
         <link rel="prefetch" href="../../_static/logo.svg" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.svg" as="image">
@@ -14,9 +14,10 @@
 
 <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx_autodoc_typehints.css?v=057ac668" />
     <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
-    <link rel="stylesheet" type="text/css" href="../../_static/kangengine.css?v=dc8d0e23" />
+    <link rel="stylesheet" type="text/css" href="../../_static/kangengine.css?v=39096edf" />
     
     
 
@@ -42,6 +43,9 @@
     }
   }
 </style>
+
+<link rel="stylesheet" href="../../_static/ke-versions.css">
+
 
 
 </head>
@@ -190,7 +194,8 @@
   <aside class="sidebar-drawer">
     <div class="sidebar-container">
       
-      <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
+<div class="sidebar-sticky">
+  <a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
     <img class="sidebar-logo only-light" src="../../_static/logo.svg" alt="Light Logo"/>
     <img class="sidebar-logo only-dark" src="../../_static/logo-dark.svg" alt="Dark Logo"/>
@@ -203,28 +208,34 @@
   <input type="hidden" name="area" value="default">
 </form>
 <div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
-  <p class="caption" role="heading"><span class="caption-text">Documentation</span></p>
-<ul class="current">
-<li class="toctree-l1 current has-children"><a class="reference internal" href="../index.html">User Guide</a><input aria-label="Toggle navigation of User Guide" checked="" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
-<li class="toctree-l2"><a class="reference internal" href="../API_OVERVIEW.html">API Overview</a></li>
-<li class="toctree-l2 has-children"><a class="reference internal" href="../getting_started/index.html">Getting Started</a><input aria-label="Toggle navigation of Getting Started" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l3"><a class="reference internal" href="../getting_started/INSTALLATION.html">Installation</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../getting_started/VERIFY_INSTALLATION.html">Verify Installation</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../getting_started/HELLO_APP.html">Hello App</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../getting_started/FIRST_SCENE.html">First Scene</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../getting_started/FIRST_SIMULATION.html">First Simulation</a></li>
+  <p class="caption" role="heading"><span class="caption-text">Getting Started</span></p>
+<ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../getting_started/INSTALLATION.html">Installation</a><input aria-label="Toggle navigation of Installation" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../getting_started/SUPPORT.html">Platform and feature support</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../getting_started/VERIFY_INSTALLATION.html">Verify Installation</a></li>
 </ul>
 </li>
-<li class="toctree-l2 has-children"><a class="reference internal" href="../scene_rendering/INDEX.html">Scene and Rendering</a><input aria-label="Toggle navigation of Scene and Rendering" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../getting_started/index.html">Quickstart</a><input aria-label="Toggle navigation of Quickstart" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../getting_started/HELLO_APP.html">Hello App</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../getting_started/FIRST_SCENE.html">First Scene</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../getting_started/FIRST_SIMULATION.html">First Simulation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../examples/index.html">Examples</a></li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current has-children"><a class="reference internal" href="../index.html">User Guide</a><input aria-label="Toggle navigation of User Guide" checked="" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l2 has-children"><a class="reference internal" href="../scene_rendering/INDEX.html">Scene and Rendering</a><input aria-label="Toggle navigation of Scene and Rendering" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../scene_rendering/MATERIALS_TEXTURES.html">Materials and Textures</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../scene_rendering/LIGHTING.html">Scene Lighting</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../scene_rendering/LOAD_ASSETS.html">Load Assets</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../scene_rendering/CAMERA_VIEWER.html">Camera and Viewer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../scene_rendering/BROWSER_SCENE.html">Render a Scene in the Browser</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../scene_rendering/VIDEO_RECORDING.html">Video Recording</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../scene_rendering/DEBUG_VISUALIZATION.html">Debug Visualization and Text Rendering</a></li>
 </ul>
 </li>
-<li class="toctree-l2 has-children"><a class="reference internal" href="../simulation/INDEX.html">Simulation</a><input aria-label="Toggle navigation of Simulation" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../simulation/INDEX.html">Simulation</a><input aria-label="Toggle navigation of Simulation" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../simulation/RIGID_BODIES.html">Rigid Bodies</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../simulation/STATE_AND_RESET.html">State and Reset</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../simulation/COLLISION_SHAPES.html">Collision Shapes</a></li>
@@ -242,7 +253,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../simulation/RUN_MODES.html">Simulation Run Modes</a></li>
 </ul>
 </li>
-<li class="toctree-l2 has-children"><a class="reference internal" href="../animation/INDEX.html">Animation</a><input aria-label="Toggle navigation of Animation" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../animation/INDEX.html">Animation</a><input aria-label="Toggle navigation of Animation" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../animation/LOAD_MOTION.html">Load and Play Motion</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../animation/ARTICULATION_MOTION.html">Articulation Motion</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../animation/VISUALS.html">Pose Visualization</a></li>
@@ -252,11 +263,11 @@
 <li class="toctree-l3"><a class="reference internal" href="../animation/SMPL.html">SMPL Models</a></li>
 </ul>
 </li>
-<li class="toctree-l2 has-children"><a class="reference internal" href="../utils/INDEX.html">Utilities</a><input aria-label="Toggle navigation of Utilities" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../utils/INDEX.html">Utilities</a><input aria-label="Toggle navigation of Utilities" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../utils/BATCH_FSM.html">Batch Finite State Machine</a></li>
 </ul>
 </li>
-<li class="toctree-l2 current has-children"><a class="reference internal" href="INDEX.html">Advanced Topics</a><input aria-label="Toggle navigation of Advanced Topics" checked="" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l2 current has-children"><a class="reference internal" href="INDEX.html">Advanced Topics</a><input aria-label="Toggle navigation of Advanced Topics" checked="" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
 <li class="toctree-l3"><a class="reference internal" href="BUILD_FROM_SOURCE.html">Build Guide</a></li>
 <li class="toctree-l3"><a class="reference internal" href="WEBGPU.html">WebGPU</a></li>
 <li class="toctree-l3"><a class="reference internal" href="RUNTIME_ARCHITECTURE.html">Runtime Architecture</a></li>
@@ -264,18 +275,37 @@
 <li class="toctree-l3 current current-page"><a class="current reference internal" href="#">PhysX GPU Simulation</a></li>
 </ul>
 </li>
-<li class="toctree-l2"><a class="reference internal" href="../CHANGELOG.html">Changelog</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../integrations/INDEX.html">Integrations</a><input aria-label="Toggle navigation of Integrations" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2 has-children"><a class="reference internal" href="../KELAB.html">KELab</a><input aria-label="Toggle navigation of KELab" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../tools/INDEX.html">Tools</a><input aria-label="Toggle navigation of Tools" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../tools/SCENE_EDITOR.html">Scene Editor</a><input aria-label="Toggle navigation of Scene Editor" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/PROJECTS.html">Projects and exports</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/SCENE_EDITING.html">Scene editing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/PHYSICS_PREVIEW.html">Physics preview</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/MOTION_VIEWER.html">Motion viewer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/TIMELINE.html">Timeline keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/GRAPH_EDITOR.html">Graph Editor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/MOTION_EDITING.html">Motion editing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/OUTPUT.html">Render output</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools/editor/SHORTCUTS.html">Workspaces and shortcuts</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../tools/EDITOR_ADDONS.html">Editor add-ons</a><input aria-label="Toggle navigation of Editor add-ons" class="toctree-checkbox" id="toctree-checkbox-11" name="toctree-checkbox-11" role="switch" type="checkbox"/><label for="toctree-checkbox-11"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../tools/EDITOR_PROJECT_DATA.html">Save add-on data in an editor project</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../tools/CONVEX_DECOMPOSITION.html">Convex Decomposition</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../integrations/INDEX.html">Integrations</a><input aria-label="Toggle navigation of Integrations" class="toctree-checkbox" id="toctree-checkbox-12" name="toctree-checkbox-12" role="switch" type="checkbox"/><label for="toctree-checkbox-12"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../KELAB.html">KELab</a><input aria-label="Toggle navigation of KELab" class="toctree-checkbox" id="toctree-checkbox-13" name="toctree-checkbox-13" role="switch" type="checkbox"/><label for="toctree-checkbox-13"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../KELAB_BENCHMARKS.html">Performance Benchmarks</a></li>
 </ul>
 </li>
 <li class="toctree-l2"><a class="reference internal" href="../NEWTON.html">Newton Viewer</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../MIMICKIT.html">RL With MimicKit</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../OVRTX.html">OVRTX Renderer</a></li>
-<li class="toctree-l2 has-children"><a class="reference internal" href="../integrations/MCP.html">MCP</a><input aria-label="Toggle navigation of MCP" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../integrations/MCP.html">MCP</a><input aria-label="Toggle navigation of MCP" class="toctree-checkbox" id="toctree-checkbox-14" name="toctree-checkbox-14" role="switch" type="checkbox"/><label for="toctree-checkbox-14"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../integrations/mcp/WORKFLOWS.html">Scene editing, capture and recording</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../integrations/mcp/REFERENCE.html">MCP tool reference</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../integrations/mcp/SCENARIOS.html">Optional MCP scenario jobs</a></li>
@@ -283,17 +313,15 @@
 </li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../tools/INDEX.html">Tools</a><input aria-label="Toggle navigation of Tools" class="toctree-checkbox" id="toctree-checkbox-11" name="toctree-checkbox-11" role="switch" type="checkbox"/><label for="toctree-checkbox-11"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../tools/CONVEX_DECOMPOSITION.html">Convex Decomposition</a></li>
 </ul>
-</li>
-</ul>
-<p class="caption" role="heading"><span class="caption-text">API Reference</span></p>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
 <ul>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../../api/index.html">API Reference</a><input aria-label="Toggle navigation of API Reference" class="toctree-checkbox" id="toctree-checkbox-12" name="toctree-checkbox-12" role="switch" type="checkbox"/><label for="toctree-checkbox-12"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1"><a class="reference internal" href="../API_OVERVIEW.html">API Overview</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../api/index.html">API Reference</a><input aria-label="Toggle navigation of API Reference" class="toctree-checkbox" id="toctree-checkbox-15" name="toctree-checkbox-15" role="switch" type="checkbox"/><label for="toctree-checkbox-15"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../../api/python.html">kangengine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/scene.html">ke.scene</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/geometry.html">ke.geometry</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/tasks.html">ke.tasks</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/asset.html">ke.asset</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/animation.html">ke.animation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/exports.html">ke.exports</a></li>
@@ -305,19 +333,46 @@
 <li class="toctree-l2"><a class="reference internal" href="../../api/terrain.html">ke.terrain</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/visual.html">ke.visual</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/utils.html">ke.utils</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/app_controls.html">Window, input and playback</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/adapters.html">Simulation and retargeting adapters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/motion_data.html">Motion data and conversion</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/native_physics.html">Native physics and simulation buffers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/coordinates.html">Rotation and joint mapping helpers</a></li>
 </ul>
 </li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../troubleshooting/INDEX.html">Troubleshooting</a><input aria-label="Toggle navigation of Troubleshooting" class="toctree-checkbox" id="toctree-checkbox-16" name="toctree-checkbox-16" role="switch" type="checkbox"/><label for="toctree-checkbox-16"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../troubleshooting/NO_MATCHING_DISTRIBUTION.html">No matching distribution</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../troubleshooting/BLANK_VIEWPORT.html">Blank viewport</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../troubleshooting/FBX_SCALE.html">FBX scale</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../troubleshooting/RESET_POSITION.html">Reset position</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../troubleshooting/EDITOR_RECOVERY.html">Gizmo is disabled</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../troubleshooting/BROWSER_DEMO.html">Browser demo does not start</a></li>
 </ul>
-<p class="caption" role="heading"><span class="caption-text">Examples</span></p>
-<ul>
-<li class="toctree-l1"><a class="reference internal" href="../../examples/index.html">Examples</a></li>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../CHANGELOG.html">Changelog</a></li>
 </ul>
 
 </div>
 </div>
 
-      </div>
-      
+  <details class="ke-version" data-path="guide/advanced/PHYSX_GPU.html" data-root="../../index.html">
+    <summary>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+        <path d="M3 3h9l10 10-9 9L3 12Z"/>
+        <circle cx="8" cy="8" r="1.4"/>
+      </svg>
+      <span class="visually-hidden">Documentation version</span>
+      <strong>v0.5.0</strong>
+      <span class="ke-version-channel">Stable</span>
+    </summary>
+    <div class="ke-version-panel">
+      <nav id="ke-versions" aria-label="Other documentation versions"></nav>
+      <div class="ke-version-source">Current source · 0.5.0<br>43286ceba1fe + local changes</div>
+    </div>
+  </details>
+</div>
+<script src="../../_static/ke-versions.js" defer></script>
+
     </div>
   </aside>
   <div class="main">
@@ -366,17 +421,40 @@
           </label>
         </div>
         <article role="main" id="furo-main-content">
-          <section id="physx-gpu-simulation">
+          
+
+
+
+
+
+
+<section id="physx-gpu-simulation">
 <h1>PhysX GPU Simulation<a class="headerlink" href="#physx-gpu-simulation" title="Link to this heading">¶</a></h1>
-<p>This guide describes the Linux/NVIDIA GPU contract for
-<code class="docutils literal notranslate"><span class="pre">ke.sim.KangSimWorld</span></code>. Start with <a class="reference internal" href="../simulation/INDEX.html"><span class="std std-doc">Simulation</span></a> for the
-normal CPU/GPU workflow. Use this page when working with Torch CUDA tensors,
-GPU contact sensors, or CUDA/OpenGL visualization.</p>
-<p>Build requirements, including PhysX 5.8 and CUDA 13 compatibility, are in
-<a class="reference internal" href="BUILD_FROM_SOURCE.html"><span class="std std-doc">Build from Source</span></a>.</p>
+<p><strong>Related API</strong> · <a class="reference internal" href="../../api/simulation.html#kangengine.sim.KangSimWorld.init_gpu_system" title="kangengine.sim.KangSimWorld.init_gpu_system"><code class="xref py py-obj docutils literal notranslate"><span class="pre">world.init_gpu_system</span></code></a></p>
+<p>Use GPU PhysX with <code class="docutils literal notranslate"><span class="pre">ke.sim.KangSimWorld</span></code> on Linux/NVIDIA for Torch CUDA
+tensors, GPU contact sensors, and visualization on OpenGL and WebGPU.
+For general CPU and GPU workflows, see <a class="reference internal" href="../simulation/INDEX.html"><span class="std std-doc">Simulation</span></a>.</p>
+<p>Check <a class="reference internal" href="BUILD_FROM_SOURCE.html"><span class="std std-doc">PhysX 5.8 and CUDA 13 compatibility</span></a> before building.</p>
+<section id="check-one-gpu-row">
+<h2>Check one GPU row<a class="headerlink" href="#check-one-gpu-row" title="Link to this heading">¶</a></h2>
+<p>From the repository root, test the bundled fixed-base KW5 robot with
+a CUDA PhysX source build and CUDA-enabled Torch.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>python/examples/smoke/sim/kangsimworld_gpu_articulation_control_smoke.py
+</pre></div>
+</div>
+<p>Check that POS echoes the target and explicit PD produces finite,
+changing joint samples.</p>
+<ul class="simple">
+<li><p>After each <code class="docutils literal notranslate"><span class="pre">refresh=False</span></code> step, fetch the position mirror. Select the articulation row’s first <code class="docutils literal notranslate"><span class="pre">num_dofs</span></code> entries for a CUDA vector <code class="docutils literal notranslate"><span class="pre">[D]</span></code>.</p></li>
+<li><p>On another stream, wait for <code class="docutils literal notranslate"><span class="pre">ready_event_handle</span></code> before reading.</p></li>
+<li><p>For a snapshot, clone before the next write and keep the producer alive until copying finishes. The test copies a sample for reporting.</p></li>
+</ul>
+<p>If the values do not change, check the row, fetch time, stream and
+<a class="reference internal" href="../troubleshooting/RESET_POSITION.html#gpu-gains-have-the-wrong-shape"><span class="std std-ref">gain shape</span></a>.
+A CPU-only run cannot verify the device path.</p>
+</section>
 <section id="at-a-glance">
 <h2>At a glance<a class="headerlink" href="#at-a-glance" title="Link to this heading">¶</a></h2>
-<p>The important differences from CPU simulation are:</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -408,7 +486,7 @@ GPU contact sensors, or CUDA/OpenGL visualization.</p>
 </tr>
 <tr class="row-odd"><td><p>Renderer sync</p></td>
 <td><p>SceneGraph or CPU <code class="docutils literal notranslate"><span class="pre">ExternalBuffer</span></code></p></td>
-<td><p>CUDA/OpenGL <code class="docutils literal notranslate"><span class="pre">ExternalBuffer</span></code> interop</p></td>
+<td><p>Automatic with <code class="docutils literal notranslate"><span class="pre">SimWorldVisualizer.sync()</span></code></p></td>
 </tr>
 </tbody>
 </table>
@@ -421,8 +499,7 @@ GPU contact sensors, or CUDA/OpenGL visualization.</p>
 <span class="n">body_pos</span> <span class="o">=</span> <span class="n">world</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">gpu</span><span class="o">.</span><span class="n">get_body_pos</span><span class="p">(</span><span class="n">obj_id</span><span class="p">,</span> <span class="n">fetch</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
 </pre></div>
 </div>
-<p>Use <code class="docutils literal notranslate"><span class="pre">world.step(refresh=True)</span></code> when convenient CPU snapshots are more important
-than avoiding GPU readback.</p>
+<p>Use <code class="docutils literal notranslate"><span class="pre">world.step(refresh=True)</span></code> for a CPU snapshot with GPU readback.</p>
 </section>
 <section id="initialization-and-device-rules">
 <h2>Initialization and device rules<a class="headerlink" href="#initialization-and-device-rules" title="Link to this heading">¶</a></h2>
@@ -434,27 +511,18 @@ articulation, and before using <code class="docutils literal notranslate"><span 
 <span class="n">world</span><span class="o">.</span><span class="n">init_gpu_system</span><span class="p">()</span>
 </pre></div>
 </div>
-<p>Required rules:</p>
 <ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">world.init_gpu_system()</span></code> establishes the PhysX CUDA context and caches GPU
-row mappings.</p></li>
-<li><p>Adding simulation objects after initialization is rejected because it would
-invalidate those mappings.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">init_gpu_system(cuda_device_id=None)</span></code> uses the ordinal in <code class="docutils literal notranslate"><span class="pre">sim_device</span></code>;
-<code class="docutils literal notranslate"><span class="pre">&quot;cuda&quot;</span></code> selects device 0.</p></li>
-<li><p>PhysX buffers, Torch tensors, and renderer interop buffers must use the same
-CUDA device.</p></li>
-<li><p>CUDA tensors accepted by setters must be contiguous <code class="docutils literal notranslate"><span class="pre">torch.float32</span></code> tensors.</p></li>
-<li><p>A CUDA tensor passed to a CPU world, or before GPU initialization, is rejected
-instead of being silently downloaded.</p></li>
+<li><p>Initialization creates the PhysX CUDA context and caches row mappings. Adding objects afterward is rejected.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">init_gpu_system(cuda_device_id=None)</span></code> follows <code class="docutils literal notranslate"><span class="pre">sim_device</span></code>. <code class="docutils literal notranslate"><span class="pre">&quot;cuda&quot;</span></code> selects device 0.</p></li>
+<li><p>Keep PhysX buffers, Torch tensors, and renderer interop buffers on the same CUDA device.</p></li>
+<li><p>Setters require contiguous <code class="docutils literal notranslate"><span class="pre">torch.float32</span></code> CUDA tensors. CPU worlds and uninitialized GPU worlds reject CUDA inputs without downloading them.</p></li>
 </ul>
 </section>
 <section id="reading-simulation-state">
 <h2>Reading simulation state<a class="headerlink" href="#reading-simulation-state" title="Link to this heading">¶</a></h2>
 <section id="cpu-snapshot">
 <h3>CPU snapshot<a class="headerlink" href="#cpu-snapshot" title="Link to this heading">¶</a></h3>
-<p><code class="docutils literal notranslate"><span class="pre">world.state</span></code> remains the common CPU/GPU API, but in GPU simulation it is an
-explicit CPU/Torch snapshot:</p>
+<p>On GPU, <code class="docutils literal notranslate"><span class="pre">world.state</span></code> holds an explicit CPU/Torch snapshot.</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">state</span> <span class="o">=</span> <span class="n">world</span><span class="o">.</span><span class="n">step</span><span class="p">(</span><span class="n">refresh</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 <span class="n">root_pos</span> <span class="o">=</span> <span class="n">world</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">get_root_pos</span><span class="p">(</span><span class="n">obj_id</span><span class="p">)</span>
 </pre></div>
@@ -561,12 +629,12 @@ tensor is converted to a cached CUDA logical-row index view.</p>
 </tbody>
 </table>
 </div>
-<p><code class="docutils literal notranslate"><span class="pre">root_state</span></code> has shape <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">13)</span></code>, <code class="docutils literal notranslate"><span class="pre">rigid_data</span></code> has shape <code class="docutils literal notranslate"><span class="pre">(rigid_count,</span> <span class="pre">13)</span></code>,
-and <code class="docutils literal notranslate"><span class="pre">articulation_link_data</span></code> has shape <code class="docutils literal notranslate"><span class="pre">(articulation_count,</span> <span class="pre">max_links,</span> <span class="pre">13)</span></code>.
-Only each articulation’s actual links are valid; padded entries are not state.
-<code class="docutils literal notranslate"><span class="pre">fetch_rigid_data()</span></code> refreshes the whole rigid row. Articulation pose and velocity
-require <code class="docutils literal notranslate"><span class="pre">fetch_articulation_link_pose()</span></code> and <code class="docutils literal notranslate"><span class="pre">fetch_articulation_link_vel()</span></code>
-respectively. Accessing a raw view does not itself fetch fresh data.</p>
+<p>Reading a raw view never triggers a fetch.</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">root_state</span></code> has shape <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">13)</span></code>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">rigid_data</span></code> has shape <code class="docutils literal notranslate"><span class="pre">(rigid_count,</span> <span class="pre">13)</span></code>. <code class="docutils literal notranslate"><span class="pre">fetch_rigid_data()</span></code> updates the whole row.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">articulation_link_data</span></code> has shape <code class="docutils literal notranslate"><span class="pre">(articulation_count,</span> <span class="pre">max_links,</span> <span class="pre">13)</span></code>. Fetch poses with <code class="docutils literal notranslate"><span class="pre">fetch_articulation_link_pose()</span></code> and velocities with <code class="docutils literal notranslate"><span class="pre">fetch_articulation_link_vel()</span></code>. Ignore padded links.</p></li>
+</ul>
 <details>
 <summary>How high-level state maps to PhysX GPU buffers</summary>
 <p>Rigid root state is lowered as:</p>
@@ -666,12 +734,12 @@ lazily on the first fetch.</p>
 <span class="p">)</span>
 </pre></div>
 </div>
-<p>These buffers are allocated lazily on their first compute call. Merely enabling
-the GPU physics system does not allocate them or add work to <code class="docutils literal notranslate"><span class="pre">world.step()</span></code>.
-Repeated <code class="docutils literal notranslate"><span class="pre">compute=True</span></code> reads in the same articulation-dynamics generation reuse
-the computed result. A physics step or GPU state reset invalidates that cache;
-the next read dispatches PhysX again. Passing <code class="docutils literal notranslate"><span class="pre">compute=False</span></code> always returns the
-last computed buffer without dispatching a new PhysX operation.</p>
+<p>The first compute call allocates the buffers. Enabling GPU physics alone
+adds no allocation for these buffers or work to <code class="docutils literal notranslate"><span class="pre">world.step()</span></code>.</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">compute=True</span></code> reuses results until a physics step or GPU state reset. The next read recomputes them.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">compute=False</span></code> returns the last buffer without dispatching PhysX.</p></li>
+</ul>
 <p>PhysX returns one fixed-capacity packed block per articulation. Use:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">rows</span><span class="p">,</span> <span class="n">dofs</span> <span class="o">=</span> <span class="n">world</span><span class="o">.</span><span class="n">get_gpu_articulation_dynamics_shape</span><span class="p">(</span><span class="n">articulation_row</span><span class="p">)</span>
 <span class="n">j0</span> <span class="o">=</span> <span class="n">jacobian</span><span class="p">[</span><span class="n">articulation_row</span><span class="p">,</span> <span class="p">:</span> <span class="n">rows</span> <span class="o">*</span> <span class="n">dofs</span><span class="p">]</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">rows</span><span class="p">,</span> <span class="n">dofs</span><span class="p">)</span>
@@ -718,21 +786,25 @@ the external wrench should stop.</p>
 <section id="contacts-and-sensors">
 <h2>Contacts and sensors<a class="headerlink" href="#contacts-and-sensors" title="Link to this heading">¶</a></h2>
 <p>Create sensors from rigid or articulation views:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">sensor</span> <span class="o">=</span> <span class="n">rigid</span><span class="o">.</span><span class="n">add_contact_sensor</span><span class="p">(</span><span class="n">body_ids</span><span class="o">=</span><span class="n">body_ids</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">&quot;feet&quot;</span><span class="p">)</span>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">sensor</span><span class="p">:</span> <span class="n">ke</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">ContactSensor</span> <span class="o">=</span> <span class="n">rigid</span><span class="o">.</span><span class="n">add_contact_sensor</span><span class="p">(</span>
+    <span class="n">body_ids</span><span class="o">=</span><span class="n">body_ids</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">&quot;feet&quot;</span>
+<span class="p">)</span>
 </pre></div>
 </div>
 <p>After each step, <code class="docutils literal notranslate"><span class="pre">ContactSensor</span></code> provides CUDA tensors:</p>
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">contact_count[env,</span> <span class="pre">body]</span></code></p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">in_contact[env,</span> <span class="pre">body]</span></code></p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">net_impulse[env,</span> <span class="pre">body,</span> <span class="pre">xyz]</span></code></p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">net_force</span></code>, computed as <code class="docutils literal notranslate"><span class="pre">net_impulse</span> <span class="pre">/</span> <span class="pre">world.sim_dt</span></code></p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">normal_impulse[env,</span> <span class="pre">body,</span> <span class="pre">xyz]</span></code> and <code class="docutils literal notranslate"><span class="pre">friction_impulse[env,</span> <span class="pre">body,</span> <span class="pre">xyz]</span></code> in N s</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">net_impulse</span></code>, the sum of both impulse vectors</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">net_force</span></code>, computed as <code class="docutils literal notranslate"><span class="pre">net_impulse</span> <span class="pre">/</span> <span class="pre">world.sim_dt</span></code> in N</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">data.normal_force</span></code>, <code class="docutils literal notranslate"><span class="pre">data.friction_force</span></code>, <code class="docutils literal notranslate"><span class="pre">data.total_impulse</span></code> and <code class="docutils literal notranslate"><span class="pre">data.total_force</span></code>
+in world XYZ, as described in <a class="reference internal" href="../simulation/CONTACT_SENSORS.html"><span class="std std-doc">Contact Sensors</span></a></p></li>
 </ul>
-<p><code class="docutils literal notranslate"><span class="pre">add_force_sensor(...)</span></code> returns a <code class="docutils literal notranslate"><span class="pre">ForceSensor</span></code> with <code class="docutils literal notranslate"><span class="pre">force</span></code> and <code class="docutils literal notranslate"><span class="pre">impulse</span></code>
-aliases. These are normal-force sensors, not six-axis wrench sensors.</p>
-<p>All sensors share one raw PhysX contact fetch per step and use world-owned
-packed CUDA storage. Aggregation does not create per-sensor Torch temporaries
-or synchronize through the CPU.</p>
+<p><code class="docutils literal notranslate"><span class="pre">add_contact_sensor()</span></code> includes friction by default. Read <code class="docutils literal notranslate"><span class="pre">data.normal_force</span></code> for the normal component. For force and torque at a joint, use a <a class="reference internal" href="../simulation/ARTICULATION.html#joint-wrench-sensors"><span class="std std-ref">joint wrench sensor</span></a>.</p>
+<p>The sensor allocates each total on first access and updates it in place on
+later steps and resets. Clone values you need to keep. Reading only the
+two raw components requires no total buffers.</p>
 <details>
 <summary>Raw contact buffers, layouts, and capacity</summary>
 <p>Raw access is available through:</p>
@@ -759,9 +831,10 @@ Their contact stream pointers are valid only until the next simulation step.</p>
 </pre></div>
 </div>
 <p>PhysX’s <code class="docutils literal notranslate"><span class="pre">contactForces</span></code> scalar is treated as normal impulse for the completed
-step. Net impulse uses <code class="docutils literal notranslate"><span class="pre">+normal</span> <span class="pre">*</span> <span class="pre">impulse</span></code> for actor 0 and the opposite sign for
-actor 1. Tangential friction impulse is not included, so this is not a complete
-contact wrench.</p>
+step. Normal impulse uses <code class="docutils literal notranslate"><span class="pre">+normal</span> <span class="pre">*</span> <span class="pre">impulse</span></code> for actor 0 and the opposite sign for
+actor 1. By default the sensor sums friction anchors once per shape pair
+and adds the resulting force to the normal force for <code class="docutils literal notranslate"><span class="pre">net_force</span></code> and
+<code class="docutils literal notranslate"><span class="pre">data.total_force</span></code>. Raw contact points carry only the normal impulse.</p>
 <p>GPU contact mirrors have fixed capacity. Defaults are 65,536 pairs and 262,144
 points, controlled by <code class="docutils literal notranslate"><span class="pre">GpuPhysicsConfig.max_contact_pairs</span></code> and
 <code class="docutils literal notranslate"><span class="pre">max_contact_points</span></code>. Increase them before initialization for dense workloads.</p>
@@ -769,55 +842,43 @@ points, controlled by <code class="docutils literal notranslate"><span class="pr
 </section>
 <section id="gpu-visualization">
 <h2>GPU visualization<a class="headerlink" href="#gpu-visualization" title="Link to this heading">¶</a></h2>
-<p>Enable the GPU visualization backend through <code class="docutils literal notranslate"><span class="pre">SimWorldVisualizer.add(...)</span></code>.
-For each visual batch it:</p>
-<ol class="arabic simple">
-<li><p>Fetches the required PhysX GPU mirror.</p></li>
-<li><p>Maps the renderer transform buffers.</p></li>
-<li><p>Runs CUDA gather/conversion kernels.</p></li>
-<li><p>Unmaps once before drawing.</p></li>
-</ol>
-<p>The path does not read transforms through the CPU, recreate
-<code class="docutils literal notranslate"><span class="pre">ExternalBufferDesc</span></code> every frame, or allocate an intermediate Torch Mat4
-tensor.</p>
-<details>
-<summary>CUDA/OpenGL and articulation link-order details</summary>
-<p>The OpenGL backend maps all link VBOs for an articulation batch in one CUDA
-interop transaction. It runs a fused link-major transform kernel and unmaps the
-resources before draw; mapped CUDA pointers are never retained afterward.</p>
-<p>PhysX Direct GPU link blocks use breadth-first indices from
-<code class="docutils literal notranslate"><span class="pre">PxArticulationLink::getLinkIndex()</span></code>. These may differ from MJCF or
-<code class="docutils literal notranslate"><span class="pre">ArticulationVisual</span></code> body order. The visual backend therefore applies an
-explicit visual-link to PhysX-link permutation. Directly indexing the GPU block
-with a visual body id is incorrect for branched articulations.</p>
-</details>
+<p>Register each rigid body or articulation batch with <code class="docutils literal notranslate"><span class="pre">SimWorldVisualizer.add()</span></code>.
+Call <code class="docutils literal notranslate"><span class="pre">visualizer.sync()</span></code> after stepping or resetting the simulation and before
+drawing the viewport or capturing cameras. You can keep <code class="docutils literal notranslate"><span class="pre">refresh=False</span></code>.</p>
+<p>Large batches use mapped OpenGL buffers or a shared Vulkan texture on WebGPU.
+Small batches and devices without compatible GPU sharing copy display
+transforms through the CPU. Simulation state, controls and resets stay on the GPU.</p>
+<p>If you read raw PhysX link data yourself, use PhysX link indices. On branched
+articulations, these can differ from the body order in the MJCF file.</p>
 </section>
-<section id="examples-and-validation">
-<h2>Examples and validation<a class="headerlink" href="#examples-and-validation" title="Link to this heading">¶</a></h2>
-<ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">python/examples/sim_gpu_root_state_batch.py</span></code>: high-level batched root state</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">python/examples/sim_gpu_mixed_batch.py</span></code>: Torch CUDA articulation control</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">python/examples/smoke/physics/physics_gpu_system_smoke.py</span></code>: low-level buffer contract</p></li>
-</ul>
-<p>Run the GPU validation suites:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>make<span class="w"> </span>validate_physx_gpu
-make<span class="w"> </span>validate_physx_gpu_cpp
+<section id="examples">
+<span id="examples-and-validation"></span><h2>Examples<a class="headerlink" href="#examples" title="Link to this heading">¶</a></h2>
+<p>Run a headless example that resets selected rigid bodies and reads their
+states as Torch CUDA tensors.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>python/examples/sim_gpu_root_state_batch.py
+</pre></div>
+</div>
+<p>The mixed example shows rigid bodies and articulated robots in the same viewer.
+Press Enter to play or pause.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>python/examples/sim_gpu_mixed_batch.py<span class="w"> </span>--viewer
 </pre></div>
 </div>
 </section>
 </section>
+
+
 
         </article>
       </div>
       <footer>
         
         <div class="related-pages">
-          <a class="next-page" href="../CHANGELOG.html">
+          <a class="next-page" href="../tools/INDEX.html">
               <div class="page-info">
                 <div class="context">
                   <span>Next</span>
                 </div>
-                <div class="title">Changelog</div>
+                <div class="title">Tools</div>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>
@@ -863,6 +924,7 @@ make<span class="w"> </span>validate_physx_gpu_cpp
           <div class="toc-tree">
             <ul>
 <li><a class="reference internal" href="#">PhysX GPU Simulation</a><ul>
+<li><a class="reference internal" href="#check-one-gpu-row">Check one GPU row</a></li>
 <li><a class="reference internal" href="#at-a-glance">At a glance</a></li>
 <li><a class="reference internal" href="#initialization-and-device-rules">Initialization and device rules</a></li>
 <li><a class="reference internal" href="#reading-simulation-state">Reading simulation state</a><ul>
@@ -879,7 +941,7 @@ make<span class="w"> </span>validate_physx_gpu_cpp
 </li>
 <li><a class="reference internal" href="#contacts-and-sensors">Contacts and sensors</a></li>
 <li><a class="reference internal" href="#gpu-visualization">GPU visualization</a></li>
-<li><a class="reference internal" href="#examples-and-validation">Examples and validation</a></li>
+<li><a class="reference internal" href="#examples">Examples</a></li>
 </ul>
 </li>
 </ul>
@@ -891,12 +953,13 @@ make<span class="w"> </span>validate_physx_gpu_cpp
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=5929fcd5"></script>
+</div><script src="../../_static/documentation_options.js?v=1dd76d02"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>
     <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
     <script src="../../_static/copybutton.js?v=fd10adb8"></script>
-    <script src="../../_static/kangengine-toc.js?v=b26d853a"></script>
+    <script src="../../_static/kangengine-toc.js?v=f080c76b"></script>
+    <script src="../../_static/reset-reads.js?v=8d71b102"></script>
     </body>
 </html>

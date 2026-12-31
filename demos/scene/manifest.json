@@ -1,0 +1,122 @@
+{
+  "LICENSE": {
+    "bytes": 1063,
+    "sha256": "f7c4ff20c079a6b6e407f9d3bafc1c2a3265eb2c7616059b8ebc5345033e74fc"
+  },
+  "character.kwalk": {
+    "bytes": 46436,
+    "sha256": "4437370688a322c1fdf9f3c46d527f2d7d40d15be07e6e06a5b80b7031f78321"
+  },
+  "demo.kclip": {
+    "bytes": 331304,
+    "sha256": "c235c970f0de97560eebf8145a272206648702f0103f27a6cc3db01d0bbc9be3"
+  },
+  "gallery.json": {
+    "bytes": 8917,
+    "sha256": "b98f69394f50b0a840459aa11e42587f0b5da41f7c62419a9dbd9649485c4d28"
+  },
+  "hierarchy.kscene": {
+    "bytes": 2173,
+    "sha256": "920349d09c81958e5e27ff4c9977257f4632dd36c93192ea8c9b398e9c024a7c"
+  },
+  "index.html": {
+    "bytes": 6234,
+    "sha256": "d8cb04cfa581941fb0cc44216a399945f0cf5a128a99cfc8f76fd21ff46afbcc"
+  },
+  "kw.xml": {
+    "bytes": 14807,
+    "sha256": "1229e42b69614d982eb23157800291a1e91a335979508030fcae5469382bd812"
+  },
+  "licenses/FontAwesome/LICENSE.txt": {
+    "bytes": 7427,
+    "sha256": "20c6f40715a567c97b80f6944beb8bb325835cab47ea7dcab89ee3b8e077eced"
+  },
+  "licenses/IconFontCppHeaders/LICENSE": {
+    "bytes": 870,
+    "sha256": "8a0e8338ba1d9359adbbfe5ffb70d6423b169192d146dae12410adaff15aa67a"
+  },
+  "licenses/ImViewGuizmo/LICENSE": {
+    "bytes": 1070,
+    "sha256": "931a54f3a295a903b6a2cc68f5fe5720fb44dc55b51ab083fcfd8685de9a4bd2"
+  },
+  "licenses/Roboto/LICENSE.txt": {
+    "bytes": 11569,
+    "sha256": "f900393a759e2d3db78bae8f22d5fbf12c4d2559d6e7f6470a5db62405993a72"
+  },
+  "licenses/dawn/LICENSE": {
+    "bytes": 73944,
+    "sha256": "4248d4e33bd1f8430bd6aa39f7ebef41f03d82d11452d5336d8c246fa83ed416"
+  },
+  "licenses/eigen3/LICENSE": {
+    "bytes": 32154,
+    "sha256": "9af2ed6fee290d31684b61774741b985aa2505e246fc28eca403f407262daf77"
+  },
+  "licenses/emscripten/LICENSE": {
+    "bytes": 5093,
+    "sha256": "620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86"
+  },
+  "licenses/fmt/LICENSE": {
+    "bytes": 1431,
+    "sha256": "07580f2a3b35709ce703d523f447b242f6dfec7582a8c0df102c7fa2849375f8"
+  },
+  "licenses/glm/LICENSE": {
+    "bytes": 2865,
+    "sha256": "62d2d642c7d054d4fb4c9b42faad617d6c88fcd91e317f8035aa9f277cc159c3"
+  },
+  "licenses/godoFont/license.txt": {
+    "bytes": 846,
+    "sha256": "f59cf6d42d92d32a3da720129ffd44aaf77387cc0d417a69eeb2befe0e39e724"
+  },
+  "licenses/imgui/LICENSE.txt": {
+    "bytes": 1083,
+    "sha256": "c80c5789748d955c4a650562baa0d750494e2c7128c2ca66aaebe2e3c4e198bf"
+  },
+  "licenses/imguizmo/LICENSE": {
+    "bytes": 1083,
+    "sha256": "b957968be18bbc4fde7705cfcbda10bea1a71614e62361ace0473bb97dd0b700"
+  },
+  "licenses/mikktspace/LICENSE": {
+    "bytes": 8209,
+    "sha256": "17fc433894f24c73753d548086cc4d8c5c0379f4a6edfb98b5da243e4f0bc3d0"
+  },
+  "licenses/stb/LICENSE": {
+    "bytes": 2510,
+    "sha256": "bebfe904b14301657e4e5d655c811d51fd31b97c455b9cc2d8600d6bac6cff63"
+  },
+  "licenses/tinyobjloader/LICENSE": {
+    "bytes": 1902,
+    "sha256": "19e1b0242709694c6671369609544993a2dfcef8477f1aa19bd30de35ec58caa"
+  },
+  "licenses/tinyxml2/LICENSE": {
+    "bytes": 808,
+    "sha256": "9332252e9b9e46db8285d4a3f0bf25f139bf1dca6781b956d57f2302efca6432"
+  },
+  "licenses/ufbx/LICENSE": {
+    "bytes": 2631,
+    "sha256": "0dd48ebadf52273c736256325c8f078c03c8bb4facee22a4122de0ad3f615391"
+  },
+  "licenses/yaml-cpp/LICENSE": {
+    "bytes": 1061,
+    "sha256": "aa6fcc27be034e41e21dd832f9175bfe694a48491d9e14ff0fa278e19ad14f1b"
+  },
+  "lighting.kscene": {
+    "bytes": 7595,
+    "sha256": "2eee1bec0e7d28dec21a3010166fb11df03f65e8ec67fd29edc18b48f6dd5584"
+  },
+  "matching.kmm": {
+    "bytes": 1226860,
+    "sha256": "88f5851235cefcb5a0ad9681c4b7cf55da8703fa5cd6adbcfce57353cb94a096"
+  },
+  "materials.kscene": {
+    "bytes": 6820,
+    "sha256": "67415da94033899cc85eae8ee02a8fedebd13afb673db8e506ef035a5212c124"
+  },
+  "scene_viewer.js": {
+    "bytes": 154591,
+    "sha256": "b7c576e3c915480574b72e6c3208b342d85c84bac069fc58f80de166d7aa5afc"
+  },
+  "scene_viewer.wasm": {
+    "bytes": 3844785,
+    "sha256": "8db2e27a5a67f2d02a73b0749e51da390926f6c4c5d4fe6ed489fcb6e7cd1118"
+  }
+}

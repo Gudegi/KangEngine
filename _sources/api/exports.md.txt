@@ -1,8 +1,6 @@
 # ke.exports
 
-Export utilities for converting KangEngine's internal `SkeletonMotion`
-representation into common file formats. These lightweight serialization
-helpers can be used independently of interactive applications.
+Export `SkeletonMotion` to BVH without running an interactive app.
 
 ## BVH
 
@@ -13,7 +11,11 @@ channels. Joint names and hierarchy offsets come from the motion's
 ### `save_motion_bvh`
 
 ```{eval-rst}
-.. autofunction:: kangengine.exports.bvh.save_motion_bvh
+.. autofunction:: kangengine.exports.save_motion_bvh
+
+.. py:function:: kangengine.exports.bvh.save_motion_bvh(path, motion)
+
+   This implementation path refers to :func:`kangengine.exports.save_motion_bvh`.
 ```
 
 ```python

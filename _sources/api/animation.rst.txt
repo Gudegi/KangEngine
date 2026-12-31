@@ -19,6 +19,8 @@ API overview
 
    SkeletonTree
    SkeletonMotion
+   mirror_joint_pairs
+   mirror_motion
    SkeletonState
    Transform
    cpu_skin
@@ -39,6 +41,10 @@ API overview
 construct edited clips with ``SkeletonMotion.from_arrays()``. Batched FK,
 linear/angular velocity, and acceleration arrays are computed through its
 ``global_*`` and ``root_*`` methods.
+
+.. autofunction:: mirror_joint_pairs
+
+.. autofunction:: mirror_motion
 
 .. autoclass:: Transform
 
@@ -61,3 +67,97 @@ for a minimal example and runnable Newton viewers.
 
 .. autoclass:: MotionMatchingBatchController
    :members:
+
+
+Retarget files
+--------------
+
+Use the saved source profile to interpret file units and axes. Reuse a
+configuration only with the source joint hierarchy it was calibrated on.
+See :doc:`the retargeting guide <../guide/animation/RETARGETING>`.
+
+.. autoclass:: AngleRetargetProcessor
+   :members: process_motion, process_file, process_files
+   :undoc-members:
+
+.. autoclass:: IKRetargetProcessor
+   :members: load_source, process_file, process_files
+   :exclude-members: process_motion
+   :undoc-members:
+
+   .. method:: process_motion(motion, *, initial_state=None, contact_mask=None, detect_contacts=True, solver_config=None, progress_callback=None)
+
+      Solve a trajectory in memory using the target model and its coordinate
+      layout. The optional Pyroki adapter supplies the initial state and
+      solver settings. The returned ``PyrokiOfflineRetargetResult`` includes
+      the articulation motion and solver diagnostics. Use ``process_file``
+      to write an NPZ.
+
+Motion data, matching and contact detection
+-------------------------------------------
+
+.. autoclass:: kangengine.adapters.physx.PhysXMotionAdapter
+   :no-members:
+
+.. autoclass:: kangengine.adapters.physx.PhysXMotionState
+   :no-members:
+
+.. automethod:: kangengine.animation.ArticulationCoordinateLayout.from_data
+
+.. autoclass:: kangengine.animation.ArticulationMotionMapper
+   :no-members:
+
+.. autoclass:: kangengine.animation.BodyMotionState
+   :no-members:
+
+.. autoclass:: kangengine.animation.CoordinateSystem
+   :no-members:
+
+.. autoclass:: kangengine.animation.FootContactDetector
+   :no-members:
+
+.. automethod:: kangengine.animation.FootContactDetector.update
+
+.. autoclass:: kangengine.animation.FootContactModule
+   :no-members:
+
+.. automethod:: kangengine.animation.FootContactModule.reset
+
+.. automethod:: kangengine.animation.FootContactModule.update
+
+.. autoclass:: kangengine.animation.MotionLibrary
+   :no-members:
+
+.. automethod:: kangengine.animation.MotionLibrary.sample_robot_state
+
+.. autoclass:: kangengine.animation.MotionLibraryBuffers
+   :no-members:
+
+.. autoclass:: kangengine.animation.MotionMatchingConfig
+   :no-members:
+
+.. autoclass:: kangengine.animation.MotionMatchingController
+   :no-members:
+
+.. automethod:: kangengine.animation.MotionMatchingController.step_with_query
+
+.. autoclass:: kangengine.animation.MotionMatchingDatabase
+   :no-members:
+
+.. automethod:: kangengine.animation.MotionMatchingDatabase.from_motions
+
+.. automethod:: kangengine.animation.MotionMatchingDatabase.from_npz
+
+.. autoclass:: kangengine.animation.MotionView
+   :no-members:
+
+.. autoclass:: kangengine.animation.WalkingFeatures
+   :no-members:
+
+Task guides
+-----------
+
+- :doc:`Articulation Motion <../guide/animation/ARTICULATION_MOTION>`
+- :doc:`Foot Contact <../guide/animation/FOOT_CONTACT>`
+- :doc:`Motion Matching <../guide/animation/MOTION_MATCHING>`
+- :doc:`Motion Retargeting <../guide/animation/RETARGETING>`

@@ -1,0 +1,258 @@
+version: 1
+upAxis: Z
+metersPerUnit: 1
+resources:
+  meshes:
+    ground:
+      vertices:
+        - [-8, -8, 0]
+        - [8, -8, 0]
+        - [-8, 8, 0]
+        - [8, 8, 0]
+      normals:
+        - [0, 0, 1]
+        - [0, 0, 1]
+        - [0, 0, 1]
+        - [0, 0, 1]
+      uvs:
+        - [0, 0]
+        - [16, 0]
+        - [0, 16]
+        - [16, 16]
+      indices: [0, 1, 3, 0, 3, 2]
+    m0_r0:
+      type: Sphere
+      radius: 0.340000004
+      longitudes: 48
+      latitudes: 24
+    m0_r1:
+      type: Sphere
+      radius: 0.340000004
+      longitudes: 48
+      latitudes: 24
+    m0_r2:
+      type: Sphere
+      radius: 0.340000004
+      longitudes: 48
+      latitudes: 24
+    m1_r0:
+      type: Sphere
+      radius: 0.340000004
+      longitudes: 48
+      latitudes: 24
+    m1_r1:
+      type: Sphere
+      radius: 0.340000004
+      longitudes: 48
+      latitudes: 24
+    m1_r2:
+      type: Sphere
+      radius: 0.340000004
+      longitudes: 48
+      latitudes: 24
+    m2_r0:
+      type: Sphere
+      radius: 0.340000004
+      longitudes: 48
+      latitudes: 24
+    m2_r1:
+      type: Sphere
+      radius: 0.340000004
+      longitudes: 48
+      latitudes: 24
+    m2_r2:
+      type: Sphere
+      radius: 0.340000004
+      longitudes: 48
+      latitudes: 24
+    emissive:
+      type: Sphere
+      radius: 0.280000001
+      longitudes: 48
+      latitudes: 24
+  materials:
+    Material_ColorMaterial_3:
+      type: Color
+      style: checkerboard
+    Material_PBRMaterial_14:
+      type: PBR
+      baseColor: [0.713, 0.170000002, 0.0260000005, 1]
+      metallic: 0
+      roughness: 0.180000007
+    Material_PBRMaterial_15:
+      type: PBR
+      baseColor: [0.713, 0.170000002, 0.0260000005, 1]
+      metallic: 0
+      roughness: 0.419999987
+    Material_PBRMaterial_16:
+      type: PBR
+      baseColor: [0.713, 0.170000002, 0.0260000005, 1]
+      metallic: 0
+      roughness: 0.779999971
+    Material_PBRMaterial_17:
+      type: PBR
+      baseColor: [0.0199999996, 0.0199999996, 0.0199999996, 1]
+      metallic: 0
+      roughness: 0.180000007
+    Material_PBRMaterial_18:
+      type: PBR
+      baseColor: [0.0199999996, 0.0199999996, 0.0199999996, 1]
+      metallic: 0
+      roughness: 0.419999987
+    Material_PBRMaterial_19:
+      type: PBR
+      baseColor: [0.0199999996, 0.0199999996, 0.0199999996, 1]
+      metallic: 0
+      roughness: 0.779999971
+    Material_PBRMaterial_20:
+      type: PBR
+      baseColor: [1, 0.769999981, 0.310000002, 1]
+      metallic: 1
+      roughness: 0.180000007
+    Material_PBRMaterial_21:
+      type: PBR
+      baseColor: [1, 0.769999981, 0.310000002, 1]
+      metallic: 1
+      roughness: 0.419999987
+    Material_PBRMaterial_22:
+      type: PBR
+      baseColor: [1, 0.769999981, 0.310000002, 1]
+      metallic: 1
+      roughness: 0.779999971
+    Material_PBRMaterial_23:
+      type: PBR
+      baseColor: [0.180000007, 0.419999987, 1, 1]
+      metallic: 0
+      roughness: 0.349999994
+      emissiveColor: [0.200000003, 0.699999988, 1]
+      emissiveStrength: 3
+scene:
+  lights:
+    type: Xform
+    children:
+      default_directional:
+        type: Light
+        light:
+          kind: Directional
+          color: [1, 0.959999979, 0.879999995]
+          intensity: 0.449999988
+          direction: [0.444825619, -0.54367578, -0.711721063]
+          ambient: [0.0250000004, 0.0280000009, 0.0320000015]
+      warm_point:
+        type: Light
+        light:
+          kind: Point
+          color: [1, 0.550000012, 0.280000001]
+          intensity: 85
+          range: 5
+        transform:
+          translate: [-1.45000005, -1.35000002, 1.25]
+          order: [scale, rotateQuaternion, translate]
+      cool_point:
+        type: Light
+        light:
+          kind: Point
+          color: [0.25, 0.550000012, 1]
+          intensity: 70
+          range: 4.80000019
+        transform:
+          translate: [1.45000005, 0.949999988, 1.14999998]
+          order: [scale, rotateQuaternion, translate]
+      soft_spot:
+        type: Light
+        light:
+          kind: Spot
+          color: [1, 0.920000017, 0.779999971]
+          intensity: 90
+          direction: [0, 0.816415608, -0.5774647]
+          range: 6
+          innerConeRadians: 0.340000004
+          outerConeRadians: 0.620000005
+        transform:
+          translate: [0, -3.20000005, 2.79999995]
+          order: [scale, rotateQuaternion, translate]
+  ground:
+    type: Mesh
+    mesh: ground
+    material: Material_ColorMaterial_3
+  pbr:
+    type: Xform
+    children:
+      m0_r0:
+        type: Mesh
+        mesh: m0_r0
+        material: Material_PBRMaterial_14
+        transform:
+          translate: [-1.25, -1.20000005, 0.649999976]
+          order: [scale, rotateQuaternion, translate]
+      m0_r1:
+        type: Mesh
+        mesh: m0_r1
+        material: Material_PBRMaterial_15
+        transform:
+          translate: [0, -1.20000005, 0.649999976]
+          order: [scale, rotateQuaternion, translate]
+      m0_r2:
+        type: Mesh
+        mesh: m0_r2
+        material: Material_PBRMaterial_16
+        transform:
+          translate: [1.25, -1.20000005, 0.649999976]
+          order: [scale, rotateQuaternion, translate]
+      m1_r0:
+        type: Mesh
+        mesh: m1_r0
+        material: Material_PBRMaterial_17
+        transform:
+          translate: [-1.25, 0, 0.649999976]
+          order: [scale, rotateQuaternion, translate]
+      m1_r1:
+        type: Mesh
+        mesh: m1_r1
+        material: Material_PBRMaterial_18
+        transform:
+          translate: [0, 0, 0.649999976]
+          order: [scale, rotateQuaternion, translate]
+      m1_r2:
+        type: Mesh
+        mesh: m1_r2
+        material: Material_PBRMaterial_19
+        transform:
+          translate: [1.25, 0, 0.649999976]
+          order: [scale, rotateQuaternion, translate]
+      m2_r0:
+        type: Mesh
+        mesh: m2_r0
+        material: Material_PBRMaterial_20
+        transform:
+          translate: [-1.25, 1.20000005, 0.649999976]
+          order: [scale, rotateQuaternion, translate]
+      m2_r1:
+        type: Mesh
+        mesh: m2_r1
+        material: Material_PBRMaterial_21
+        transform:
+          translate: [0, 1.20000005, 0.649999976]
+          order: [scale, rotateQuaternion, translate]
+      m2_r2:
+        type: Mesh
+        mesh: m2_r2
+        material: Material_PBRMaterial_22
+        transform:
+          translate: [1.25, 1.20000005, 0.649999976]
+          order: [scale, rotateQuaternion, translate]
+      emissive:
+        type: Mesh
+        mesh: emissive
+        material: Material_PBRMaterial_23
+        castsShadow: false
+        transform:
+          translate: [2.45000005, -1.70000005, 0.899999976]
+          order: [scale, rotateQuaternion, translate]
+viewport:
+  position: [0, -7.5, 3.4000001]
+  target: [0, 0, 0.899999976]
+  scale: 3
+  verticalFovDegrees: 45
+  nearPlane: 0.100000001
+  farPlane: 300

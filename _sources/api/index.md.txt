@@ -1,22 +1,16 @@
 # API Reference
 
-This section contains KangEngine's public Python API. Examples conventionally
-use `import kangengine as ke`; `ke` is only a local alias for the `kangengine`
-package, not a separate package or API layer.
+Examples use `import kangengine as ke`. Use the documented `ke.*` paths
+for both native types and Python helpers.
 
-The public API exposes native pybind11 types and pure Python helpers side by
-side under the documented `ke.*` paths. Their implementation origin does not
-affect how they are imported or called. Underscored implementation modules are
-internal and may change without notice.
+Underscored modules are internal and may change without notice.
 
-<span class="api-origin api-origin-native">[native]</span> identifies compiled
+<span class="api-origin api-origin-native">[native]</span> marks compiled
 pybind11 APIs. <span class="api-origin api-origin-python">[python]</span>
-identifies Python workflow helpers. Meaningful public inheritance is still shown;
-implementation-only base classes are omitted.
+marks Python helpers. Only public base classes are shown.
 
-Application-wide entry points and common app helpers live directly under `ke`,
-while specialized APIs are grouped by domain under modules such as `ke.scene`,
-`ke.physics`, and `ke.material`.
+Find app helpers under `ke` and specialized APIs under `ke.scene`,
+`ke.physics`, `ke.material`, and other domain modules.
 
 ```{toctree}
 :hidden:
@@ -24,6 +18,7 @@ while specialized APIs are grouped by domain under modules such as `ke.scene`,
 python
 scene
 geometry
+tasks
 asset
 animation
 exports
@@ -35,6 +30,11 @@ simulation
 terrain
 visual
 utils
+app_controls
+adapters
+motion_data
+native_physics
+coordinates
 ```
 
 ## Application
@@ -100,6 +100,11 @@ utils
     SkinnedMeshData
     SceneBackend
 ```
+
+### Background tasks
+
+Use [ke.tasks](tasks.rst) to schedule native CPU work, track progress and
+cancel requests in a viewer or headless script.
 
 ### Assets
 

@@ -1,0 +1,246 @@
+{
+  "LICENSE": {
+    "bytes": 1063,
+    "sha256": "f7c4ff20c079a6b6e407f9d3bafc1c2a3265eb2c7616059b8ebc5345033e74fc"
+  },
+  "g1/LICENSE.txt": {
+    "bytes": 1559,
+    "sha256": "8773f67d70dcdf65bf14511330ce811b8440be2c71f0a9052c15f898e247ad4d"
+  },
+  "g1/g1_29dof.xml": {
+    "bytes": 26111,
+    "sha256": "439c1ec0806583d73b492da9484b0cb9e9eae215e0d9506e3c2fa69016733532"
+  },
+  "g1/meshes/head_link.STL": {
+    "bytes": 932784,
+    "sha256": "005fb67fbd3eff94aa8bf4a6e83238174e9f91b6721f7111594322f223724411"
+  },
+  "g1/meshes/left_ankle_pitch_link.STL": {
+    "bytes": 71184,
+    "sha256": "d49e3abc6f5b12e532062cd575b87b5ef40cd2a3fc18f54a1ca5bba4f773d51d"
+  },
+  "g1/meshes/left_ankle_roll_link.STL": {
+    "bytes": 653384,
+    "sha256": "c4092af943141d4d9f74232f3cfa345afc6565f46a077793b8ae0e68b39dc33f"
+  },
+  "g1/meshes/left_elbow_link.STL": {
+    "bytes": 88784,
+    "sha256": "fa752198accd104d5c4c3a01382e45165b944fbbc5acce085059223324e5bed3"
+  },
+  "g1/meshes/left_hip_pitch_link.STL": {
+    "bytes": 181684,
+    "sha256": "4725168105ee768ee31638ef22b53f6be2d7641bfd7cfefe803488d884776fa4"
+  },
+  "g1/meshes/left_hip_roll_link.STL": {
+    "bytes": 192184,
+    "sha256": "91f25922ee8a7c3152790051bebad17b4d9cd243569c38fe340285ff93a97acf"
+  },
+  "g1/meshes/left_hip_yaw_link.STL": {
+    "bytes": 296284,
+    "sha256": "a16d88aa6ddac8083aa7ad55ed317bea44b1fa003d314fba88965b7ed0f3b55b"
+  },
+  "g1/meshes/left_knee_link.STL": {
+    "bytes": 854884,
+    "sha256": "8d92b9e3d3a636761150bb8025e32514c4602b91c7028d523ee42b3e632de477"
+  },
+  "g1/meshes/left_rubber_hand.STL": {
+    "bytes": 2287484,
+    "sha256": "cff2221a690fa69303f61fce68f2d155c1517b52efb6ca9262dd56e0bc6e70fe"
+  },
+  "g1/meshes/left_shoulder_pitch_link.STL": {
+    "bytes": 176784,
+    "sha256": "f0d1cfd02fcf0d42f95e678eeca33da3afbcc366ffba5c052847773ec4f31d52"
+  },
+  "g1/meshes/left_shoulder_roll_link.STL": {
+    "bytes": 400284,
+    "sha256": "fb9df21687773522598dc384f1a2945c7519f11cbc8bd372a49170316d6eee88"
+  },
+  "g1/meshes/left_shoulder_yaw_link.STL": {
+    "bytes": 249184,
+    "sha256": "1aa97e9748e924336567992181f78c7cd0652fd52a4afcca3df6b2ef6f9e712e"
+  },
+  "g1/meshes/left_wrist_pitch_link.STL": {
+    "bytes": 85984,
+    "sha256": "b251d8e05047f695d0f536cd78c11973cfa4e78d08cfe82759336cc3471de3a9"
+  },
+  "g1/meshes/left_wrist_roll_link.STL": {
+    "bytes": 356184,
+    "sha256": "edc387c9a0ba8c2237e9b296d32531426fabeb6f53e58df45c76106bca74148c"
+  },
+  "g1/meshes/left_wrist_yaw_link.STL": {
+    "bytes": 318684,
+    "sha256": "83f8fb3a726bf9613d65dd14f0f447cb918c3c95b3938042a0c9c09749267d3b"
+  },
+  "g1/meshes/logo_link.STL": {
+    "bytes": 243384,
+    "sha256": "8571a0a19bc4916fa55f91449f51d5fdefd751000054865a842449429d5f155b"
+  },
+  "g1/meshes/pelvis.STL": {
+    "bytes": 1060884,
+    "sha256": "5ba6bbc888e630550140d3c26763f10206da8c8bd30ed886b8ede41c61f57a31"
+  },
+  "g1/meshes/pelvis_contour_link.STL": {
+    "bytes": 1805184,
+    "sha256": "5cc5c2c7a312329e3feeb2b03d3fc09fc29705bd01864f6767e51be959662420"
+  },
+  "g1/meshes/right_ankle_pitch_link.STL": {
+    "bytes": 71184,
+    "sha256": "15be426539ec1be70246d4d82a168806db64a41301af8b35c197a33348c787a9"
+  },
+  "g1/meshes/right_ankle_roll_link.STL": {
+    "bytes": 653784,
+    "sha256": "4b66222ea56653e627711b56d0a8949b4920da5df091da0ceb343f54e884e3a5"
+  },
+  "g1/meshes/right_elbow_link.STL": {
+    "bytes": 88784,
+    "sha256": "1be925d7aa268bb8fddf5362b9173066890c7d32092c05638608126e59d1e2ab"
+  },
+  "g1/meshes/right_hip_pitch_link.STL": {
+    "bytes": 181284,
+    "sha256": "e4f3c99d7f4a7d34eadbef9461fc66e3486cb5442db1ec50c86317d459f1a9c6"
+  },
+  "g1/meshes/right_hip_roll_link.STL": {
+    "bytes": 192684,
+    "sha256": "4c254ef66a356f492947f360dd931965477b631e3fcc841f91ccc46d945d54f6"
+  },
+  "g1/meshes/right_hip_yaw_link.STL": {
+    "bytes": 296284,
+    "sha256": "e479c2936ca2057e9eb2f7dff6c189b7419d7b8484dea0b298cbb36a2a6aa668"
+  },
+  "g1/meshes/right_knee_link.STL": {
+    "bytes": 852284,
+    "sha256": "63c4008449c9bbe701a6e2b557b7a252e90cf3a5abcf54cee46862b9a69f8ec8"
+  },
+  "g1/meshes/right_rubber_hand.STL": {
+    "bytes": 2192684,
+    "sha256": "99533b778bca6246144fa511bb9d4e555e075c641f2a0251e04372869cd99d67"
+  },
+  "g1/meshes/right_shoulder_pitch_link.STL": {
+    "bytes": 176784,
+    "sha256": "24cdb387e0128dfe602770a81c56cdce3a0181d34d039a11d1aaf8819b7b8c02"
+  },
+  "g1/meshes/right_shoulder_roll_link.STL": {
+    "bytes": 401884,
+    "sha256": "962b97c48f9ce9e8399f45dd9522e0865d19aa9fd299406b2d475a8fc4a53e81"
+  },
+  "g1/meshes/right_shoulder_yaw_link.STL": {
+    "bytes": 249984,
+    "sha256": "a0b76489271da0c72461a344c9ffb0f0c6e64f019ea5014c1624886c442a2fe5"
+  },
+  "g1/meshes/right_wrist_pitch_link.STL": {
+    "bytes": 79584,
+    "sha256": "d22f8f3b3127f15a63e5be1ee273cd5075786c3142f1c3d9f76cbf43d2a26477"
+  },
+  "g1/meshes/right_wrist_roll_link.STL": {
+    "bytes": 356084,
+    "sha256": "a7ee9212ff5b94d6cb7f52bb1bbf3f352194d5b598acff74f4c77d340c5b344f"
+  },
+  "g1/meshes/right_wrist_yaw_link.STL": {
+    "bytes": 341484,
+    "sha256": "bc9dece2d12509707e0057ba2e48df8f3d56db0c79410212963a25e8a50f61a6"
+  },
+  "g1/meshes/torso_link.STL": {
+    "bytes": 2232984,
+    "sha256": "e96d023f0368a4e3450b86ca5d4f10227d8141156a373e7da8cb3c93266523e0"
+  },
+  "g1/meshes/waist_roll_link.STL": {
+    "bytes": 24184,
+    "sha256": "34f0aa73f41131230be4d25876c944fdf6c24d62553f199ff8b980c15e8913df"
+  },
+  "g1/meshes/waist_support_link.STL": {
+    "bytes": 150484,
+    "sha256": "1fae9e1bb609848a1667d32eed8d6083ae443538a306843056a2a660f1b2926a"
+  },
+  "g1/meshes/waist_yaw_link.STL": {
+    "bytes": 336284,
+    "sha256": "2883f20e03f09b669b5b4ce10677ee6b5191c0934b584d7cbaef2d0662856ffb"
+  },
+  "index.html": {
+    "bytes": 6228,
+    "sha256": "238df02d09a2f81659bccf7bbdb7c1281a41d757bf1a6c04e5f4021f581697fc"
+  },
+  "licenses/FontAwesome/LICENSE.txt": {
+    "bytes": 7427,
+    "sha256": "20c6f40715a567c97b80f6944beb8bb325835cab47ea7dcab89ee3b8e077eced"
+  },
+  "licenses/IconFontCppHeaders/LICENSE": {
+    "bytes": 870,
+    "sha256": "8a0e8338ba1d9359adbbfe5ffb70d6423b169192d146dae12410adaff15aa67a"
+  },
+  "licenses/ImViewGuizmo/LICENSE": {
+    "bytes": 1070,
+    "sha256": "931a54f3a295a903b6a2cc68f5fe5720fb44dc55b51ab083fcfd8685de9a4bd2"
+  },
+  "licenses/Roboto/LICENSE.txt": {
+    "bytes": 11569,
+    "sha256": "f900393a759e2d3db78bae8f22d5fbf12c4d2559d6e7f6470a5db62405993a72"
+  },
+  "licenses/dawn/LICENSE": {
+    "bytes": 73944,
+    "sha256": "4248d4e33bd1f8430bd6aa39f7ebef41f03d82d11452d5336d8c246fa83ed416"
+  },
+  "licenses/eigen3/LICENSE": {
+    "bytes": 32154,
+    "sha256": "9af2ed6fee290d31684b61774741b985aa2505e246fc28eca403f407262daf77"
+  },
+  "licenses/emscripten/LICENSE": {
+    "bytes": 5093,
+    "sha256": "620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86"
+  },
+  "licenses/fmt/LICENSE": {
+    "bytes": 1431,
+    "sha256": "07580f2a3b35709ce703d523f447b242f6dfec7582a8c0df102c7fa2849375f8"
+  },
+  "licenses/glm/LICENSE": {
+    "bytes": 2865,
+    "sha256": "62d2d642c7d054d4fb4c9b42faad617d6c88fcd91e317f8035aa9f277cc159c3"
+  },
+  "licenses/godoFont/license.txt": {
+    "bytes": 846,
+    "sha256": "f59cf6d42d92d32a3da720129ffd44aaf77387cc0d417a69eeb2befe0e39e724"
+  },
+  "licenses/imgui/LICENSE.txt": {
+    "bytes": 1083,
+    "sha256": "c80c5789748d955c4a650562baa0d750494e2c7128c2ca66aaebe2e3c4e198bf"
+  },
+  "licenses/imguizmo/LICENSE": {
+    "bytes": 1083,
+    "sha256": "b957968be18bbc4fde7705cfcbda10bea1a71614e62361ace0473bb97dd0b700"
+  },
+  "licenses/mikktspace/LICENSE": {
+    "bytes": 8209,
+    "sha256": "17fc433894f24c73753d548086cc4d8c5c0379f4a6edfb98b5da243e4f0bc3d0"
+  },
+  "licenses/physx/LICENSE.md": {
+    "bytes": 1517,
+    "sha256": "eb3e67b17b48c56ef26d8bf6634c0837503fefc28a916f98d4f02272eda50011"
+  },
+  "licenses/stb/LICENSE": {
+    "bytes": 2510,
+    "sha256": "bebfe904b14301657e4e5d655c811d51fd31b97c455b9cc2d8600d6bac6cff63"
+  },
+  "licenses/tinyobjloader/LICENSE": {
+    "bytes": 1902,
+    "sha256": "19e1b0242709694c6671369609544993a2dfcef8477f1aa19bd30de35ec58caa"
+  },
+  "licenses/tinyxml2/LICENSE": {
+    "bytes": 808,
+    "sha256": "9332252e9b9e46db8285d4a3f0bf25f139bf1dca6781b956d57f2302efca6432"
+  },
+  "licenses/ufbx/LICENSE": {
+    "bytes": 2631,
+    "sha256": "0dd48ebadf52273c736256325c8f078c03c8bb4facee22a4122de0ad3f615391"
+  },
+  "licenses/yaml-cpp/LICENSE": {
+    "bytes": 1061,
+    "sha256": "aa6fcc27be034e41e21dd832f9175bfe694a48491d9e14ff0fa278e19ad14f1b"
+  },
+  "scene_viewer.js": {
+    "bytes": 152848,
+    "sha256": "2b739dd176cd45fdbe1b16a4d0578fc778742a7128892b0cfa9bb2bac963f735"
+  },
+  "scene_viewer.wasm": {
+    "bytes": 6787702,
+    "sha256": "81788c1df7546d85ee74ddd21e2216d8f81ae06d0ee7500e42af35479854ca71"
+  }
+}

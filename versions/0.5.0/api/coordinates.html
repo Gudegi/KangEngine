@@ -1,0 +1,1322 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="Troubleshooting" href="../guide/troubleshooting/INDEX.html"><link rel="prev" title="Native physics and simulation buffers" href="native_physics.html">
+        <link rel="canonical" href="https://gudegi.github.io/KangEngine/versions/0.5.0/api/coordinates.html">
+        <link rel="prefetch" href="../_static/logo.svg" as="image">
+        <link rel="prefetch" href="../_static/logo-dark.svg" as="image">
+
+    <link rel="shortcut icon" href="../_static/favicon.ico"><!-- Generated with Sphinx 9.1.0 and Furo 2025.12.19 -->
+
+<title>Rotation and joint mapping helpers — KangEngine</title>
+
+<link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../_static/kangengine.css?v=39096edf" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+      }
+    }
+  }
+</style>
+
+<link rel="stylesheet" href="../_static/ke-versions.css">
+
+
+
+</head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../index.html"><div class="brand">KangEngine</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+<div class="sidebar-sticky">
+  <a class="sidebar-brand" href="../index.html">
+  <div class="sidebar-logo-container">
+    <img class="sidebar-logo only-light" src="../_static/logo.svg" alt="Light Logo"/>
+    <img class="sidebar-logo only-dark" src="../_static/logo-dark.svg" alt="Dark Logo"/>
+  </div>
+  
+  
+</a><form class="sidebar-search-container" method="get" action="../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <p class="caption" role="heading"><span class="caption-text">Getting Started</span></p>
+<ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../guide/getting_started/INSTALLATION.html">Installation</a><input aria-label="Toggle navigation of Installation" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../guide/getting_started/SUPPORT.html">Platform and feature support</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/getting_started/VERIFY_INSTALLATION.html">Verify Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../guide/getting_started/index.html">Quickstart</a><input aria-label="Toggle navigation of Quickstart" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../guide/getting_started/HELLO_APP.html">Hello App</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/getting_started/FIRST_SCENE.html">First Scene</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/getting_started/FIRST_SIMULATION.html">First Simulation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../examples/index.html">Examples</a></li>
+</ul>
+<ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../guide/index.html">User Guide</a><input aria-label="Toggle navigation of User Guide" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../guide/scene_rendering/INDEX.html">Scene and Rendering</a><input aria-label="Toggle navigation of Scene and Rendering" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../guide/scene_rendering/MATERIALS_TEXTURES.html">Materials and Textures</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/scene_rendering/LIGHTING.html">Scene Lighting</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/scene_rendering/LOAD_ASSETS.html">Load Assets</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/scene_rendering/CAMERA_VIEWER.html">Camera and Viewer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/scene_rendering/BROWSER_SCENE.html">Render a Scene in the Browser</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/scene_rendering/VIDEO_RECORDING.html">Video Recording</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/scene_rendering/DEBUG_VISUALIZATION.html">Debug Visualization and Text Rendering</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../guide/simulation/INDEX.html">Simulation</a><input aria-label="Toggle navigation of Simulation" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/RIGID_BODIES.html">Rigid Bodies</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/STATE_AND_RESET.html">State and Reset</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/COLLISION_SHAPES.html">Collision Shapes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/FIXED_TIMESTEP.html">Fixed Timestep and Rendering</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/ARTICULATION.html">Articulations</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/ARTICULATION_BUILDER.html">Building an articulation in Python</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/D6_JOINTS.html">Attaching bodies with D6 joints</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/DOF_CONTROL.html">Control DOFs</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/MULTI_ENV.html">Multi-Environment Simulation</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/MASS_PROPERTIES.html">Change Mass, Inertia, and Center of Mass</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/COLLISION_MATERIALS.html">Set Collision Materials</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/PROCEDURAL_TERRAIN.html">Procedural Terrain and Collision</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/CONTACT_SENSORS.html">Contact Sensors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/VISUALIZATION.html">Simulation Visualization</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/RUN_MODES.html">Simulation Run Modes</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../guide/animation/INDEX.html">Animation</a><input aria-label="Toggle navigation of Animation" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../guide/animation/LOAD_MOTION.html">Load and Play Motion</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/animation/ARTICULATION_MOTION.html">Articulation Motion</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/animation/VISUALS.html">Pose Visualization</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/animation/RETARGETING.html">Motion Retargeting</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/animation/MOTION_MATCHING.html">Motion Matching</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/animation/FOOT_CONTACT.html">Foot Contact</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/animation/SMPL.html">SMPL Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../guide/utils/INDEX.html">Utilities</a><input aria-label="Toggle navigation of Utilities" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../guide/utils/BATCH_FSM.html">Batch Finite State Machine</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../guide/advanced/INDEX.html">Advanced Topics</a><input aria-label="Toggle navigation of Advanced Topics" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../guide/advanced/BUILD_FROM_SOURCE.html">Build Guide</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/advanced/WEBGPU.html">WebGPU</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/advanced/RUNTIME_ARCHITECTURE.html">Runtime Architecture</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/advanced/CUSTOM_GRAPHICS_PIPELINES.html">Custom Graphics Pipelines</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/advanced/PHYSX_GPU.html">PhysX GPU Simulation</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../guide/tools/INDEX.html">Tools</a><input aria-label="Toggle navigation of Tools" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../guide/tools/SCENE_EDITOR.html">Scene Editor</a><input aria-label="Toggle navigation of Scene Editor" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/PROJECTS.html">Projects and exports</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/SCENE_EDITING.html">Scene editing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/PHYSICS_PREVIEW.html">Physics preview</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/MOTION_VIEWER.html">Motion viewer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/TIMELINE.html">Timeline keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/GRAPH_EDITOR.html">Graph Editor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/MOTION_EDITING.html">Motion editing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/OUTPUT.html">Render output</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/SHORTCUTS.html">Workspaces and shortcuts</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../guide/tools/EDITOR_ADDONS.html">Editor add-ons</a><input aria-label="Toggle navigation of Editor add-ons" class="toctree-checkbox" id="toctree-checkbox-11" name="toctree-checkbox-11" role="switch" type="checkbox"/><label for="toctree-checkbox-11"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/EDITOR_PROJECT_DATA.html">Save add-on data in an editor project</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/tools/CONVEX_DECOMPOSITION.html">Convex Decomposition</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../guide/integrations/INDEX.html">Integrations</a><input aria-label="Toggle navigation of Integrations" class="toctree-checkbox" id="toctree-checkbox-12" name="toctree-checkbox-12" role="switch" type="checkbox"/><label for="toctree-checkbox-12"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../guide/KELAB.html">KELab</a><input aria-label="Toggle navigation of KELab" class="toctree-checkbox" id="toctree-checkbox-13" name="toctree-checkbox-13" role="switch" type="checkbox"/><label for="toctree-checkbox-13"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../guide/KELAB_BENCHMARKS.html">Performance Benchmarks</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/NEWTON.html">Newton Viewer</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/MIMICKIT.html">RL With MimicKit</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/OVRTX.html">OVRTX Renderer</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../guide/integrations/MCP.html">MCP</a><input aria-label="Toggle navigation of MCP" class="toctree-checkbox" id="toctree-checkbox-14" name="toctree-checkbox-14" role="switch" type="checkbox"/><label for="toctree-checkbox-14"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../guide/integrations/mcp/WORKFLOWS.html">Scene editing, capture and recording</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/integrations/mcp/REFERENCE.html">MCP tool reference</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/integrations/mcp/SCENARIOS.html">Optional MCP scenario jobs</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../guide/API_OVERVIEW.html">API Overview</a></li>
+<li class="toctree-l1 current has-children"><a class="reference internal" href="index.html">API Reference</a><input aria-label="Toggle navigation of API Reference" checked="" class="toctree-checkbox" id="toctree-checkbox-15" name="toctree-checkbox-15" role="switch" type="checkbox"/><label for="toctree-checkbox-15"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="python.html">kangengine</a></li>
+<li class="toctree-l2"><a class="reference internal" href="scene.html">ke.scene</a></li>
+<li class="toctree-l2"><a class="reference internal" href="geometry.html">ke.geometry</a></li>
+<li class="toctree-l2"><a class="reference internal" href="tasks.html">ke.tasks</a></li>
+<li class="toctree-l2"><a class="reference internal" href="asset.html">ke.asset</a></li>
+<li class="toctree-l2"><a class="reference internal" href="animation.html">ke.animation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="exports.html">ke.exports</a></li>
+<li class="toctree-l2"><a class="reference internal" href="motion.html">ke.motion_module</a></li>
+<li class="toctree-l2"><a class="reference internal" href="material.html">ke.material</a></li>
+<li class="toctree-l2"><a class="reference internal" href="rendering.html">ke.render</a></li>
+<li class="toctree-l2"><a class="reference internal" href="physics.html">ke.physics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="simulation.html">ke.sim</a></li>
+<li class="toctree-l2"><a class="reference internal" href="terrain.html">ke.terrain</a></li>
+<li class="toctree-l2"><a class="reference internal" href="visual.html">ke.visual</a></li>
+<li class="toctree-l2"><a class="reference internal" href="utils.html">ke.utils</a></li>
+<li class="toctree-l2"><a class="reference internal" href="app_controls.html">Window, input and playback</a></li>
+<li class="toctree-l2"><a class="reference internal" href="adapters.html">Simulation and retargeting adapters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="motion_data.html">Motion data and conversion</a></li>
+<li class="toctree-l2"><a class="reference internal" href="native_physics.html">Native physics and simulation buffers</a></li>
+<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">Rotation and joint mapping helpers</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../guide/troubleshooting/INDEX.html">Troubleshooting</a><input aria-label="Toggle navigation of Troubleshooting" class="toctree-checkbox" id="toctree-checkbox-16" name="toctree-checkbox-16" role="switch" type="checkbox"/><label for="toctree-checkbox-16"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../guide/troubleshooting/NO_MATCHING_DISTRIBUTION.html">No matching distribution</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/troubleshooting/BLANK_VIEWPORT.html">Blank viewport</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/troubleshooting/FBX_SCALE.html">FBX scale</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/troubleshooting/RESET_POSITION.html">Reset position</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/troubleshooting/EDITOR_RECOVERY.html">Gizmo is disabled</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/troubleshooting/BROWSER_DEMO.html">Browser demo does not start</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../guide/CHANGELOG.html">Changelog</a></li>
+</ul>
+
+</div>
+</div>
+
+  <details class="ke-version" data-path="api/coordinates.html" data-root="../index.html">
+    <summary>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+        <path d="M3 3h9l10 10-9 9L3 12Z"/>
+        <circle cx="8" cy="8" r="1.4"/>
+      </svg>
+      <span class="visually-hidden">Documentation version</span>
+      <strong>v0.5.0</strong>
+      <span class="ke-version-channel">Release</span>
+    </summary>
+    <div class="ke-version-panel">
+      <nav id="ke-versions" aria-label="Other documentation versions"></nav>
+      <div class="ke-version-source">Current source · 0.5.0<br>43286ceba1fe</div>
+    </div>
+  </details>
+</div>
+<script src="../_static/ke-versions.js" defer></script>
+
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page github-repository-link">
+  <a
+    class="muted-link"
+    href="https://github.com/Gudegi/KangEngine"
+    target="_blank"
+    rel="noopener noreferrer"
+    title="KangEngine on GitHub"
+    aria-label="KangEngine on GitHub"
+  >
+    <svg viewBox="-1 -1 26 26" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58l-.02-2.26c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.21.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18a4.64 4.64 0 0 1 1.24 3.22c0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.22l-.01 3.29c0 .32.22.7.82.58A12 12 0 0 0 12 .5Z"
+      />
+    </svg>
+    <span class="visually-hidden">KangEngine on GitHub</span>
+  </a>
+</div>
+<div class="view-this-page">
+  <a class="muted-link" href="../_sources/api/coordinates.rst.txt" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div><div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          
+
+
+
+
+<section id="rotation-and-joint-mapping-helpers">
+<h1>Rotation and joint mapping helpers<a class="headerlink" href="#rotation-and-joint-mapping-helpers" title="Link to this heading">¶</a></h1>
+<p>Choose the group matching the input quaternion order. See <a class="reference internal" href="../guide/getting_started/FIRST_SCENE.html"><span class="doc">First Scene</span></a> for a worked conversion and <a class="reference internal" href="utils.html"><span class="doc">ke.utils</span></a> for device boundaries.</p>
+<section id="conversions-and-joint-profiles">
+<h2>Conversions and joint profiles<a class="headerlink" href="#conversions-and-joint-profiles" title="Link to this heading">¶</a></h2>
+<dl class="py data">
+<dt class="sig sig-object py" id="kangengine.COMMON">
+<span class="sig-prename descclassname"><span class="pre">kangengine.</span></span><span class="sig-name descname"><span class="pre">COMMON</span></span><a class="headerlink" href="#kangengine.COMMON" title="Link to this definition">¶</a></dt>
+<dd><p>Public alias for <a class="reference internal" href="#kangengine.utils.COMMON" title="kangengine.utils.COMMON"><code class="xref py py-data docutils literal notranslate"><span class="pre">kangengine.utils.COMMON</span></code></a>.</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="kangengine.DEFAULT_PROFILE_ORDER">
+<span class="sig-prename descclassname"><span class="pre">kangengine.</span></span><span class="sig-name descname"><span class="pre">DEFAULT_PROFILE_ORDER</span></span><a class="headerlink" href="#kangengine.DEFAULT_PROFILE_ORDER" title="Link to this definition">¶</a></dt>
+<dd><p>Public alias for <a class="reference internal" href="#kangengine.utils.DEFAULT_PROFILE_ORDER" title="kangengine.utils.DEFAULT_PROFILE_ORDER"><code class="xref py py-data docutils literal notranslate"><span class="pre">kangengine.utils.DEFAULT_PROFILE_ORDER</span></code></a>.</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="kangengine.GENO">
+<span class="sig-prename descclassname"><span class="pre">kangengine.</span></span><span class="sig-name descname"><span class="pre">GENO</span></span><a class="headerlink" href="#kangengine.GENO" title="Link to this definition">¶</a></dt>
+<dd><p>Public alias for <a class="reference internal" href="#kangengine.utils.GENO" title="kangengine.utils.GENO"><code class="xref py py-data docutils literal notranslate"><span class="pre">kangengine.utils.GENO</span></code></a>.</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="kangengine.JOINT_PROFILES">
+<span class="sig-prename descclassname"><span class="pre">kangengine.</span></span><span class="sig-name descname"><span class="pre">JOINT_PROFILES</span></span><a class="headerlink" href="#kangengine.JOINT_PROFILES" title="Link to this definition">¶</a></dt>
+<dd><p>Public alias for <a class="reference internal" href="#kangengine.utils.JOINT_PROFILES" title="kangengine.utils.JOINT_PROFILES"><code class="xref py py-data docutils literal notranslate"><span class="pre">kangengine.utils.JOINT_PROFILES</span></code></a>.</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="kangengine.KW">
+<span class="sig-prename descclassname"><span class="pre">kangengine.</span></span><span class="sig-name descname"><span class="pre">KW</span></span><a class="headerlink" href="#kangengine.KW" title="Link to this definition">¶</a></dt>
+<dd><p>Public alias for <a class="reference internal" href="#kangengine.utils.KW" title="kangengine.utils.KW"><code class="xref py py-data docutils literal notranslate"><span class="pre">kangengine.utils.KW</span></code></a>.</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="kangengine.KW5">
+<span class="sig-prename descclassname"><span class="pre">kangengine.</span></span><span class="sig-name descname"><span class="pre">KW5</span></span><a class="headerlink" href="#kangengine.KW5" title="Link to this definition">¶</a></dt>
+<dd><p>Public alias for <a class="reference internal" href="#kangengine.utils.KW5" title="kangengine.utils.KW5"><code class="xref py py-data docutils literal notranslate"><span class="pre">kangengine.utils.KW5</span></code></a>.</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="kangengine.MIXAMO">
+<span class="sig-prename descclassname"><span class="pre">kangengine.</span></span><span class="sig-name descname"><span class="pre">MIXAMO</span></span><a class="headerlink" href="#kangengine.MIXAMO" title="Link to this definition">¶</a></dt>
+<dd><p>Public alias for <a class="reference internal" href="#kangengine.utils.MIXAMO" title="kangengine.utils.MIXAMO"><code class="xref py py-data docutils literal notranslate"><span class="pre">kangengine.utils.MIXAMO</span></code></a>.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="kangengine.Mat3">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">kangengine.</span></span><span class="sig-name descname"><span class="pre">Mat3</span></span><span class="api-origin api-origin-native"><span class="pre">[native]</span></span><a class="headerlink" href="#kangengine.Mat3" title="Link to this definition">¶</a></dt>
+<dd><p>Store a 3 by 3 matrix, for example the rotation part of a rigid transform.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="kangengine.Mat4">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">kangengine.</span></span><span class="sig-name descname"><span class="pre">Mat4</span></span><span class="api-origin api-origin-native"><span class="pre">[native]</span></span><a class="headerlink" href="#kangengine.Mat4" title="Link to this definition">¶</a></dt>
+<dd><p>Store a 4 by 4 transform for homogeneous coordinates.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.scale">
+<span class="sig-prename descclassname"><span class="pre">kangengine.</span></span><span class="sig-name descname"><span class="pre">scale</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">arg0</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#kangengine.Mat4" title="kangengine.Mat4"><span class="pre">Mat4</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">arg1</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="python.html#kangengine.Vec3" title="kangengine.Vec3"><span class="pre">Vec3</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#kangengine.Mat4" title="kangengine.Mat4"><span class="pre">Mat4</span></a></span></span><span class="api-origin api-origin-native"><span class="pre">[native]</span></span><a class="headerlink" href="#kangengine.scale" title="Link to this definition">¶</a></dt>
+<dd><p>Scale a matrix by a vector</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.translate">
+<span class="sig-prename descclassname"><span class="pre">kangengine.</span></span><span class="sig-name descname"><span class="pre">translate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">arg0</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#kangengine.Mat4" title="kangengine.Mat4"><span class="pre">Mat4</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">arg1</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="python.html#kangengine.Vec3" title="kangengine.Vec3"><span class="pre">Vec3</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#kangengine.Mat4" title="kangengine.Mat4"><span class="pre">Mat4</span></a></span></span><span class="api-origin api-origin-native"><span class="pre">[native]</span></span><a class="headerlink" href="#kangengine.translate" title="Link to this definition">¶</a></dt>
+<dd><p>Translate a matrix by a vector</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="kangengine.utils.COMMON">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">COMMON</span></span><a class="headerlink" href="#kangengine.utils.COMMON" title="Link to this definition">¶</a></dt>
+<dd><p>Candidate names for each semantic joint in the COMMON profile.</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="kangengine.utils.DEFAULT_CONTACT_SEMANTICS">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">DEFAULT_CONTACT_SEMANTICS</span></span><a class="headerlink" href="#kangengine.utils.DEFAULT_CONTACT_SEMANTICS" title="Link to this definition">¶</a></dt>
+<dd><p>Default semantic joints used when locating contact probes.</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="kangengine.utils.DEFAULT_PROFILE_ORDER">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">DEFAULT_PROFILE_ORDER</span></span><a class="headerlink" href="#kangengine.utils.DEFAULT_PROFILE_ORDER" title="Link to this definition">¶</a></dt>
+<dd><p>Priority order for resolving joint names across known naming conventions.</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="kangengine.utils.DEFAULT_TRACKING_SEMANTICS">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">DEFAULT_TRACKING_SEMANTICS</span></span><a class="headerlink" href="#kangengine.utils.DEFAULT_TRACKING_SEMANTICS" title="Link to this definition">¶</a></dt>
+<dd><p>Default semantic joints used for body tracking.</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="kangengine.utils.GENO">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">GENO</span></span><a class="headerlink" href="#kangengine.utils.GENO" title="Link to this definition">¶</a></dt>
+<dd><p>Candidate names for each semantic joint in the GENO profile.</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="kangengine.utils.JOINT_ALIASES">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">JOINT_ALIASES</span></span><a class="headerlink" href="#kangengine.utils.JOINT_ALIASES" title="Link to this definition">¶</a></dt>
+<dd><p>Merged candidate names for each semantic joint across profiles.</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="kangengine.utils.JOINT_PROFILES">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">JOINT_PROFILES</span></span><a class="headerlink" href="#kangengine.utils.JOINT_PROFILES" title="Link to this definition">¶</a></dt>
+<dd><p>Mapping from profile name to semantic joints and their candidate names.</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="kangengine.utils.KW">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">KW</span></span><a class="headerlink" href="#kangengine.utils.KW" title="Link to this definition">¶</a></dt>
+<dd><p>Candidate names for each semantic joint in the KW profile.</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="kangengine.utils.KW5">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">KW5</span></span><a class="headerlink" href="#kangengine.utils.KW5" title="Link to this definition">¶</a></dt>
+<dd><p>Candidate names for each semantic joint in the KW5 profile.</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="kangengine.utils.MIXAMO">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">MIXAMO</span></span><a class="headerlink" href="#kangengine.utils.MIXAMO" title="Link to this definition">¶</a></dt>
+<dd><p>Candidate names for each semantic joint in the MIXAMO profile.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="kangengine.utils.SimBuffer">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">SimBuffer</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">data</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ndarray</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Tensor</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">sim_device</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'cpu'</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">memory_type</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Literal</span><span class="p"><span class="pre">[</span></span><span class="s"><span class="pre">'cpu_host'</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="s"><span class="pre">'cpu_pinned'</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="s"><span class="pre">'cuda_device'</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="s"><span class="pre">'opengl_buffer'</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="s"><span class="pre">'vulkan_buffer'</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="s"><span class="pre">'webgpu_buffer'</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="s"><span class="pre">'external'</span></span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'cpu_host'</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">device_id</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">-1</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">version</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">lifetime</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Literal</span><span class="p"><span class="pre">[</span></span><span class="s"><span class="pre">'borrowed'</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="s"><span class="pre">'shared_owner'</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="s"><span class="pre">'external_owner'</span></span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'shared_owner'</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">stream_handle</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">ready_event_handle</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">owner</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ndarray</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Tensor</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.SimBuffer" title="Link to this definition">¶</a></dt>
+<dd><p>Simulation buffer backed by a CPU NumPy array or Torch tensor.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.coordinate_conversion_matrix">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">coordinate_conversion_matrix</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">source</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="animation.html#kangengine.animation.CoordinateSystem" title="kangengine.utils.CoordinateSystem"><span class="pre">CoordinateSystem</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">str</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">target</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="animation.html#kangengine.animation.CoordinateSystem" title="kangengine.utils.CoordinateSystem"><span class="pre">CoordinateSystem</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">str</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.coordinate_conversion_matrix" title="Link to this definition">¶</a></dt>
+<dd><p>Return the 3x3 rotation matrix converting source vectors to target axes.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.log_debug_axes">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">log_debug_axes</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">app</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">origin</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">rotation</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">length</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0.18</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">width</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">1.5</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">alpha</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0.95</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">hidden</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.log_debug_axes" title="Link to this definition">¶</a></dt>
+<dd><p>Compatibility wrapper for <code class="docutils literal notranslate"><span class="pre">app.debug.overlay.axes(...)</span></code>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.matrix_to_quat_wxyz">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">matrix_to_quat_wxyz</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">matrix</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.matrix_to_quat_wxyz" title="Link to this definition">¶</a></dt>
+<dd><p>Convert proper rotation matrices <code class="docutils literal notranslate"><span class="pre">[...,</span> <span class="pre">3,</span> <span class="pre">3]</span></code> to WXYZ quaternions.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.matrix_to_rotation_6d">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">matrix_to_rotation_6d</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">matrix</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">axes</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'xy'</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.matrix_to_rotation_6d" title="Link to this definition">¶</a></dt>
+<dd><p>Concatenate two columns of […, 3, 3] rotation matrices into […, 6].</p>
+<p><code class="docutils literal notranslate"><span class="pre">axes</span></code> selects “xy”, “xz”, or “yz”, in that order. The default retains
+the original X-then-Y column layout. Pass the same axes when decoding.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.normalize_vector">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">normalize_vector</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">value</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">fallback</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">eps</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">1e-08</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.normalize_vector" title="Link to this definition">¶</a></dt>
+<dd><p>Return a normalized float32 vector or a fallback for a near-zero input.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.resolve_device">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">resolve_device</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">device</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">device</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.resolve_device" title="Link to this definition">¶</a></dt>
+<dd><p>Return the public tensor device, defaulting to CPU.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">device</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.rotation_6d_to_matrix">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">rotation_6d_to_matrix</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">rotation</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">axes</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'xy'</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.rotation_6d_to_matrix" title="Link to this definition">¶</a></dt>
+<dd><p>Decode […, 6] into […, 3, 3] matrices with columns ordered X, Y, Z.</p>
+<p><code class="docutils literal notranslate"><span class="pre">axes</span></code> selects “xy”, “xz”, or “yz”, matching the encoder. The two
+vectors are Gram-Schmidt orthogonalized before reconstructing the missing
+axis. Inputs must contain two nonzero, linearly independent vectors.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.to_external_transform_desc">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">to_external_transform_desc</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">value</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ndarray</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Tensor</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><a class="reference internal" href="#kangengine.utils.SimBuffer" title="kangengine.utils.sim_buffer.SimBuffer"><span class="pre">SimBuffer</span></a></span></em>,</dd>
+<dd><em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">shape</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="p"><span class="pre">...</span></span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Size</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">sim_device</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">device</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">dtype</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Union</span><span class="p"><span class="pre">[</span></span><span class="pre">dtype</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">dtype</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Type</span><span class="p"><span class="pre">[</span></span><span class="pre">generic</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">str</span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">torch.float32</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">''</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">version</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">sync_policy</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="rendering.html#kangengine.render.ExternalSyncPolicy" title="kangengine.render.ExternalSyncPolicy"><span class="pre">ExternalSyncPolicy</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="rendering.html#kangengine.render.ExternalBufferDesc" title="kangengine.render.ExternalBufferDesc"><span class="pre">ExternalBufferDesc</span></a><span class="p"><span class="pre">,</span></span><span class="w"> </span><a class="reference internal" href="#kangengine.utils.SimBuffer" title="kangengine.utils.sim_buffer.SimBuffer"><span class="pre">SimBuffer</span></a><span class="p"><span class="pre">]</span></span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.to_external_transform_desc" title="Link to this definition">¶</a></dt>
+<dd><p>Build an ExternalBufferDesc for float32 column-major [N, 4, 4] transforms.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">tuple</span></code>[<a class="reference internal" href="rendering.html#kangengine.render.ExternalBufferDesc" title="kangengine.render.ExternalBufferDesc"><code class="xref py py-class docutils literal notranslate"><span class="pre">ExternalBufferDesc</span></code></a>, <a class="reference internal" href="#kangengine.utils.SimBuffer" title="kangengine.utils.sim_buffer.SimBuffer"><code class="xref py py-class docutils literal notranslate"><span class="pre">SimBuffer</span></code></a>]</span></p>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+<section id="scalar-first-rotations-wxyz">
+<h2>Scalar-first rotations (WXYZ)<a class="headerlink" href="#scalar-first-rotations-wxyz" title="Link to this heading">¶</a></h2>
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_conjugate">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_conjugate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_conjugate" title="Link to this definition">¶</a></dt>
+<dd><p>Return the conjugate of wxyz quaternion batches.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_from_angle_axis">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_from_angle_axis</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">angle</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">axis</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_from_angle_axis" title="Link to this definition">¶</a></dt>
+<dd><p>Build normalized wxyz quaternions from broadcast-compatible angles and axes.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_from_rotation_vector_numpy">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_from_rotation_vector_numpy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">rotation_vector</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_from_rotation_vector_numpy" title="Link to this definition">¶</a></dt>
+<dd><p>Convert NumPy exponential-map vectors to wxyz quaternion arrays.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_heading_quat">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_heading_quat</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">plane</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'xy'</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_heading_quat" title="Link to this definition">¶</a></dt>
+<dd><p>Encode one projected heading as a WXYZ axis-angle quaternion.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_heading_quat_inverse">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_heading_quat_inverse</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">plane</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'xy'</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_heading_quat_inverse" title="Link to this definition">¶</a></dt>
+<dd><p>Return the inverse projected-heading quaternion for a plane.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_heading_xy">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_heading_xy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_heading_xy" title="Link to this definition">¶</a></dt>
+<dd><p>Angle of local +X projected onto XY, measured from world +X.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_heading_xz">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_heading_xz</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_heading_xz" title="Link to this definition">¶</a></dt>
+<dd><p>Angle of local +X projected onto XZ, measured from world +X.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_heading_yz">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_heading_yz</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_heading_yz" title="Link to this definition">¶</a></dt>
+<dd><p>Angle of local +Y projected onto YZ, measured from world +Y.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_multiply">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_multiply</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">a</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">b</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_multiply" title="Link to this definition">¶</a></dt>
+<dd><p>Multiply broadcast-compatible wxyz quaternion batches.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_multiply_numpy">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_multiply_numpy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">first</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">second</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_multiply_numpy" title="Link to this definition">¶</a></dt>
+<dd><p>Multiply broadcast-compatible NumPy wxyz quaternion arrays.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_normalize">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_normalize</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">eps</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">1e-08</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_normalize" title="Link to this definition">¶</a></dt>
+<dd><p>Normalize wxyz quaternions, falling back to identity for near-zero inputs.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_rotate">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_rotate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_rotate" title="Link to this definition">¶</a></dt>
+<dd><p>Rotate vectors by normalized wxyz quaternions using a cross-product formula.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_rotate_inverse">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_rotate_inverse</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_rotate_inverse" title="Link to this definition">¶</a></dt>
+<dd><p>Rotate vectors by the inverse of normalized wxyz quaternions.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_rotate_numpy">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_rotate_numpy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">vector</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">inverse</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_rotate_numpy" title="Link to this definition">¶</a></dt>
+<dd><p>Rotate broadcast-compatible NumPy vectors by wxyz quaternions.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_slerp">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_slerp</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">first</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">second</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">blend</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_slerp" title="Link to this definition">¶</a></dt>
+<dd><p>Slerp broadcast-compatible wxyz quaternion batches.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_slerp_numpy">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_slerp_numpy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">first</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">second</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">blend</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_slerp_numpy" title="Link to this definition">¶</a></dt>
+<dd><p>Slerp broadcast-compatible NumPy wxyz quaternion arrays.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_to_matrix">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_to_matrix</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_to_matrix" title="Link to this definition">¶</a></dt>
+<dd><p>Convert normalized WXYZ quaternion batches to 3x3 matrices.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_to_matrix_numpy">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_to_matrix_numpy</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ArrayLike</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">NDArray</span><span class="p"><span class="pre">[</span></span><span class="pre">float32</span><span class="p"><span class="pre">]</span></span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_to_matrix_numpy" title="Link to this definition">¶</a></dt>
+<dd><p>Convert NumPy wxyz quaternion arrays to float32 rotation matrices.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>quat</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-obj docutils literal notranslate"><span class="pre">ArrayLike</span></code></span>) – Shape (…, 4), in wxyz order. Each quaternion is normalized internally.</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-obj docutils literal notranslate"><span class="pre">NDArray</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">float32</span></code>]</span></p>
+</dd>
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Shape (…, 3, 3), preserving batch dimensions. Matrices act on column vectors.</p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>ValueError</strong> – The final dimension is not 4, or any float32 squared norm
+    is non-finite or at most 1e-12.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_to_rotation_6d">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_to_rotation_6d</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">axes</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'xy'</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_to_rotation_6d" title="Link to this definition">¶</a></dt>
+<dd><p>Encode WXYZ quaternions directly as two rotation-matrix columns.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>quat</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span>) – Quaternions shaped […, 4]. Normalized internally; norms below
+1e-8 use identity, matching quat_wxyz_to_matrix().</p></li>
+<li><p><strong>axes</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – “xy”, “xz”, or “yz”. Output stores the first axis’s three
+components followed by the second’s; “xz” is tangent + normal.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Tensor shaped […, 6], preserving device, dtype, and gradients.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_to_rotation_vector_numpy">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_to_rotation_vector_numpy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_to_rotation_vector_numpy" title="Link to this definition">¶</a></dt>
+<dd><p>Convert NumPy wxyz quaternion arrays to exponential-map vectors.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_to_tangent_normal">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_to_tangent_normal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_to_tangent_normal" title="Link to this definition">¶</a></dt>
+<dd><p>Encode rotation by its rotated local +X and +Z basis vectors.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_wxyz_twist_angle">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_wxyz_twist_angle</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">axis</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">float</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_wxyz_twist_angle" title="Link to this definition">¶</a></dt>
+<dd><p>Return the signed local-axis twist angle from a wxyz quaternion.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+<section id="scalar-last-rotations-xyzw">
+<h2>Scalar-last rotations (XYZW)<a class="headerlink" href="#scalar-last-rotations-xyzw" title="Link to this heading">¶</a></h2>
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_xyzw_conjugate">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_xyzw_conjugate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_xyzw_conjugate" title="Link to this definition">¶</a></dt>
+<dd><p>Return the conjugate of an xyzw quaternion.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_xyzw_from_rotation_vector">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_xyzw_from_rotation_vector</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">rotation</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_xyzw_from_rotation_vector" title="Link to this definition">¶</a></dt>
+<dd><p>Convert exponential-map rotation vectors to XYZW quaternions.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_xyzw_from_two_vectors">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_xyzw_from_two_vectors</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">src</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dst</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_xyzw_from_two_vectors" title="Link to this definition">¶</a></dt>
+<dd><p>Return the shortest xyzw rotation from src to dst.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_xyzw_heading_quat">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_xyzw_heading_quat</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">plane</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'xy'</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_xyzw_heading_quat" title="Link to this definition">¶</a></dt>
+<dd><p>Encode one projected heading as an XYZW axis-angle quaternion.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_xyzw_heading_quat_inverse">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_xyzw_heading_quat_inverse</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">plane</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'xy'</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_xyzw_heading_quat_inverse" title="Link to this definition">¶</a></dt>
+<dd><p>Return the inverse projected-heading quaternion for a plane.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_xyzw_heading_xy">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_xyzw_heading_xy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_xyzw_heading_xy" title="Link to this definition">¶</a></dt>
+<dd><p>Angle of local +X projected onto XY, measured from world +X.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_xyzw_heading_xz">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_xyzw_heading_xz</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_xyzw_heading_xz" title="Link to this definition">¶</a></dt>
+<dd><p>Angle of local +X projected onto XZ, measured from world +X.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_xyzw_heading_yz">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_xyzw_heading_yz</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_xyzw_heading_yz" title="Link to this definition">¶</a></dt>
+<dd><p>Angle of local +Y projected onto YZ, measured from world +Y.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_xyzw_multiply">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_xyzw_multiply</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">a</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">b</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_xyzw_multiply" title="Link to this definition">¶</a></dt>
+<dd><p>Multiply two xyzw quaternions.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_xyzw_normalize">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_xyzw_normalize</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">eps</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">1e-08</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_xyzw_normalize" title="Link to this definition">¶</a></dt>
+<dd><p>Normalize an xyzw quaternion, falling back to identity.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_xyzw_rotate">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_xyzw_rotate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">vector</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_xyzw_rotate" title="Link to this definition">¶</a></dt>
+<dd><p>Rotate a 3D vector by an xyzw quaternion.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_xyzw_rotate_inverse">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_xyzw_rotate_inverse</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_xyzw_rotate_inverse" title="Link to this definition">¶</a></dt>
+<dd><p>Rotate vectors by the inverse of normalized XYZW quaternions.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_xyzw_to_matrix">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_xyzw_to_matrix</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_xyzw_to_matrix" title="Link to this definition">¶</a></dt>
+<dd><p>Convert normalized XYZW quaternion batches to 3x3 matrices.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_xyzw_to_rotation_6d">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_xyzw_to_rotation_6d</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">axes</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'xy'</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_xyzw_to_rotation_6d" title="Link to this definition">¶</a></dt>
+<dd><p>Encode XYZW quaternions directly as two rotation-matrix columns.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>quat</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span>) – Quaternions shaped […, 4]. Normalized internally; norms below
+1e-8 use identity, matching quat_xyzw_to_matrix().</p></li>
+<li><p><strong>axes</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – “xy”, “xz”, or “yz”. Output stores the first axis’s three
+components followed by the second’s; “xz” is tangent + normal.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Tensor shaped […, 6], preserving device, dtype, and gradients.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="kangengine.utils.quat_xyzw_to_tangent_normal">
+<span class="sig-prename descclassname"><span class="pre">kangengine.utils.</span></span><span class="sig-name descname"><span class="pre">quat_xyzw_to_tangent_normal</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">quat</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tensor</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Tensor</span></span></span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.utils.quat_xyzw_to_tangent_normal" title="Link to this definition">¶</a></dt>
+<dd><p>Encode rotation by its rotated local +X and +Z basis vectors.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tensor</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+</section>
+
+
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          <a class="next-page" href="../guide/troubleshooting/INDEX.html">
+              <div class="page-info">
+                <div class="context">
+                  <span>Next</span>
+                </div>
+                <div class="title">Troubleshooting</div>
+              </div>
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+            </a>
+          <a class="prev-page" href="native_physics.html">
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+              <div class="page-info">
+                <div class="context">
+                  <span>Previous</span>
+                </div>
+                
+                <div class="title">Native physics and simulation buffers</div>
+                
+              </div>
+            </a>
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; 2026, KangEngine contributors
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer">
+      
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">Rotation and joint mapping helpers</a><ul>
+<li><a class="reference internal" href="#conversions-and-joint-profiles">Conversions and joint profiles</a><ul>
+<li><a class="reference internal" href="#kangengine.COMMON"><code class="docutils literal notranslate"><span class="pre">kangengine.COMMON</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.DEFAULT_PROFILE_ORDER"><code class="docutils literal notranslate"><span class="pre">kangengine.DEFAULT_PROFILE_ORDER</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.GENO"><code class="docutils literal notranslate"><span class="pre">kangengine.GENO</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.JOINT_PROFILES"><code class="docutils literal notranslate"><span class="pre">kangengine.JOINT_PROFILES</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.KW"><code class="docutils literal notranslate"><span class="pre">kangengine.KW</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.KW5"><code class="docutils literal notranslate"><span class="pre">kangengine.KW5</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.MIXAMO"><code class="docutils literal notranslate"><span class="pre">kangengine.MIXAMO</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.Mat3"><code class="docutils literal notranslate"><span class="pre">Mat3</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.Mat4"><code class="docutils literal notranslate"><span class="pre">Mat4</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.scale"><code class="docutils literal notranslate"><span class="pre">scale()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.translate"><code class="docutils literal notranslate"><span class="pre">translate()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.COMMON"><code class="docutils literal notranslate"><span class="pre">kangengine.utils.COMMON</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.DEFAULT_CONTACT_SEMANTICS"><code class="docutils literal notranslate"><span class="pre">kangengine.utils.DEFAULT_CONTACT_SEMANTICS</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.DEFAULT_PROFILE_ORDER"><code class="docutils literal notranslate"><span class="pre">kangengine.utils.DEFAULT_PROFILE_ORDER</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.DEFAULT_TRACKING_SEMANTICS"><code class="docutils literal notranslate"><span class="pre">kangengine.utils.DEFAULT_TRACKING_SEMANTICS</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.GENO"><code class="docutils literal notranslate"><span class="pre">kangengine.utils.GENO</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.JOINT_ALIASES"><code class="docutils literal notranslate"><span class="pre">kangengine.utils.JOINT_ALIASES</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.JOINT_PROFILES"><code class="docutils literal notranslate"><span class="pre">kangengine.utils.JOINT_PROFILES</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.KW"><code class="docutils literal notranslate"><span class="pre">kangengine.utils.KW</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.KW5"><code class="docutils literal notranslate"><span class="pre">kangengine.utils.KW5</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.MIXAMO"><code class="docutils literal notranslate"><span class="pre">kangengine.utils.MIXAMO</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.SimBuffer"><code class="docutils literal notranslate"><span class="pre">SimBuffer</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.coordinate_conversion_matrix"><code class="docutils literal notranslate"><span class="pre">coordinate_conversion_matrix()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.log_debug_axes"><code class="docutils literal notranslate"><span class="pre">log_debug_axes()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.matrix_to_quat_wxyz"><code class="docutils literal notranslate"><span class="pre">matrix_to_quat_wxyz()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.matrix_to_rotation_6d"><code class="docutils literal notranslate"><span class="pre">matrix_to_rotation_6d()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.normalize_vector"><code class="docutils literal notranslate"><span class="pre">normalize_vector()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.resolve_device"><code class="docutils literal notranslate"><span class="pre">resolve_device()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.rotation_6d_to_matrix"><code class="docutils literal notranslate"><span class="pre">rotation_6d_to_matrix()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.to_external_transform_desc"><code class="docutils literal notranslate"><span class="pre">to_external_transform_desc()</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#scalar-first-rotations-wxyz">Scalar-first rotations (WXYZ)</a><ul>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_conjugate"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_conjugate()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_from_angle_axis"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_from_angle_axis()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_from_rotation_vector_numpy"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_from_rotation_vector_numpy()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_heading_quat"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_heading_quat()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_heading_quat_inverse"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_heading_quat_inverse()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_heading_xy"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_heading_xy()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_heading_xz"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_heading_xz()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_heading_yz"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_heading_yz()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_multiply"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_multiply()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_multiply_numpy"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_multiply_numpy()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_normalize"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_normalize()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_rotate"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_rotate()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_rotate_inverse"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_rotate_inverse()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_rotate_numpy"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_rotate_numpy()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_slerp"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_slerp()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_slerp_numpy"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_slerp_numpy()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_to_matrix"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_to_matrix()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_to_matrix_numpy"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_to_matrix_numpy()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_to_rotation_6d"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_to_rotation_6d()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_to_rotation_vector_numpy"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_to_rotation_vector_numpy()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_to_tangent_normal"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_to_tangent_normal()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_wxyz_twist_angle"><code class="docutils literal notranslate"><span class="pre">quat_wxyz_twist_angle()</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#scalar-last-rotations-xyzw">Scalar-last rotations (XYZW)</a><ul>
+<li><a class="reference internal" href="#kangengine.utils.quat_xyzw_conjugate"><code class="docutils literal notranslate"><span class="pre">quat_xyzw_conjugate()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_xyzw_from_rotation_vector"><code class="docutils literal notranslate"><span class="pre">quat_xyzw_from_rotation_vector()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_xyzw_from_two_vectors"><code class="docutils literal notranslate"><span class="pre">quat_xyzw_from_two_vectors()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_xyzw_heading_quat"><code class="docutils literal notranslate"><span class="pre">quat_xyzw_heading_quat()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_xyzw_heading_quat_inverse"><code class="docutils literal notranslate"><span class="pre">quat_xyzw_heading_quat_inverse()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_xyzw_heading_xy"><code class="docutils literal notranslate"><span class="pre">quat_xyzw_heading_xy()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_xyzw_heading_xz"><code class="docutils literal notranslate"><span class="pre">quat_xyzw_heading_xz()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_xyzw_heading_yz"><code class="docutils literal notranslate"><span class="pre">quat_xyzw_heading_yz()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_xyzw_multiply"><code class="docutils literal notranslate"><span class="pre">quat_xyzw_multiply()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_xyzw_normalize"><code class="docutils literal notranslate"><span class="pre">quat_xyzw_normalize()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_xyzw_rotate"><code class="docutils literal notranslate"><span class="pre">quat_xyzw_rotate()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_xyzw_rotate_inverse"><code class="docutils literal notranslate"><span class="pre">quat_xyzw_rotate_inverse()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_xyzw_to_matrix"><code class="docutils literal notranslate"><span class="pre">quat_xyzw_to_matrix()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_xyzw_to_rotation_6d"><code class="docutils literal notranslate"><span class="pre">quat_xyzw_to_rotation_6d()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.utils.quat_xyzw_to_tangent_normal"><code class="docutils literal notranslate"><span class="pre">quat_xyzw_to_tangent_normal()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
+      
+      
+    </aside>
+  </div>
+</div><script src="../_static/documentation_options.js?v=1dd76d02"></script>
+    <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=fd10adb8"></script>
+    <script src="../_static/kangengine-toc.js?v=f080c76b"></script>
+    <script src="../_static/reset-reads.js?v=8d71b102"></script>
+    </body>
+</html>

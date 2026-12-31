@@ -1,5 +1,7 @@
 # Scene editing, capture and recording
 
+**Related API** · {py:obj}`app.update_and_draw <kangengine.App.update_and_draw>`
+
 [Start and connect](../MCP.md) before using these workflows.
 
 ## Build a scene with text

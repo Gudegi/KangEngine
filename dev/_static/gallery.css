@@ -1,0 +1,155 @@
+#ke-gallery { margin-block: 1rem 1.6rem; }
+.ke-cards { display: grid; gap: 1.2rem; }
+.ke-catalog .ke-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
+.ke-card, #ke-gallery dialog {
+  background: var(--color-background-primary);
+  border: 1px solid var(--color-background-border);
+  border-radius: .65rem;
+  overflow: hidden;
+  color: var(--color-foreground-primary);
+}
+.ke-card:focus-within, .ke-card:hover { border-color: var(--color-brand-content); }
+.ke-launch { display: block; position: relative; width: 100%; border: 0; padding: 0; background: #7b9594; cursor: pointer; }
+.ke-thumb { display: block; position: relative; }
+.ke-launch:focus-visible { outline-offset: -4px; }
+.ke-launch img { display: block; width: 100%; height: auto; aspect-ratio: 16/9; }
+.ke-play {
+  position: absolute; right: .7rem; bottom: .7rem; width: 2.3rem; height: 2.3rem;
+  display: grid; place-items: center; border-radius: 50%;
+  background: #102b24d9; border: 1px solid #ffffff91;
+}
+.ke-play::before {
+  content: ""; margin-left: 3px; border: solid transparent;
+  border-width: .39rem 0 .39rem .62rem; border-left-color: white;
+}
+.ke-launch:is(:hover,:focus-visible) .ke-play { background: #24533f; }
+.ke-info { padding: .85rem 1rem; }
+.ke-info strong { display: block; line-height: 1.35; margin-bottom: .65rem; font-size: 1.05rem; }
+.ke-links { display: flex; gap: 1rem; font-size: .87rem; }
+.ke-inline .ke-card { display: grid; grid-template-columns: min(46%, 16rem) 1fr; align-items: center; }
+.ke-inline .ke-launch, .ke-inline .ke-thumb, .ke-inline img { height: 100%; object-fit: cover; }
+
+/* Keep the home grid compact as the navigation sidebars open and close. */
+.ke-home { container-type: inline-size; }
+.ke-home .ke-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .85rem; }
+.ke-home .ke-launch {
+  display: flex; flex-direction: column; width: 100%; height: 100%;
+  background: transparent; font: inherit; color: inherit; text-align: left;
+}
+.ke-home .ke-launch:focus-visible { outline-offset: -3px; }
+.ke-home .ke-thumb { width: 100%; overflow: hidden; }
+/* Frame small subjects in the compact cards without changing the viewer camera. */
+.ke-home [data-example="hierarchy"] img { scale: 1.4; transform-origin: 50% 18%; }
+.ke-home [data-example="drop"] img { scale: 1.5; transform-origin: 50% 33%; }
+.ke-home [data-example="robot"] img { scale: 2.5; transform-origin: 50% 24%; }
+.ke-home [data-example="multi"] img { scale: 2.35; transform-origin: 13% 24%; }
+.ke-home [data-example="character"] img { scale: 3.2; }
+.ke-home [data-example="matching"] img { scale: 2.5; transform-origin: 50% 64%; }
+.ke-home .ke-play { right: .5rem; bottom: .5rem; width: 1.65rem; height: 1.65rem; }
+.ke-home .ke-play::before { border-width: .29rem 0 .29rem .46rem; }
+.ke-home .ke-launch strong {
+  padding: .65rem .75rem; font-size: .92rem; font-weight: 600; line-height: 1.3;
+  overflow-wrap: anywhere; text-wrap: balance;
+}
+.ke-home .ke-launch:is(:hover, :focus-visible) strong { color: var(--color-brand-content); }
+@container (max-width: 37rem) {
+  .ke-home .ke-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
+}
+@container (max-width: 16rem) {
+  .ke-home .ke-cards { grid-template-columns: minmax(0, 1fr); }
+}
+#ke-gallery dialog {
+  padding: 1rem; width: min(88rem, 96vw); max-width: 96vw; box-sizing: border-box;
+  max-height: 96dvh; overflow: auto; box-shadow: 0 14px 70px #0004;
+}
+#ke-gallery dialog::backdrop { background: #091712ad; }
+html:has(#ke-gallery dialog[open]) { overflow: hidden; }
+#ke-gallery .ke-heading, #ke-gallery .ke-actions {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .5rem;
+}
+.ke-heading { justify-content: space-between; margin-bottom: .75rem; }
+#ke-gallery dialog button {
+  color: inherit; font: inherit; font-size: .88rem; padding: .5rem .72rem; cursor: pointer;
+  background: var(--color-background-secondary); border: 1px solid var(--color-background-border); border-radius: .4rem;
+}
+#ke-gallery dialog button:hover { color: var(--color-brand-content); border-color: currentColor; }
+#ke-gallery button[data-action="play"] { background: #325546; color: white; min-width: 4.6rem; }
+.ke-viewport img, .ke-viewport iframe {
+  display: block; width: 100%; height: auto; aspect-ratio: 16/9; max-height: 56dvh;
+  border: none; background: #7b9594; border-radius: .4rem;
+}
+#ke-gallery dialog.expanded { width: 100vw; max-width: 100vw; max-height: 100dvh; border: none; border-radius: 0; }
+#ke-gallery dialog.expanded iframe { height: 63dvh; max-height: none; }
+#ke-gallery dialog.expanded .ke-workspace { display: block; }
+#ke-gallery dialog.expanded .ke-source { display: none; }
+#ke-gallery dialog p, .ke-actions, .ke-sliders label { margin: .8rem 0 0; font-size: .9rem; }
+.ke-actions output, .ke-sliders output { font-variant-numeric: tabular-nums; }
+.ke-actions output { margin-right: auto; }
+.ke-sliders label { display: grid; grid-template-columns: 7.5rem 1fr 4.5rem; align-items: center; gap: .5rem; }
+.ke-sliders output { min-width: 4.5rem; text-align: end; }
+.ke-sliders input { min-width: 0; width: 100%; margin: 0; accent-color: var(--color-brand-content); }
+.ke-sliders > .ke-time { display: block; margin-top: .8rem; text-align: start; font-size: .86rem; }
+.ke-sliders .ke-option { display: inline-flex; margin-right: 1.25rem; cursor: pointer; }
+.ke-option input { width: 1.15rem; height: 1.15rem; cursor: pointer; }
+.ke-source-heading select {
+  min-width: 0; max-width: 100%; font: inherit; color: inherit; padding: .25rem;
+  background: var(--color-background-primary); border: 1px solid var(--color-background-border);
+  border-radius: .3rem; margin-right: auto;
+}
+#ke-gallery { scroll-margin-top: 5rem; }
+.ke-links .ke-view-code {
+  background: transparent; color: inherit; cursor: pointer; font: inherit;
+  padding: 0; border: 0; text-decoration: underline; text-underline-offset: .14em;
+}
+.ke-links .ke-view-code:hover { color: var(--color-brand-content); }
+.ke-workspace {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 1rem; align-items: start;
+}
+.ke-preview, .ke-source { min-width: 0; }
+.ke-source { border: 1px solid var(--color-background-border); border-radius: .4rem; overflow: hidden; }
+.ke-source-heading {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .85rem; padding: .4rem .8rem;
+  background: var(--color-background-secondary); font-size: .85rem;
+}
+.ke-source-heading strong { margin-right: auto; overflow-wrap: anywhere; }
+.ke-code { max-height: min(60dvh, 38vw, 35rem); overflow: auto; font-size: .8rem; }
+.ke-code .highlight { margin: 0; overflow: visible; }
+#ke-gallery .ke-code pre {
+  margin: 0; padding: .85rem; line-height: 1.55; font-size: inherit;
+  white-space: pre; overflow: visible; min-width: max-content;
+}
+#ke-gallery .ke-code .hll { background: var(--kangengine-accent-soft); box-shadow: -3px 0 var(--color-brand-content); }
+@media(min-width: 60.01rem) {
+  .ke-viewport img, .ke-viewport iframe { aspect-ratio: 16/9; object-fit: contain; }
+}
+#ke-gallery .ke-movement {
+  display: flex; align-items: center; gap: .45rem; margin-top: .75rem; flex-wrap: wrap;
+}
+#ke-gallery .ke-movement output { font-size: .87rem; margin-left: auto; }
+#ke-gallery .ke-controls:has(.ke-movement) [data-action="view"] { margin-left: auto; }
+#ke-gallery .ke-movement button {
+  min-width: 2.7rem; touch-action: none; user-select: none; font-weight: 600;
+}
+#ke-gallery .ke-movement button.held,
+#ke-gallery .ke-movement button[aria-pressed=true] {
+  color: var(--color-background-primary); background: var(--kangengine-accent); font-weight: 600;
+}
+#ke-gallery dialog [hidden], #ke-gallery dialog p:empty { display: none; }
+@media(max-width: 60rem) {
+  .ke-workspace { grid-template-columns: minmax(0, 1fr); }
+  .ke-code { max-height: 40dvh; }
+}
+@media(max-width: 34rem) {
+  .ke-inline .ke-card { grid-template-columns: 1fr; }
+  .ke-sliders label { grid-template-columns: 6rem 1fr 4rem; gap: .3rem; }
+  #ke-gallery dialog { padding: .7rem; }
+  #ke-gallery dialog button { padding: .45rem .5rem; }
+  #ke-gallery .ke-controls:has(.ke-movement) .ke-actions { gap: .35rem; }
+  #ke-gallery .ke-controls:has(.ke-movement) .ke-actions button {
+    min-width: 0; font-size: .82rem; padding-inline: .4rem;
+  }
+  #ke-gallery .ke-movement output { margin-inline: 0 auto; }
+  #ke-gallery .ke-source-heading strong { flex-basis: 100%; }
+  .ke-actions output { order: 5; }
+}
