@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kangengine"
-version = "0.4.0"
+version = "0.5.0"
 description = "Graphics, animation, and robotics engine with PhysX and OpenUSD support"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -34,9 +34,13 @@ newton = [
     "usd-exchange>=2.3,<4; python_full_version < '3.14' and platform_machine == 'aarch64'",
 ]
 docs = [
+    "beautifulsoup4>=4.12",
+    "markdown-it-py>=3",
     "sphinx>=8",
     "myst-parser>=4",
-    "sphinx-autodoc-typehints>=3",
+    # Autodoc imports Newton's viewer base class and its Warp dependency.
+    "newton==1.7.0",
+    "sphinx-autodoc-typehints>=3.17.13",
     "sphinx-copybutton>=0.5",
     "sphinx-sitemap>=2.6",
     "sphinxcontrib-mermaid>=1",
