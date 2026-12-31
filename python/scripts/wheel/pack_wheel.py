@@ -13,7 +13,9 @@ import tempfile
 import tomllib
 import zipfile
 
-from validate_wheel import inspect_wheel, run
+from validate_wheel import (
+    MACOS_LIBRARY_PATH, RELATIVE_README_LINK, inspect_wheel, macos_rpaths, run,
+)
 from wheel_licenses import inspect_license_bundle, write_license_bundle
 
 
@@ -50,15 +52,32 @@ def bundle_usd_runtime(package: Path, runtime: Path) -> None:
             shutil.copy2(library, destination / library.name)
     shutil.copytree(lib_dir / "usd", destination / "usd")
 
-    extension = package / "_kangengine.so"
-    if sys.platform == "darwin":
-        run("install_name_tool", "-delete_rpath", str(lib_dir), str(extension))
-        run(
-            "install_name_tool",
-            "-add_rpath",
-            "@loader_path/_native/lib",
-            str(extension),
-        )
+
+def relocate_macos_extension(extension: Path, *, bundled_usd: bool) -> None:
+    # PhysX is linked statically. Only bundled USD needs a runtime search path.
+    paths = macos_rpaths(extension)
+    options = []
+    for path in paths:
+        if not bundled_usd or path != MACOS_LIBRARY_PATH:
+            options.extend(["-delete_rpath", path])
+    if bundled_usd and MACOS_LIBRARY_PATH not in paths:
+        options.extend(["-add_rpath", MACOS_LIBRARY_PATH])
+    if options:
+        run("install_name_tool", *options, str(extension))
+
+
+def pypi_readme(readme: Path) -> str:
+    def absolute_link(match: re.Match) -> str:
+        prefix, target = match.groups()
+        if target.startswith("docs/images/"):
+            base = "https://raw.githubusercontent.com/Gudegi/KangEngine/main"
+        else:
+            path = readme.parent / target.partition("#")[0]
+            kind = "tree" if path.is_dir() else "blob"
+            base = f"https://github.com/Gudegi/KangEngine/{kind}/main"
+        return f"{prefix}{base}/{target}"
+
+    return RELATIVE_README_LINK.sub(absolute_link, readme.read_text(encoding="utf-8"))
 
 
 def stage_project(
@@ -71,10 +90,11 @@ def stage_project(
     shutil.copy2(source / "pyproject.toml", destination)
     shutil.copy2(source / "setup.py", destination)
     shutil.copy2(source / "MANIFEST.in", destination)
+    shutil.copy2(source.parent / "LICENSE", destination)
     readme = source / "README.md"
     if not readme.exists():
         readme = source.parent / "README.md"
-    shutil.copy2(readme, destination / "README.md")
+    (destination / "README.md").write_text(pypi_readme(readme), encoding="utf-8")
     editor = Path("tools/kangengine_editor")
     shutil.copytree(
         source / editor, destination / editor,
@@ -116,7 +136,11 @@ def stage_project(
     )
     if usd_runtime is not None:
         bundle_usd_runtime(destination / "kangengine", usd_runtime)
-    if sys.platform == "linux":
+    if sys.platform == "darwin":
+        relocate_macos_extension(
+            destination / "kangengine/_kangengine.so", bundled_usd=usd_runtime is not None
+        )
+    elif sys.platform == "linux":
         from wheel_linux import bundle_linux_runtime
 
         bundle_linux_runtime(

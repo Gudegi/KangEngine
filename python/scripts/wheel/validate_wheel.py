@@ -16,6 +16,12 @@ import zipfile
 from wheel_licenses import inspect_license_bundle
 
 
+# The repository README uses inline Markdown links and HTML picture elements.
+RELATIVE_README_LINK = re.compile(
+    r"""(\]\(|\b(?:src|srcset|href)=["'])(?![a-zA-Z][\w+.-]*:|#)([^\s"')]+)"""
+)
+MACOS_LIBRARY_PATH = "@loader_path/_native/lib"
+
 EDITOR_FILES = {
     "kangengine_editor/py.typed",
     "kangengine_editor/__init__.pyi",
@@ -44,6 +50,29 @@ def run(*args: str, **kwargs) -> None:
     subprocess.run(args, check=True, **kwargs)
 
 
+def macos_rpaths(extension: Path) -> list[str]:
+    commands = subprocess.check_output(["otool", "-l", extension], text=True)
+    return re.findall(r"cmd LC_RPATH\s+cmdsize \d+\s+path (.+) \(offset \d+\)", commands)
+
+
+def inspect_project_metadata(archive: zipfile.ZipFile) -> None:
+    name = next(n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
+    metadata = BytesParser().parsebytes(archive.read(name))
+    if metadata["License-Expression"] != "MIT":
+        raise AssertionError("Expected MIT in License-Expression")
+    license_path = name.removesuffix("METADATA") + "licenses/LICENSE"
+    if "LICENSE" not in metadata.get_all("License-File", []) or license_path not in archive.namelist():
+        raise AssertionError("Missing project LICENSE or License-File metadata")
+    if archive.read(license_path) != (Path(__file__).resolve().parents[3] / "LICENSE").read_bytes():
+        raise AssertionError("Packaged LICENSE differs from the repository LICENSE")
+
+    readme = metadata.get_payload(decode=True).decode("utf-8")
+    if not readme.strip():
+        raise AssertionError("Missing PyPI description")
+    if match := RELATIVE_README_LINK.search(readme):
+        raise AssertionError(f"Relative link in PyPI description: {match[2]}")
+
+
 def inspect_wheel(
     wheel: Path,
     expect_usd: bool,
@@ -55,6 +84,7 @@ def inspect_wheel(
 
     with zipfile.ZipFile(wheel) as archive:
         names = set(archive.namelist())
+        inspect_project_metadata(archive)
         licensed_projects = inspect_license_bundle(archive, "kangengine")
         split_artifacts = [
             name for name in names
@@ -102,6 +132,13 @@ def inspect_wheel(
             raise AssertionError("USD wheel does not contain bundled libraries")
         if bundled_usd and "OpenUSD" not in licensed_projects:
             raise AssertionError("USD wheel is missing its OpenUSD license")
+        if "-macosx_" in wheel.name:
+            with tempfile.TemporaryDirectory() as directory:
+                extension = Path(archive.extract("kangengine/_kangengine.so", directory))
+                paths = macos_rpaths(extension)
+                if paths != ([MACOS_LIBRARY_PATH] if bundled_usd else []):
+                    raise AssertionError(f"Unexpected macOS wheel RPATHs: {paths}")
+                run("codesign", "--verify", str(extension))
         external = sorted(
             name for name in names if name.startswith("kangengine/assets/external/")
         )

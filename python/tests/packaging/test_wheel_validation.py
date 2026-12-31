@@ -14,7 +14,20 @@ from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/wheel"))
+import pack_wheel
 import validate_wheel
+
+DIST_INFO = "kangengine-0.3.0.dist-info"
+LICENSE = (Path(__file__).resolve().parents[3] / "LICENSE").read_bytes()
+
+
+def write_metadata(archive, *, license_text=LICENSE, expression="MIT", readme="# KangEngine"):
+    archive.writestr(
+        f"{DIST_INFO}/METADATA",
+        f"License-Expression: {expression}\nLicense-File: LICENSE\n\n{readme}\n",
+    )
+    if license_text is not None:
+        archive.writestr(f"{DIST_INFO}/licenses/LICENSE", license_text)
 
 
 class UIAssetTests(unittest.TestCase):
@@ -65,6 +78,32 @@ class UIAssetTests(unittest.TestCase):
 
 
 class WheelValidationTests(unittest.TestCase):
+    def test_rejects_incomplete_project_license_and_relative_pypi_links(self):
+        for invalid, error in (
+            ({"license_text": None}, "LICENSE"),
+            ({"license_text": b"truncated"}, "LICENSE"),
+            ({"expression": "other"}, "MIT"),
+            ({"readme": "[License](LICENSE)"}, "LICENSE"),
+            ({"readme": '<img src="docs/logo.svg">'}, "docs/logo.svg"),
+        ):
+            with self.subTest(invalid=invalid), zipfile.ZipFile(io.BytesIO(), "w") as archive:
+                write_metadata(archive, **invalid)
+                with self.assertRaisesRegex(AssertionError, error):
+                    validate_wheel.inspect_project_metadata(archive)
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Mach-O tools")
+    def test_macos_extension_keeps_only_the_bundled_usd_search_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            extension = Path(directory) / "_kangengine.so"
+            subprocess.run(
+                ["cc", "-dynamiclib", "-x", "c", "-", "-o", extension,
+                 "-Wl,-rpath,/local/PhysX SDK/lib", "-Wl,-rpath,/local/vcpkg/lib"],
+                input=b"int example(void) { return 1; }", check=True,
+            )
+            pack_wheel.relocate_macos_extension(extension, bundled_usd=True)
+            self.assertEqual(validate_wheel.macos_rpaths(extension), ["@loader_path/_native/lib"])
+            subprocess.run(["codesign", "--verify", extension], check=True)
+
     def test_wheel_requires_editor_and_sample_assets(self):
         icons = ("favicon-512.png", "KangEngine.desktop")
         with tempfile.TemporaryDirectory() as directory:
@@ -77,6 +116,7 @@ class WheelValidationTests(unittest.TestCase):
             ):
                 with self.subTest(missing=missing):
                     with zipfile.ZipFile(wheel, "w") as archive:
+                        write_metadata(archive)
                         archive.writestr("kangengine/_kangengine.so", b"native fixture")
                         for name in validate_wheel.EDITOR_FILES - {missing}:
                             archive.writestr(name, b"")

@@ -21,6 +21,8 @@ class BundledLicenseTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        # The selected build here is a byte fixture, not a Mach-O binary.
+        self.enterContext(patch("pack_wheel.relocate_macos_extension"))
         self.source = self.root / "source"
         self.compiled = self.root / "build/kangengine"
         self.destination = self.root / "stage"
@@ -29,6 +31,7 @@ class BundledLicenseTests(unittest.TestCase):
             directory.mkdir(parents=True)
         for name in ("pyproject.toml", "setup.py", "MANIFEST.in", "README.md"):
             (self.source / name).write_text("source metadata")
+        (self.root / "LICENSE").write_bytes(b"project license\n")
         (self.source / "kangengine/__init__.py").write_text("")
         editor = self.source / "tools/kangengine_editor"
         (editor / "addons").mkdir(parents=True)
@@ -58,6 +61,34 @@ class BundledLicenseTests(unittest.TestCase):
             json.dumps({"ufbx": "1", "tbb": "2"})
         )
         (self.compiled / "licenses/stale.txt").write_text("not selected")
+
+    def test_project_license_and_pypi_readme_are_staged_from_repository(self):
+        (self.source / "README.md").unlink()
+        readme = self.root / "README.md"
+        readme.write_text(
+            '<source srcset="docs/images/dark.svg">\n'
+            '<img src="docs/images/light.svg">\n'
+            '![Demo](docs/images/demo.png)\n'
+            '[License](LICENSE) [Examples](python/examples)\n'
+            '[Install](docs/setup.md#build) [Here](#here) [PyPI](https://pypi.org/)\n'
+        )
+        (self.root / "python/examples").mkdir(parents=True)
+        original = readme.read_bytes()
+        with patch("pack_wheel.sys.platform", "darwin"):
+            stage_project(self.source, self.destination,
+                          extension=self.compiled / "_kangengine.so")
+        self.assertEqual(readme.read_bytes(), original)
+        self.assertEqual((self.destination / "LICENSE").read_bytes(), b"project license\n")
+        staged = (self.destination / "README.md").read_text()
+        raw = "https://raw.githubusercontent.com/Gudegi/KangEngine/main/docs/images"
+        repo = "https://github.com/Gudegi/KangEngine"
+        self.assertIn(f'srcset="{raw}/dark.svg"', staged)
+        self.assertIn(f'src="{raw}/light.svg"', staged)
+        self.assertIn(f"![Demo]({raw}/demo.png)", staged)
+        self.assertIn(f"[License]({repo}/blob/main/LICENSE)", staged)
+        self.assertIn(f"[Examples]({repo}/tree/main/python/examples)", staged)
+        self.assertIn(f"[Install]({repo}/blob/main/docs/setup.md#build)", staged)
+        self.assertIn("[Here](#here) [PyPI](https://pypi.org/)", staged)
 
     def test_selected_build_preserves_license_and_notice_bytes(self):
         with patch("pack_wheel.sys.platform", "darwin"):
