@@ -18,7 +18,7 @@ gallery comparison and browser checks. Once the stable release is selected,
 | `make docs_full` | Regenerate all data and thumbnails, compare all eight live examples, test the packaged site and navigation | Python build, desktop OpenGL and WebGPU Chrome |
 | `make validate_web` | Shared object files, standalone and gallery exports, browser smoke tests | Python build and WebGPU Chrome |
 | `make pack_docs` | Matching shared assets, demo manifests and local links | HTML and `make build_web_demos` outputs |
-| `make docs_first_run` | Orange cube, hierarchy PNG, collision and reset | Active desktop with WebGPU on macOS or OpenGL on Linux |
+| `make docs_first_run` | Orange cube, hierarchy PNG, collision and reset | Active desktop with WebGPU or OpenGL |
 | `make docs_editor` | Starter projects, key edits, project reload, curves, rendering, BVH playback and optional Mixamo to KW5 export | Windowless WebGPU and editor dependencies |
 | `make docs_navigation` | 13 searches, keyboard paths, six responsive pages, copy, eight home examples, reset table and WebGPU fallback | Packaged site and WebGPU Chrome |
 | `make docs_candidate DOCS_STABLE=0.3.0` | Assemble verified releases and development docs in `build/docs-candidate` | Tagged build below and packaged site |

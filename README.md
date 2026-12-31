@@ -52,7 +52,7 @@ Single runs with differing software stacks and simulation implementations.
 - Python 3.12
 - macOS 26+ (Apple Silicon)
 - Ubuntu 24.04 (x86-64, NVIDIA GPU, driver 580+)
-- **Graphics defaults:** WebGPU (Metal) on macOS, OpenGL 4.1 on Linux
+- **Graphics:** WebGPU (default), OpenGL
 
 If your version is missing from [PyPI](https://pypi.org/project/kangengine/#files),
 [install from source](docs/getting_started/INSTALLATION.md#development-installation).

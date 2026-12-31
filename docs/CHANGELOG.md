@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Default to WebGPU on Linux and macOS when available at build time.
+- Keep large CUDA transform batches on the GPU with WebGPU on Linux.
+
 ## Release 0.5.0
 
 **Editor and animation**

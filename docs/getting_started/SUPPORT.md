@@ -8,7 +8,7 @@
 | macOS 26+ arm64, wheel 0.5.0 | CPython 3.12 | Supported / unavailable | Included | Supported / supported with Metal / unavailable | Included | Desktop for OpenGL, optional for WebGPU |
 | Ubuntu 24.04 x86-64, wheel 0.5.0 | CPython 3.12 | Supported / experimental NVIDIA | Included | Supported / unverified / unverified | Included | Desktop for OpenGL |
 | macOS arm64, development source | 3.12 | Supported / unavailable | Optional | Supported / supported with Metal / unavailable | Source with USD for scene files | Desktop for OpenGL, optional for WebGPU |
-| Ubuntu 24.04 x86-64, development source | 3.12 | Supported / experimental NVIDIA | Optional | Supported / unverified / optional NVIDIA | Unverified here | Desktop for OpenGL |
+| Ubuntu 24.04 x86-64, development source | 3.12 | Supported / experimental NVIDIA | Optional | Supported / supported with Vulkan / optional NVIDIA | Unverified here | Desktop for OpenGL, optional for WebGPU |
 | Windows or other architectures | No matching wheel | Unverified | Unverified | Unverified | Unverified | Unverified |
 
 “Unverified” means no test result is available for that combination.

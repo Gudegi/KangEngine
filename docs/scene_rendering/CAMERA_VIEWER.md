@@ -249,8 +249,8 @@ attached in physics coordinates, set `visualizer.set_world_offsets((0, 0, 0))`
 before logging the state. Log the current state after each solver buffer swap.
 
 For Newton CUDA models, pass `allow_cuda_readback=True` to `NewtonVisualizer`
-when using WebGPU or when colors or opacities change during simulation.
-OpenGL may copy display transforms through the CPU even with this option off.
+if colors or opacities change during simulation. Small batches and devices
+without GPU sharing stage display transforms on the CPU even with this option off.
 
 Each image includes the selected environment and all shared objects.
 With shadows enabled, only these objects cast shadows, including casters

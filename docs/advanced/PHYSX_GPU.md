@@ -425,9 +425,9 @@ Register each rigid body or articulation batch with `SimWorldVisualizer.add()`.
 Call `visualizer.sync()` after stepping or resetting the simulation and before
 drawing the viewport or capturing cameras. You can keep `refresh=False`.
 
-The visualizer handles transfers automatically. WebGPU and smaller OpenGL
-batches copy display transforms through the CPU. Simulation state, controls
-and resets stay on the GPU.
+Large batches use mapped OpenGL buffers or a shared Vulkan texture on WebGPU.
+Small batches and devices without compatible GPU sharing copy display
+transforms through the CPU. Simulation state, controls and resets stay on the GPU.
 
 If you read raw PhysX link data yourself, use PhysX link indices. On branched
 articulations, these can differ from the body order in the MJCF file.

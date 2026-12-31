@@ -10,8 +10,7 @@ Check the [platform and feature matrix](../getting_started/SUPPORT.md) before se
 - PhysX under `$HOME/Physics/PhysX` (see platform instructions below)
 - Python 3.12 for Python bindings
 
-Source builds include experimental [WebGPU](WEBGPU.md) by default.
-Native apps use WebGPU on macOS and OpenGL on Linux.
+Native apps default to [WebGPU](WEBGPU.md) on macOS and Linux.
 Pass `-DUSE_WEBGPU=OFF` for an OpenGL-only build on either platform.
 
 ## vcpkg
@@ -486,9 +485,9 @@ After `make docs`, run `make validate_docs` to test the packaged site.
 | `render` | Native rendering, materials, debug geometry, visuals | OpenGL and a usable display/context; some cases also require PhysX |
 | `asset` | Asset loading, textures, rigid visuals | OpenGL; some cases also require USD or PhysX |
 | `physics` | CPU physics and simulation | PhysX. Scene runtime checks also use Newton, USD and OpenGL |
-| `gpu` | CUDA physics and CUDA/OpenGL interop | CUDA-enabled build and supported NVIDIA GPU. Visual checks use OpenGL, and the Newton scene runtime check uses USD and OpenGL |
+| `gpu` | CUDA physics and visualization | CUDA-enabled build and supported NVIDIA GPU. Direct buffer mapping requires OpenGL. Newton scene checks require USD |
 | `webgpu` | Desktop WebGPU rendering and editor controls | WebGPU build. Some cases need a native window or OpenGL. Physics UI checks use PhysX and Newton |
-| `app` | Frame execution | Default native backend (WebGPU on macOS when enabled, OpenGL otherwise) |
+| `app` | Frame execution | Default native backend (WebGPU when enabled, OpenGL otherwise) |
 | `mcp` | Application automation | OpenGL and MCP dependencies |
 | `ovrtx` | Optional renderer adapter | ovrtx environment and supported GPU; some cases also require OpenGL or PhysX |
 | `stress` | Fixed-update catch-up under stalls | CUDA physics and OpenGL |

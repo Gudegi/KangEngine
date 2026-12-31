@@ -15,7 +15,7 @@ Use the source checkout for the batch and robot exercises.
 | Exercise | Setup | What to check |
 | --- | --- | --- |
 | [1. Verify the package](VERIFY_INSTALLATION.md) | Clean wheel environment | Version, import path and USD flag agree |
-| [2. Render a cube](HELLO_APP.md) | Desktop OpenGL | Orange cube touching the floor |
+| [2. Render a cube](HELLO_APP.md) | Desktop with WebGPU or OpenGL | Orange cube touching the floor |
 | [3. Move a parent](FIRST_SCENE.md) | Same desktop | Child X moves by 1 m in the saved frame, local X stays zero |
 | [4. Reset the ball](FIRST_SIMULATION.md) | CPU PhysX and desktop | Center Z goes from 1.8 m to 0.12 m and back |
 | [5. Read a batch](../simulation/MULTI_ENV.md) | CPU PhysX | All 16 rows match. [Reset](../simulation/STATE_AND_RESET.md) changes one row |

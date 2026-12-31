@@ -3,7 +3,7 @@
 **Related API** · {py:obj}`app.scene.add_mesh <kangengine.SceneContext.add_mesh>`
 
 After [Hello App](HELLO_APP.md), save `hierarchy.py` in a writable directory.
-This OpenGL desktop example renders one Y-up frame, checks the child's
+This desktop example renders one Y-up frame, checks the child's
 position, and saves `hierarchy.png`.
 
 ```{literalinclude} ../../../../python/examples/web/gallery/hierarchy.py

@@ -4,7 +4,7 @@
 
 If initialization fails, [check for an available adapter](../troubleshooting/BLANK_VIEWPORT.md#no-webgpu-adapter).
 
-The Native renderer defaults to WebGPU on macOS and OpenGL on Linux.
+The Native renderer defaults to WebGPU on macOS and Linux.
 Builds without WebGPU use OpenGL on both platforms. WebGPU uses Dawn
 with Metal on macOS and Vulkan on Linux.
 
@@ -72,7 +72,10 @@ in the page. OVRTX is not supported by the remote viewer.
 
 ## Differences from OpenGL
 
-- CUDA buffer interop and OVRTX image presentation still require OpenGL.
+- On Linux, large PhysX and Newton model batches use a shared Vulkan texture
+  when CUDA and WebGPU share a compatible GPU. Smaller or unsupported batches
+  use CPU staging. OpenGL maps vertex buffers directly.
+- OVRTX uses OpenGL for presentation.
 - Wireframe includes back-facing triangle edges and uses one-pixel lines.
 - Built-in materials use a shared sampler; custom texture sampler settings
   require an explicit RHI pipeline.

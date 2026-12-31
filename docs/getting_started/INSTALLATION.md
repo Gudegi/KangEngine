@@ -5,7 +5,7 @@
 - Python 3.12
 - macOS 26+ (Apple Silicon)
 - Ubuntu 24.04 (x86-64, NVIDIA GPU, driver 580+)
-- **Graphics defaults:** WebGPU (Metal) on macOS, OpenGL 4.1 on Linux
+- **Graphics:** WebGPU (default), OpenGL
 
 [Platform support](SUPPORT.md)
 

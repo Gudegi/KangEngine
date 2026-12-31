@@ -201,8 +201,7 @@ held keys. IME, clipboard sharing, and local file dialogs are unsupported.
 
 Use `--port` to select another port. The default `--viewer local` keeps the desktop
 window. Web viewing requires Native WebGPU; OVRTX is not supported. NewtonViewer
-also accepts `viewer="web"`. CUDA Newton and PhysX visualizers copy display
-transforms to CPU for WebGPU; local CUDA–OpenGL interop remains unchanged.
+also accepts `viewer="web"`.
 Rendering and updates wait while no client is connected.
 
 - **App loop** — Call `initialize(viewer="web")` and `start()` to reuse setup, update, and panel callbacks. Set `web_host` and `web_port` to change the address.
