@@ -106,6 +106,7 @@ class GpuBoxInstancingApp : public App {
         updateResetRigidState();
         initTransformBufferDesc();
         uploadGpuTransforms();
+        setRenderableColors(_boxHandle, _colors);
         checkError();
     }
 
@@ -160,7 +161,6 @@ class GpuBoxInstancingApp : public App {
         owner->setDisplayColorAlpha(glm::vec4(1.0f));
         _boxHandle = addRenderable(&commonMaterial, owner,
                                    TransformSource::ExternalBuffer);
-        setRenderableColors(_boxHandle, _colors);
     }
 
     void initTransformBufferDesc() {
@@ -240,7 +240,8 @@ class GpuBoxInstancingApp : public App {
 
 int main() {
     GpuBoxInstancingApp app;
-    app.initialize(1920, 1080, false, UpAxis::Z);
+    // This example passes a CUDA device buffer directly to the renderer.
+    app.initialize(1920, 1080, false, UpAxis::Z, Backend::BackendType::OpenGL);
     app.start();
     return 0;
 }

@@ -33,7 +33,7 @@ public:
     }
 
     static constexpr BackendType getDefaultBackend() {
-#if defined(__APPLE__) && defined(KANGENGINE_USE_WEBGPU)
+#ifdef KANGENGINE_USE_WEBGPU
         return BackendType::WebGPU;
 #else
         return BackendType::OpenGL;

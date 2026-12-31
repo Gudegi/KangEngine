@@ -405,7 +405,8 @@ def _textured_dynamic(device):
 def _compound_pose(device):
     app: ke.App = ke.App()
     app.initialize(
-        width=320, height=240, hide_ui=True, up_axis=ke.UpAxis.Z, headless=True
+        width=320, height=240, hide_ui=True, up_axis=ke.UpAxis.Z, headless=True,
+        graphics_backend_type=ke.render.BackendType.OPENGL,
     )
     world = KangSimWorld(num_envs=1, sim_device=device, state_device=device)
     half = math.sqrt(0.5)

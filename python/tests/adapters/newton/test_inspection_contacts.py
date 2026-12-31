@@ -31,7 +31,8 @@ def _app(backend=None):
 
 
 @pytest.mark.parametrize(
-    "device,backend", [("cpu", None), ("cuda:0", None), ("cuda:0", ke.render.BackendType.WEBGPU)]
+    "device,backend",
+    [("cpu", None), ("cuda:0", ke.render.BackendType.OPENGL), ("cuda:0", ke.render.BackendType.WEBGPU)],
 )
 def test_contact_geometry_force_and_off(device, backend):
     builder = newton.ModelBuilder()

@@ -9,7 +9,8 @@ def main():
     from kangengine.visual.sim import SimWorldVisualizer
 
     app = ke.App()
-    app.initialize(width=160, height=120, hide_ui=True, headless=True)
+    app.initialize(width=160, height=120, hide_ui=True, headless=True,
+                   graphics_backend_type=ke.render.BackendType.OPENGL)
     world = ke.sim.KangSimWorld(num_envs=512, sim_device="cuda:0", add_ground=False)
     visual = None
     try:

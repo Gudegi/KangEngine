@@ -2321,8 +2321,8 @@ class App(_NativeApp):
     ):
         """Initialize the selected renderer and viewer.
 
-        Native uses WebGPU on macOS when built with WebGPU support and OpenGL
-        otherwise. Set ``graphics_backend_type`` to select a backend explicitly.
+        Native defaults to WebGPU when built with WebGPU support, otherwise
+        OpenGL. Set ``graphics_backend_type`` to select a backend explicitly.
 
         ``viewer="web"`` uses Native WebGPU without a window and serves the
         scene and panels when ``start()`` or ``process_events()`` runs.

@@ -40,7 +40,7 @@ class ProbeApp(ke.App):
 
 def main():
     build = json.loads(Path(ke.__file__).with_name("_build_config.json").read_text())
-    expected = (ke.render.BackendType.WEBGPU if build["webgpu_backend"] == "metal"
+    expected = (ke.render.BackendType.WEBGPU if build["webgpu_backend"]
                 else ke.render.BackendType.OPENGL)
     app: ke.App = ProbeApp()
     app.initialize(width=64, height=64, hide_ui=True, headless=True)
