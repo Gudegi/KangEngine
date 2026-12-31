@@ -161,6 +161,7 @@ class D6Batch:
         return selected
 
     def set_enabled(self, indices, enabled):
+        """Enable or disable constraint solving while retaining the joint configuration."""
         selected = self._select(indices)
         if enabled and any(joint.broken for joint in selected):
             raise RuntimeError("a broken D6 must be released and recreated")
@@ -200,6 +201,10 @@ class D6Batch:
             getattr(joint, method)(*args)
 
     def set_motion(self, indices, axis, motion):
+        """Choose whether an axis is locked, limited or free.
+
+        Set bounds separately for a limited axis.
+        """
         if not isinstance(axis, D6Axis) or not 0 <= int(axis) < 6:
             raise ValueError("invalid D6 axis")
         def change(config):
@@ -209,6 +214,7 @@ class D6Batch:
         self._configure(indices, change, "set_motion", axis, motion)
 
     def set_linear_limit(self, indices, axis, lower, upper):
+        """Set lower and upper travel bounds in meters for a linear axis with limited motion."""
         if axis not in (D6Axis.X, D6Axis.Y, D6Axis.Z):
             raise ValueError("linear limits require X, Y, or Z")
         def change(config):
@@ -218,14 +224,20 @@ class D6Batch:
         self._configure(indices, change, "set_linear_limit", axis, lower, upper)
 
     def set_twist_limit(self, indices, lower, upper):
+        """Set the lower and upper twist angles about the joint X axis in radians."""
         self._configure(indices, lambda c: setattr(c, "twist_limits", [lower, upper]),
                         "set_twist_limit", lower, upper)
 
     def set_swing_limit(self, indices, y_angle, z_angle):
+        """Bound the swing cone with angular limits in radians about the two swing axes."""
         self._configure(indices, lambda c: setattr(c, "swing_limits", [y_angle, z_angle]),
                         "set_swing_limit", y_angle, z_angle)
 
     def set_drive(self, indices, axis, config):
+        """Apply spring, damping and effort settings to the specified drive axis.
+
+        Configure the target separately.
+        """
         def change(item):
             drives = dict(item.drives)
             drives[axis] = config
@@ -233,18 +245,24 @@ class D6Batch:
         self._configure(indices, change, "set_drive", axis, config)
 
     def set_drive_targets(self, indices, poses):
+        """Set one relative target pose per selected joint in selection order.
+
+        Each row holds XYZ meters and an XYZW unit quaternion.
+        """
         selected = self._select(indices)
         poses = self._frames(poses, len(selected))
         for joint, pose in zip(selected, poses):
             joint.set_drive_target(pose)
 
     def set_drive_velocity(self, indices, linear, angular):
+        """Set relative linear and angular target velocities in the joint frame, in m/s and rad/s."""
         def change(config):
             config.drive_linear_velocity = linear
             config.drive_angular_velocity = angular
         self._configure(indices, change, "set_drive_velocity", linear, angular)
 
     def set_break_force(self, indices, force, torque):
+        """Set force and torque thresholds for joint failure in newtons and newton-meters."""
         def change(config):
             config.break_force, config.break_torque = force, torque
         self._configure(indices, change, "set_break_force", force, torque)
@@ -325,6 +343,7 @@ class D6Batch:
         return [joint.broken for joint in self.joints]
 
     def release(self):
+        """Release every constraint in this batch and discard the cached wrench buffers."""
         for joint in self.joints:
             joint.release()
         self._wrenches = None

@@ -72,6 +72,10 @@ class BatchFSM:
     def reset(
         self, env_ids: torch.Tensor | None = None, *, state: str | None = None
     ) -> None:
+        """Restore the initial or requested state for the selected environments.
+
+        Zero their timers and clear transition IDs. None selects every row.
+        """
         env_ids = slice(None) if env_ids is None else env_ids
         self.state_ids[env_ids] = self.state_idx(
             self._initial_state if state is None else state

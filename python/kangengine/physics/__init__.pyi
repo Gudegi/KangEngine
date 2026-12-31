@@ -202,7 +202,8 @@ class RigidDynamic:
         angular_velocity: Any = ...,
     ) -> None: ...
     def add_force(self, force: Any) -> None: ...
-    def set_root_velocity(self, linear_velocity: ArrayLike, angular_velocity: ArrayLike) -> None: ...
+    def set_root_velocity(self, linear_velocity: ArrayLike, angular_velocity: ArrayLike) -> None:
+        """Set world linear velocity in m/s and angular velocity in rad/s without changing the pose."""
     def add_force_at_position(self, force: Any, position: Any) -> None: ...
 
 class NativePhysicsWorld: ...
@@ -240,7 +241,11 @@ class D6DriveConfig:
     force_limit: float
     acceleration: bool
     def __init__(self, *, stiffness: float = 0, damping: float = 0,
-                 force_limit: float = ..., acceleration: bool = False) -> None: ...
+                 force_limit: float = ..., acceleration: bool = False) -> None:
+        """Configure stiffness, damping and the effort limit for a drive.
+
+        Zero gains disable the corresponding response.
+        """
 
 class D6JointConfig:
     locked_axes: Sequence[bool]
@@ -280,20 +285,48 @@ class D6Joint:
     def broken(self) -> bool: ...
     @property
     def config(self) -> D6JointConfig: ...
-    def set_motion(self, axis: D6Axis, motion: D6Motion) -> None: ...
-    def set_linear_limit(self, axis: D6Axis, lower: float, upper: float) -> None: ...
-    def set_twist_limit(self, lower: float, upper: float) -> None: ...
-    def set_swing_limit(self, y_angle: float, z_angle: float) -> None: ...
-    def set_drive(self, axis: D6DriveAxis, config: D6DriveConfig) -> None: ...
-    def set_drive_target(self, pose: Sequence[float]) -> None: ...
-    def set_drive_velocity(self, linear: Sequence[float], angular: Sequence[float]) -> None: ...
-    def set_break_force(self, force: float, torque: float) -> None: ...
+    def set_motion(self, axis: D6Axis, motion: D6Motion) -> None:
+        """Choose whether an axis is locked, limited or free.
+
+        Set bounds separately for a limited axis.
+        """
+    def set_linear_limit(self, axis: D6Axis, lower: float, upper: float) -> None:
+        """Set lower and upper travel bounds in meters for a linear axis with limited motion."""
+    def set_twist_limit(self, lower: float, upper: float) -> None:
+        """Set the lower and upper twist angles about the joint X axis in radians."""
+    def set_swing_limit(self, y_angle: float, z_angle: float) -> None:
+        """Bound the swing cone with angular limits in radians about the two swing axes."""
+    def set_drive(self, axis: D6DriveAxis, config: D6DriveConfig) -> None:
+        """Apply spring, damping and effort settings to the specified drive axis.
+
+        Configure the target separately.
+        """
+    def set_drive_target(self, pose: Sequence[float]) -> None:
+        """Set the target pose relative to the joint frames using XYZ meters followed by an XYZW unit quaternion."""
+    def set_drive_velocity(self, linear: Sequence[float], angular: Sequence[float]) -> None:
+        """Set relative linear and angular target velocities in the joint frame, in m/s and rad/s."""
+    def set_break_force(self, force: float, torque: float) -> None:
+        """Set force and torque thresholds for joint failure in newtons and newton-meters."""
     def get_wrench(self) -> list[float]: ...
-    def set_enabled(self, enabled: bool) -> None: ...
-    def set_frame0(self, frame0: Sequence[float]) -> None: ...
-    def set_frame1(self, frame1: Sequence[float]) -> None: ...
-    def set_frames(self, frame0: Sequence[float], frame1: Sequence[float]) -> None: ...
-    def release(self) -> None: ...
+    def set_enabled(self, enabled: bool) -> None:
+        """Enable or disable constraint solving while retaining the joint configuration."""
+    def set_frame0(self, frame0: Sequence[float]) -> None:
+        """Set the first attachment frame relative to its actor.
+
+        An endpoint without an actor uses world coordinates.
+        """
+    def set_frame1(self, frame1: Sequence[float]) -> None:
+        """Set the second attachment frame relative to its actor.
+
+        Use meters and an XYZW unit quaternion.
+        """
+    def set_frames(self, frame0: Sequence[float], frame1: Sequence[float]) -> None:
+        """Update both attachment frames together.
+
+        Each pose belongs to its own endpoint.
+        """
+    def release(self) -> None:
+        """Free the native constraint without releasing the attached actors."""
 
 class D6Batch:
     joints: tuple[D6Joint, ...]

@@ -64,7 +64,8 @@ class ArticulationDesc:
     asset_dir: str
     fixed_frames: list[FixedFrameDesc]
     sites: dict[str, SiteDesc]
-    def add_fixed_frame(self, frame: FixedFrameDesc) -> None: ...
+    def add_fixed_frame(self, frame: FixedFrameDesc) -> None:
+        """Attach a named reference frame at a fixed transform relative to a link without introducing an actuated DOF."""
     skeleton_tree: SkeletonTree
     traversal_order: Literal["DFS", "BFS", "AUTHORED"]
     def __init__(self, skeleton_tree: SkeletonTree, *, joints: dict[int, list[JointDesc]],
@@ -811,9 +812,14 @@ class USDLoader:
     ) -> USDArticulationLoadTask: ...
 
     @staticmethod
-    def parse_articulation(usd_path: str, prim_path: str = "", order: str = "DFS") -> USDArticulationImportResult: ...
+    def parse_articulation(usd_path: str, prim_path: str = "", order: str = "DFS") -> USDArticulationImportResult:
+        """Return the articulation import result with USD-specific diagnostics.
+
+        Use the stage prim path to select the source subtree.
+        """
     @staticmethod
-    def load_articulation(usd_path: str, prim_path: str = "", order: str = "DFS") -> ArticulationDesc: ...
+    def load_articulation(usd_path: str, prim_path: str = "", order: str = "DFS") -> ArticulationDesc:
+        """Read the selected USD subtree and return a reusable articulation description for physics."""
 
     @staticmethod
     def parse(usd_path: str, scale: float = 1.0) -> USDImportResult: ...

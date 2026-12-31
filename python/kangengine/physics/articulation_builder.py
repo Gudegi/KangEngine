@@ -87,6 +87,12 @@ class ArticulationBuilder:
             ArticulationBuilder.BoxShape | ArticulationBuilder.SphereShape
         ] = (),
     ) -> str:
+        """Add a link and return its unique name.
+
+        Define the root first and omit its joint. Child poses use meters and
+        normalized XYZW relative to the parent. Give mass in kg, diagonal
+        inertia in kg m² and the center of mass in the link frame.
+        """
         if not isinstance(name, str) or not name or name in self._names:
             raise ValueError("link name must be nonempty and unique")
         if parent is None:
@@ -156,6 +162,7 @@ class ArticulationBuilder:
         return name
 
     def build(self) -> ArticulationDesc:
+        """Assemble the link tree and physics description, rejecting an empty builder."""
         if not self._names:
             raise ValueError("cannot build an empty articulation")
         tree = _ke.animation.SkeletonTree(

@@ -12,6 +12,8 @@ from .._core import _ke
 
 @dataclass(frozen=True)
 class GamepadState:
+    """Snapshot controller buttons and axes with both triggers at -1 when idle."""
+
     connected: bool = False
     name: str = ""
     a: bool = False
@@ -38,6 +40,8 @@ class GamepadState:
 
 
 class Gamepad:
+    """Read a standard controller by its application device index."""
+
     def __init__(self, app, index: int):
         self._app = app
         self.index = int(index)
@@ -47,6 +51,7 @@ class Gamepad:
         return bool(self._app._is_gamepad_connected(self.index))
 
     def state(self) -> GamepadState:
+        """Sample the connection flag, buttons, sticks and triggers together."""
         return GamepadState(**self._app._get_gamepad_state(self.index))
 
     def get_left_joystick(

@@ -134,3 +134,60 @@ they do not create additional simulation shapes.
 MJCF primitive collision geoms are imported directly. Collidable MJCF mesh geoms
 are not cooked yet; bodies with unsupported collidable mesh geoms may receive
 KangEngine fallback boxes. Visual-only mesh geoms remain render-only.
+
+Build and synchronize a scene
+-----------------------------
+
+.. autoclass:: kangengine.physics.ArticulationBuilder
+   :no-members:
+
+.. automethod:: kangengine.physics.ArticulationBuilder.add_link
+
+.. automethod:: kangengine.physics.ArticulationBuilder.build_template
+
+.. autoclass:: kangengine.physics.ArticulationTemplate
+   :no-members:
+
+.. autoclass:: kangengine.physics.ConvexMeshPart
+   :no-members:
+
+.. autoclass:: kangengine.physics.MaterialCombineMode
+   :no-members:
+
+.. autoclass:: kangengine.physics.PhysXInspectionSource
+   :no-members:
+
+.. autoclass:: kangengine.physics.ScenePhysicsSystem
+   :no-members:
+
+.. automethod:: kangengine.physics.ScenePhysicsSystem.clear
+
+.. automethod:: kangengine.physics.ScenePhysicsSystem.register_articulation
+
+.. automethod:: kangengine.physics.ScenePhysicsSystem.register_rigid_body
+
+.. automethod:: kangengine.physics.ScenePhysicsSystem.reset
+
+.. automethod:: kangengine.physics.ScenePhysicsSystem.step
+
+.. py:function:: create_scene_runtime(root, *, backend="physx", device="cpu", dt=1/240, solver_factory=None)
+
+   Create a simulation for a Z-up subtree in meters. The default PhysX
+   runtime uses CPU. For Newton, supply a device and optionally a factory
+   that builds a solver from the model. The timestep is in seconds.
+   Call ``step()`` per tick and ``sync_after_simulation()`` per displayed
+   CPU frame. Call ``release()`` to restore the authored poses before editing
+   or replacing the scene.
+
+.. py:method:: PhysicsWorld.get_scene_physics_system()
+
+   Return this world's :class:`kangengine.physics.ScenePhysicsSystem`.
+   Clear its registrations before removing the corresponding scene objects.
+
+Task guides
+-----------
+
+- :doc:`Newton Viewer <../guide/NEWTON>`
+- :doc:`Building an articulation in Python <../guide/simulation/ARTICULATION_BUILDER>`
+- :doc:`Attaching bodies with D6 joints <../guide/simulation/D6_JOINTS>`
+- :doc:`Change Mass, Inertia, and Center of Mass <../guide/simulation/MASS_PROPERTIES>`

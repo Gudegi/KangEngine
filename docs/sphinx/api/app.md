@@ -19,6 +19,16 @@ helpers; only `geometry` creates SceneGraph objects.
 
 .. autoclass:: App
 
+.. automethod:: App.raycast
+
+.. automethod:: App.set_simulation_hotkeys_enabled
+
+.. automethod:: App.read_rgb_pixels
+
+.. automethod:: App.should_close
+
+.. automethod:: App.update_and_draw
+
 .. autoclass:: SimulationTimingConfig
    :members:
 

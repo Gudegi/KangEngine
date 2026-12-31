@@ -248,6 +248,7 @@ class JointMapper:
         motion,
         profiles: tuple[str, ...] | list[str] | None = DEFAULT_PROFILE_ORDER,
     ) -> "JointMapper":
+        """Build a mapper over the motion skeleton's joint names using the requested naming profiles."""
         if hasattr(motion, "node_names"):
             return cls([str(name) for name in motion.node_names()], profiles)
         return cls(
@@ -256,6 +257,10 @@ class JointMapper:
         )
 
     def find_name(self, name: str) -> int | None:
+        """Look up one joint name in the skeleton.
+
+        Return None when no match is available.
+        """
         query = str(name).lower()
         query_normalized = normalize_joint_name(query)
         exact_match = next(
@@ -274,6 +279,7 @@ class JointMapper:
         )
 
     def find_names(self, names: list[str]) -> list[int]:
+        """Resolve the supplied names and return distinct indices in input order, skipping missing names."""
         indices = []
         for name in names:
             index = self.find_name(name)
@@ -282,6 +288,7 @@ class JointMapper:
         return indices
 
     def aliases(self, semantic: JointSemantic | str) -> tuple[str, ...]:
+        """Return candidate names for a semantic joint in profile priority order, with duplicates removed."""
         semantic = JointSemantic(semantic)
         aliases = []
         for profile_name in self.profiles:
@@ -297,6 +304,7 @@ class JointMapper:
         return tuple(aliases)
 
     def find(self, semantic: JointSemantic | str) -> int | None:
+        """Return the index of the first alias matching a semantic joint, or None if no name matches."""
         for alias in self.aliases(semantic):
             index = self.find_name(alias)
             if index is not None:
@@ -304,6 +312,7 @@ class JointMapper:
         return None
 
     def find_many(self, semantics: list[JointSemantic | str]) -> list[int]:
+        """Resolve semantic joints in order, retaining only the first occurrence of each matched index."""
         indices = []
         for semantic in semantics:
             index = self.find(semantic)
@@ -312,7 +321,9 @@ class JointMapper:
         return indices
 
     def default_tracking_indices(self) -> list[int]:
+        """Return available tracking joint indices in the standard semantic order."""
         return self.find_many(list(DEFAULT_TRACKING_SEMANTICS))
 
     def default_contact_indices(self) -> list[int]:
+        """Resolve the standard contact joints, skipping absent joints and duplicate matches."""
         return self.find_many(list(DEFAULT_CONTACT_SEMANTICS))

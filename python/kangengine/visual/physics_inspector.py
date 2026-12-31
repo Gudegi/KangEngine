@@ -331,6 +331,7 @@ class PhysicsInspector:
         self._display_toggles[label] = (bool(enabled), callback)
 
     def set_display_toggle(self, label: str, enabled: bool) -> None:
+        """Change a named display option and invoke its callback only when the value changes."""
         current, callback = self._display_toggles[label]
         if current != bool(enabled):
             callback(bool(enabled))

@@ -33,11 +33,16 @@ class SubTerrain:
         self.height_field_raw = np.zeros((self.width, self.length), dtype=np.int16)
 
     def height_meters(self) -> np.ndarray:
+        """Convert the integer height grid to a new float32 array in meters using vertical_scale."""
         return self.height_field_raw.astype(np.float32) * self.vertical_scale
 
     def to_mesh(
         self, *, up_axis=_ke.UpAxis.Y, center: bool = True, backend: str = "cpp"
     ):
+        """Triangulate the height grid at the configured horizontal spacing.
+
+        Match the up axis and centering to the collision geometry.
+        """
         return height_field_to_mesh(
             self.height_meters(),
             up_axis=up_axis,
@@ -88,6 +93,10 @@ class TerrainGrid:
         return int(self.height_field_raw.shape[1])
 
     def tile_origin(self, row: int, col: int) -> tuple[int, int]:
+        """Return the starting sample indices of a tile.
+
+        Adjacent tiles share the samples along their common edge.
+        """
         return row * (self.tile_width - 1), col * (self.tile_length - 1)
 
     def set_tile(self, row: int, col: int, tile: SubTerrain):
@@ -121,11 +130,16 @@ class TerrainGrid:
         return self
 
     def height_meters(self) -> np.ndarray:
+        """Convert the integer height grid to a new float32 array in meters using vertical_scale."""
         return self.height_field_raw.astype(np.float32) * self.vertical_scale
 
     def to_mesh(
         self, *, up_axis=_ke.UpAxis.Y, center: bool = True, backend: str = "cpp"
     ):
+        """Triangulate the height grid at the configured horizontal spacing.
+
+        Match the up axis and centering to the collision geometry.
+        """
         return height_field_to_mesh(
             self.height_meters(),
             up_axis=up_axis,

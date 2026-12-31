@@ -101,22 +101,22 @@ class ContactPointData:
 class ContactSensorData:
     """Per-environment, per-body Torch contact state.
 
-    Impulses and total force borrow sensor buffers. Clone to retain a sample
-    across steps and resets.
+    Clone individual tensors such as ``data.normal_impulse.clone()`` to
+    retain values across steps and resets. The sensor reuses its buffers.
 
-    Shapes:
-        contact_count: ``(N, B)``.
-        in_contact: ``(N, B)``.
-        normal_impulse: World-space normal impulse in N s, ``(N, B, 3)``.
-        friction_impulse: Optional world-space tangential impulse in N s, ``(N, B, 3)``.
-        net_impulse: World-space normal plus friction impulse in N s, ``(N, B, 3)``.
-        net_force: World-space normal plus friction force in N, ``(N, B, 3)``.
+    The first two axes follow the sensor's environment and body selections.
+    Impulses and forces have shape ``(N, B, 3)`` in world axes.
     """
 
+    #: Number of reported contacts for each selected body, shape ``(N, B)``.
     contact_count: torch.Tensor
+    #: Boolean contact mask, shape ``(N, B)``.
     in_contact: torch.Tensor
+    #: World-space normal impulse in N·s, shape ``(N, B, 3)``.
     normal_impulse: torch.Tensor
+    #: Physics step duration in seconds used to convert impulse to force.
     sim_dt: float
+    #: World-space tangential impulse in N·s, shape ``(N, B, 3)``, or ``None`` when friction reporting is off.
     friction_impulse: torch.Tensor | None = None
     _net_impulse: torch.Tensor | None = field(default=None, init=False, repr=False)
     _net_force: torch.Tensor | None = field(default=None, init=False, repr=False)
@@ -139,7 +139,7 @@ class ContactSensorData:
 
     @property
     def net_impulse(self) -> torch.Tensor:
-        """Return the resultant contact impulse in N s, including friction."""
+        """Return normal plus friction impulse in N·s. Raises RuntimeError without friction data."""
         impulse = self.total_impulse
         if impulse is None:
             raise RuntimeError("net_impulse requires friction reporting. Use normal_impulse for normal-only sensors.")
@@ -147,7 +147,7 @@ class ContactSensorData:
 
     @property
     def net_force(self) -> torch.Tensor:
-        """Return the resultant contact force in N, including friction."""
+        """Return normal plus friction force in newtons. Raises RuntimeError without friction data."""
         force = self.total_force
         if force is None:
             raise RuntimeError("net_force requires friction reporting. Use normal_force for normal-only sensors.")
@@ -160,7 +160,7 @@ class ContactSensorData:
 
     @property
     def friction_force(self) -> torch.Tensor | None:
-        """World-space tangential force in N when friction reporting is enabled."""
+        """World-space tangential force in N, or ``None`` if friction reporting is off."""
         return None if self.friction_impulse is None else self.friction_impulse / self.sim_dt
 
     @property
@@ -182,7 +182,11 @@ class ContactSensorData:
 
 
 class ContactSensor:
-    """GPU contact sensor attached to a rigid or articulation object view."""
+    """Read contacts for a rigid body or articulation in a CUDA simulation.
+
+    Omit ``body_ids`` to monitor all bodies. Read ``data`` after the first
+    sensor refresh. Earlier access raises ``RuntimeError``.
+    """
 
     requires_contact_data = True
 
@@ -209,12 +213,12 @@ class ContactSensor:
 
     @property
     def contact_count(self) -> torch.Tensor:
-        """Shape: ``(N, B)``."""
+        """Count reported contacts ``(N, B)`` by environment and body."""
         return self.data.contact_count
 
     @property
     def in_contact(self) -> torch.Tensor:
-        """Shape: ``(N, B)``."""
+        """Return a Boolean contact mask ``(N, B)`` by environment and body."""
         return self.data.in_contact
 
     @property
@@ -229,12 +233,12 @@ class ContactSensor:
 
     @property
     def net_impulse(self) -> torch.Tensor:
-        """Borrow the world-space normal plus friction impulse in N s, (N, B, 3)."""
+        """Borrow world-space normal plus friction impulses ``(N, B, 3)`` in N·s."""
         return self.data.net_impulse
 
     @property
     def net_force(self) -> torch.Tensor:
-        """World-space normal plus friction force in N, (N, B, 3)."""
+        """Read world-space normal plus friction forces ``(N, B, 3)`` in newtons."""
         return self.data.net_force
 
     def contact_points(self, *, refresh: bool = False) -> ContactPointData:
@@ -259,6 +263,11 @@ class ContactSensor:
         return self.data
 
     def release(self):
+        """Detach this sensor during world shutdown.
+
+        Let the world release registered sensors. Calling this method alone
+        leaves the sensor in its batch. Clone any samples needed after shutdown.
+        """
         self.world = None
         self.target = None
         self._data = None

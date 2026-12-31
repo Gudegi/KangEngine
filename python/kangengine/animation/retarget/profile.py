@@ -87,6 +87,7 @@ class MotionSourceProfile:
             )
 
     def to_dict(self, *, owner_path: Path | None = None) -> dict[str, object]:
+        """Return the source skeleton profile fields for JSON serialization."""
         reference = self.reference_skeleton
         if reference is not None and owner_path is not None:
             reference_value = _relative_reference(owner_path, reference)
@@ -105,6 +106,7 @@ class MotionSourceProfile:
     def from_dict(
         cls, data: object, *, owner_path: str | Path | None = None
     ) -> MotionSourceProfile:
+        """Construct the source skeleton profile from decoded JSON fields."""
         if not isinstance(data, dict) or data.get("version") != 1:
             raise ValueError("unsupported motion source profile")
         reference = data.get("reference_skeleton")
@@ -124,6 +126,7 @@ class MotionSourceProfile:
 
     @classmethod
     def load(cls, path: str | Path) -> MotionSourceProfile:
+        """Read the source skeleton profile from JSON."""
         return cls.from_dict(cls._read_data(path), owner_path=Path(path).expanduser())
 
     @staticmethod
@@ -132,6 +135,7 @@ class MotionSourceProfile:
         return _load_object(profile_path)
 
     def save(self, path: str | Path) -> Path:
+        """Write the source skeleton profile to JSON and return its path."""
         profile_path = _validated_path(path, _MOTION_SUFFIX, "motion source profile")
         return _save_object(profile_path, self.to_dict(owner_path=profile_path))
 
@@ -155,6 +159,7 @@ class AngleTargetProfile:
         )
 
     def to_dict(self, *, owner_path: Path | None = None) -> dict[str, object]:
+        """Return the angle target profile fields for JSON serialization."""
         reference = self.skeleton
         reference_value = (
             _relative_reference(owner_path, reference)
@@ -172,6 +177,7 @@ class AngleTargetProfile:
     def from_dict(
         cls, data: object, *, owner_path: str | Path | None = None
     ) -> AngleTargetProfile:
+        """Construct the angle target profile from decoded JSON fields."""
         if not isinstance(data, dict) or data.get("version") != 1:
             raise ValueError("unsupported skeleton profile")
         reference = data.get("skeleton")
@@ -187,12 +193,14 @@ class AngleTargetProfile:
 
     @classmethod
     def load(cls, path: str | Path) -> AngleTargetProfile:
+        """Read the angle target profile from JSON."""
         profile_path = _validated_path(
             path, _ANGLE_TARGET_SUFFIX, "angle target profile"
         )
         return cls.from_dict(_load_object(profile_path), owner_path=profile_path)
 
     def save(self, path: str | Path) -> Path:
+        """Write the angle target profile to JSON and return its path."""
         profile_path = _validated_path(
             path, _ANGLE_TARGET_SUFFIX, "angle target profile"
         )

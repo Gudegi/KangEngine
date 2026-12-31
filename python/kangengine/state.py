@@ -107,6 +107,7 @@ class ArticulationStateCache:
         self.refresh_metadata()
 
     def refresh_metadata(self):
+        """Reload the body's physical properties from the physics object after editing mass or inertia."""
         self.dof_names = list(self.articulation.get_dof_names())
         self.dof_gpu_indices = as_tensor(
             self.articulation.get_dof_gpu_indices(),
@@ -136,6 +137,10 @@ class ArticulationStateCache:
         )
 
     def refresh_into(self, state: SimObjectState) -> SimObjectState:
+        """Fill the supplied state with the current physics values and return it.
+
+        Existing views of its tensors observe the update.
+        """
         a = self.articulation
         state.root_pos.copy_(
             as_tensor(a.get_root_position(), shape=(3,), device=self.device)
@@ -199,6 +204,10 @@ class ArticulationStateCache:
         out.copy_(as_tensor(values, shape=(self.num_bodies, 3), device=self.device))
 
     def set_root(self, pos, quat_xyzw, linear_velocity=None, angular_velocity=None):
+        """Write the world pose from XYZ meters and an XYZW unit quaternion.
+
+        Omitted linear and angular velocities reset to zero.
+        """
         linear_velocity = (
             [0.0, 0.0, 0.0] if linear_velocity is None else linear_velocity
         )
@@ -213,6 +222,10 @@ class ArticulationStateCache:
         )
 
     def set_dofs(self, positions, velocities=None):
+        """Write joint positions in simulation order and set omitted velocities to zero.
+
+        Supply one value per DOF.
+        """
         if velocities is None:
             velocities = torch.zeros(
                 self.num_dofs, dtype=torch.float32, device=self.device
@@ -242,6 +255,7 @@ class RigidStateCache:
         self.refresh_metadata()
 
     def refresh_metadata(self):
+        """Reload the body's physical properties from the physics object after editing mass or inertia."""
         self.dof_names = []
         self.dof_limits = torch.zeros((0, 2), dtype=torch.float32, device=self.device)
         self.dof_kps = torch.zeros((0,), dtype=torch.float32, device=self.device)
@@ -254,6 +268,10 @@ class RigidStateCache:
         )
 
     def refresh_into(self, state: SimObjectState) -> SimObjectState:
+        """Fill the supplied state with the current physics values and return it.
+
+        Existing views of its tensors observe the update.
+        """
         pos = as_cpu_numpy(self.rigid.get_root_position(), shape=(3,))
         rot = as_cpu_numpy(self.rigid.get_root_quat_xyzw(), shape=(4,))
         vel = as_cpu_numpy(self.rigid.get_root_linear_velocity(), shape=(3,))
@@ -282,6 +300,10 @@ class RigidStateCache:
         out[0] = as_tensor(values, shape=(3,), device=self.device)
 
     def set_root(self, pos, quat_xyzw, linear_velocity=None, angular_velocity=None):
+        """Write the world pose from XYZ meters and an XYZW unit quaternion.
+
+        Omitted linear and angular velocities reset to zero.
+        """
         linear_velocity = (
             [0.0, 0.0, 0.0] if linear_velocity is None else linear_velocity
         )
@@ -296,6 +318,10 @@ class RigidStateCache:
         )
 
     def set_dofs(self, positions, velocities=None):
+        """Raise TypeError because a rigid actor has no joints.
+
+        Change its root state instead.
+        """
         raise TypeError("rigid bodies do not have DOF state")
 
 
@@ -1636,35 +1662,35 @@ class KangWorldState:
         return self.object_states(*args, **kwargs)
 
     def get_root_pos(self, obj_id: int) -> torch.Tensor:
-        """Shape: ``(N, 3)``."""
+        """Read world root positions ``(N, 3)`` in meters."""
         return self._read_backend().get_root_pos(obj_id)
 
     def get_root_quat_xyzw(self, obj_id: int) -> torch.Tensor:
-        """World-space XYZW quaternions; shape: ``(N, 4)``."""
+        """Read world root orientations ``(N, 4)`` in XYZW order."""
         return self._read_backend().get_root_quat_xyzw(obj_id)
 
     def get_root_vel(self, obj_id: int) -> torch.Tensor:
-        """Shape: ``(N, 3)``."""
+        """Read world root linear velocities ``(N, 3)`` in m/s."""
         return self._read_backend().get_root_vel(obj_id)
 
     def get_root_ang_vel(self, obj_id: int) -> torch.Tensor:
-        """Shape: ``(N, 3)``."""
+        """Read world root angular velocities ``(N, 3)`` in rad/s."""
         return self._read_backend().get_root_ang_vel(obj_id)
 
     def get_body_pos(self, obj_id: int) -> torch.Tensor:
-        """Shape: ``(N, B, 3)``."""
+        """Read world body positions ``(N, B, 3)`` in meters."""
         return self._read_backend().get_body_pos(obj_id)
 
     def get_body_quat_xyzw(self, obj_id: int) -> torch.Tensor:
-        """World-space XYZW quaternions; shape: ``(N, B, 4)``."""
+        """Read world body orientations ``(N, B, 4)`` in XYZW order."""
         return self._read_backend().get_body_quat_xyzw(obj_id)
 
     def get_body_vel(self, obj_id: int) -> torch.Tensor:
-        """Shape: ``(N, B, 3)``."""
+        """Read world body linear velocities ``(N, B, 3)`` in m/s."""
         return self._read_backend().get_body_vel(obj_id)
 
     def get_body_ang_vel(self, obj_id: int) -> torch.Tensor:
-        """Shape: ``(N, B, 3)``."""
+        """Read world body angular velocities ``(N, B, 3)`` in rad/s."""
         return self._read_backend().get_body_ang_vel(obj_id)
 
     def _fixed_frame_selection(self, obj_id, frame_names, *, device):
@@ -1723,26 +1749,26 @@ class KangWorldState:
         return quat_xyzw_multiply(q, local_quat_xyzw.expand_as(q))
 
     def get_contact_forces(self, obj_id: int) -> torch.Tensor:
-        """CPU snapshot of world normal plus friction forces in N, (N, B, 3).
+        """Read a CPU snapshot of world-space normal plus friction forces ``(N, B, 3)`` in newtons.
 
         For Direct GPU simulation, read the registered contact sensor instead.
         """
         return self._read_backend().get_contact_forces(obj_id)
 
     def get_ground_contact_forces(self, obj_id: int) -> torch.Tensor:
-        """Shape: ``(N, B, 3)``."""
+        """Read per-body ground contact forces ``(N, B, 3)`` in newtons."""
         return self._read_backend().get_ground_contact_forces(obj_id)
 
     def get_dof_pos(self, obj_id: int) -> torch.Tensor:
-        """Shape: ``(N, D)``."""
+        """Read joint positions ``(N, D)`` in radians or meters."""
         return self._read_backend().get_dof_pos(obj_id)
 
     def get_dof_vel(self, obj_id: int) -> torch.Tensor:
-        """Shape: ``(N, D)``."""
+        """Read joint velocities ``(N, D)`` in rad/s or m/s."""
         return self._read_backend().get_dof_vel(obj_id)
 
     def get_dof_forces(self, obj_id: int) -> torch.Tensor:
-        """Shape: ``(N, D)``."""
+        """Read joint efforts ``(N, D)`` in N·m or N."""
         return self._read_backend().get_dof_forces(obj_id)
 
     def get_link_incoming_joint_forces(self, obj_id: int) -> torch.Tensor:
@@ -1775,19 +1801,19 @@ class KangWorldState:
         return self.snapshot.get_obj_dof_names(obj_id)
 
     def get_obj_dof_limits(self, obj_id: int) -> torch.Tensor:
-        """Shape: ``(D, 2)``."""
+        """Return lower and upper position limits ``(D, 2)`` in radians or meters."""
         return self.snapshot.get_obj_dof_limits(obj_id)
 
     def get_obj_pd_gains(self, obj_id: int) -> tuple[torch.Tensor, torch.Tensor]:
-        """Shapes: two ``(D,)`` tensors."""
+        """Return proportional and derivative gains, each ``(D,)`` in DOF order."""
         return self.snapshot.get_obj_pd_gains(obj_id)
 
     def get_obj_effort_limits(self, obj_id: int) -> torch.Tensor:
-        """Shape: ``(D,)``."""
+        """Return joint effort limits ``(D,)`` in N·m or N."""
         return self.snapshot.get_obj_effort_limits(obj_id)
 
     def get_obj_body_masses(self, obj_id: int) -> torch.Tensor:
-        """Shape: ``(B,)``."""
+        """Return body masses ``(B,)`` in kilograms."""
         return self.snapshot.get_obj_body_masses(obj_id)
 
     def calc_obj_mass(self, *args, **kwargs):

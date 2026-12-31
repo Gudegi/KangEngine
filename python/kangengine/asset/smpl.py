@@ -249,6 +249,7 @@ class SMPLBody:
         material: Material,
         color: npt.ArrayLike | None = None,
     ) -> SkinnedSurface:
+        """Create a renderable body from the prepared surface data in the given application."""
         return SkinnedSurface.create(
             app, path, self.surface_asset, material=material, color=color
         )
@@ -356,9 +357,14 @@ class SMPLModel:
 
     @classmethod
     def load(cls, path: str | Path) -> "SMPLModel":
+        """Read the body-model parameters from the specified model file for subsequent body creation."""
         return cls(path)
 
     def create_body(self, betas: npt.ArrayLike | None = None) -> SMPLBody:
+        """Build body geometry and the matching skeleton from the chosen shape parameters.
+
+        Reuse this body for poses of the same shape.
+        """
         coefficients = np.zeros(self.shape_directions.shape[-1], np.float32)
         if betas is not None:
             values = np.asarray(betas, np.float32).reshape(-1)
@@ -424,6 +430,10 @@ class SMPLHModel(SMPLModel):
             self.parents[joint] = ids[int(table[0, joint])]
 
     def create_body(self, betas: npt.ArrayLike | None = None) -> SMPLHBody:
+        """Build body geometry and the matching skeleton from the chosen shape parameters.
+
+        Reuse this body for poses of the same shape.
+        """
         coefficients = np.zeros(self.shape_directions.shape[-1], np.float32)
         if betas is not None:
             values = np.asarray(betas, np.float32).reshape(-1)
@@ -489,6 +499,10 @@ class SMPLXModel(SMPLModel):
             self.parents[joint] = ids[int(table[0, joint])]
 
     def create_body(self, betas: npt.ArrayLike | None = None) -> SMPLXBody:
+        """Build body geometry and the matching skeleton from the chosen shape parameters.
+
+        Reuse this body for poses of the same shape.
+        """
         coefficients = np.zeros(self.shape_directions.shape[-1], np.float32)
         if betas is not None:
             values = np.asarray(betas, np.float32).reshape(-1)

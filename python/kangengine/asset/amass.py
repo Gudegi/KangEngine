@@ -30,6 +30,7 @@ class AMASSLoader:
 
     @staticmethod
     def inspect(path: str | Path) -> AMASSInfo:
+        """Read motion metadata including frame count, frame rate and body model information before loading a sequence."""
         source_path = Path(path).expanduser().resolve()
         with np.load(source_path, allow_pickle=False) as source:
             poses = source["poses"]

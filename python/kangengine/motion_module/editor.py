@@ -41,6 +41,7 @@ class MotionSampleData:
 
     @classmethod
     def from_motion(cls, motion, profiles=None) -> "MotionSampleData":
+        """Cache global transforms, XYZ positions and velocities for all frames with a joint-name mapper."""
         matrices = np.asarray(motion.global_matrices(), dtype=np.float32)
         positions = np.asarray(motion.global_positions(), dtype=np.float32)
         velocities = np.asarray(motion.global_linear_velocities(), dtype=np.float32)
@@ -56,9 +57,11 @@ class MotionSampleData:
         )
 
     def joint_indices(self, names: list[str]) -> list[int]:
+        """Resolve joint names to distinct available indices in input order."""
         return self.mapper.find_names(names)
 
     def semantic_indices(self, semantics: list[JointSemantic | str]) -> list[int]:
+        """Resolve semantic body roles to distinct matching joint indices using the sample's mapper."""
         return self.mapper.find_many(semantics)
 
 
@@ -75,6 +78,7 @@ class RootTrajectoryData:
         root_index: int = 0,
         samples: Optional[MotionSampleData] = None,
     ) -> "RootTrajectoryData":
+        """Estimate root position, velocity and travel direction for each frame from the selected joint."""
         samples = samples or MotionSampleData.from_motion(motion)
         if root_index >= samples.positions.shape[1]:
             empty = np.zeros((0, 3), dtype=np.float32)
@@ -109,6 +113,7 @@ class TrackingData:
         joint_semantics: Optional[list[JointSemantic | str]] = None,
         samples: Optional[MotionSampleData] = None,
     ) -> "TrackingData":
+        """Collect frame samples for the tracking joints resolved on this motion."""
         samples = samples or MotionSampleData.from_motion(motion)
         indices = list(joint_indices or [])
         if joint_semantics is None and joint_names is None:
@@ -156,7 +161,12 @@ class ContactData:
         up_axis: int = 1,
         samples: Optional[MotionSampleData] = None,
     ) -> "ContactData":
-        # Contact-only consumers need no per-frame matrix array.
+        """Sample foot positions and velocities for contact detection.
+
+        If both names and semantics are omitted, default feet are added to
+        ``foot_indices``. Pass ``foot_semantics=[]`` to use only your indices.
+        ``up_axis`` selects the height component for contact detection.
+        """
         mapper = samples.mapper if samples else JointMapper.from_motion(motion)
         indices = list(foot_indices or [])
         if foot_semantics is None and foot_names is None:
@@ -198,6 +208,7 @@ class ContactData:
         height_threshold: float,
         velocity_threshold: float,
     ) -> np.ndarray:
+        """Return a boolean frame-by-foot mask where height above the foot's lowest position and speed satisfy the contact thresholds."""
         if self.positions.size == 0:
             return np.zeros((0, 0), dtype=bool)
         axis = int(np.clip(self.up_axis, 0, 2))
@@ -233,6 +244,7 @@ class MotionCameraFollower:
         self.smoothing = max(0.0, float(smoothing))
 
     def target_at(self, frame_index: int) -> np.ndarray:
+        """Compute the world-space camera target for the requested clip frame."""
         if self.samples.positions.size == 0:
             return self.target_offset.copy()
         frame = int(np.clip(frame_index, 0, self.samples.positions.shape[0] - 1))
@@ -240,6 +252,7 @@ class MotionCameraFollower:
         return self.samples.positions[frame, joint, :] + self.target_offset
 
     def update(self, camera, frame_index: int, force: bool = False) -> None:
+        """Move the camera to follow the requested frame while preserving the follower's framing settings."""
         target = self.target_at(frame_index)
         camera_pos = target + self.camera_offset
 
@@ -307,6 +320,7 @@ class MotionPlayer:
 
     @classmethod
     def from_motion(cls, motion, playing: bool = True) -> "MotionPlayer":
+        """Initialize playback timing from the clip's frame count and frame rate."""
         return cls(
             duration=max(float(motion.duration()), 0.0),
             fps=max(float(motion.fps()), 1e-6),
@@ -329,9 +343,11 @@ class MotionPlayer:
         return max(0.0, min(1.0, self.time / self.duration))
 
     def set_frame(self, frame: int) -> None:
+        """Seek to the specified source frame using the clip's frame rate."""
         self._panel._seek_source_frame(int(frame), self.num_frames, self.fps)
 
     def reset(self) -> None:
+        """Seek to the first source frame."""
         self.set_frame(0)
 
     def update(
@@ -366,38 +382,55 @@ class MotionEditor:
         self.panel._set_motion_name(motion_name)
 
     def set_playing(self, playing: bool):
+        """Resume or pause playback without seeking."""
         self.panel.set_playing(playing)
 
     def update(self, dt: float) -> bool:
+        """Advance playback by the supplied seconds and update enabled modules if the frame changes.
+
+        Return whether playback changed.
+        """
         is_changed = self.player.update(dt)
         if is_changed:
             self.update_modules()
         return is_changed
 
     def reset(self) -> None:
+        """Seek to frame zero and recompute the enabled modules."""
         self.player.reset()
         self.update_modules()
 
     def motion_samples(self) -> MotionSampleData:
+        """Compute global transforms and velocities on first use and reuse the same samples.
+
+        Copy arrays before editing. Changes to the source clip do not invalidate this cache.
+        """
         if self._motion_samples is None:
             self._motion_samples = MotionSampleData.from_motion(self.motion)
         return self._motion_samples
 
     def global_positions(self) -> np.ndarray:
+        """Return cached world-space XYZ positions indexed by frame and joint.
+
+        Copy before modifying.
+        """
         return self.motion_samples().positions
 
     def add_module(self, module):
+        """Initialize and attach the module, update it once and return the attached instance."""
         module.initialize(self)
         self.modules.append(module)
         module.update(self)
         return module
 
     def update_modules(self, state=None) -> None:
+        """Recompute enabled modules using the supplied state or current motion sample."""
         for module in self.modules:
             if module.enabled:
                 module.update(self, state)
 
     def render_modules_ui(self) -> bool:
+        """Draw module controls for enabling processing and toggling overlays."""
         is_changed = False
         if not self.modules:
             return False
@@ -439,6 +472,7 @@ class MotionEditor:
         return changed
 
     def render_panel(self, motion_name: Optional[str] = None) -> bool:
+        """Draw a standalone timeline and return whether its current time changed."""
         changed, _, _ = self._render_timeline(embedded=False, motion_name=motion_name)
         return changed
 
@@ -464,4 +498,5 @@ class MotionEditor:
         return is_changed, track, pressed
 
     def render(self) -> bool:
+        """Draw the motion panel and return whether the timeline position changed."""
         return self.render_panel()

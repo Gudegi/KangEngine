@@ -193,6 +193,10 @@ class NewtonVisualizer(_ViewerBase):
                 self._view_environments[shapes.name] = ids
 
     def set_visible_worlds(self, worlds):
+        """Rebuild visible shape batches for the selected world IDs.
+
+        Call ``set_model`` first. Pass ``None`` to show all worlds.
+        """
         # Newton rebuilds its mesh groups and reuses names for different rows.
         for shapes in self._shape_instances.values():
             batch = self._instances.pop(shapes.name, None)

@@ -98,6 +98,12 @@ handling state changes.
 
 .. currentmodule:: kangengine.utils
 
+.. autofunction:: as_tensor
+
+.. autofunction:: as_cpu_numpy
+
+.. autofunction:: preset_rgba
+
 .. autofunction:: as_sim_buffer
 
 .. currentmodule:: kangengine.utils.warp
@@ -128,3 +134,17 @@ handling state changes.
 
 .. autofunction:: log_debug_axes
 ```
+
+## Coordinate conversion and device views
+
+```{eval-rst}
+.. autofunction:: kangengine.utils.quat_wxyz_to_xyzw
+
+.. autofunction:: kangengine.utils.quat_xyzw_to_wxyz
+
+.. autofunction:: kangengine.utils.to_gpu_array_view
+```
+
+## Task guides
+
+- [Batch Finite State Machine](../guide/utils/BATCH_FSM.md)

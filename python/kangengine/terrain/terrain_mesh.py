@@ -211,6 +211,12 @@ class TerrainInstance:
         return positions + offset, distances
 
     def sample_height(self, positions, *, ray_start_height=None):
+        """Cast down at world XY and return world Z in meters, or negative infinity on a miss.
+
+        Pass float32 positions shaped [..., 3]. The result has shape [...] on the
+        same device. Rays start at ray_start_height in world meters or above the
+        mesh by default. The input Z coordinate does not set the ray origin.
+        """
         offset = positions.new_tensor(self.position)
         local = positions - offset
         if ray_start_height is not None:

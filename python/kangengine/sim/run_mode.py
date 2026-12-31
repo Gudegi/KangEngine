@@ -52,6 +52,7 @@ class SimulationPacer:
         self._deadline: float | None = None
 
     def reset(self):
+        """Reset the pacing clock so the next frame starts a new timing interval."""
         self._deadline = None
 
     def wait(self, step_dt: float) -> float:

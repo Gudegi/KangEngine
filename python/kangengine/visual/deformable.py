@@ -145,6 +145,7 @@ class SkinnedSurfaceAsset:
             object.__setattr__(self, "uvs", np.ascontiguousarray(uvs))
 
     def create_native(self) -> tuple[Any, Any]:
+        """Build and return native mesh and skin data from the bind vertices, joint weights and inverse bind transforms."""
         mesh = _mesh_data(self.positions, self.normals, self.indices, self.uvs)
         skin = _ke.scene.SkinnedMeshData(
             mesh,
@@ -216,6 +217,7 @@ class SkinnedSurface:
         material: Material,
         color: npt.ArrayLike | None = None,
     ) -> SkinnedSurface:
+        """Instantiate a skinned surface from reusable asset data and return its scene instance."""
         mesh, skin = asset.create_native()
         prim = app.scene.define_prim(path, _ke.scene.PrimType.MESH)
         prim.set_mesh_data(mesh)
@@ -476,6 +478,10 @@ class SkinnedSurface:
         return removed
 
     def update_joint_matrices(self, joint_matrices: npt.ArrayLike) -> SkinnedSurface:
+        """Upload the current skinning transforms and return this surface.
+
+        Multi-part surfaces raise ValueError here.
+        """
         self._require_alive()
         if len(self._parts) != 1:
             raise ValueError(
@@ -519,12 +525,17 @@ class SkinnedSurface:
         return self
 
     def set_visible(self, visible: bool) -> SkinnedSurface:
+        """Set render visibility for all parts of the surface and return it.
+
+        Source mesh data is preserved.
+        """
         self._require_alive()
         for part in self._parts:
             part.view.set_visible(visible)
         return self
 
     def set_casts_shadow(self, enabled: bool = True) -> SkinnedSurface:
+        """Toggle shadow casting for the surface and return it for further changes."""
         self._require_alive()
         for part in self._parts:
             part.view.set_casts_shadow(enabled)
@@ -536,6 +547,10 @@ class SkinnedSurface:
         mode: AlphaMode,
         cutoff: float = 0.5,
     ) -> SkinnedSurface:
+        """Choose opaque, masked or blended rendering.
+
+        The cutoff controls rejection of pixels in mask mode. Return this surface.
+        """
         self._require_alive()
         for part in self._parts:
             part.view.set_alpha_mode(mode, cutoff)
@@ -546,6 +561,10 @@ class SkinnedSurface:
         return self
 
     def set_color(self, color: npt.ArrayLike) -> SkinnedSurface:
+        """Change the surface base color and return the surface.
+
+        Use an RGBA value to supply opacity.
+        """
         self._require_alive()
         for part in self._parts:
             part.view.set_base_color(color)
@@ -626,6 +645,7 @@ class DeformableSurface:
         material: Any,
         color: Any = None,
     ) -> DeformableSurface:
+        """Register a surface for per-frame vertex updates in the supplied App and return its scene instance."""
         mesh = _mesh_data(positions, normals, indices)
         return cls(app.scene.add_mesh(path, mesh, material, color=color))
 
@@ -643,14 +663,23 @@ class DeformableSurface:
         return self
 
     def set_visible(self, visible: bool) -> DeformableSurface:
+        """Set render visibility for all parts of the surface and return it.
+
+        Source mesh data is preserved.
+        """
         self.view.set_visible(visible)
         return self
 
     def set_casts_shadow(self, enabled: bool = True) -> DeformableSurface:
+        """Toggle shadow casting for the surface and return it for further changes."""
         self.view.set_casts_shadow(enabled)
         return self
 
     def set_alpha_mode(self, mode: Any, cutoff: float = 0.5) -> DeformableSurface:
+        """Choose opaque, masked or blended rendering.
+
+        The cutoff controls rejection of pixels in mask mode. Return this surface.
+        """
         self.view.set_alpha_mode(mode, cutoff)
         return self
 

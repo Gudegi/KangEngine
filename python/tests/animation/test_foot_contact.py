@@ -11,6 +11,24 @@ from kangengine.animation._editing.sample_motion import walking_clip
 from kangengine.motion_module import ContactData, ContactModule, MotionEditor, MotionSampleData
 
 
+def test_motion_editor_reuses_samples_for_the_clip():
+    editor = MotionEditor(walking_clip())
+    samples = editor.motion_samples()
+    assert editor.motion_samples() is samples
+    assert editor.global_positions() is samples.positions
+    np.testing.assert_allclose(samples.positions, editor.motion.global_positions())
+
+
+def test_explicit_indices_and_default_feet():
+    motion = walking_clip()
+    defaults = ContactData.from_motion(motion).foot_indices
+    assert defaults and 0 not in defaults
+    combined = ContactData.from_motion(motion, foot_indices=[0])
+    assert combined.foot_indices == [0, *defaults]
+    selected = ContactData.from_motion(motion, foot_indices=[0], foot_semantics=[])
+    assert selected.foot_indices == [0]
+
+
 def test_probe_velocities_match_full_motion_samples():
     motion = walking_clip()
     samples = MotionSampleData.from_motion(motion)

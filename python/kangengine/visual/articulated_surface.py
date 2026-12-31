@@ -286,6 +286,10 @@ class ArticulatedSurface:
         return self.apply_state(state)
 
     def set_color(self, color: npt.ArrayLike) -> ArticulatedSurface:
+        """Change the surface base color and return the surface.
+
+        Use an RGBA value to supply opacity.
+        """
         self._require_alive()
         for view in self._views:
             view.set_base_color(color)
@@ -295,6 +299,10 @@ class ArticulatedSurface:
         return self
 
     def set_alpha_mode(self, mode: Any, cutoff: float = 0.5) -> ArticulatedSurface:
+        """Choose opaque, masked or blended rendering.
+
+        The cutoff controls rejection of pixels in mask mode. Return this surface.
+        """
         self._require_alive()
         for index, view in enumerate(self._views):
             view.set_alpha_mode(mode, cutoff)
@@ -303,6 +311,11 @@ class ArticulatedSurface:
         return self
 
     def set_alpha(self, alpha: float) -> ArticulatedSurface:
+        """Set opacity without changing RGB and return this surface.
+
+        Opacity below 1 enables blending. At 1 the previous non-blend mode is restored.
+        Values outside the inclusive range 0 to 1 raise ValueError.
+        """
         self._require_alive()
         alpha = float(alpha)
         if not 0.0 <= alpha <= 1.0:
@@ -317,18 +330,27 @@ class ArticulatedSurface:
         return self
 
     def set_visible(self, visible: bool) -> ArticulatedSurface:
+        """Set render visibility for all parts of the surface and return it.
+
+        Source mesh data is preserved.
+        """
         self._require_alive()
         for view in self._views:
             view.set_visible(visible)
         return self
 
     def set_casts_shadow(self, enabled: bool = True) -> ArticulatedSurface:
+        """Toggle shadow casting for the surface and return it for further changes."""
         self._require_alive()
         for view in self._views:
             view.set_casts_shadow(enabled)
         return self
 
     def set_pickable(self, pickable: bool) -> ArticulatedSurface:
+        """Control whether viewport picking can select this surface.
+
+        Return the surface for chaining.
+        """
         self._require_alive()
         self._native.set_pickable(bool(pickable))
         return self

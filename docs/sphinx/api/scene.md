@@ -137,3 +137,195 @@ Articulation scene prims use components for metadata rather than a dedicated
 `CollisionShapeComponent` mirrors reference collision data for inspection. It
 does not own PhysX shapes/materials. When collision debug prims are not created,
 physics collision still runs normally but there is no scene component to inspect.
+
+## Scene types and build features
+
+```{eval-rst}
+.. autoclass:: kangengine.scene.DomeLight
+   :no-members:
+
+.. autoclass:: kangengine.scene.LightType
+   :no-members:
+
+.. autoclass:: kangengine.scene.PrimType
+   :no-members:
+
+.. autoclass:: kangengine.scene.RectLight
+   :no-members:
+
+.. autofunction:: kangengine.scene.has_usd_support
+```
+
+## Task guides
+
+- [Scene Lighting](../guide/scene_rendering/LIGHTING.md)
+
+## Scene components and resources
+
+```{eval-rst}
+.. autoclass:: kangengine.scene.ArticulationPrimRole
+   :no-members:
+
+.. autoclass:: kangengine.scene.BackendType
+   :no-members:
+
+.. autoclass:: kangengine.scene.CameraComponent
+   :no-members:
+
+.. autoclass:: kangengine.scene.CameraProjectionType
+   :no-members:
+
+.. autoclass:: kangengine.scene.CollisionShapeType
+   :no-members:
+
+.. py:data:: InvalidResourceHandle
+
+   Sentinel for a scene resource that has no valid registration.
+
+.. autoclass:: kangengine.scene.LightComponent
+   :no-members:
+
+.. autoclass:: kangengine.scene.LightEmission
+   :no-members:
+
+.. autoclass:: kangengine.scene.ManipulationPolicy
+   :no-members:
+
+.. autoclass:: kangengine.scene.PipelineResource
+   :no-members:
+
+.. autoclass:: kangengine.scene.PipelineType
+   :no-members:
+
+.. autoclass:: kangengine.scene.ResourceType
+   :no-members:
+
+.. autoclass:: kangengine.scene.RigidBodyComponent
+   :no-members:
+
+.. autoclass:: kangengine.scene.SceneRenderSystem
+   :no-members:
+
+.. autoclass:: kangengine.scene.ShaderLanguage
+   :no-members:
+
+.. autoclass:: kangengine.scene.ShaderSourceResource
+   :no-members:
+
+.. autofunction:: kangengine.scene.create_backend
+
+.. autofunction:: kangengine.scene.load_mesh_from_usd
+
+.. automethod:: kangengine.scene.CameraComponent.far_plane
+
+.. automethod:: kangengine.scene.CameraComponent.forward
+
+.. automethod:: kangengine.scene.CameraComponent.near_plane
+
+.. automethod:: kangengine.scene.CameraComponent.orthographic_size
+
+.. automethod:: kangengine.scene.CameraComponent.position
+
+.. automethod:: kangengine.scene.CameraComponent.projection_matrix
+
+.. automethod:: kangengine.scene.CameraComponent.set_orthographic
+
+.. automethod:: kangengine.scene.CameraComponent.set_perspective
+
+.. automethod:: kangengine.scene.CameraComponent.up
+
+.. automethod:: kangengine.scene.CameraComponent.vertical_fov_degrees
+
+.. automethod:: kangengine.scene.CameraComponent.view_matrix
+
+.. automethod:: kangengine.scene.CameraComponent.view_projection_matrix
+
+.. automethod:: kangengine.scene.LightComponent.directional_light
+
+.. automethod:: kangengine.scene.LightComponent.dome_light
+
+.. automethod:: kangengine.scene.LightComponent.point_light
+
+.. automethod:: kangengine.scene.LightComponent.rect_light
+
+.. automethod:: kangengine.scene.LightComponent.set_directional_light
+
+.. automethod:: kangengine.scene.LightComponent.set_dome_light
+
+.. automethod:: kangengine.scene.LightComponent.set_point_light
+
+.. automethod:: kangengine.scene.LightComponent.set_rect_light
+
+.. automethod:: kangengine.scene.LightComponent.set_spot_light
+
+.. automethod:: kangengine.scene.LightComponent.spot_light
+
+.. automethod:: kangengine.scene.RigidBodyComponent.set_data
+
+.. automethod:: kangengine.scene.RigidBodyComponent.set_initial_velocity
+
+.. automethod:: kangengine.scene.SceneRenderSystem.is_registered
+
+.. automethod:: kangengine.scene.SceneRenderSystem.set_alpha_mode
+
+.. automethod:: kangengine.scene.SceneRenderSystem.set_batch_texture
+
+.. automethod:: kangengine.scene.SceneRenderSystem.segmentation_id
+
+.. automethod:: kangengine.scene.SceneRenderSystem.set_view_environments
+
+.. automethod:: kangengine.scene.SceneRenderSystem.set_casts_shadow
+
+.. automethod:: kangengine.scene.SceneRenderSystem.set_double_sided
+
+.. automethod:: kangengine.scene.SceneRenderSystem.set_external_buffer
+
+.. automethod:: kangengine.scene.SceneRenderSystem.set_instance_colors
+
+.. automethod:: kangengine.scene.SceneRenderSystem.set_material
+
+.. py:method:: SceneRenderSystem.set_texture(component, texture, slot=0)
+
+   Compatibility alias for :meth:`kangengine.scene.SceneRenderSystem.set_batch_texture`. The override applies to the entire batch.
+
+.. automethod:: kangengine.scene.SceneRenderSystem.shares_batch
+
+.. automethod:: kangengine.scene.SceneRenderSystem.update_geometry
+
+.. automethod:: kangengine.scene.SceneRenderSystem.update_instances
+
+.. automethod:: kangengine.scene.SceneRenderSystem.update_skinning
+
+```
+
+## OpenUSD scene backend
+
+These operations require a build with OpenUSD enabled. Check
+{py:func}:`kangengine.scene.has_usd_support` before creating a USD scene.
+
+```{eval-rst}
+.. autoclass:: kangengine.scene.USDScene
+   :no-members:
+
+.. automethod:: kangengine.scene.USDScene.create_cube
+
+.. automethod:: kangengine.scene.USDScene.create_mesh
+
+.. automethod:: kangengine.scene.USDScene.create_new
+
+.. automethod:: kangengine.scene.USDScene.create_sphere
+
+.. automethod:: kangengine.scene.USDScene.create_xform
+
+.. automethod:: kangengine.scene.USDScene.get_backend_type
+
+.. automethod:: kangengine.scene.USDScene.list_meshes
+
+.. automethod:: kangengine.scene.USDScene.load_mesh
+
+.. automethod:: kangengine.scene.USDScene.load_scene
+
+.. automethod:: kangengine.scene.USDScene.print_hierarchy
+
+.. automethod:: kangengine.scene.USDScene.save_scene
+```

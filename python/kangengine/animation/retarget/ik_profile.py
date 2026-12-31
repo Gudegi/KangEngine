@@ -127,6 +127,7 @@ class IKTargetProfile:
             object.__setattr__(self, "rest_configuration", rest)
 
     def to_dict(self, *, owner_path: Path | None = None) -> dict[str, object]:
+        """Return the IK target profile fields for JSON serialization."""
         target = self.skeleton
         visual = self.visual_skeleton
         if owner_path is not None:
@@ -152,6 +153,7 @@ class IKTargetProfile:
     def from_dict(
         cls, data: object, *, owner_path: str | Path | None = None
     ) -> IKTargetProfile:
+        """Construct the IK target profile from decoded JSON fields."""
         if not isinstance(data, dict) or data.get("version") != 1:
             raise ValueError("unsupported IK robot profile")
         owner = Path(owner_path) if owner_path is not None else None
@@ -191,10 +193,12 @@ class IKTargetProfile:
 
     @classmethod
     def load(cls, path: str | Path) -> IKTargetProfile:
+        """Read the IK target profile from JSON."""
         profile_path = _validated_path(path, _TARGET_SUFFIX, "IK target profile")
         return cls.from_dict(_load_object(profile_path), owner_path=profile_path)
 
     def save(self, path: str | Path) -> Path:
+        """Write the IK target profile to JSON and return its path."""
         profile_path = _validated_path(path, _TARGET_SUFFIX, "IK target profile")
         return _save_object(profile_path, self.to_dict(owner_path=profile_path))
 
@@ -352,10 +356,12 @@ class IKRetargetConfig:
         return self.source_profile.translation_unit_scale * self.translation_scale
 
     def validate_urdf_path(self) -> None:
+        """Raise FileNotFoundError if the configured URDF does not exist."""
         if not self.urdf_path.is_file():
             raise FileNotFoundError(f"URDF file does not exist: {self.urdf_path}")
 
     def to_dict(self, *, owner_path: Path | None = None) -> dict[str, object]:
+        """Return the IK retarget configuration fields for JSON serialization."""
         if self.source_profile_path is None or self.target_profile_path is None:
             raise ValueError(
                 "saving requires source_profile_path and target_profile_path"
@@ -389,6 +395,7 @@ class IKRetargetConfig:
 
     @classmethod
     def load(cls, path: str | Path) -> IKRetargetConfig:
+        """Read the IK retarget configuration from JSON."""
         config_path = _validated_path(path, _RETARGET_SUFFIX, "IK retarget config")
         data = _load_object(config_path)
         if data.get("version") != 1:
@@ -436,6 +443,7 @@ class IKRetargetConfig:
         )
 
     def save(self, path: str | Path) -> Path:
+        """Write the IK retarget configuration to JSON and return its path."""
         config_path = _validated_path(path, _RETARGET_SUFFIX, "IK retarget config")
         return _save_object(config_path, self.to_dict(owner_path=config_path))
 

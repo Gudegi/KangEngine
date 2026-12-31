@@ -34,17 +34,34 @@ class SkinVisual:
         up_axis: UpAxis | None = UpAxis.Y,
     ) -> SkinVisual: ...
 
-    def apply_time(self, time: float, loop: bool = True) -> SkeletonState: ...
-    def apply_state(self, state: SkeletonState) -> SkeletonState: ...
+    def apply_time(self, time: float, loop: bool = True) -> SkeletonState:
+        """Sample the bound motion at a time in seconds and return the state applied to the skin.
+
+        Looping wraps playback.
+        """
+    def apply_state(self, state: SkeletonState) -> SkeletonState:
+        """Update the skin from a SkeletonState and return the applied state.
+
+        Use apply_pose for raw rotations.
+        """
     def apply_pose(
         self,
         root_translation: npt.ArrayLike,
         local_rotations_wxyz: npt.ArrayLike,
-    ) -> SkeletonState: ...
-    def set_visible(self, visible: bool) -> None: ...
+    ) -> SkeletonState:
+        """Pose the skin using root translation and local joint rotations in WXYZ order.
+
+        Return the resulting skeleton state.
+        """
+    def set_visible(self, visible: bool) -> None:
+        """Show or hide the skinned meshes while retaining their current pose."""
     def set_pickable(self, pickable: bool) -> None: ...
-    def set_color(self, color: Vec4 | npt.ArrayLike) -> None: ...
-    def set_casts_shadow(self, enabled: bool = True) -> None: ...
+    def set_color(self, color: Vec4 | npt.ArrayLike) -> None:
+        """Set the RGBA tint of the skin's render meshes."""
+    def set_casts_shadow(self, enabled: bool = True) -> None:
+        """Include or exclude the skinned meshes from shadow casting."""
     def remove(self) -> bool: ...
-    def motion(self) -> SkeletonMotion: ...
-    def num_meshes(self) -> int: ...
+    def motion(self) -> SkeletonMotion:
+        """Return the motion associated with this visual for playback and sampling."""
+    def num_meshes(self) -> int:
+        """Return the number of render meshes controlled by this skin."""

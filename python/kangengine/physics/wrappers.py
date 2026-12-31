@@ -185,21 +185,33 @@ class PhysicsWorld(_NativeWrapper):
             endpoint(body0), endpoint(body1), D6JointConfig() if config is None else config)
 
     def add_default_ground(self) -> None:
+        """Add a static ground plane using the configured up axis.
+
+        This creates collision geometry only.
+        """
         self._native.add_default_ground()
 
     def clear_ground_actors(self) -> None:
+        """Clear the ground classification used for contact filtering.
+
+        The actors remain in the simulation.
+        """
         self._native.clear_ground_actors()
 
     def num_ground_actors(self) -> int:
+        """Return the number of actors registered for ground-contact queries."""
         return self._native.num_ground_actors()
 
     def num_cached_materials(self) -> int:
+        """Return the number of distinct materials cached by surface friction and restitution."""
         return self._native.num_cached_materials()
 
     def num_body_actors(self) -> int:
+        """Return the number of body actors tracked separately from ground actors."""
         return self._native.num_body_actors()
 
     def num_contacts(self) -> int:
+        """Return the number of contact records currently available for inspection."""
         return self._native.num_contacts()
 
     def get_contacts(self, rigid: RigidDynamic | None = None) -> Sequence[ContactPoint]:
@@ -217,6 +229,7 @@ class PhysicsWorld(_NativeWrapper):
         return self._native.get_contacts(unwrap_native(rigid))
 
     def clear_contacts(self) -> None:
+        """Discard recorded contacts without moving the actors or advancing simulation."""
         self._native.clear_contacts()
 
     def get_collision_geometry(self, articulation, *, environment=(), include_mesh_data=False):
@@ -277,6 +290,10 @@ class PhysicsWorld(_NativeWrapper):
         quat_xyzw: Sequence[float] = (0.0, 0.0, 0.0, 1.0),
         register_as_ground: bool = True,
     ) -> RigidStatic:
+        """Create immovable box collision geometry at the requested world pose.
+
+        Box dimensions are half extents in meters.
+        """
         return self._native.add_static_box(
             half_extents, pos, quat_xyzw, register_as_ground
         )
@@ -316,6 +333,10 @@ class PhysicsWorld(_NativeWrapper):
         register_as_ground: bool = True,
         material: PhysicsMaterialDesc | None = None,
     ) -> bool:
+        """Build a static collider from a row-major grid of heights.
+
+        Match spacing, origin and up axis to the render mesh.
+        """
         if up_axis is None:
             up_axis = _ke.UpAxis.Y
         if material is None:
@@ -343,6 +364,7 @@ class PhysicsWorld(_NativeWrapper):
         register_as_ground: bool = True,
         material: PhysicsMaterialDesc | None = None,
     ) -> bool:
+        """Load an image as terrain collision and apply the same height scale and horizontal spacing used by the visual terrain."""
         if up_axis is None:
             up_axis = _ke.UpAxis.Y
         if material is None:
@@ -366,6 +388,10 @@ class PhysicsWorld(_NativeWrapper):
         quat_xyzw: Sequence[float] = (0.0, 0.0, 0.0, 1.0),
         density: float = 1.0,
     ) -> RigidDynamic:
+        """Create a movable box with the specified half extents and density.
+
+        Return the world-managed rigid actor.
+        """
         return self._native.create_dynamic_box(half_extents, pos, quat_xyzw, density)
 
     def create_dynamic_sphere(
@@ -375,6 +401,10 @@ class PhysicsWorld(_NativeWrapper):
         quat_xyzw: Sequence[float] = (0.0, 0.0, 0.0, 1.0),
         density: float = 1.0,
     ) -> RigidDynamic:
+        """Create a movable sphere from a radius in meters and density in kg/m³.
+
+        Return the world-managed actor.
+        """
         return self._native.create_dynamic_sphere(radius, pos, quat_xyzw, density)
 
     def create_dynamic_convex_compound(
@@ -450,19 +480,26 @@ class PhysicsWorld(_NativeWrapper):
     def get_ground_contact_forces(
         self, articulation: Articulation | NativeArticulation
     ) -> Any:
+        """Return contact forces in newtons for the articulation's links against registered ground actors."""
         return self._native.get_ground_contact_forces(unwrap_native(articulation))
 
     def get_rigid_contact_force(
         self, rigid: RigidDynamic, ground_only: bool = False
     ) -> Any:
+        """Return the net recorded contact force on this rigid actor in newtons."""
         return self._native.get_rigid_contact_force(unwrap_native(rigid), ground_only)
 
     def get_rigid_ground_contact_force(self, rigid: RigidDynamic) -> Any:
+        """Return the net force in newtons from contacts between this actor and the ground."""
         return self._native.get_rigid_ground_contact_force(unwrap_native(rigid))
 
     def set_rigid_collision_material(
         self, rigid: RigidDynamic | RigidStatic, material: PhysicsMaterialDesc
     ) -> int:
+        """Change friction and restitution for a rigid actor's collision shapes.
+
+        Rendering is unaffected.
+        """
         return self._native.set_rigid_collision_material(unwrap_native(rigid), material)
 
     def set_rigid_collision_material_overrides(
@@ -471,6 +508,7 @@ class PhysicsWorld(_NativeWrapper):
         data: Any,
         material_overrides: Sequence[CollisionMaterialOverride],
     ) -> int:
+        """Apply individual surface material overrides in the actor's collision shape order."""
         return self._native.set_rigid_collision_material_overrides(
             unwrap_native(rigid), data, material_overrides
         )
@@ -501,6 +539,7 @@ class PhysicsWorld(_NativeWrapper):
         )
 
     def set_dt(self, dt: float) -> None:
+        """Set the duration of subsequent physics steps in seconds."""
         self._native.set_dt(float(dt))
 
 
@@ -521,6 +560,7 @@ class Articulation(_NativeWrapper):
         data: Any,
         config: ArticulationConfig | None = None,
     ) -> "Articulation":
+        """Create physics links and joints from an articulation description using the supplied world and configuration."""
         native_module = _require_native()
         if config is None:
             config = native_module.ArticulationConfig()
@@ -530,20 +570,31 @@ class Articulation(_NativeWrapper):
 
     @staticmethod
     def build_from_template(physics, template, *, config=None) -> "Articulation":
+        """Instantiate physics links and joints from reusable template data in the specified world."""
         native_module = _require_native()
         return Articulation(native_module.Articulation.build_from_template(
             unwrap_native(physics), template, ArticulationConfig() if config is None else config))
 
     def link(self, name_or_index):
+        """Access a native link by name or index while the articulation is alive."""
         return self._native.link(name_or_index)
 
     def num_links(self) -> int:
+        """Return the number of bodies in the articulation, including the root link."""
         return self._native.num_links()
 
     def get_link_shape_counts(self) -> list[int]:
+        """Return the collision shape count for each link in link order.
+
+        Use these counts to size per-shape overrides.
+        """
         return self._native.get_link_shape_counts()
 
     def num_dofs(self) -> int:
+        """Return the number of scalar joint coordinates.
+
+        A fixed joint adds no coordinates.
+        """
         return self._native.num_dofs()
 
     def get_link_masses(self):
@@ -567,12 +618,21 @@ class Articulation(_NativeWrapper):
         self._native.set_link_masses(link_indices, masses)
 
     def set_link_mass_space_inertias(self, link_indices: Sequence[int], inertias) -> None:
+        """Set the three principal moments per selected link in kg·m² in its mass frame.
+
+        Mass is unchanged.
+        """
         self._native.set_link_mass_space_inertias(link_indices, inertias)
 
     def set_link_local_com_poses(self, link_indices: Sequence[int], poses) -> None:
+        """Set each selected link's local center-of-mass pose with XYZ meters and an XYZW unit quaternion.
+
+        The actor pose stays fixed.
+        """
         self._native.set_link_local_com_poses(link_indices, poses)
 
     def release(self) -> None:
+        """Release the native articulation and invalidate any borrowed link objects."""
         self._native.release()
 
     def get_collision_materials(self) -> list[list[PhysicsMaterialDesc]]:
@@ -582,6 +642,7 @@ class Articulation(_NativeWrapper):
     def set_collision_material(
         self, physics: PhysicsWorld | NativePhysicsWorld, material: PhysicsMaterialDesc
     ) -> int:
+        """Assign surface friction and restitution to the selected collision shapes without changing the visual material."""
         return self._native.set_collision_material(unwrap_native(physics), material)
 
     def set_collision_material_overrides(
@@ -589,6 +650,10 @@ class Articulation(_NativeWrapper):
         physics: PhysicsWorld | NativePhysicsWorld,
         material_overrides: Sequence[CollisionMaterialOverride],
     ) -> int:
+        """Apply per-shape material changes in link and shape order.
+
+        Match the layout from get_link_shape_counts.
+        """
         return self._native.set_collision_material_overrides(
             unwrap_native(physics), material_overrides
         )
@@ -601,12 +666,18 @@ class PhysicsBridge(_NativeWrapper):
         self._native = _native_attr("PhysicsBridge")()
 
     def add(self, artic: Articulation | NativeArticulation, skel_bridge: Any) -> None:
+        """Associate an articulation with its skeletal bridge so sync can update the visual pose."""
         self._native.add(unwrap_native(artic), unwrap_native(skel_bridge))
 
     def sync(self) -> None:
+        """Transfer the current simulated poses to visuals.
+
+        Call after stepping and before drawing.
+        """
         self._native.sync()
 
     def set_collision_visible(self, visible: bool) -> None:
+        """Show or hide collision overlays independently of rendered object visibility."""
         self._native.set_collision_visible(bool(visible))
 
     def add_collision_visuals(
@@ -616,6 +687,7 @@ class PhysicsBridge(_NativeWrapper):
         path: str = "/collision",
         visible_by_default: bool = False,
     ):
+        """Create debug geometry for the actor's collision shapes without changing the simulation."""
         return self._native.add_collision_visuals(
             unwrap_native(artic), unwrap_native(scene), path, visible_by_default
         )
@@ -635,9 +707,14 @@ class PhysicsGpuSystem(_NativeWrapper):
         self._native = native_module.PhysicsGpuSystem(unwrap_native(world), config)
 
     def articulation_row(self, articulation: Articulation | NativeArticulation) -> int:
+        """Return the GPU mirror row assigned to this registered articulation.
+
+        Recompute the mapping after rebuilding the GPU system.
+        """
         return self._native.articulation_row(unwrap_native(articulation))
 
     def rigid_row(self, rigid: RigidDynamic) -> int:
+        """Return the registered rigid actor's GPU row for indexing state and command buffers."""
         return self._native.rigid_row(unwrap_native(rigid))
 
     def fetch_d6_wrenches(self, joints: Sequence[D6Joint], output: GpuArrayView) -> None:

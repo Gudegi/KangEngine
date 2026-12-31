@@ -35,6 +35,8 @@ def _load_skeleton(path: Path, *, scale: float, has_armature_joint: bool = False
 
 @dataclass(frozen=True)
 class AngleRetargetResult:
+    """Report the input path, output path and frame count of a retargeted file."""
+
     input_path: Path
     output_path: Path
     frame_count: int
@@ -87,6 +89,10 @@ class AngleRetargetProcessor:
             )
 
     def process_motion(self, motion):
+        """Convert the source clip through the saved coordinate profiles and return the target skeleton motion.
+
+        Use the skeleton the mapping was authored for.
+        """
         canonical = CoordinateSystem.Y_UP_Z_FORWARD
         source = convert_motion_coordinates(
             motion, source=self.source_coordinates, target=canonical
@@ -100,6 +106,10 @@ class AngleRetargetProcessor:
     def process_file(
         self, input_path: str | Path, output_path: str | Path
     ) -> AngleRetargetResult:
+        """Load a compatible clip and save the converted motion as BVH.
+
+        Return the resolved input and output paths and frame count.
+        """
         from ...exports import save_motion_bvh
 
         source_path = Path(input_path).expanduser().resolve()
@@ -119,6 +129,7 @@ class AngleRetargetProcessor:
         *,
         suffix: str = "_retargeted",
     ) -> list[AngleRetargetResult]:
+        """Reuse the loaded mapping across compatible files and return one result per input in order."""
         directory = Path(output_directory).expanduser().resolve()
         return [
             self.process_file(path, directory / f"{Path(path).stem}{suffix}.bvh")

@@ -1,30 +1,25 @@
 # API Overview
 
-## Quaternion ordering
-
-`ke.Quat` objects consistently use `wxyz` ordering, including construction
-from Python or NumPy values and conversion with `np.asarray(q)`. Use
-`ke.Quat.from_xyzw(...)` and `q.to_xyzw()` at APIs that explicitly use
-`quat_xyzw` arrays. Physics and simulation state arrays retain their documented
-`xyzw` ordering.
-
-KangEngine's Python API is organized by task and domain. Start with the user
-guide for runnable workflows; use the API Reference for exact signatures.
-
 ## Common entry points
 
 | Goal | Start here |
 |---|---|
-| Create a window or tool | `ke.App` |
+| Create a window or tool | {py:class}`ke.App <kangengine.App>` |
 | Add authored scene objects | `app.scene` and `ke.geometry` |
 | Load FBX, BVH, MJCF, OBJ, or optional USD | `ke.asset` |
 | Configure appearance | `ke.material` |
-| Run Python simulation | `ke.sim.KangSimWorld` |
+| Run Python simulation | {py:class}`ke.sim.KangSimWorld <kangengine.sim.KangSimWorld>` |
 | Configure render, physics, and fixed-update rates | `ke.SimulationTimingConfig` |
 | Display simulation state | `ke.visual.sim.SimWorldVisualizer` |
 | Inspect or edit motion | `ke.motion_module` |
 | Use low-level renderer objects | `ke.render` |
 | Use low-level PhysX objects | `ke.physics` |
+
+## Quaternion ordering
+
+`ke.Quat` uses `wxyz` for Python and NumPy inputs and `np.asarray(q)`.
+For `quat_xyzw` inputs and XYZW physics or simulation state arrays,
+convert with `ke.Quat.from_xyzw(...)` and `q.to_xyzw()`.
 
 ## Recommended reading
 
@@ -35,5 +30,4 @@ guide for runnable workflows; use the API Reference for exact signatures.
 5. [Scene and Rendering](scene_rendering/INDEX.md) or
    [Simulation](simulation/INDEX.md)
 
-Architecture and backend details are intentionally kept under
-[Advanced Topics](advanced/INDEX.md).
+[Advanced Topics](advanced/INDEX.md) covers architecture and backends.

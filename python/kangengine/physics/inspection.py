@@ -69,6 +69,7 @@ class PhysXInspectionSource:
         )
 
     def body_reference(self, body):
+        """Resolve an actor or articulation link to a joint body reference."""
         body = unwrap_native(body)
         return (
             body
@@ -77,17 +78,21 @@ class PhysXInspectionSource:
         )
 
     def static_shapes(self):
+        """Read collision geometry for static actors in the world."""
         return self.world.get_static_collision_geometry()
 
     def dynamic_shapes(self):
+        """Read dynamic collision geometry and invalidate the previous pose cache."""
         self._pose_cache = None
         return self.world._get_dynamic_collision_geometry()
 
     def clear_pose_cache(self):
+        """Discard cached poses and the associated GPU stream."""
         self._pose_cache = None
         self._pose_stream = None
 
     def body_poses(self, bodies):
+        """Return body poses and a validity mask in the requested order."""
         if self.world._cpu_collision_poses_available:
             return self.world._get_collision_body_poses(bodies)
 
@@ -161,6 +166,7 @@ class PhysXInspectionSource:
         return self.supports_dynamic
 
     def clear_com_cache(self):
+        """Discard cached centers of mass before inspecting changed bodies."""
         self._com_metadata = None
         self._com_pose_cache = None
         self._com_cache = None
@@ -262,6 +268,7 @@ class PhysXInspectionSource:
         return self.supports_dynamic
 
     def clear_frame_cache(self):
+        """Discard the frame snapshot before reading a new simulation step."""
         self._frame_metadata = None
         self._frame_pose_cache = None
         self._frame_cache = None
@@ -344,6 +351,7 @@ class PhysXInspectionSource:
         return result
 
     def body_motion(self, body):
+        """Read the selected body's motion from the physics world."""
         return self.world._inspection_motion(body)
 
     def _body_summary(self, body):
@@ -352,6 +360,7 @@ class PhysXInspectionSource:
         return self.world._get_collision_body_geometry(body, include_mesh_data=False)
 
     def body_info(self, body):
+        """Return collision geometry and available display metadata for the selected body."""
         info = self.world._get_collision_body_geometry(body)
         if (
             info is not None
@@ -437,6 +446,7 @@ class PhysXInspectionSource:
         return length, force_scale
 
     def clear_contact_cache(self):
+        """Discard contact data saved for the current inspection."""
         self._contact_metadata = None
         self._contact_display = None
         self._contact_cache = None
@@ -563,6 +573,7 @@ class PhysXInspectionSource:
         return data
 
     def pick(self, origin, direction, distance, statics, dynamics):
+        """Cast a world-space ray against the enabled static and dynamic shapes."""
         return self.world._pick_collision_body(
             origin,
             direction,
@@ -572,6 +583,7 @@ class PhysXInspectionSource:
         )
 
     def resolve_selection(self, selection):
+        """Resolve a visual selection to a body and metadata, or None and an empty mapping."""
         visualizer = self._visualizer() if self._visualizer is not None else None
         if visualizer is None or not visualizer.is_valid:
             return None, {}

@@ -47,6 +47,7 @@ class IKRetargetProcessor:
         self.layout = ArticulationCoordinateLayout.from_data(data=data, free_root=True)
 
     def load_source(self, path: str | Path):
+        """Load a skeleton clip with the source profile in the saved IK configuration."""
         return load_retarget_motion(
             path,
             self.config.source_profile,
@@ -66,6 +67,7 @@ class IKRetargetProcessor:
         solver_config: PyrokiTrajectoryIKConfig | None = None,
         progress_callback: PyrokiProgressCallback | None = None,
     ) -> PyrokiOfflineRetargetResult:
+        """Solve a trajectory for the target robot and return the offline solution including the articulation motion."""
         from ...adapters.pyroki import (
             PyrokiTrajectoryIKConfig,
             retarget_motion_offline,
@@ -91,6 +93,10 @@ class IKRetargetProcessor:
         output_path: str | Path,
         **kwargs,
     ) -> IKRetargetResult:
+        """Solve one clip and save an articulation NPZ.
+
+        Return paths, frame count and the solver result.
+        """
         from ..articulation_io import save_articulation_motion_npz
 
         source_path = Path(input_path).expanduser().resolve()
@@ -113,6 +119,7 @@ class IKRetargetProcessor:
         suffix: str = "_retargeted",
         **kwargs,
     ) -> list[IKRetargetResult]:
+        """Solve multiple clips with the same model and layout and return the ordered NPZ export results."""
         directory = Path(output_directory).expanduser().resolve()
         return [
             self.process_file(

@@ -62,6 +62,7 @@ def load_picking():
 
 
 def is_newton_available() -> bool:
+    """Check whether the optional Newton dependency can be found in this environment."""
     try:
         load_newton()
     except NewtonUnavailableError:

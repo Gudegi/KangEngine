@@ -31,3 +31,7 @@ Terrain generation, heightfields, and terrain-to-mesh conversion workflows.
 .. automodule:: kangengine.terrain
    :members:
 ```
+
+## Task guides
+
+- [Procedural Terrain and Collision](../guide/simulation/PROCEDURAL_TERRAIN.md)

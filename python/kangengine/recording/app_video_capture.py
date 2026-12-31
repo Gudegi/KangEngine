@@ -72,6 +72,7 @@ class VideoCaptureController:
         output_dir: str | Path | None = None,
         fps: float | None = None,
     ):
+        """Choose run mode, output directory and frame rate before starting capture."""
         if self.is_recording:
             raise RuntimeError("cannot reconfigure video capture while recording")
         self._run_mode = self._mode_value(run_mode)
@@ -82,6 +83,7 @@ class VideoCaptureController:
         return self
 
     def set_max_resolution(self, width: int | None, height: int | None = None):
+        """Limit encoded dimensions in pixels before recording. Pass None to remove the limit."""
         if self.is_recording:
             raise RuntimeError("cannot change video resolution while recording")
         resolution = None if width is None else (width, height)
@@ -99,6 +101,7 @@ class VideoCaptureController:
     def start(
         self, app, output_path: str | Path | None = None, fps: float | None = None
     ) -> Path:
+        """Start capture and return the output path. Headless mode has no frame to capture."""
         if self._run_mode == "headless_fast":
             raise RuntimeError(
                 "HEADLESS_FAST disables rendering and cannot record video"
@@ -146,6 +149,7 @@ class VideoCaptureController:
         return path
 
     def stop(self, app) -> Path | None:
+        """Drain pending frames, finalize the encoder and return the output path if available."""
         if self._recorder is None:
             app.set_frame_capture_active(False)
             return self._output_path
@@ -168,11 +172,13 @@ class VideoCaptureController:
         return self._output_path
 
     def toggle(self, app) -> Path | None:
+        """Switch between starting and stopping a recording."""
         if self.is_recording:
             return self.stop(app)
         return self.start(app)
 
     def on_frame_rendered(self, app):
+        """Consume a pending toggle and capture the rendered frame when recording."""
         toggle_requested = app.consume_video_recording_toggle_requested()
         if toggle_requested and self.is_recording:
             self._capture_frame(app)
@@ -186,6 +192,7 @@ class VideoCaptureController:
         self._capture_frame(app)
 
     def close(self, app):
+        """Finish the recording before the application closes."""
         self.stop(app)
 
     def recording_fps(self, app) -> float:

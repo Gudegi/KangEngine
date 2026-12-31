@@ -171,7 +171,11 @@ class SimulationRuntime:
         dof_pos: torch.Tensor,
         dof_vel: torch.Tensor,
     ) -> None:
-        """Shapes: env IDs ``(N,)``, root state ``(N, 3|4)``, DOFs ``(N, D)``."""
+        """Write root and joint state in the order of the N selected environment IDs.
+
+        Use world vectors ``(N, 3)`` in meters, m/s and rad/s, XYZW orientations
+        ``(N, 4)`` and joint positions and velocities ``(N, D)`` in DOF order.
+        """
         self._require_initialized()
         if self.uses_gpu_state:
             root_state = torch.cat(

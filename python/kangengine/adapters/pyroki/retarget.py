@@ -86,6 +86,7 @@ class PyrokiTrajectoryState:
     root_rotations_wxyz: npt.ArrayLike | None = None
 
     def slice(self, start: int, end: int) -> PyrokiTrajectoryState:
+        """Keep frames in the half-open interval [start, end) and preserve shared joint settings."""
         joints = np.asarray(self.joint_configurations)
         return PyrokiTrajectoryState(
             joint_configurations=joints if joints.ndim == 1 else joints[start:end],

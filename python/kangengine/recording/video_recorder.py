@@ -79,6 +79,7 @@ class VideoRecorder:
         return self.stop()
 
     def is_active(self) -> bool:
+        """Return whether the recorder is accepting frames."""
         return self._active
 
     def add_frame(self, frame):
@@ -118,15 +119,19 @@ class VideoRecorder:
         return self.frame_count - 1
 
     def get_fps(self) -> float:
+        """Return the configured video frame rate in frames per second."""
         return self._fps
 
     def get_num_frames(self) -> int:
+        """Count all accepted frames, including streamed frames."""
         return self.frame_count
 
     def get_resolution(self) -> tuple[int, int]:
+        """Return the video width and height in pixels."""
         return self._resolution
 
     def get_frames(self) -> list[np.ndarray]:
+        """Return retained RGB frames. Streaming without retention raises RuntimeError."""
         if not self.retain_frames:
             raise RuntimeError(
                 "frames were not retained; construct VideoRecorder with retain_frames=True"

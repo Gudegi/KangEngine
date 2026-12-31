@@ -7,11 +7,37 @@ import sys
 from html import unescape
 from pathlib import Path
 
+# Keep this contract independent of generated files and the Sphinx toctree.
+REQUIRED_PAGES = {
+    "index",
+    "app_controls",
+    "adapters",
+    "motion_data",
+    "native_physics",
+    "coordinates",
+    "python",
+    "scene",
+    "geometry",
+    "tasks",
+    "asset",
+    "animation",
+    "exports",
+    "motion",
+    "material",
+    "rendering",
+    "physics",
+    "simulation",
+    "terrain",
+    "visual",
+    "utils",
+}
+
 FORBIDDEN_TEXT = {
     "verbose pybind ArrayLike annotation": "Annotated[numpy.typing.ArrayLike",
     "typing protocol scalar": "typing.SupportsFloat",
     "typing protocol integer": "typing.SupportsInt",
     "pybind implementation base": "pybind11_object",
+    "internal NumPy array type": "GenericAlias",
     "empty base-class row": "<p>Bases:</p>",
 }
 
@@ -50,10 +76,21 @@ REQUIRED_HTML = {
 }
 
 
-def main() -> int:
-    api_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("_build/html/api")
+def check_api_output(api_dir: Path) -> list[str]:
+    if not api_dir.is_dir():
+        return [f"{api_dir}: API output directory does not exist"]
+    pages = sorted(path for path in api_dir.glob("*.html") if path.is_file())
+    if not pages:
+        return [f"{api_dir}: no API HTML files"]
+    missing = REQUIRED_PAGES - {page.stem for page in pages}
+    if missing:
+        return [
+            f"{api_dir / name}.html: missing required API page"
+            for name in sorted(missing)
+        ]
+
     failures: list[str] = []
-    for path in sorted(api_dir.glob("*.html")):
+    for path in pages:
         html = path.read_text(encoding="utf-8")
         text = unescape(re.sub(r"<[^>]+>", "", html))
         for label, forbidden in FORBIDDEN_TEXT.items():
@@ -69,6 +106,13 @@ def main() -> int:
             if required not in html:
                 failures.append(f"{path}: missing {label}")
 
+    return failures
+
+
+def main() -> int:
+    default = Path(__file__).resolve().parents[1] / "sphinx/_build/html/api"
+    api_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else default
+    failures = check_api_output(api_dir)
     if failures:
         print("Public API output validation failed:", file=sys.stderr)
         for failure in failures:

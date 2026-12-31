@@ -12,6 +12,20 @@ def xyz(value):
     return [value.x, value.y, value.z]
 
 
+@pytest.mark.parametrize("kind", ["rect", "dome"])
+def test_light_settings_are_values_even_without_a_component(kind):
+    scene = ke.scene.create_backend(ke.scene.BackendType.NATIVE)
+    prim = scene.define_prim("/sample", ke.scene.PrimType.LIGHT)
+    get = getattr(prim, f"get_{kind}_light")
+    assert prim.get_light_component() is None
+    settings = get()
+    settings.intensity = 17
+    getattr(prim, f"set_{kind}_light")(settings)
+    edited = get()
+    edited.intensity = 29
+    assert get().intensity == 17
+
+
 @pytest.mark.parametrize("kind", ["directional", "point", "spot"])
 @pytest.mark.parametrize("matrix_authored", [False, True])
 def test_local_light_round_trip(kind, matrix_authored):

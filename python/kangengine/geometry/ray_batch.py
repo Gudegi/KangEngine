@@ -206,7 +206,11 @@ class RayTarget:
 
 @dataclass(frozen=True, slots=True)
 class RayMotion:
-    """Fixed [H,W] firing times in seconds and borrowed start-of-step poses in world XYZ and XYZW."""
+    """Pair a fixed [H,W] grid of firing times with borrowed start-of-step poses.
+
+    Use finite, nonnegative seconds from the scan origin. Previous world XYZ
+    positions and XYZW rotations must match the current pose shapes and device.
+    """
 
     time_offset: np.ndarray
     previous_position_w: torch.Tensor
@@ -257,8 +261,10 @@ class RaycastBatch:
     """Cast one pattern per world on the current Torch stream without a viewer.
 
     Position [N,3] and unit quaternion [N,4] XYZW are borrowed float32 buffers.
-    Update them in place before each cast. Keep the batch alive until GPU reads
-    finish and order concurrent reads and writes with Torch events.
+    Update them in place before each cast. Use finite distances in meters with
+    ``0 <= near < far``. Only optical patterns support ``depth``. Keep the batch
+    alive until GPU reads finish and order concurrent reads and writes with
+    Torch events.
     """
 
     def __init__(
@@ -310,7 +316,8 @@ class RaycastBatch:
         """Update selected rows in place, preserving other rows and unfired rays.
 
         With RayMotion, pass the interval [start, end) in seconds relative to the
-        scan origin. Poses span the whole interval, even across a scan boundary.
+        scan origin. Poses span the whole interval. Firing times do not wrap
+        automatically at the end of a scan.
         A boolean [N] mask can restrict either mode to selected environments.
         """
         _check_mask(mask, self.num_envs, self.device)

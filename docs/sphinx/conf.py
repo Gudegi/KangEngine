@@ -7,11 +7,14 @@ import sys
 from pathlib import Path
 
 from docutils import nodes
+from sphinx import addnodes
+from sphinx.pycode import ModuleAnalyzer
 
 CONF_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(CONF_DIR))
 
-from stub_docstrings import (
+from native_docstrings import DESCRIPTIONS  # noqa: E402
+from stub_docstrings import (  # noqa: E402
     load_stub_docstrings,
     load_stub_signatures,
     stub_docstring_fingerprint,
@@ -21,6 +24,14 @@ from stub_docstrings import (
 ROOT = Path(__file__).resolve().parents[2]
 PYTHON_DIR = ROOT / "python"
 _STUB_DOCSTRINGS = load_stub_docstrings(PYTHON_DIR)
+# These slotted dataclasses are re-exported as kangengine.sim. Autodoc looks
+# in sim/__init__.py for field comments, so read them from the defining files.
+for _sensor_module in ("sensor", "joint_wrench"):
+    _sensor_source = PYTHON_DIR / "kangengine/sim" / f"{_sensor_module}.py"
+    _analyzer = ModuleAnalyzer.for_file(_sensor_source, f"kangengine.sim.{_sensor_module}")
+    for (_owner, _field), _lines in _analyzer.find_attr_docs().items():
+        if _owner in {"ContactSensorData", "JointWrenchSensorData"}:
+            _STUB_DOCSTRINGS[f"kangengine.sim.{_owner}.{_field}"] = _lines
 _STUB_SIGNATURES = load_stub_signatures(PYTHON_DIR)
 stub_docstrings_fingerprint = stub_docstring_fingerprint(_STUB_DOCSTRINGS)
 stub_signatures_fingerprint = stub_signature_fingerprint(_STUB_SIGNATURES)
@@ -30,7 +41,7 @@ sys.path.insert(0, str(PYTHON_DIR))
 # The extension exposes imgui and keys as module-valued public attributes
 # rather than importable Python packages. Register documentation-only aliases
 # so autodoc indexes their members under the public paths.
-import kangengine as _ke_docs
+import kangengine as _ke_docs  # noqa: E402
 
 sys.modules.setdefault("kangengine.imgui", _ke_docs.imgui)
 sys.modules.setdefault("kangengine.keys", _ke_docs.keys)
@@ -115,6 +126,8 @@ autodoc_default_options = {
 nitpicky = False
 
 _PUBLIC_SIGNATURE_REPLACEMENTS = (
+    ("typing.Annotated[numpy.typing.ArrayLike, numpy.float64]", "npt.ArrayLike"),
+    ("Annotated[numpy.typing.ArrayLike, numpy.float64]", "npt.ArrayLike"),
     (
         "typing.Annotated[numpy.typing.ArrayLike, numpy.float32]",
         "npt.ArrayLike | torch.Tensor",
@@ -158,8 +171,15 @@ def _public_signature(text: str | None) -> str | None:
     return text
 
 
+def _stub_name(name: str) -> str:
+    public = _public_signature(name) or name
+    if public.startswith("kangengine.visual.SkinVisual."):
+        return public.replace(".visual.", ".visual.skin.", 1)
+    return public
+
+
 def process_signature(app, what, name, obj, options, signature, return_annotation):
-    stub_signature = _STUB_SIGNATURES.get(_public_signature(name) or name)
+    stub_signature = _STUB_SIGNATURES.get(_stub_name(name))
     is_native = inspect.isbuiltin(obj) or type(obj).__module__ == "pybind11_builtins"
     if stub_signature is not None and not is_native:
         signature, return_annotation = stub_signature
@@ -178,9 +198,11 @@ def process_signature(app, what, name, obj, options, signature, return_annotatio
 
 
 def process_docstring(app, what, name, obj, options, lines):
-    stub_docstring = _STUB_DOCSTRINGS.get(_public_signature(name) or name)
+    stub_docstring = _STUB_DOCSTRINGS.get(_stub_name(name))
     if stub_docstring is not None:
         lines[:] = stub_docstring
+    elif name in DESCRIPTIONS and not any(line.strip() for line in lines):
+        lines[:] = [DESCRIPTIONS[name]]
     lines[:] = [_public_signature(line) or "" for line in lines]
 
     constant_modules = {
@@ -215,10 +237,9 @@ def process_docstring(app, what, name, obj, options, lines):
         ]
     )
     for member_name, value in constants:
-        public_module = "ke.imgui" if name.endswith(".imgui") else "ke.keys"
         lines.extend(
             [
-                f"   * - ``{public_module}.{member_name}``",
+                f"   * - .. py:data:: {member_name}",
                 f"     - ``{value}``",
             ]
         )
@@ -280,6 +301,15 @@ def resolve_example_guide_links(app, relative_path, parent_docname, content):
         content[0] = content[0].replace(f"](../{target}", f"](../guide/{target}")
 
 
+def select_optional_apis(app, docname, source):
+    if docname == "api/scene" and not _ke_docs.scene.has_usd_support():
+        # Keep the availability check in builds where USDScene cannot be imported.
+        start = "```{eval-rst}\n.. autoclass:: kangengine.scene.USDScene"
+        before, marker, rest = source[0].partition(start)
+        if marker:
+            source[0] = before + rest.partition("\n```")[2]
+
+
 def setup(app):
     app.add_config_value(
         "stub_docstrings_fingerprint", stub_docstrings_fingerprint, "env"
@@ -290,7 +320,9 @@ def setup(app):
     # Run after sphinx-autodoc-typehints so the public stub remains the final
     # authority for facade signatures instead of partial runtime annotations.
     app.connect("autodoc-process-signature", process_signature, priority=900)
-    app.connect("autodoc-process-bases", process_bases)
+    # Filter class objects before sphinx-autodoc-typehints converts them to markup.
+    app.connect("autodoc-process-bases", process_bases, priority=100)
+    app.connect("source-read", select_optional_apis)
     app.connect("include-read", resolve_example_guide_links)
     app.connect("object-description-transform", process_object_description)
     # Run before Napoleon so Google-style Args/Returns sections sourced from

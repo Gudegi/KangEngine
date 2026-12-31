@@ -169,7 +169,7 @@ validate_python_api: check_python_api_style build_python
 		python/kangengine/__init__.py \
 		python/kangengine/app/__init__.py \
 		python/kangengine/app/application.py \
-		python/kangengine/animation.py \
+		python/kangengine/animation/*.py \
 		python/kangengine/material/__init__.py \
 		python/kangengine/material/materials.py \
 		python/kangengine/physics/__init__.py \

@@ -46,6 +46,7 @@ class GridCloner:
         self.articulation_templates = {}
 
     def create_articulation_template(self, name: str, data, *, config=None):
+        """Cache a reusable articulation template under a unique name before GPU initialization."""
         name = str(name)
         if name in self.articulation_templates:
             raise ValueError(f"articulation template already exists: {name!r}")
@@ -70,6 +71,11 @@ class GridCloner:
         initial_linear_velocity=None,
         initial_angular_velocity=None,
     ):
+        """Instantiate the shared articulation template in each selected environment.
+
+        Initial positions are offsets from the environment origins. Return the batch for
+        control in selection order.
+        """
         selected = tuple(env_id_list(env_ids, self.num_envs))
         template_name = str(name) or f"articulation_{int(obj_id)}"
         template = self.articulation_templates.get(template_name)

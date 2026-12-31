@@ -135,6 +135,26 @@ def test_cuda_selection_and_stream_without_download(world, obj_id, monkeypatch):
     torch.testing.assert_close(after["root_pos"], before["root_pos"])
 
 
+def test_cpu_reset_copies_positions_and_clears_forces_without_reporting_a_gpu_reset():
+    world = ke.sim.KangSimWorld(num_envs=2, add_ground=False)
+    try:
+        ke.sim.GridCloner(world, spacing=10.).add_rigid(ke.asset.RigidDesc(), obj_id=0)
+        positions = np.array([[2, 0, 2], [1, 0, 1]], dtype=np.float32)
+        world.set_root_state([1, 0], 0, positions, [0, 0, 0, 1])
+        positions.fill(10)
+        world.set_body_force_at_position(1, 0, 0, [0, 4, 0], [1, 2, 3])
+        assert world.body_forces[1, 0].any()
+
+        assert world.apply_resets() is False
+        assert world.sim_time == 0
+        actual, _ = world.get_rigid_batch([1, 0]).get_root_pose()
+        np.testing.assert_allclose(actual, [[2, 0, 2], [1, 0, 1]])
+        assert not world.body_forces[1, 0].any()
+        assert world.apply_resets() is False
+    finally:
+        world.release()
+
+
 def test_cpu_native_rejects_non_dynamic_targets():
     world = ke.sim.KangSimWorld(num_envs=1, add_ground=False)
     try:

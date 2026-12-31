@@ -264,3 +264,107 @@ This empties ``meshes`` and preserves cameras, lights and diagnostics.
 .. autoclass:: SMPLXModel
 
 .. autoclass:: SMPLXBody
+
+Rigid assets and body model paths
+---------------------------------
+
+.. autoclass:: kangengine.asset.CollisionGeomDescType
+   :no-members:
+
+.. autoclass:: kangengine.asset.FixedFrameDesc
+   :no-members:
+
+.. autoclass:: kangengine.asset.RigidDesc
+   :no-members:
+
+.. automethod:: kangengine.asset.RigidDesc.from_articulation
+
+.. automethod:: kangengine.asset.SMPLHModel.load
+
+.. automethod:: kangengine.asset.SMPLXBody.create_visual
+
+.. automethod:: kangengine.asset.SMPLXBody.update_pose_correctives
+
+.. automethod:: kangengine.asset.SMPLXModel.load
+
+.. autofunction:: kangengine.asset.load_obj_rigid
+
+.. autofunction:: kangengine.asset.rigid_from_terrain_mesh
+
+.. autofunction:: kangengine.asset.smpl.repository_smpl_model_path
+
+.. autofunction:: kangengine.asset.smpl.repository_smplh_model_path
+
+.. autofunction:: kangengine.asset.smpl.repository_smplx_model_path
+
+Task guides
+-----------
+
+- :doc:`Load and Play Motion <../guide/animation/LOAD_MOTION>`
+- :doc:`SMPL Models <../guide/animation/SMPL>`
+- :doc:`Set Collision Materials <../guide/simulation/COLLISION_MATERIALS>`
+- :doc:`Convex Decomposition <../guide/tools/CONVEX_DECOMPOSITION>`
+- :doc:`Editor add-ons <../guide/tools/EDITOR_ADDONS>`
+
+Body models and importer metadata
+---------------------------------
+
+.. autoclass:: kangengine.asset.FBXSkinClusterInfo
+   :no-members:
+
+.. autoclass:: kangengine.asset.JointDescType
+   :no-members:
+
+.. autoclass:: kangengine.asset.ObjMaterialInfo
+   :no-members:
+
+.. autoclass:: kangengine.asset.ObjMeshInfo
+   :no-members:
+
+.. autoclass:: kangengine.asset.ObjMeshSubsetInfo
+   :no-members:
+
+.. autoclass:: kangengine.asset.SiteDescType
+   :no-members:
+
+.. autoclass:: kangengine.asset.URDFImportResult
+   :no-members:
+
+.. autoclass:: kangengine.asset.URDFLoader
+   :no-members:
+
+.. autoclass:: kangengine.asset.USDCameraInfo
+   :no-members:
+
+.. autoclass:: kangengine.asset.USDLightInfo
+   :no-members:
+
+.. autofunction:: kangengine.asset.height_field_to_mesh
+
+.. py:data:: smpl.SMPLH_JOINT_NAMES
+
+   Ordered joint names for the SMPLH body model.
+
+.. py:data:: smpl.SMPLX_JOINT_NAMES
+
+   Ordered joint names for the SMPLX body model.
+
+.. py:data:: smpl.SMPL_JOINT_NAMES
+
+   Ordered joint names for the SMPL body model.
+
+.. automethod:: kangengine.asset.SMPLHBody.corrected_bind_vertices
+
+.. automethod:: kangengine.asset.SMPLHBody.create_visual
+
+.. automethod:: kangengine.asset.SMPLHBody.update_pose_correctives
+
+.. automethod:: kangengine.asset.SMPLHBody.update_pose_correctives_from_rotations
+
+.. automethod:: kangengine.asset.SMPLXBody.corrected_bind_vertices
+
+.. automethod:: kangengine.asset.SMPLXBody.update_pose_correctives_from_rotations
+
+.. automethod:: kangengine.asset.URDFLoader.load
+
+.. automethod:: kangengine.asset.URDFLoader.parse

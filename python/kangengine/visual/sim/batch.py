@@ -54,16 +54,25 @@ class VisualBatch:
         return len(self._backend)
 
     def sync(self):
+        """Refresh the batch transforms from simulated poses after physics and before the next draw."""
         self._require_valid()
         if hasattr(self._backend, "sync"):
             self._backend.sync()
         return self
 
     def body_id_from_render_handle(self, handle):
+        """Map a registered render handle to an object-local body ID.
+
+        Return None when it does not belong to this visual.
+        """
         self._require_valid()
         return self._backend.body_id_from_render_handle(handle)
 
     def pick_body(self, selection) -> VisualBodyPick | None:
+        """Resolve a renderer selection to environment, object and body metadata.
+
+        Return None if it misses this visual.
+        """
         self._require_valid()
         if selection is None or not getattr(selection, "hit", False):
             return None
@@ -85,16 +94,22 @@ class VisualBatch:
         return VisualBodyPick(env_id, self.obj_id, int(body_id), self)
 
     def set_visible(self, visible: bool):
+        """Toggle rendering of the visual as a whole.
+
+        The underlying object continues to simulate.
+        """
         self._require_valid()
         self._backend.set_visible(visible)
         return self
 
     def set_color(self, color):
+        """Apply a display color to this visual without changing physical contact properties."""
         self._require_valid()
         self._backend.set_color(color)
         return self
 
     def set_collision_visible(self, visible: bool):
+        """Show or hide the associated collision geometry for debugging without changing collision detection."""
         self._require_valid()
         if hasattr(self._backend, "set_collision_visible"):
             self._backend.set_collision_visible(visible)

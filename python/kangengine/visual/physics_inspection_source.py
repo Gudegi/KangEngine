@@ -39,13 +39,13 @@ class PhysicsInspectionSource(Protocol):
 
     Centers of mass (optional):
         - supports_com enables COM display.
-        - com_positions(*, bodies=True, articulations=True) returns two world-space
+        - ``com_positions(*, bodies=True, articulations=True)`` returns two world-space
           NumPy (N, 3) arrays: body/link centers and mass-weighted articulation centers.
         - clear_com_cache() releases cached COM data.
 
     Body and joint frames (optional):
         - supports_frames enables frame display.
-        - frame_poses(*, bodies=True, joints=True) returns two world-space NumPy
+        - ``frame_poses(*, bodies=True, joints=True)`` returns two world-space NumPy
           (N, 7) arrays: body/link poses and child-side joint poses.
         - clear_frame_cache() releases cached frame data.
 

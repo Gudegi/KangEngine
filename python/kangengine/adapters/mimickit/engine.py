@@ -344,9 +344,11 @@ class KangEngineEngine(_BaseEngine):
         self._auto_init_gpu_system = self._world.sim_device.type == "cuda"
 
     def get_name(self):
+        """Return the MimicKit backend identifier kangengine."""
         return "kangengine"
 
     def create_env(self, env_id=None):
+        """Register an environment index, defaulting to the count already created."""
         if env_id is None:
             env_id = len(self._created_envs)
         env_id = int(env_id)
@@ -373,6 +375,7 @@ class KangEngineEngine(_BaseEngine):
         color=None,
         disable_motors=False,
     ):
+        """Load an MJCF object with an environment-local position and XYZW rotation."""
         obj_type_name = str(getattr(obj_type, "name", obj_type)).lower()
         is_articulated = obj_type_name == "articulated"
         is_rigid = obj_type_name == "rigid"
@@ -493,6 +496,7 @@ class KangEngineEngine(_BaseEngine):
         return obj_id
 
     def initialize_sim(self):
+        """Prepare simulation state and controls after populating all environments."""
         self._validate_envs()
         for env_objs in self._objects:
             for obj in env_objs:
@@ -570,6 +574,7 @@ class KangEngineEngine(_BaseEngine):
             )
 
     def set_cmd(self, obj_id, cmd):
+        """Set joint commands for all environments using the configured control mode."""
         if self._kang_control_mode == ControlMode.NONE:
             return
         self._world.set_cmd(
@@ -582,6 +587,7 @@ class KangEngineEngine(_BaseEngine):
         )
 
     def step(self):
+        """Apply pending states and controls, run a control interval and refresh state."""
         self._flush_staged_state()
         self._world.step(
             substeps=self._sim_steps,
@@ -594,6 +600,7 @@ class KangEngineEngine(_BaseEngine):
         self._clear_dynamic_visual_body_overrides()
 
     def render(self):
+        """Update the viewer with current object poses and draw one frame."""
         if self._viewer is None:
             return
         base_render = getattr(_BaseEngine, "render", None)
@@ -621,6 +628,7 @@ class KangEngineEngine(_BaseEngine):
             self._recorder.write(self.get_rgb_pixels())
 
     def set_camera_pose(self, pos, look_at):
+        """Aim the viewer camera from the supplied position toward the target."""
         if self._viewer is None:
             return
         camera = self._viewer.get_camera()
@@ -630,41 +638,49 @@ class KangEngineEngine(_BaseEngine):
         camera.set_target_pos(_ke.Vec3(float(t[0]), float(t[1]), float(t[2])))
 
     def get_camera_pos(self):
+        """Return the camera position in world space or three zeros without a viewer."""
         if self._viewer is None:
             return np.zeros(3, dtype=np.float32)
         p = self._viewer.get_camera().get_camera_pos()
         return np.array([p.x, p.y, p.z], dtype=np.float32)
 
     def get_camera_dir(self):
+        """Return the viewer look direction, defaulting to negative Z without a viewer."""
         if self._viewer is None:
             return np.array([0.0, 0.0, -1.0], dtype=np.float32)
         d = self._viewer.get_camera().get_camera_look_dir()
         return np.array([d.x, d.y, d.z], dtype=np.float32)
 
     def get_rgb_pixels(self):
+        """Read RGB bytes [height, width, 3], or an empty image without a viewer."""
         if self._viewer is None:
             return np.zeros((0, 0, 3), dtype=np.uint8)
         self._viewer.setup_viewer(headless=self._headless)
         return np.asarray(self._viewer.read_rgb_pixels(True), dtype=np.uint8)
 
     def enabled_record_video(self):
+        """Return whether a video recorder has been configured."""
         return self._recorder is not None
 
     def start_video_recording(self):
+        """Start capturing rendered frames if a recorder is configured."""
         if self._recorder is not None:
             self._record_video_saved = False
             self._recorder.start()
 
     def stop_video_recording(self):
+        """Stop frame capture if a recorder is configured."""
         if self._recorder is not None:
             self._recorder.stop()
             self._save_video_recording()
 
     def get_video_recording(self):
+        """Save pending video output and return the configured recorder."""
         self._save_video_recording()
         return self._recorder
 
     def get_record_dir(self):
+        """Return the video directory or an empty string when disabled."""
         if self._recorder is None or self._recorder.out_dir is None:
             return ""
         return str(self._recorder.out_dir)
@@ -681,30 +697,38 @@ class KangEngineEngine(_BaseEngine):
         self._record_video_saved = True
 
     def get_timestep(self):
+        """Return seconds per control step, including all physics substeps."""
         return self._timestep
 
     def get_sim_timestep(self):
+        """Return the duration of a single physics substep in seconds."""
         return self._sim_timestep
 
     def get_sim_time(self):
+        """Return elapsed simulation time in seconds."""
         return self._world.sim_time
 
     def get_num_envs(self):
+        """Return the configured number of parallel environments."""
         return self._num_envs
 
     def get_gravity(self):
+        """Return the world gravity vector in meters per second squared."""
         return self._out(self._gravity)
 
     def get_objs_per_env(self):
+        """Return the object count in the first environment."""
         return len(self._objects[0]) if self._objects else 0
 
     def get_root_pos(self, obj_id):
+        """Read root positions [env, 3] in meters from each environment origin."""
         if self._is_visual_obj(obj_id):
             return self._out(self._visual_root_batch(self._visual_root_pos, obj_id, 3))
         values = self._pending_root_batch(obj_id, "pos", self._state_root_pos(obj_id))
         return self._out(self._local_pos_batch(values))
 
     def get_root_rot(self, obj_id):
+        """Read world root XYZW quaternions [env, 4]."""
         if self._is_visual_obj(obj_id):
             return self._out(self._visual_root_batch(self._visual_root_rot, obj_id, 4))
         return self._out(
@@ -712,6 +736,7 @@ class KangEngineEngine(_BaseEngine):
         )
 
     def get_root_vel(self, obj_id):
+        """Read world root velocities [env, 3] in meters per second."""
         if self._is_visual_obj(obj_id):
             return self._out(np.zeros((self._num_envs, 3), dtype=np.float32))
         return self._out(
@@ -719,6 +744,7 @@ class KangEngineEngine(_BaseEngine):
         )
 
     def get_root_ang_vel(self, obj_id):
+        """Read world root angular velocities [env, 3] in radians per second."""
         if self._is_visual_obj(obj_id):
             return self._out(np.zeros((self._num_envs, 3), dtype=np.float32))
         return self._out(
@@ -728,19 +754,23 @@ class KangEngineEngine(_BaseEngine):
         )
 
     def get_dof_pos(self, obj_id):
+        """Read joint positions [env, DOF] in radians or meters."""
         return self._out(
             self._pending_dof_batch(obj_id, "pos", self._state_dof_pos(obj_id))
         )
 
     def get_dof_vel(self, obj_id):
+        """Read joint velocities [env, DOF] in radians or meters per second."""
         return self._out(
             self._pending_dof_batch(obj_id, "vel", self._state_dof_vel(obj_id))
         )
 
     def get_dof_forces(self, obj_id):
+        """Read joint efforts [env, DOF] in newtons or newton-meters."""
         return self._out(self._state_dof_forces(obj_id))
 
     def get_body_pos(self, obj_id):
+        """Read body positions [env, body, 3] in meters from each environment origin."""
         if self._is_visual_obj(obj_id):
             value = self._visual_body_pose_batch(self._visual_body_pos, obj_id, 3)
             return self._out(self._local_pos_batch(value))
@@ -750,6 +780,7 @@ class KangEngineEngine(_BaseEngine):
         return self._out(self._local_pos_batch(value))
 
     def get_body_rot(self, obj_id):
+        """Read world body XYZW quaternions [env, body, 4]."""
         if self._is_visual_obj(obj_id):
             return self._out(
                 self._visual_body_pose_batch(self._visual_body_rot, obj_id, 4)
@@ -761,18 +792,21 @@ class KangEngineEngine(_BaseEngine):
         )
 
     def get_body_vel(self, obj_id):
+        """Read world body velocities [env, body, 3] in meters per second."""
         if self._is_visual_obj(obj_id):
             return self._out(self._body_velocity_override_batch("vel", obj_id))
         values = self._state_body_vel(obj_id)
         return self._out(self._body_velocity_override_batch("vel", obj_id, values))
 
     def get_body_ang_vel(self, obj_id):
+        """Read world body angular velocities [env, body, 3] in radians per second."""
         if self._is_visual_obj(obj_id):
             return self._out(self._body_velocity_override_batch("ang_vel", obj_id))
         values = self._state_body_ang_vel(obj_id)
         return self._out(self._body_velocity_override_batch("ang_vel", obj_id, values))
 
     def get_contact_forces(self, obj_id):
+        """Read net contact forces [env, body, 3] in newtons. Static objects return zeros."""
         sensor = self._contact_sensors.get(int(obj_id))
         if sensor is not None:
             # ContactSensor maps PhysX links into logical body order during registration.
@@ -783,6 +817,7 @@ class KangEngineEngine(_BaseEngine):
         return self._out(self._world.state.get_contact_forces(obj_id))
 
     def get_ground_contact_forces(self, obj_id):
+        """Read ground forces. Sensor mode assumes separated objects and no self-contact."""
         # With spatially separated objects and self-collision disabled, all
         # contacts in the MimicKit GPU scene are ground contacts.
         if self._use_gpu_logical_state() or self._is_static_obj(obj_id):
@@ -790,6 +825,7 @@ class KangEngineEngine(_BaseEngine):
         return self._out(self._world.state.get_ground_contact_forces(obj_id))
 
     def set_root_pos(self, env_id: EnvIdLike, obj_id: int, root_pos: ArrayLike) -> None:
+        """Stage root positions in meters relative to each environment origin."""
         if self._is_visual_obj(obj_id):
             self._set_visual_root_override(
                 self._visual_root_pos, env_id, obj_id, root_pos, 3
@@ -801,6 +837,7 @@ class KangEngineEngine(_BaseEngine):
         self._stage_root_component(env_id, obj_id, "pos", root_pos)
 
     def set_root_rot(self, env_id: EnvIdLike, obj_id: int, root_rot: ArrayLike) -> None:
+        """Stage root orientations as world XYZW quaternions."""
         if self._is_visual_obj(obj_id):
             self._set_visual_root_override(
                 self._visual_root_rot, env_id, obj_id, root_rot, 4
@@ -812,6 +849,7 @@ class KangEngineEngine(_BaseEngine):
         self._stage_root_component(env_id, obj_id, "rot", root_rot)
 
     def set_root_vel(self, env_id: EnvIdLike, obj_id: int, root_vel: ArrayLike) -> None:
+        """Stage world linear velocity in meters per second."""
         if self._is_visual_obj(obj_id) or self._is_static_obj(obj_id):
             return
         self._stage_root_component(env_id, obj_id, "vel", root_vel)
@@ -819,21 +857,25 @@ class KangEngineEngine(_BaseEngine):
     def set_root_ang_vel(
         self, env_id: EnvIdLike, obj_id: int, root_ang_vel: ArrayLike
     ) -> None:
+        """Stage world angular velocity in radians per second."""
         if self._is_visual_obj(obj_id) or self._is_static_obj(obj_id):
             return
         self._stage_root_component(env_id, obj_id, "ang_vel", root_ang_vel)
 
     def set_dof_pos(self, env_id: EnvIdLike, obj_id: int, dof_pos: ArrayLike) -> None:
+        """Stage joint positions in radians or meters for the selected environments."""
         if self._is_visual_obj(obj_id):
             return
         self._stage_dof_component(env_id, obj_id, "pos", dof_pos)
 
     def set_dof_vel(self, env_id: EnvIdLike, obj_id: int, dof_vel: ArrayLike) -> None:
+        """Stage joint velocities in radians or meters per second."""
         if self._is_visual_obj(obj_id):
             return
         self._stage_dof_component(env_id, obj_id, "vel", dof_vel)
 
     def set_body_vel(self, env_id: EnvIdLike, obj_id: int, body_vel: ArrayLike) -> None:
+        """Override body velocity reads in meters per second during reset."""
         self._set_body_velocity_override(
             "vel",
             env_id,
@@ -845,6 +887,7 @@ class KangEngineEngine(_BaseEngine):
     def set_body_ang_vel(
         self, env_id: EnvIdLike, obj_id: int, body_ang_vel: ArrayLike
     ) -> None:
+        """Override body angular velocity reads in radians per second during reset."""
         self._set_body_velocity_override(
             "ang_vel",
             env_id,
@@ -857,6 +900,7 @@ class KangEngineEngine(_BaseEngine):
         # MimicKit uses this in view_motion to publish global FK body positions
         # and during deferred resets. Physics state is still owned by root/DOF
         # setters, but queries must expose this pose until PhysX applies them.
+        """Publish environment-local body positions for reset reads and visual playback."""
         self._set_visual_body_override(
             self._visual_body_pos, env_id, obj_id, body_pos, 3
         )
@@ -869,6 +913,7 @@ class KangEngineEngine(_BaseEngine):
         # MimicKit body rotations are xyzw quaternions in world space. Cache them
         # for reset-time state reads and the viewer path; the physics backend
         # does not accept direct body poses.
+        """Publish world XYZW body rotations for reset reads and visual playback."""
         self._set_visual_body_override(
             self._visual_body_rot, env_id, obj_id, body_rot, 4
         )
@@ -879,6 +924,7 @@ class KangEngineEngine(_BaseEngine):
     def set_body_forces(
         self, env_id: EnvIdLike, obj_id: int, body_id: int, forces: ArrayLike
     ) -> None:
+        """Apply a force in newtons to a body in each selected environment."""
         if self._is_visual_obj(obj_id):
             return
         env_ids = self._env_ids(env_id)
@@ -891,6 +937,7 @@ class KangEngineEngine(_BaseEngine):
         return
 
     def register_keyboard_callback(self, key_str, callback_func):
+        """Register a viewer key handler. ESC maps to the Escape key."""
         key_name = str(key_str)
         if key_name == "ESC":
             key_name = "ESCAPE"
@@ -899,6 +946,7 @@ class KangEngineEngine(_BaseEngine):
             self._key_callbacks.append((key, callback_func))
 
     def draw_lines(self, env_id, start_verts, end_verts, cols, line_width):
+        """Draw or replace a debug line batch in the specified viewer slot."""
         if self._viewer is None:
             return
         starts_np = self._as_numpy(start_verts).reshape(-1, 3)
@@ -939,30 +987,37 @@ class KangEngineEngine(_BaseEngine):
         return
 
     def get_obj_type(self, obj_id):
+        """Return the object category supplied at creation."""
         return self._objects[0][obj_id].obj_type
 
     def get_obj_num_dofs(self, obj_id):
+        """Return the number of joint degrees of freedom for this object."""
         if self._is_visual_obj(obj_id) or self._is_static_obj(obj_id):
             return self._objects[0][obj_id].num_dofs
         return self._world.state.get_obj_num_dofs(obj_id)
 
     def get_obj_num_bodies(self, obj_id):
+        """Return the width of the body axis for this object."""
         if self._is_visual_obj(obj_id) or self._is_static_obj(obj_id):
             return len(self._objects[0][obj_id].body_names)
         return self._world.state.get_obj_num_bodies(obj_id)
 
     def get_obj_body_names(self, obj_id):
+        """Return body names in the same order as the body state arrays."""
         return list(self._objects[0][obj_id].body_names)
 
     def find_obj_body_id(self, obj_id, body_name):
+        """Look up a body by name in the object, raising ValueError if absent."""
         return self.get_obj_body_names(obj_id).index(body_name)
 
     def get_obj_torque_limits(self, env_id, obj_id):
+        """Return joint effort limits, with infinity for unbounded entries."""
         if self._is_visual_obj(obj_id) or self._is_static_obj(obj_id):
             return np.full(self.get_obj_num_dofs(obj_id), np.inf, dtype=np.float32)
         return self._as_numpy(self._world.state.get_obj_effort_limits(obj_id))
 
     def get_obj_dof_limits(self, env_id, obj_id):
+        """Return lower and upper position limits in joint order."""
         if self._is_visual_obj(obj_id) or self._is_static_obj(obj_id):
             n = self.get_obj_num_dofs(obj_id)
             return -np.full(n, np.inf, dtype=np.float32), np.full(
@@ -973,6 +1028,7 @@ class KangEngineEngine(_BaseEngine):
         return limits[:, 0], limits[:, 1]
 
     def get_obj_pd_gains(self, env_id, obj_id):
+        """Return proportional and derivative gain arrays in joint order."""
         if self._is_visual_obj(obj_id) or self._is_static_obj(obj_id):
             n = self.get_obj_num_dofs(obj_id)
             return np.zeros(n, dtype=np.float32), np.zeros(n, dtype=np.float32)
@@ -980,14 +1036,17 @@ class KangEngineEngine(_BaseEngine):
         return self._as_numpy(kp), self._as_numpy(kd)
 
     def calc_obj_mass(self, env_id, obj_id):
+        """Return total mass in kilograms, or infinity for an immovable object."""
         if self._is_static_obj(obj_id):
             return float("inf")
         return self._world.state.calc_obj_mass(int(env_id), int(obj_id))
 
     def get_control_mode(self):
+        """Return the configured MimicKit control mode."""
         return self._control_mode
 
     def release(self):
+        """Finalize pending recordings and release world resources. Repeated calls are safe."""
         if self._released:
             return
         self._save_video_recording()
@@ -996,6 +1055,7 @@ class KangEngineEngine(_BaseEngine):
         self._released = True
 
     def close(self):
+        """Release the simulation and finalize the recording on shutdown."""
         self.release()
 
     def __enter__(self):

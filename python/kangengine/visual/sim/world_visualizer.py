@@ -723,6 +723,10 @@ class SimWorldVisualizer:
             raise RuntimeError("SimWorldVisualizer has been released")
 
     def release(self):
+        """Release visual batches and scene representations.
+
+        The caller still owns the world and must release it separately.
+        """
         if self._released:
             return self
         inspector = self.app._physics_inspector
@@ -1321,6 +1325,10 @@ class SimWorldVisualizer:
         return record
 
     def sync(self):
+        """Update render transforms from applied simulation poses before drawing.
+
+        This leaves the simulation clock and state cache unchanged.
+        """
         self._require_valid()
         self.physics_bridge.sync()
         self._sync_rigids()
@@ -1380,12 +1388,20 @@ class SimWorldVisualizer:
         env_id: int,
         obj_id: int,
     ) -> VisualArticulationSceneGraph | None:
+        """Look up the scene representation of one articulation by environment and object ID.
+
+        Return None if unregistered.
+        """
         self._require_valid()
         return self.visual_articulation_scene_graphs.get((int(env_id), int(obj_id)))
 
     def get_visual_rigid_scene_graph(
         self, env_id: int, obj_id: int
     ) -> VisualRigidSceneGraph | None:
+        """Look up a rigid object's scene representation by environment and object ID.
+
+        Return None if unregistered.
+        """
         self._require_valid()
         return self.visual_rigid_scene_graphs.get((int(env_id), int(obj_id)))
 
@@ -1394,6 +1410,7 @@ class SimWorldVisualizer:
         env_id: int,
         obj_id: int,
     ) -> VisualArticulationSceneGraph | VisualRigidSceneGraph | None:
+        """Find an articulation or rigid scene representation for this pair of IDs, or return None."""
         self._require_valid()
         key = (int(env_id), int(obj_id))
         return self.visual_articulation_scene_graphs.get(
@@ -1401,6 +1418,7 @@ class SimWorldVisualizer:
         ) or self.visual_rigid_scene_graphs.get(key)
 
     def get_visual_batch(self, obj_id: int) -> VisualBatch | None:
+        """Return the registered visualization batch for this object ID or None if absent."""
         self._require_valid()
         return self.visual_batches.get(int(obj_id))
 
@@ -1488,6 +1506,10 @@ class SimWorldVisualizer:
             record.articulation_visual.apply_pose()
 
     def set_collision_visible(self, visible: bool):
+        """Toggle collision-shape overlays for visual inspection.
+
+        The solver continues using the same colliders.
+        """
         self.physics_bridge.set_collision_visible(bool(visible))
         for batch in self.visual_batches.values():
             if batch.is_valid:
@@ -1503,6 +1525,7 @@ class SimWorldVisualizer:
         return record.body_id_from_render_handle(handle)
 
     def set_articulation_color_scene_graph(self, env_id: int, obj_id: int, color):
+        """Recolor the selected articulation's scene representation without changing its collision material."""
         record = self.get_visual_articulation_scene_graph(env_id, obj_id)
         if record is None:
             return

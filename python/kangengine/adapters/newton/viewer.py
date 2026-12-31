@@ -264,6 +264,7 @@ class NewtonViewer(NewtonVisualizer):
         return self.app.stop_video_recording()
 
     def is_recording(self) -> bool:
+        """Return whether the viewer is currently capturing video frames."""
         return bool(self.app.is_video_recording())
 
     def close(self):

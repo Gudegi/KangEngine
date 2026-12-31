@@ -62,12 +62,15 @@ class MotionModule:
         self.visible = True
 
     def initialize(self, editor: MotionEditor) -> None:
+        """Prepare the module's editor state when this module is attached to the editor."""
         pass
 
     def update(self, editor: MotionEditor, state=None) -> None:
+        """Refresh the module's editor state for the current sample when the module is enabled."""
         pass
 
     def ui(self, editor: MotionEditor) -> bool:
+        """Draw controls for the module's editor state in the current editor panel."""
         return False
 
 
@@ -108,6 +111,7 @@ class RootTrajectoryModule(MotionModule):
         self.app.clear_debug_lines(f"{self.path}/velocities")
 
     def initialize(self, editor: MotionEditor) -> None:
+        """Prepare the root trajectory overlay when this module is attached to the editor."""
         data = RootTrajectoryData.from_motion(
             editor.motion,
             self.root_index,
@@ -119,6 +123,7 @@ class RootTrajectoryModule(MotionModule):
         self._last_key = None
 
     def update(self, editor: MotionEditor, state=None) -> None:
+        """Refresh the root trajectory overlay for the current sample when the module is enabled."""
         if not self._positions:
             return
         if not self.enabled or not self.visible:
@@ -257,6 +262,7 @@ class RootTrajectoryModule(MotionModule):
             self.app.clear_debug_lines(f"{self.path}/velocities")
 
     def ui(self, editor: MotionEditor) -> bool:
+        """Draw controls for the root trajectory overlay in the current editor panel."""
         is_changed = False
         changed, value = imgui.slider_float(
             f"window frames##{self.name}",
@@ -373,6 +379,7 @@ class TrackingModule(MotionModule):
         self.app.clear_debug_points(f"{self.path}/current")
 
     def initialize(self, editor: MotionEditor) -> None:
+        """Prepare tracked joints and their trajectories when this module is attached to the editor."""
         data = TrackingData.from_motion(
             editor.motion,
             self.joint_names,
@@ -402,6 +409,7 @@ class TrackingModule(MotionModule):
         return color
 
     def update(self, editor: MotionEditor, state=None) -> None:
+        """Refresh tracked joints and their trajectories for the current sample when the module is enabled."""
         if self._positions.size == 0:
             return
         if not self.enabled or not self.visible:
@@ -496,6 +504,7 @@ class TrackingModule(MotionModule):
             self.app.clear_debug_lines(f"{self.path}/velocities")
 
     def ui(self, editor: MotionEditor) -> bool:
+        """Draw controls for tracked joints and their trajectories in the current editor panel."""
         is_changed = False
         tracked = ", ".join(self._tracked_names) if self._tracked_names else "none"
         imgui.text(f"tracked joints: {tracked}")
@@ -617,6 +626,7 @@ class ContactModule(MotionModule):
         self.app.clear_debug_lines(f"{self.path}/velocity")
 
     def initialize(self, editor: MotionEditor) -> None:
+        """Cache foot samples and compute the initial contact mask for the clip."""
         self._data = ContactData.from_motion(
             editor.motion,
             self.foot_names,
@@ -648,6 +658,7 @@ class ContactModule(MotionModule):
         return [0.02, 0.02, 0.02, min(alpha, self.non_contact_alpha)]
 
     def update(self, editor: MotionEditor, state=None) -> None:
+        """Draw contact markers around the current frame or clear them when hidden or disabled."""
         if self._positions.size == 0:
             return
         if not self.enabled or not self.visible:
@@ -744,6 +755,7 @@ class ContactModule(MotionModule):
             self.app.clear_debug_lines(f"{self.path}/velocity")
 
     def ui(self, editor: MotionEditor) -> bool:
+        """Draw threshold and marker controls. Return ``True`` if a setting changed."""
         is_changed = False
         tracked = ", ".join(self._foot_names) if self._foot_names else "none"
         imgui.text(f"contact joints: {tracked}")
@@ -891,6 +903,7 @@ class TargetModule(MotionModule):
         self.app.clear_debug_lines(f"{self.path}/source_axes")
 
     def initialize(self, editor: MotionEditor) -> None:
+        """Prepare the joint target and its offset frame when this module is attached to the editor."""
         self._samples = editor.motion_samples()
         if self.source_index is not None:
             index = int(self.source_index)
@@ -902,21 +915,32 @@ class TargetModule(MotionModule):
         self._last_key = None
 
     def source_position(self, frame_index: int) -> np.ndarray:
+        """Return the source joint's world XYZ position at the clamped frame, or zero before samples are available."""
         if self._samples is None or self._samples.positions.size == 0:
             return np.zeros(3, dtype=np.float32)
         frame = int(np.clip(frame_index, 0, self._samples.positions.shape[0] - 1))
         return self._samples.positions[frame, self._resolved_index, :]
 
     def target_position(self, frame_index: int) -> np.ndarray:
+        """Return the world XYZ translation after applying the target offset."""
         return self.target_world_transform(frame_index)[:3, 3]
 
     def target_world_transform(self, frame_index: int) -> np.ndarray:
+        """Compose the offset frame at the source position with the target transform.
+
+        Return a 4 × 4 world matrix.
+        """
         transform = np.eye(4, dtype=np.float32)
         transform[:3, :3] = self.offset_frame_rotation(frame_index)
         transform[:3, 3] = self.source_position(frame_index)
         return transform @ self.target_transform
 
     def offset_frame_rotation(self, frame_index: int) -> np.ndarray:
+        """Return the 3 × 3 basis for the target offset.
+
+        World mode uses identity, root mode uses joint zero and joint mode uses the
+        selected joint.
+        """
         if self._samples is None or self._samples.matrices.size == 0:
             return np.eye(3, dtype=np.float32)
         if self.offset_frame == "world":
@@ -928,9 +952,11 @@ class TargetModule(MotionModule):
         return self._samples.matrices[frame, joint, :3, :3]
 
     def target_rotation(self, frame_index: int) -> np.ndarray:
+        """Return the 3 × 3 world rotation after applying the target offset."""
         return self.target_world_transform(frame_index)[:3, :3]
 
     def update(self, editor: MotionEditor, state=None) -> None:
+        """Refresh the joint target and its offset frame for the current sample when the module is enabled."""
         if self._samples is None or self._samples.positions.size == 0:
             return
         if not self.enabled or not self.visible:
@@ -1026,6 +1052,7 @@ class TargetModule(MotionModule):
             self.app.clear_debug_lines(f"{self.path}/source_axes")
 
     def source_rotation(self, frame_index: int) -> np.ndarray:
+        """Return the source joint's world rotation for the requested frame."""
         if self._samples is None or self._samples.matrices.size == 0:
             return np.eye(3, dtype=np.float32)
 
@@ -1036,6 +1063,7 @@ class TargetModule(MotionModule):
         return self._samples.matrices[frame, joint, :3, :3]
 
     def ui(self, editor: MotionEditor) -> bool:
+        """Draw controls for the joint target and its offset frame in the current editor panel."""
         is_changed = False
         if self._samples is not None and self._samples.node_names:
             name = self._samples.node_names[self._resolved_index]

@@ -56,6 +56,10 @@ class VisualArticulationSceneGraph:
         return tuple(self.collision_prims)
 
     def body_id_from_render_handle(self, handle) -> int | None:
+        """Map a registered render handle to an object-local body ID.
+
+        Return None when it does not belong to this visual.
+        """
         handle = int(handle)
         if self.handle_body_ids is not None:
             return self.handle_body_ids.get(handle)
@@ -65,6 +69,10 @@ class VisualArticulationSceneGraph:
         return None
 
     def pick_body(self, selection) -> VisualBodyPick | None:
+        """Resolve a renderer selection to environment, object and body metadata.
+
+        Return None if it misses this visual.
+        """
         if selection is None or not getattr(selection, "hit", False):
             return None
         prim = getattr(selection, "prim", None)
@@ -77,6 +85,7 @@ class VisualArticulationSceneGraph:
         return VisualBodyPick(self.env_id, self.obj_id, int(body_id), self)
 
     def set_color(self, color):
+        """Apply a display color to this visual without changing physical contact properties."""
         rgba_vec = normalize_color(color)
         if rgba_vec is not None:
             for index, prim in enumerate(self.render_prims):
@@ -88,6 +97,7 @@ class VisualArticulationSceneGraph:
         return self
 
     def set_alpha(self, alpha: float):
+        """Adjust the displayed opacity of the articulation, from 0 for transparent to 1 for opaque."""
         alpha = float(alpha)
         for prim in self.render_prims:
             color = prim.get_display_color_alpha()
@@ -100,11 +110,16 @@ class VisualArticulationSceneGraph:
         return self
 
     def set_visible(self, visible: bool):
+        """Toggle rendering of the visual as a whole.
+
+        The underlying object continues to simulate.
+        """
         for prim in self.render_prims:
             prim.set_visible(bool(visible))
         return self
 
     def set_collision_visible(self, visible: bool):
+        """Show or hide the associated collision geometry for debugging without changing collision detection."""
         for prim in self.collision_prims:
             prim.set_visible(bool(visible))
         return self
@@ -134,10 +149,18 @@ class VisualRigidSceneGraph:
         return 1
 
     def body_id_from_render_handle(self, handle) -> int | None:
+        """Map a registered render handle to an object-local body ID.
+
+        Return None when it does not belong to this visual.
+        """
         handle = int(handle)
         return 0 if handle in self.body_handles else None
 
     def pick_body(self, selection) -> VisualBodyPick | None:
+        """Resolve a renderer selection to environment, object and body metadata.
+
+        Return None if it misses this visual.
+        """
         if selection is None or not getattr(selection, "hit", False):
             return None
         body_id = self.body_id_from_render_handle(getattr(selection, "handle", -1))
@@ -152,6 +175,7 @@ class VisualRigidSceneGraph:
         return VisualBodyPick(self.env_id, self.obj_id, int(body_id), self)
 
     def set_color(self, color):
+        """Apply a display color to this visual without changing physical contact properties."""
         rgba = normalize_color(color)
         if rgba is not None:
             for prim, base in zip(self.body_prims, self.rigid_visual.base_colors):
@@ -162,6 +186,10 @@ class VisualRigidSceneGraph:
         return self
 
     def set_visible(self, visible: bool):
+        """Toggle rendering of the visual as a whole.
+
+        The underlying object continues to simulate.
+        """
         for prim in self.body_prims:
             prim.set_visible(bool(visible))
         return self

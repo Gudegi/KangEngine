@@ -217,14 +217,17 @@ class RenderablePrimView:
         return self.prim.compute_world_matrix()
 
     def set_visible(self, visible: bool):
+        """Change render visibility while preserving the prim's active state and simulation participation."""
         self.component.visible = bool(visible)
         return self
 
     def set_double_sided(self, enabled: bool = True):
+        """Draw back faces as well as front faces when enabled."""
         self._render_system.set_double_sided(self.component, bool(enabled))
         return self
 
     def set_casts_shadow(self, enabled: bool = True):
+        """Control whether the object contributes to shadow maps independently of receiving light."""
         self._render_system.set_casts_shadow(self.component, bool(enabled))
         return self
 
@@ -320,6 +323,10 @@ class RenderablePrimView:
         return self
 
     def remove(self):
+        """Remove the authored scene object.
+
+        Stop using its prim and render handle after removal.
+        """
         return self._app.remove_prim(self.prim)
 
 
@@ -496,6 +503,7 @@ class DebugOverlay:
         hidden: bool = False,
         overlay: bool = False,
     ):
+        """Draw colored line segments from paired XYZ endpoints for this frame."""
         self._app.log_debug_lines(path, starts, ends, colors, width, hidden, overlay)
         return self
 
@@ -578,6 +586,7 @@ class DebugOverlay:
         hidden: bool = False,
         overlay: bool = False,
     ):
+        """Draw markers at the supplied XYZ positions for this frame."""
         self._app.log_debug_points(path, points, colors, size, hidden, overlay)
         return self
 
@@ -592,6 +601,7 @@ class DebugOverlay:
         hidden: bool = False,
         overlay: bool = False,
     ):
+        """Draw coordinate axes at the supplied origin and orientation for this frame."""
         import numpy as np
 
         transform = np.eye(4, dtype=np.float32)
@@ -650,6 +660,10 @@ class WorldText:
         depth_test: bool = True,
         hidden: bool = False,
     ):
+        """Create or replace a label by path.
+
+        Position it in world-space XYZ coordinates and specify text size in pixels.
+        """
         if color is None:
             color = _ke.Vec4(1.0, 1.0, 1.0, 1.0)
         if alignment is None:
@@ -672,10 +686,12 @@ class WorldText:
         return self
 
     def set_text(self, path: str, text: str):
+        """Replace the contents of an existing label without repositioning it."""
         self._app.set_world_text_string(path, text)
         return self
 
     def set_position(self, path: str, position):
+        """Move the existing label using world-space XYZ coordinates."""
         self._app.set_world_text_position(path, position)
         return self
 
@@ -684,10 +700,12 @@ class WorldText:
         return self.set_visible(path, not hidden)
 
     def set_visible(self, path: str, visible: bool):
+        """Show or hide this label while retaining its text and placement."""
         self._app.set_world_text_hidden(path, not visible)
         return self
 
     def remove(self, path: str):
+        """Remove the label identified by its path while preserving other labels."""
         self._app.remove_world_text(path)
         return self
 
@@ -696,6 +714,7 @@ class WorldText:
         return self.remove_all()
 
     def remove_all(self):
+        """Remove every label registered with this text layer."""
         self._app.clear_world_text()
         return self
 
@@ -718,6 +737,11 @@ class ScreenText:
         anchor=None,
         hidden: bool = False,
     ):
+        """Create or replace a label by path.
+
+        Position it in screen pixels relative to the chosen anchor and specify text size
+        in pixels.
+        """
         if color is None:
             color = _ke.Vec4(1.0, 1.0, 1.0, 1.0)
         if anchor is None:
@@ -750,10 +774,12 @@ class ScreenText:
         return self
 
     def set_text(self, path: str, text: str):
+        """Replace the contents of an existing label without repositioning it."""
         self._app.set_screen_text_string(path, text)
         return self
 
     def set_position(self, path: str, position):
+        """Move the existing label using screen pixels relative to the chosen anchor."""
         self._app.set_screen_text_position(path, position)
         return self
 
@@ -762,10 +788,12 @@ class ScreenText:
         return self.set_visible(path, not hidden)
 
     def set_visible(self, path: str, visible: bool):
+        """Show or hide this label while retaining its text and placement."""
         self._app.set_screen_text_hidden(path, not visible)
         return self
 
     def remove(self, path: str):
+        """Remove the label identified by its path while preserving other labels."""
         self._app.remove_screen_text(path)
         return self
 
@@ -774,6 +802,7 @@ class ScreenText:
         return self.remove_all()
 
     def remove_all(self):
+        """Remove every label registered with this text layer."""
         self._app.clear_screen_text()
         return self
 
@@ -816,12 +845,22 @@ class SceneContext:
         return self._app.get_native_scene()
 
     def define_prim(self, path: str, prim_type):
+        """Return the scene-owned prim at this path, creating it if needed.
+
+        A native scene creates missing parents as Xforms and keeps the type
+        of an existing prim even if you request a different type.
+        """
         return self.native.define_prim(path, prim_type)
 
     def get_prim_at_path(self, path: str):
+        """Return the scene-owned prim at an absolute path, or None if the path is absent."""
         return self.native.get_prim_at_path(path)
 
     def get_root_prim(self):
+        """Return the hierarchy root for traversal.
+
+        Its lifetime is bounded by the scene.
+        """
         return self.native.get_root_prim()
 
     def add_renderable(
@@ -855,6 +894,12 @@ class SceneContext:
         transform_source=None,
         uri=None,
     ):
+        """Author a mesh at the scene path and return a RenderablePrimView.
+
+        The path determines its parent. Supply a material from the owning App and use
+        local transforms relative to that parent. Keep the App open while using the
+        view.
+        """
         prim = self.define_prim(path, scene.PrimType.MESH)
         mesh_handle = self._app._register_mesh_resource(
             mesh_data,
@@ -1011,6 +1056,7 @@ class SceneContext:
         radius: float = 0.005,
         segments: int = 8,
     ):
+        """Record debug segments from paired world-space start and end positions."""
         component = scene.DebugDraw.log_component_lines(
             self._app,
             unwrap_native(material),
@@ -1035,6 +1081,7 @@ class SceneContext:
         radius: float = 0.02,
         segments: int = 12,
     ):
+        """Record debug arrows between world-space endpoints using the supplied appearance settings."""
         component = scene.DebugDraw.log_component_arrows(
             self._app,
             unwrap_native(material),
@@ -1050,6 +1097,12 @@ class SceneContext:
         return DebugPrimitiveView(self._app, component.owner, component)
 
     def remove_prim(self, path_or_prim):
+        """Remove a prim and its descendants. Discard their references on success.
+
+        Return ``True`` on removal and ``False`` for a missing path, the scene root
+        or a pending import. Linked USD prims and skeletons still bound to meshes
+        outside the subtree raise ``ValueError``.
+        """
         return self._app.remove_prim(path_or_prim)
 
 
@@ -1327,6 +1380,7 @@ class App(_NativeApp):
         return AssetManager(self)
 
     def package_asset_path(self, *parts: str) -> str:
+        """Build a path relative to the package's asset directory without checking existence."""
         return str(Path(_ke.__file__).resolve().parent / "assets" / Path(*parts))
 
     def create_standard_shaders(self, *, force: bool = False):
@@ -1783,6 +1837,10 @@ class App(_NativeApp):
         scale: float = 20.0,
         material=None,
     ):
+        """Create a ground plane for rendering and return its scene view.
+
+        Add a physics ground separately for collisions.
+        """
         return self.scene.add_ground(path, scale, material)
 
     def add_mesh(
@@ -1794,11 +1852,16 @@ class App(_NativeApp):
         *,
         uri=None,
     ):
+        """Create a mesh at the scene path and return its RenderablePrimView.
+
+        Pass a material explicitly.
+        """
         if material is None:
             raise ValueError("add_mesh requires a material")
         return self.scene.add_mesh(path, mesh_data, material, color=color, uri=uri)
 
     def add_obj(self, path: str, obj_path, **kwargs) -> ObjImportView:
+        """Import the OBJ file at the scene path and return an ObjImportView containing the root and material subsets."""
         return self.scene.add_obj(path, obj_path, **kwargs)
 
     def add_obj_async(self, path: str, obj_path, **kwargs) -> AssetJob[ObjImportView]:
@@ -1849,6 +1912,7 @@ class App(_NativeApp):
         return mesh_component.resource_handle
 
     def as_vec3(self, value):
+        """Convert three ordered XYZ components to an engine Vec3."""
         if isinstance(value, _ke.Vec3):
             return value
         if hasattr(value, "tolist"):
@@ -1866,6 +1930,10 @@ class App(_NativeApp):
         super().resize_headless(width, height)
 
     def set_camera_view(self, position, target):
+        """Aim the camera from a world-space position toward a world-space target.
+
+        Choose distinct XYZ points. Return the updated camera.
+        """
         camera = self.get_camera()
         camera.set_camera_pos(self.as_vec3(position))
         camera.set_target_pos(self.as_vec3(target))
@@ -1898,12 +1966,14 @@ class App(_NativeApp):
         return config
 
     def set_video_recording_dir(self, output_dir):
+        """Choose the output directory for subsequent recordings."""
         self._video_capture.configure(
             run_mode=self._recording_run_mode(), output_dir=output_dir
         )
         return self
 
     def set_video_recording_fps(self, fps: float):
+        """Set the recording rate in frames per second independently of the physics timestep."""
         self._video_capture.configure(run_mode=self._recording_run_mode(), fps=fps)
         return self
 
@@ -1930,9 +2000,11 @@ class App(_NativeApp):
         return self._video_capture.toggle(self)
 
     def is_video_recording(self) -> bool:
+        """Return whether the recorder is accepting frames."""
         return self._video_capture.is_recording
 
     def get_video_recording_path(self):
+        """Return the current or last recording path, or ``None`` before the first recording."""
         return self._video_capture.output_path
 
     def register_mcp_scenario_target(
@@ -2056,6 +2128,10 @@ class App(_NativeApp):
         pass
 
     def cleanup(self):
+        """Override this hook to release resources when the main loop exits.
+
+        The default hook does nothing. Release visualizers before their simulation worlds.
+        """
         pass
 
     def start(self):
@@ -2125,9 +2201,10 @@ class App(_NativeApp):
     ) -> None:
         """Capture color and/or visible surfaces on the App thread between frames.
 
-        Supply writable C-contiguous NumPy arrays or contiguous CUDA tensors
-        on the rendering GPU. Supply at least one output. All outputs must have
-        the same [views, height, width] prefix, top-down rows and disjoint storage.
+        Supply at least one output. Use either writable C-contiguous NumPy arrays
+        or contiguous CUDA tensors on the rendering GPU throughout the batch.
+        Outputs must share the [views, height, width] prefix, use top-down rows
+        and occupy disjoint storage.
         Surface outputs require ``view_surfaces`` and use zero for background.
         NumPy writes complete on return. CUDA writes require ``view_cuda`` and
         are ordered on the current Torch stream. Wait on that stream before
@@ -2398,19 +2475,33 @@ class App(_NativeApp):
         self._set_camera_input_callback(callback)
 
     def is_key_down(self, key):
+        """Return whether the key is currently held, including frames after the initial press."""
         return self.is_key_pressed(key)
 
     def was_key_pressed(self, key):
+        """Detect an up-to-down transition since the previous edge query for this key.
+
+        Poll once per frame. This query and ``was_key_released`` share the
+        previous state, so only the first query can detect a transition.
+        """
         down = self.is_key_pressed(key)
         was_down = self._previous_key_states.get(key, False)
         self._previous_key_states[key] = down
         return down and not was_down
 
     def was_key_released(self, key):
+        """Detect a down-to-up transition since the previous edge query for this key.
+
+        Press and release queries share history.
+        """
         down = self.is_key_pressed(key)
         was_down = self._previous_key_states.get(key, False)
         self._previous_key_states[key] = down
         return not down and was_down
 
     def should_close_shortcut_pressed(self):
+        """Return whether Escape is held.
+
+        The caller decides when to close the application.
+        """
         return self.is_key_pressed(keys.ESCAPE)

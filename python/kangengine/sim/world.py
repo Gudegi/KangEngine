@@ -211,6 +211,10 @@ class SimArticulation(CollisionShapeMixin):
         return self._require_world().state.object_state(self.env_id, self.obj_id)
 
     def get_data(self, env_ids: EnvIdLike | None = None) -> SimObjectState:
+        """Return the cached state for the selected environments.
+
+        Refresh the world after a reset and clone tensors needed across later updates.
+        """
         if env_ids is None:
             return self.data
         return self._require_world().state.object_states(
@@ -218,39 +222,43 @@ class SimArticulation(CollisionShapeMixin):
         )
 
     def get_root_pos(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(..., 3)``."""
+        """Read world root positions ``(..., 3)`` in meters.
+
+        After an immediate CPU reset call world.refresh() before reading this cache.
+        Clone the result to keep a snapshot across updates.
+        """
         return self.get_data(env_ids).root_pos
 
     def get_root_quat_xyzw(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """World-space XYZW quaternions; shape: ``(..., 4)``."""
+        """Read world root orientations ``(..., 4)`` in XYZW order."""
         return self.get_data(env_ids).root_quat_xyzw
 
     def get_root_vel(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(..., 3)``."""
+        """Read world root linear velocities ``(..., 3)`` in m/s."""
         return self.get_data(env_ids).root_vel
 
     def get_root_ang_vel(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(..., 3)``."""
+        """Read world root angular velocities ``(..., 3)`` in rad/s."""
         return self.get_data(env_ids).root_ang_vel
 
     def get_body_pos(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(..., B, 3)``."""
+        """Read world body positions ``(..., B, 3)`` in meters."""
         return self.get_data(env_ids).body_pos
 
     def get_body_quat_xyzw(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """World-space XYZW quaternions; shape: ``(..., B, 4)``."""
+        """Read world body orientations ``(..., B, 4)`` in XYZW order."""
         return self.get_data(env_ids).body_quat_xyzw
 
     def get_dof_pos(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(..., D)``."""
+        """Read joint positions ``(..., D)`` in radians or meters."""
         return self.get_data(env_ids).dof_pos
 
     def get_dof_vel(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(..., D)``."""
+        """Read joint velocities ``(..., D)`` in rad/s or m/s."""
         return self.get_data(env_ids).dof_vel
 
     def get_dof_force(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(..., D)``."""
+        """Read joint efforts ``(..., D)`` in N·m or N."""
         return self.get_data(env_ids).dof_force
 
     @property
@@ -275,17 +283,27 @@ class SimArticulation(CollisionShapeMixin):
         return list(self.articulation.frame_names)
 
     def get_joint_id(self, name: str) -> int:
+        """Return the position of the named DOF in simulation order.
+
+        Use it to index command and joint-state arrays.
+        """
         return _find_name(self.joint_names, name, "joint")
 
     def get_body_id(self, name: str) -> int:
+        """Resolve a body name to its object-local index.
+
+        A rigid object has a single body at index zero.
+        """
         return self.articulation.get_body_id(name)
 
     def add_contact_sensor(self, body_ids=None, *, name: str = "", include_friction: bool = True):
+        """Register a world-owned CUDA contact sensor with friction included by default."""
         return self._require_world().add_contact_sensor(
             self, body_ids=body_ids, name=name, include_friction=include_friction
         )
 
     def add_joint_wrench_sensor(self, *, body_name: str, name: str = "") -> JointWrenchSensor:
+        """Measure the parent load at the named child link's joint origin in child body axes."""
         return self._require_world().add_joint_wrench_sensor(self, body_name=body_name, name=name)
 
     def set_cmd(
@@ -296,7 +314,10 @@ class SimArticulation(CollisionShapeMixin):
         kp: float | torch.Tensor | None = 200.0,
         kd: float | torch.Tensor | None = 10.0,
     ) -> Self:
-        """Shape: command and tensor gains ``(..., D)``."""
+        """Buffer commands ``(..., D)`` in DOF order for the next step.
+
+        POS uses radians or meters. For explicit GPU PD, supply one gain per DOF.
+        """
         self._require_world().set_cmd(
             self._selected_env_ids(env_ids),
             self.obj_id,
@@ -308,6 +329,7 @@ class SimArticulation(CollisionShapeMixin):
         return self
 
     def clear_cmd(self, env_ids: EnvIdLike | None = None):
+        """Clear buffered joint commands for this articulation in the selected environments."""
         self._require_world().clear_cmd(
             self._selected_env_ids(env_ids),
             self.obj_id,
@@ -332,7 +354,11 @@ class SimArticulation(CollisionShapeMixin):
         angular_velocity: torch.Tensor | None = None,
         immediate: bool = False,
     ) -> Self:
-        """World pose/velocities: vectors ``(..., 3)``, XYZW quaternion ``(..., 4)``."""
+        """Queue a world pose reset. Use immediate=True only with CPU inputs.
+
+        Use ``(..., 3)`` vectors for position (m) and linear and angular velocities
+        (m/s and rad/s). Supply XYZW rotation ``(..., 4)``. Refresh before reading cached state.
+        """
         self._require_world().set_root_state(
             self._selected_env_ids(env_ids),
             self.obj_id,
@@ -351,7 +377,7 @@ class SimArticulation(CollisionShapeMixin):
         velocities: torch.Tensor | None = None,
         immediate: bool = False,
     ) -> Self:
-        """Shape: ``(..., D)``."""
+        """Reset joint positions and optional velocities ``(..., D)`` in DOF order."""
         self._require_world().set_dof_state(
             self._selected_env_ids(env_ids),
             self.obj_id,
@@ -367,7 +393,7 @@ class SimArticulation(CollisionShapeMixin):
         body_id: int,
         force: torch.Tensor,
     ) -> Self:
-        """Shape: ``(..., 3)``."""
+        """Queue world-space forces ``(..., 3)`` in newtons for the next step."""
         self._require_world().set_body_force(
             self._selected_env_ids(env_ids),
             self.obj_id,
@@ -383,7 +409,7 @@ class SimArticulation(CollisionShapeMixin):
         force: torch.Tensor,
         position: torch.Tensor,
     ) -> Self:
-        """Shape: force and position ``(..., 3)``."""
+        """Queue forces in newtons at world positions in meters, both ``(..., 3)``."""
         self._require_world().set_body_force_at_position(
             self._selected_env_ids(env_ids),
             self.obj_id,
@@ -456,6 +482,10 @@ class SimRigid(RigidQueryMixin, CollisionShapeMixin):
         return self._require_world().state.object_state(self.env_id, self.obj_id)
 
     def get_data(self, env_ids: EnvIdLike | None = None) -> SimObjectState:
+        """Return the cached state for the selected environments.
+
+        Refresh the world after a reset and clone tensors needed across later updates.
+        """
         if env_ids is None:
             return self.data
         return self._require_world().state.object_states(
@@ -463,27 +493,31 @@ class SimRigid(RigidQueryMixin, CollisionShapeMixin):
         )
 
     def get_root_pos(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(..., 3)``."""
+        """Read world root positions ``(..., 3)`` in meters.
+
+        After an immediate CPU reset call world.refresh() before reading this cache.
+        Clone the result to keep a snapshot across updates.
+        """
         return self.get_data(env_ids).root_pos
 
     def get_root_quat_xyzw(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """World-space XYZW quaternions; shape: ``(..., 4)``."""
+        """Read world root orientations ``(..., 4)`` in XYZW order."""
         return self.get_data(env_ids).root_quat_xyzw
 
     def get_root_vel(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(..., 3)``."""
+        """Read world root linear velocities ``(..., 3)`` in m/s."""
         return self.get_data(env_ids).root_vel
 
     def get_root_ang_vel(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(..., 3)``."""
+        """Read world root angular velocities ``(..., 3)`` in rad/s."""
         return self.get_data(env_ids).root_ang_vel
 
     def get_body_pos(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(..., B, 3)``."""
+        """Read world body positions ``(..., B, 3)`` in meters."""
         return self.get_data(env_ids).body_pos
 
     def get_body_quat_xyzw(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """World-space XYZW quaternions; shape: ``(..., B, 4)``."""
+        """Read world body orientations ``(..., B, 4)`` in XYZW order."""
         return self.get_data(env_ids).body_quat_xyzw
 
     @property
@@ -495,9 +529,14 @@ class SimRigid(RigidQueryMixin, CollisionShapeMixin):
         return [self.source_data.name]
 
     def get_body_id(self, name: str) -> int:
+        """Resolve a body name to its object-local index.
+
+        A rigid object has a single body at index zero.
+        """
         return _find_name(self.body_names, name, "body")
 
     def add_contact_sensor(self, body_ids=None, *, name: str = "", include_friction: bool = True):
+        """Register a world-owned CUDA contact sensor with friction included by default."""
         return self._require_world().add_contact_sensor(
             self, body_ids=body_ids, name=name, include_friction=include_friction
         )
@@ -520,7 +559,11 @@ class SimRigid(RigidQueryMixin, CollisionShapeMixin):
         angular_velocity: torch.Tensor | None = None,
         immediate: bool = False,
     ) -> Self:
-        """World pose/velocities: vectors ``(..., 3)``, XYZW quaternion ``(..., 4)``."""
+        """Queue a world pose reset. Use immediate=True only with CPU inputs.
+
+        Use ``(..., 3)`` vectors for position (m) and linear and angular velocities
+        (m/s and rad/s). Supply XYZW rotation ``(..., 4)``. Refresh before reading cached state.
+        """
         return self._set_rigid_root_state(
             env_ids, pos, quat_xyzw, linear_velocity, angular_velocity, immediate
         )
@@ -531,7 +574,7 @@ class SimRigid(RigidQueryMixin, CollisionShapeMixin):
         body_id: int,
         force: torch.Tensor,
     ) -> Self:
-        """Shape: ``(..., 3)``."""
+        """Queue world-space forces ``(..., 3)`` in newtons for the next step."""
         self._require_world().set_body_force(
             self._selected_env_ids(env_ids),
             self.obj_id,
@@ -547,7 +590,7 @@ class SimRigid(RigidQueryMixin, CollisionShapeMixin):
         force: torch.Tensor,
         position: torch.Tensor,
     ) -> Self:
-        """Shape: force and position ``(..., 3)``."""
+        """Queue forces in newtons at world positions in meters, both ``(..., 3)``."""
         self._require_world().set_body_force_at_position(
             self._selected_env_ids(env_ids),
             self.obj_id,
@@ -608,44 +651,52 @@ class SimArticulationBatch(CollisionShapeBatchMixin):
         return self.get_data()
 
     def get_data(self, env_ids: EnvIdLike | None = None) -> SimObjectState:
+        """Return the cached state for the selected environments.
+
+        Refresh the world after a reset and clone tensors needed across later updates.
+        """
         return self.world.state.object_states(
             self.obj_id, self._selected_env_ids(env_ids)
         )
 
     def get_root_pos(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(N, 3)``."""
+        """Read world root positions ``(N, 3)`` in meters.
+
+        After an immediate CPU reset call world.refresh() before reading this cache.
+        Clone the result to keep a snapshot across updates.
+        """
         return self.get_data(env_ids).root_pos
 
     def get_root_quat_xyzw(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """World-space XYZW quaternions; shape: ``(N, 4)``."""
+        """Read world root orientations ``(N, 4)`` in XYZW order."""
         return self.get_data(env_ids).root_quat_xyzw
 
     def get_root_vel(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(N, 3)``."""
+        """Read world root linear velocities ``(N, 3)`` in m/s."""
         return self.get_data(env_ids).root_vel
 
     def get_root_ang_vel(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(N, 3)``."""
+        """Read world root angular velocities ``(N, 3)`` in rad/s."""
         return self.get_data(env_ids).root_ang_vel
 
     def get_body_pos(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(N, B, 3)``."""
+        """Read world body positions ``(N, B, 3)`` in meters."""
         return self.get_data(env_ids).body_pos
 
     def get_body_quat_xyzw(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """World-space XYZW quaternions; shape: ``(N, B, 4)``."""
+        """Read world body orientations ``(N, B, 4)`` in XYZW order."""
         return self.get_data(env_ids).body_quat_xyzw
 
     def get_dof_pos(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(N, D)``."""
+        """Read joint positions ``(N, D)`` in radians or meters."""
         return self.get_data(env_ids).dof_pos
 
     def get_dof_vel(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(N, D)``."""
+        """Read joint velocities ``(N, D)`` in rad/s or m/s."""
         return self.get_data(env_ids).dof_vel
 
     def get_dof_force(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(N, D)``."""
+        """Read joint efforts ``(N, D)`` in N·m or N."""
         return self.get_data(env_ids).dof_force
 
     @property
@@ -687,17 +738,27 @@ class SimArticulationBatch(CollisionShapeBatchMixin):
         return self.first.frame_names
 
     def get_joint_id(self, name: str) -> int:
+        """Return the position of the named DOF in simulation order.
+
+        Use it to index command and joint-state arrays.
+        """
         return self.first.get_joint_id(name)
 
     def get_body_id(self, name: str) -> int:
+        """Resolve a body name to its object-local index.
+
+        A rigid object has a single body at index zero.
+        """
         return self.first.get_body_id(name)
 
     def add_contact_sensor(self, body_ids=None, *, name: str = "", include_friction: bool = True):
+        """Register a world-owned CUDA contact sensor with friction included by default."""
         return self.world.add_contact_sensor(
             self, body_ids=body_ids, name=name, include_friction=include_friction
         )
 
     def add_joint_wrench_sensor(self, *, body_name: str, name: str = "") -> JointWrenchSensor:
+        """Measure the named child link's joint load in its body axes for each replica."""
         return self.world.add_joint_wrench_sensor(self, body_name=body_name, name=name)
 
     def set_cmd(
@@ -708,7 +769,10 @@ class SimArticulationBatch(CollisionShapeBatchMixin):
         kp: float | torch.Tensor | None = 200.0,
         kd: float | torch.Tensor | None = 10.0,
     ) -> Self:
-        """Shape: command and tensor gains ``(N, D)``."""
+        """Buffer commands ``(N, D)`` in DOF order for the next step.
+
+        POS uses radians or meters. For explicit GPU PD, supply one gain per DOF.
+        """
         self.world.set_cmd(
             self._selected_env_ids(env_ids),
             self.obj_id,
@@ -720,6 +784,7 @@ class SimArticulationBatch(CollisionShapeBatchMixin):
         return self
 
     def clear_cmd(self, env_ids: EnvIdLike | None = None):
+        """Clear buffered joint commands for this articulation in the selected environments."""
         self.world.clear_cmd(self._selected_env_ids(env_ids), self.obj_id)
         return self
 
@@ -741,7 +806,11 @@ class SimArticulationBatch(CollisionShapeBatchMixin):
         angular_velocity: torch.Tensor | None = None,
         immediate: bool = False,
     ) -> Self:
-        """Shapes: position/velocity ``(N, 3)``, rotation ``(N, 4)``."""
+        """Queue a world pose reset. Use immediate=True only with CPU inputs.
+
+        Use ``(N, 3)`` vectors for position (m) and linear and angular velocities
+        (m/s and rad/s). Supply XYZW rotation ``(N, 4)``. Refresh before reading cached state.
+        """
         self.world.set_root_state(
             self._selected_env_ids(env_ids),
             self.obj_id,
@@ -760,7 +829,7 @@ class SimArticulationBatch(CollisionShapeBatchMixin):
         velocities: torch.Tensor | None = None,
         immediate: bool = False,
     ) -> Self:
-        """Shape: ``(N, D)``."""
+        """Reset joint positions and optional velocities ``(N, D)`` in DOF order."""
         self.world.set_dof_state(
             self._selected_env_ids(env_ids),
             self.obj_id,
@@ -776,7 +845,7 @@ class SimArticulationBatch(CollisionShapeBatchMixin):
         body_id: int,
         force: torch.Tensor,
     ) -> Self:
-        """Shape: ``(N, 3)``."""
+        """Queue world-space forces ``(N, 3)`` in newtons for the next step."""
         self.world.set_body_force(
             self._selected_env_ids(env_ids),
             self.obj_id,
@@ -792,7 +861,7 @@ class SimArticulationBatch(CollisionShapeBatchMixin):
         force: torch.Tensor,
         position: torch.Tensor,
     ) -> Self:
-        """Shape: force and position ``(N, 3)``."""
+        """Queue forces in newtons at world positions in meters, both ``(N, 3)``."""
         self.world.set_body_force_at_position(
             self._selected_env_ids(env_ids),
             self.obj_id,
@@ -853,32 +922,40 @@ class SimRigidBatch(RigidQueryMixin, CollisionShapeBatchMixin):
         return self.get_data()
 
     def get_data(self, env_ids: EnvIdLike | None = None) -> SimObjectState:
+        """Return the cached state for the selected environments.
+
+        Refresh the world after a reset and clone tensors needed across later updates.
+        """
         return self.world.state.object_states(
             self.obj_id, self._selected_env_ids(env_ids)
         )
 
     def get_root_pos(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(N, 3)``."""
+        """Read world root positions ``(N, 3)`` in meters.
+
+        After an immediate CPU reset call world.refresh() before reading this cache.
+        Clone the result to keep a snapshot across updates.
+        """
         return self.get_data(env_ids).root_pos
 
     def get_root_quat_xyzw(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """World-space XYZW quaternions; shape: ``(N, 4)``."""
+        """Read world root orientations ``(N, 4)`` in XYZW order."""
         return self.get_data(env_ids).root_quat_xyzw
 
     def get_root_vel(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(N, 3)``."""
+        """Read world root linear velocities ``(N, 3)`` in m/s."""
         return self.get_data(env_ids).root_vel
 
     def get_root_ang_vel(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(N, 3)``."""
+        """Read world root angular velocities ``(N, 3)`` in rad/s."""
         return self.get_data(env_ids).root_ang_vel
 
     def get_body_pos(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """Shape: ``(N, B, 3)``."""
+        """Read world body positions ``(N, B, 3)`` in meters."""
         return self.get_data(env_ids).body_pos
 
     def get_body_quat_xyzw(self, env_ids: EnvIdLike | None = None) -> torch.Tensor:
-        """World-space XYZW quaternions; shape: ``(N, B, 4)``."""
+        """Read world body orientations ``(N, B, 4)`` in XYZW order."""
         return self.get_data(env_ids).body_quat_xyzw
 
     @property
@@ -907,9 +984,14 @@ class SimRigidBatch(RigidQueryMixin, CollisionShapeBatchMixin):
         return self.first.body_names
 
     def get_body_id(self, name: str) -> int:
+        """Resolve a body name to its object-local index.
+
+        A rigid object has a single body at index zero.
+        """
         return self.first.get_body_id(name)
 
     def add_contact_sensor(self, body_ids=None, *, name: str = "", include_friction: bool = True):
+        """Register a world-owned CUDA contact sensor with friction included by default."""
         return self.world.add_contact_sensor(
             self, body_ids=body_ids, name=name, include_friction=include_friction
         )
@@ -932,7 +1014,11 @@ class SimRigidBatch(RigidQueryMixin, CollisionShapeBatchMixin):
         angular_velocity: torch.Tensor | None = None,
         immediate: bool = False,
     ) -> Self:
-        """Shapes: position/velocity ``(N, 3)``, rotation ``(N, 4)``."""
+        """Queue a world pose reset. Use immediate=True only with CPU inputs.
+
+        Use ``(N, 3)`` vectors for position (m) and linear and angular velocities
+        (m/s and rad/s). Supply XYZW rotation ``(N, 4)``. Refresh before reading cached state.
+        """
         return self._set_rigid_root_state(
             env_ids, pos, quat_xyzw, linear_velocity, angular_velocity, immediate
         )
@@ -943,7 +1029,7 @@ class SimRigidBatch(RigidQueryMixin, CollisionShapeBatchMixin):
         body_id: int,
         force: torch.Tensor,
     ) -> Self:
-        """Shape: ``(N, 3)``."""
+        """Queue world-space forces ``(N, 3)`` in newtons for the next step."""
         self.world.set_body_force(
             self._selected_env_ids(env_ids),
             self.obj_id,
@@ -959,7 +1045,7 @@ class SimRigidBatch(RigidQueryMixin, CollisionShapeBatchMixin):
         force: torch.Tensor,
         position: torch.Tensor,
     ) -> Self:
-        """Shape: force and position ``(N, 3)``."""
+        """Queue forces in newtons at world positions in meters, both ``(N, 3)``."""
         self.world.set_body_force_at_position(
             self._selected_env_ids(env_ids),
             self.obj_id,
@@ -1193,7 +1279,11 @@ class KangSimWorld:
         return name
 
     def add_joint_wrench_sensor(self, target, *, body_name: str | None = None, name: str = "") -> JointWrenchSensor:
-        """Read one incoming joint per articulation or each endpoint 1 in a D6 batch."""
+        """Register a joint load sensor that refreshes after each physics step.
+
+        For an articulation in this world, select a non-root link with ``body_name``.
+        For a D6 joint or batch, omit ``body_name`` to read the load on endpoint 1.
+        """
         from ..physics import D6Batch, D6Joint
 
         if isinstance(target, (SimArticulation, SimArticulationBatch)):
@@ -1240,6 +1330,7 @@ class KangSimWorld:
                     sensor.refresh()
 
     def clear_sensor_outputs(self):
+        """Clear previous sensor samples so the next observation cannot reuse pre-reset contacts."""
         self._update_sensors(reset=True)
         return {name: sensor.data for name, sensor in self.sensors.items()}
 
@@ -1252,6 +1343,10 @@ class KangSimWorld:
         name: str = "",
         config=None,
     ) -> SimArticulation:
+        """Register an articulated asset under one environment and object ID.
+
+        The returned SimArticulation controls that instance until world release.
+        """
         if config is None:
             config = _ke.physics.ArticulationConfig.free_base()
         restore_collision_group = None
@@ -1341,6 +1436,10 @@ class KangSimWorld:
         rest_offset: float = 0.0,
         kinematic: bool = False,
     ) -> SimRigid:
+        """Create one rigid actor from a description at a world-space XYZ position in meters and an XYZW orientation.
+
+        Return its SimRigid handle. Use add_static_rigid for a fixed collider.
+        """
         self._require_gpu_runtime_uninitialized("add_rigid")
         data = _as_rigid_desc(data)
         key = (int(env_id), int(obj_id))
@@ -1396,6 +1495,10 @@ class KangSimWorld:
         contact_offset: float = 0.02,
         rest_offset: float = 0.0,
     ) -> SimRigid:
+        """Register a fixed collider and return its SimRigid record.
+
+        Use get_root_pose for the applied pose of static actors.
+        """
         self._require_gpu_runtime_uninitialized("add_static_rigid")
         data = _as_rigid_desc(data)
         key = (int(env_id), int(obj_id))
@@ -1445,6 +1548,10 @@ class KangSimWorld:
         order: str = "DFS",
         scale: float = 1.0,
     ) -> SimArticulation:
+        """Load an MJCF file and register its articulation in the selected environment.
+
+        Reuse a loaded description when creating many instances.
+        """
         data = self.load_mjcf(mjcf_path, scale=scale, order=order)
         return self.add_articulation(
             data,
@@ -1455,6 +1562,10 @@ class KangSimWorld:
         )
 
     def get_articulation(self, env_id: int = 0, obj_id: int = 0) -> SimArticulation:
+        """Look up one SimArticulation by environment and object IDs.
+
+        A missing registration raises KeyError.
+        """
         key = (int(env_id), int(obj_id))
         try:
             return self.articulations[key]
@@ -1464,6 +1575,7 @@ class KangSimWorld:
             ) from exc
 
     def get_rigid(self, env_id: int = 0, obj_id: int = 0) -> SimRigid:
+        """Return the SimRigid record for a registered body, including static bodies."""
         key = (int(env_id), int(obj_id))
         try:
             return (self.rigids | self.static_rigids)[key]
@@ -1475,6 +1587,7 @@ class KangSimWorld:
     def get_object(
         self, env_id: int = 0, obj_id: int = 0
     ) -> SimArticulation | SimRigid:
+        """Return the rigid or articulated simulation record for this environment and object ID."""
         key = (int(env_id), int(obj_id))
         if key in self.articulations:
             return self.articulations[key]
@@ -1490,6 +1603,7 @@ class KangSimWorld:
         obj_id: int = 0,
         name: str | None = None,
     ) -> SimArticulationBatch:
+        """Return a shared object view over the selected environments in selection order."""
         obj_id = int(obj_id)
         selected_env_ids = self._object_env_ids(self.articulations, obj_id, env_ids)
         if name is None:
@@ -1502,6 +1616,10 @@ class KangSimWorld:
         obj_id: int = 0,
         name: str | None = None,
     ) -> SimRigidBatch:
+        """Return a view of one rigid object across environments.
+
+        Batch row order follows the selected environment IDs.
+        """
         obj_id = int(obj_id)
         records = self.rigids | self.static_rigids
         selected_env_ids = self._object_env_ids(records, obj_id, env_ids)
@@ -1732,6 +1850,10 @@ class KangSimWorld:
         obj_id: int = 0,
         name: str | None = None,
     ) -> SimArticulationBatch | SimRigidBatch:
+        """Return a rigid or articulation batch for the object ID.
+
+        Every selected environment must have a compatible registration.
+        """
         obj_id = int(obj_id)
         if any(key[1] == obj_id for key in self.articulations):
             return self.get_articulation_batch(env_ids, obj_id, name)
@@ -1756,6 +1878,12 @@ class KangSimWorld:
         return selected
 
     def load_mjcf(self, mjcf_path: str, scale: float = 1.0, order: str = "DFS"):
+        """Read an XML file into a cached ArticulationDesc without creating an actor.
+
+        Scale affects lengths and traversal order affects link indices. Register the
+        result with ``add_articulation``. Use ``add_rigid`` only for a single body
+        without joints.
+        """
         return self._load_articulation_asset(
             mjcf_path,
             scale=scale,
@@ -1764,6 +1892,10 @@ class KangSimWorld:
         )
 
     def load_urdf(self, urdf_path: str, scale: float = 1.0, order: str = "DFS"):
+        """Read a URDF robot into a cached ArticulationDesc.
+
+        Keep scale and link traversal order consistent with the controller.
+        """
         return self._load_articulation_asset(
             urdf_path,
             scale=scale,
@@ -1815,9 +1947,11 @@ class KangSimWorld:
         return data
 
     def get_articulation_asset_cache_size(self) -> int:
+        """Return the current number of distinct cached articulation descriptions in this world."""
         return len(self._articulation_asset_cache)
 
     def get_articulation_asset_load_count(self) -> int:
+        """Return the number of asset loads performed by this world, excluding cache hits."""
         return self._articulation_asset_load_count
 
     def set_cmd(
@@ -1829,6 +1963,13 @@ class KangSimWorld:
         kp: object | None = 200.0,
         kd: object | None = 10.0,
     ):
+        """Buffer joint commands in simulation DOF order.
+
+        POS uses radians or meters, VEL uses units per second and TORQUE uses N·m or N.
+        CPU commands are copied. Keep contiguous float32 CUDA targets unchanged
+        until ``step`` or ``apply_commands`` uses them. Explicit GPU PD requires
+        per-DOF gains.
+        """
         import sys
 
         mode = ControlMode(mode)
@@ -2150,6 +2291,10 @@ class KangSimWorld:
         )
 
     def clear_cmd(self, env_id: EnvIdLike = None, obj_id: int | None = None):
+        """Clear stored joint commands for the selected objects.
+
+        Use explicit zero targets if the solver must receive zeros.
+        """
         keys = list(self.commands.keys())
         env_ids = None if env_id is None else set(env_id_list(env_id, self.num_envs))
         for key in keys:
@@ -2171,6 +2316,10 @@ class KangSimWorld:
                     self.batch_commands.pop(oid, None)
 
     def apply_commands(self):
+        """Submit the stored control targets to the solver without advancing time.
+
+        Commands persist until changed or cleared.
+        """
         gpu_per_env_commands = []
         gpu_full_batch_commands = []
         if self._gpu_system is not None:
@@ -2446,6 +2595,12 @@ class KangSimWorld:
             )
 
     def apply_resets(self):
+        """Apply pending root and joint resets without advancing time.
+
+        Return ``True`` only if GPU resets ran. CPU resets and an empty queue
+        both return ``False``. Resets clear buffered forces on the affected objects.
+        Call ``refresh()`` before reading cached state.
+        """
         if (
             not self._pending_reset_keys
             and not self._gpu_root_reset_batches
@@ -2791,6 +2946,10 @@ class KangSimWorld:
         body_id: int,
         force,
     ):
+        """Queue a world-space force in newtons for one body through the next step.
+
+        A single XYZ vector broadcasts across the selected environments.
+        """
         env_ids = env_id_list(env_id, self.num_envs)
         for env_index, eid in enumerate(env_ids):
             key = (eid, int(obj_id))
@@ -2815,6 +2974,12 @@ class KangSimWorld:
         force,
         position,
     ):
+        """Buffer a world-space force in newtons at a world-space point in meters.
+
+        The last assignment applies to every substep of the next step. Apply
+        pending resets first, as they clear buffered forces on the reset object.
+        An offset from the center of mass also produces torque.
+        """
         env_ids = env_id_list(env_id, self.num_envs)
         for env_index, eid in enumerate(env_ids):
             key = (eid, int(obj_id))
@@ -2836,6 +3001,10 @@ class KangSimWorld:
                 positions.fill(np.nan)
 
     def apply_body_forces(self):
+        """Submit the currently buffered body forces for one physics substep.
+
+        The normal step loop does this on each substep.
+        """
         if not self._active_body_force_keys:
             return
         for key in self._active_body_force_keys:
@@ -2866,6 +3035,10 @@ class KangSimWorld:
                         rigid.rigid.add_force(force)
 
     def clear_body_forces(self):
+        """Discard all queued per-body forces and application points.
+
+        A completed step clears them automatically.
+        """
         if not self._active_body_force_keys:
             return
         for key in self._active_body_force_keys:
@@ -2978,9 +3151,11 @@ class KangSimWorld:
         return self.state.refresh()
 
     def articulation(self, env_id: int = 0, obj_id: int = 0):
+        """Return the underlying physics articulation registered under the environment and object IDs."""
         return self.articulations[(int(env_id), int(obj_id))].articulation
 
     def rigid(self, env_id: int = 0, obj_id: int = 0):
+        """Return the low-level dynamic or static rigid actor for this environment and object ID."""
         key = (int(env_id), int(obj_id))
         return (self.rigids | self.static_rigids)[key].rigid
 
@@ -3059,6 +3234,10 @@ class KangSimWorld:
         return self._gpu_system
 
     def rigid_gpu_row(self, env_id: int, obj_id: int = 0) -> int:
+        """Resolve the GPU rigid-state row for a registered object after GPU initialization.
+
+        Environment IDs alone do not determine buffer rows.
+        """
         key = (int(env_id), int(obj_id))
         if key not in self._rigid_gpu_rows:
             raise KeyError(
@@ -3078,6 +3257,7 @@ class KangSimWorld:
         )
 
     def articulation_gpu_row(self, env_id: int, obj_id: int = 0) -> int:
+        """Map the environment and object IDs to the corresponding row of the initialized GPU articulation buffers."""
         key = (int(env_id), int(obj_id))
         if key not in self._articulation_gpu_rows:
             raise KeyError(
@@ -3146,24 +3326,43 @@ class KangSimWorld:
         return self.state.gpu.articulation_link_data_tensor(fetch=fetch_pose)
 
     def get_gpu_articulation_joint_positions(self, *, fetch: bool = True):
+        """Read the CUDA joint position buffer in radians or meters.
+
+        Select rows using articulation_gpu_row.
+        """
         return self.state.gpu.articulation_joint_positions_tensor(fetch=fetch)
 
     def get_gpu_articulation_joint_velocities(self, *, fetch: bool = True):
+        """Read the CUDA joint velocity buffer in radians per second or meters per second."""
         return self.state.gpu.articulation_joint_velocities_tensor(fetch=fetch)
 
     def get_gpu_articulation_joint_accelerations(self, *, fetch: bool = True):
+        """Read the CUDA joint acceleration mirror in radians or meters per second squared.
+
+        Use only the DOFs belonging to each row.
+        """
         return self.state.gpu.articulation_joint_accelerations_tensor(fetch=fetch)
 
     def get_gpu_articulation_joint_forces(self, *, fetch: bool = True):
+        """Read the CUDA joint effort buffer in N·m for revolute joints and N for prismatic joints."""
         return self.state.gpu.articulation_joint_forces_tensor(fetch=fetch)
 
     def get_gpu_articulation_target_joint_positions(self, *, fetch: bool = True):
+        """Access the GPU drive targets in radians or meters.
+
+        These commands can differ from the measured joint positions.
+        """
         return self.state.gpu.articulation_target_joint_positions_tensor(fetch=fetch)
 
     def get_gpu_articulation_target_joint_velocities(self, *, fetch: bool = True):
+        """Access the GPU drive velocity targets in radians per second or meters per second."""
         return self.state.gpu.articulation_target_joint_velocities_tensor(fetch=fetch)
 
     def get_gpu_articulation_link_incoming_joint_forces(self, *, fetch: bool = True):
+        """Read the incoming joint wrench for each link on CUDA.
+
+        Use link indices rather than scalar DOF indices.
+        """
         return self.state.gpu.articulation_link_incoming_joint_forces_tensor(
             fetch=fetch
         )
@@ -3251,9 +3450,17 @@ class KangSimWorld:
         return self.state.gpu.articulation_coriolis_forces_tensor(compute=compute)
 
     def get_gpu_articulation_com_world(self, *, compute: bool = True):
+        """Return the CUDA world-space center of mass in meters for each articulation.
+
+        Reuse a previous computation only for the same state.
+        """
         return self.state.gpu.articulation_com_world_tensor(compute=compute)
 
     def get_gpu_articulation_com_root(self, *, compute: bool = True):
+        """Return the CUDA center of mass in each articulation's root frame, in meters.
+
+        Recompute after stepping.
+        """
         return self.state.gpu.articulation_com_root_tensor(compute=compute)
 
     def get_gpu_articulation_centroidal_dynamics(self, *, compute: bool = True):
@@ -3273,24 +3480,43 @@ class KangSimWorld:
         )
 
     def get_gpu_contact_pairs(self, *, fetch: bool = True):
+        """Read the raw uint8 GPU contact-pair records.
+
+        Contact stream pointers expire at the next simulation step.
+        """
         return self.state.gpu.contact_pairs_tensor(fetch=fetch)
 
     def get_gpu_contact_pair_count(self, *, fetch: bool = True):
+        """Read the number of valid pairs in the current GPU contact buffers.
+
+        Ignore unused capacity.
+        """
         return self.state.gpu.contact_pair_count_tensor(fetch=fetch)
 
     def get_gpu_contact_pair_headers(self, *, fetch: bool = True):
+        """Return six uint64 values per pair on CUDA covering node IDs, actor pointers and transform references."""
         return self.state.gpu.contact_pair_headers_tensor(fetch=fetch)
 
     def get_gpu_contact_pair_body_refs(self, *, fetch: bool = True):
+        """Return two (kind, row, body) triples per contact pair on CUDA.
+
+        A kind of -1 indicates an unknown or static body.
+        """
         return self.state.gpu.contact_pair_body_refs_tensor(fetch=fetch)
 
     def get_gpu_contact_points(self, *, fetch: bool = True):
+        """Read CUDA rows of ten float32 values containing position, normal, normal impulse vector and separation.
+
+        Slice to the valid point count.
+        """
         return self.state.gpu.contact_points_tensor(fetch=fetch)
 
     def get_gpu_contact_point_count(self, *, fetch: bool = True):
+        """Read the valid point count on CUDA before indexing the fixed-capacity contact-point buffer."""
         return self.state.gpu.contact_point_count_tensor(fetch=fetch)
 
     def get_gpu_contact_point_pair_indices(self, *, fetch: bool = True):
+        """Map each valid GPU contact point to the row of its corresponding contact pair."""
         return self.state.gpu.contact_point_pair_indices_tensor(fetch=fetch)
 
     def _rigid_gpu_index_view_for_keys(self, keys, *, device, name: str):
@@ -3524,6 +3750,13 @@ class KangSimWorld:
         angular_velocity=None,
         immediate: bool = False,
     ):
+        """Set world-space XYZ positions in meters and XYZW unit quaternions for the selected object.
+
+        Rows follow the selected environment order. Queued CPU inputs are copied.
+        For CUDA, keep ``immediate=False`` and leave both position and rotation
+        on the simulation GPU unchanged until ``apply_resets`` or ``step``.
+        After an immediate CPU reset, call ``refresh()`` before reading cached state.
+        """
         import sys
 
         torch = sys.modules.get("torch")
@@ -3669,6 +3902,13 @@ class KangSimWorld:
         velocities=None,
         immediate: bool = False,
     ):
+        """Reset joint positions and optional velocities in DOF order.
+
+        Use radians for revolute joints and meters for prismatic joints. Omitted
+        velocities default to zero. Queued CPU inputs are copied. For CUDA, keep
+        ``immediate=False`` and leave inputs on the simulation GPU unchanged
+        until ``apply_resets`` or ``step``.
+        """
         import sys
 
         torch = sys.modules.get("torch")
@@ -3801,6 +4041,11 @@ class KangSimWorld:
             self._pending_reset_keys.add(key)
 
     def release(self):
+        """Close sensors, invalidate GPU views and free world-owned physics resources.
+
+        Release visualizers first. Repeated calls are safe. Clone any state needed after
+        release beforehand.
+        """
         if self._released:
             return
         for sensor in self.sensors.values():

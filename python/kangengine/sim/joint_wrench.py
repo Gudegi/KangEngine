@@ -10,10 +10,16 @@ from .._core import _ke
 
 @dataclass(frozen=True, slots=True)
 class JointWrenchSensorData:
-    """Borrowed [N, 6] samples. Force (N) and torque (N m) are [N, 3] views."""
+    """Borrowed joint loads in child body axes for articulations and world axes for D6.
 
+    Use ``data.wrench.clone()`` to keep both force and torque across refreshes.
+    """
+
+    #: Float32 ``(N, 6)`` buffer in batch order, with force followed by torque.
     wrench: torch.Tensor
+    #: Force in newtons, a ``(N, 3)`` view of ``wrench[:, :3]``.
     force: torch.Tensor = field(init=False)
+    #: Torque in N·m, a ``(N, 3)`` view of ``wrench[:, 3:]``.
     torque: torch.Tensor = field(init=False)
 
     def __post_init__(self):
@@ -42,6 +48,11 @@ class JointWrenchSensor:
         return self.data
 
     def release(self):
+        """Detach a standalone reader after its final refresh.
+
+        Let the world release registered sensors. This method alone leaves
+        the sensor registered without a reader.
+        """
         self._read = None
 
 

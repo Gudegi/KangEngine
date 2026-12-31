@@ -81,6 +81,18 @@ def test_diagonal_ray_hits_riser_before_floor(plane, device):
     )
 
 
+def test_instance_height_uses_world_xy_and_explicit_start_height(plane, device):
+    world = physics.PhysicsWorld(physics.PhysicsConfig.z_up())
+    instance = plane.create(world, position=(7.0, -3.0, 2.0))
+    try:
+        queries = torch.tensor([[[7, -3, -8], [21, -3, 6]]], dtype=torch.float32, device=device)
+        heights = instance.sample_height(queries)
+        torch.testing.assert_close(heights, torch.tensor([[2.0, -torch.inf]], device=device))
+        assert instance.sample_height(queries, ray_start_height=1.0).isneginf().all()
+    finally:
+        instance.remove()
+
+
 def test_instance_raycast_returns_world_coordinates(plane, device):
     world = physics.PhysicsWorld(physics.PhysicsConfig.z_up())
     instance = plane.create(world, position=(7.0, -3.0, 2.0))
