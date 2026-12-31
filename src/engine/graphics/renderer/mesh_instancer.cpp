@@ -553,11 +553,20 @@ void MeshInstancer::_consumeExternalBuffer() {
                         sizeof(glm::mat4));
         }
 
-        if (_colors.size() != _transforms.size())
+        const bool colorsResized = _colors.size() != _transforms.size();
+        if (colorsResized)
             _colors.assign(_transforms.size(), glm::vec4(1.0f));
         _updateTransparency();
         _updateWorldBounds(_transforms);
-        _uploadInstanceData(_transforms, _colors);
+
+        // Staged poses can reuse the full color buffer until culling compacts it.
+        if (_externalBufferLoaded && !_instanceDataCulled && _visibleCount == count &&
+            !colorsResized && !_colorsDirty) {
+            _uploadInstanceData(_transforms, {});
+        } else {
+            _uploadInstanceData(_transforms, _colors);
+            _colorsDirty = false;
+        }
     } else {
         _setGpuTransforms(count, prepareGpuTransforms(count));
         if (!_transformVBO->setExternalData(view, static_cast<size_t>(count),

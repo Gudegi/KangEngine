@@ -116,8 +116,11 @@ def run(renderer):
         world.step(substeps=1, refresh=False, apply_commands=False)
         app.draw_frame()
         if renderer == "native":
-            # CUDA transforms change without re-uploading unchanged CPU colors.
-            assert render_api.latest_frame_profile().counters.buffer_upload_bytes == idle_uploads
+            # Only WebGPU uploads the staged transforms. Colors stay unchanged.
+            host = inspector._gpu_display.output.host
+            transform_bytes = host.nbytes if host is not None else 0
+            uploads = render_api.latest_frame_profile().counters.buffer_upload_bytes
+            assert uploads - idle_uploads == transform_bytes
             render_api.set_profiler_enabled(False)
         capture()
         assert inspector._gpu_display.version == version + 1
