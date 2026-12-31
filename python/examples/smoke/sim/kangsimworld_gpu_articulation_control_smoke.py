@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import kangengine as ke
@@ -62,6 +63,8 @@ def summarize(
 ):
     q = torch.stack(q_samples)
     target = torch.stack(target_samples)
+    if not torch.isfinite(q).all() or not torch.isfinite(target).all():
+        raise AssertionError(f"{name} produced non-finite joint positions or targets")
     delta = (q[-1] - q[0]).abs().max().item()
     last_window = q[-60:] if q.shape[0] >= 60 else q
     window_motion = (last_window[1:] - last_window[:-1]).abs().mean().item()
@@ -102,6 +105,34 @@ def run_cpu_pos(steps: int, kp: float, kd: float):
         world.release()
 
 
+def check_target_echo(echo, target):
+    if echo.device != target.device or echo.shape != target.shape:
+        raise AssertionError(f"Unexpected target echo on {echo.device} with shape {echo.shape}")
+    error = (echo - target).abs().max().item()
+    if not math.isfinite(error) or error > 1e-5:
+        raise AssertionError(f"GPU POS target echo error: {error}")
+    return error
+
+
+def check_position_view(world, row, q, target):
+    if q.device != target.device or q.shape != target.shape:
+        raise AssertionError(f"Unexpected joint positions on {q.device} with shape {q.shape}")
+    view = world.state.gpu.articulation_joint_positions(fetch=False)
+    if not view.ready_event_handle or q.data_ptr() != view.torch()[row].data_ptr():
+        raise AssertionError("Expected a ready event and a zero-copy joint position row")
+
+    # Wait for the stream that recorded the fetch event. Finish the snapshot
+    # before the next physics step can overwrite the non-owning view.
+    producer = torch.cuda.ExternalStream(view.stream_handle, device=q.device)
+    consumer = torch.cuda.Stream(device=q.device)
+    consumer.wait_stream(producer)
+    with torch.cuda.stream(consumer):
+        snapshot = q.clone()
+    consumer.synchronize()
+    torch.testing.assert_close(snapshot, q, rtol=0, atol=0)
+    print(f"GPU position row {row}: {tuple(q.shape)} on {q.device}, cross-stream copy OK")
+
+
 def run_gpu_pos(steps: int, kp: float, kd: float, cuda_device: int):
     world, record, num_dofs = make_world(gpu=True, cuda_device=cuda_device)
     try:
@@ -126,12 +157,14 @@ def run_gpu_pos(steps: int, kp: float, kd: float, cuda_device: int):
             )
             world.step(substeps=1, refresh=False)
             q = world.get_gpu_articulation_joint_positions()[row, :num_dofs]
+            if not q_samples:
+                check_position_view(world, row, q, target)
             target_echo = world.get_gpu_articulation_target_joint_positions()[
                 row, :num_dofs
             ]
             max_target_echo_error = max(
                 max_target_echo_error,
-                float((target_echo - target).abs().max().item()),
+                check_target_echo(target_echo, target),
             )
             q_samples.append(q.detach().cpu().clone())
             target_samples.append(target.detach().cpu().clone())
@@ -172,6 +205,8 @@ def run_gpu_explicit_pd(steps: int, kp: float, kd: float, cuda_device: int):
             )
             world.step(substeps=1, refresh=False)
             next_q = world.get_gpu_articulation_joint_positions()[row, :num_dofs]
+            if not q_samples:
+                check_position_view(world, row, next_q, target)
             q_samples.append(next_q.detach().cpu().clone())
             target_samples.append(target.detach().cpu().clone())
         torch.cuda.synchronize(cuda_device)
@@ -199,10 +234,6 @@ def main():
     if gpu_pd["last_motion"] <= 1e-5:
         raise AssertionError("GPU explicit PD did not keep moving")
     if gpu_pos["last_motion"] <= 1e-4:
-        if gpu_pos["max_target_echo_error"] > 1e-5:
-            raise AssertionError(
-                "GPU POS target buffer did not echo the uploaded target"
-            )
         raise AssertionError("GPU POS target drive did not keep moving")
 
     print("PASS: articulation control comparison completed")

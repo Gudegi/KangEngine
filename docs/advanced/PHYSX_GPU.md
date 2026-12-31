@@ -1,16 +1,34 @@
 # PhysX GPU Simulation
 
-This guide describes the Linux/NVIDIA GPU contract for
-`ke.sim.KangSimWorld`. Start with [Simulation](../simulation/INDEX.md) for the
-normal CPU/GPU workflow. Use this page when working with Torch CUDA tensors,
-GPU contact sensors, or visualization on OpenGL and WebGPU.
+**Related API** · {py:obj}`world.init_gpu_system <kangengine.sim.KangSimWorld.init_gpu_system>`
 
-Build requirements, including PhysX 5.8 and CUDA 13 compatibility, are in
-[Build from Source](BUILD_FROM_SOURCE.md).
+Use GPU PhysX with `ke.sim.KangSimWorld` on Linux/NVIDIA for Torch CUDA
+tensors, GPU contact sensors, and visualization on OpenGL and WebGPU.
+For general CPU and GPU workflows, see [Simulation](../simulation/INDEX.md).
+
+Check [PhysX 5.8 and CUDA 13 compatibility](BUILD_FROM_SOURCE.md) before building.
+
+## Check one GPU row
+
+From the repository root, test the bundled fixed-base KW5 robot with
+a CUDA PhysX source build and CUDA-enabled Torch.
+
+```bash
+python python/examples/smoke/sim/kangsimworld_gpu_articulation_control_smoke.py
+```
+
+Check that POS echoes the target and explicit PD produces finite,
+changing joint samples.
+
+- After each `refresh=False` step, fetch the position mirror. Select the articulation row's first `num_dofs` entries for a CUDA vector `[D]`.
+- On another stream, wait for `ready_event_handle` before reading.
+- For a snapshot, clone before the next write and keep the producer alive until copying finishes. The test copies a sample for reporting.
+
+If the values do not change, check the row, fetch time, stream and
+gain shape.
+A CPU-only run cannot verify the device path.
 
 ## At a glance
-
-The important differences from CPU simulation are:
 
 | Topic | CPU simulation | PhysX GPU simulation |
 |---|---|---|
@@ -31,8 +49,7 @@ q = world.state.gpu.get_dof_pos(obj_id, fetch=False)
 body_pos = world.state.gpu.get_body_pos(obj_id, fetch=False)
 ```
 
-Use `world.step(refresh=True)` when convenient CPU snapshots are more important
-than avoiding GPU readback.
+Use `world.step(refresh=True)` for a CPU snapshot with GPU readback.
 
 ## Initialization and device rules
 
@@ -46,26 +63,16 @@ world = ke.sim.KangSimWorld(..., sim_device="cuda:0")
 world.init_gpu_system()
 ```
 
-Required rules:
-
-- `world.init_gpu_system()` establishes the PhysX CUDA context and caches GPU
-  row mappings.
-- Adding simulation objects after initialization is rejected because it would
-  invalidate those mappings.
-- `init_gpu_system(cuda_device_id=None)` uses the ordinal in `sim_device`;
-  `"cuda"` selects device 0.
-- PhysX buffers, Torch tensors, and renderer interop buffers must use the same
-  CUDA device.
-- CUDA tensors accepted by setters must be contiguous `torch.float32` tensors.
-- A CUDA tensor passed to a CPU world, or before GPU initialization, is rejected
-  instead of being silently downloaded.
+- Initialization creates the PhysX CUDA context and caches row mappings. Adding objects afterward is rejected.
+- `init_gpu_system(cuda_device_id=None)` follows `sim_device`. `"cuda"` selects device 0.
+- Keep PhysX buffers, Torch tensors, and renderer interop buffers on the same CUDA device.
+- Setters require contiguous `torch.float32` CUDA tensors. CPU worlds and uninitialized GPU worlds reject CUDA inputs without downloading them.
 
 ## Reading simulation state
 
 ### CPU snapshot
 
-`world.state` remains the common CPU/GPU API, but in GPU simulation it is an
-explicit CPU/Torch snapshot:
+On GPU, `world.state` holds an explicit CPU/Torch snapshot.
 
 ```python
 state = world.step(refresh=True)
@@ -162,12 +169,11 @@ Packed state keeps the same last-axis layout throughout the simulation API:
 | `[..., 7:10]` | Linear velocity XYZ | World, m/s |
 | `[..., 10:13]` | Angular velocity XYZ | World, rad/s |
 
-`root_state` has shape `(N, 13)`, `rigid_data` has shape `(rigid_count, 13)`,
-and `articulation_link_data` has shape `(articulation_count, max_links, 13)`.
-Only each articulation's actual links are valid; padded entries are not state.
-`fetch_rigid_data()` refreshes the whole rigid row. Articulation pose and velocity
-require `fetch_articulation_link_pose()` and `fetch_articulation_link_vel()`
-respectively. Accessing a raw view does not itself fetch fresh data.
+Reading a raw view never triggers a fetch.
+
+- `root_state` has shape `(N, 13)`.
+- `rigid_data` has shape `(rigid_count, 13)`. `fetch_rigid_data()` updates the whole row.
+- `articulation_link_data` has shape `(articulation_count, max_links, 13)`. Fetch poses with `fetch_articulation_link_pose()` and velocities with `fetch_articulation_link_vel()`. Ignore padded links.
 
 <details>
 <summary>How high-level state maps to PhysX GPU buffers</summary>
@@ -287,12 +293,11 @@ centroidal_matrix, centroidal_bias = (
 )
 ```
 
-These buffers are allocated lazily on their first compute call. Merely enabling
-the GPU physics system does not allocate them or add work to `world.step()`.
-Repeated `compute=True` reads in the same articulation-dynamics generation reuse
-the computed result. A physics step or GPU state reset invalidates that cache;
-the next read dispatches PhysX again. Passing `compute=False` always returns the
-last computed buffer without dispatching a new PhysX operation.
+The first compute call allocates the buffers. Enabling GPU physics alone
+adds no allocation for these buffers or work to `world.step()`.
+
+- `compute=True` reuses results until a physics step or GPU state reset. The next read recomputes them.
+- `compute=False` returns the last buffer without dispatching PhysX.
 
 PhysX returns one fixed-capacity packed block per articulation. Use:
 
