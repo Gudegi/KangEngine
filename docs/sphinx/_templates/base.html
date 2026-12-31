@@ -2,7 +2,7 @@
 
 {% block htmltitle %}
 {% if pagename == master_doc %}
-<title>KangEngine — Animation and Simulation Engine</title>
+<title>KangEngine — Character Animation and GPU-Parallel Physics Simulation</title>
 {% else %}
 <title>{{ title|striptags|e }} — KangEngine</title>
 {% endif %}
@@ -12,6 +12,6 @@
 {{ super() }}
 {% if pagename == "index" %}
 <meta name="description"
-    content="KangEngine is an open-source C++17 and Python engine for real-time rendering, character animation, robotics, and PhysX-based simulation.">
+    content="KangEngine is an open-source C++ and Python engine for character animation, GPU-parallel physics simulation, robotics, and real-time rendering with NVIDIA PhysX.">
 {% endif %}
 {% endblock %}

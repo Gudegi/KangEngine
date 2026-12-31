@@ -73,6 +73,8 @@ fonts, shaders and scripts in `build/docs/demos/shared/`.
 Serve the whole site so both viewers can reach these files.
 
 Run `make validate_web` to check build isolation and browser behavior.
+`make docs_full` regenerates the data, compares Python and WASM views,
+and tests all eight examples in the packaged site.
 
 ## Clean up
 

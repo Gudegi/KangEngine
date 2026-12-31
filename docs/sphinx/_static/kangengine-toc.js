@@ -1,4 +1,9 @@
 document.addEventListener("DOMContentLoaded", () => {
+  // Sphinx calls getBBox() on SVG matches, including embedded font data.
+  document.querySelectorAll("svg style, svg metadata, svg title, svg desc").forEach(node => {
+    node.classList.add("nohighlight");
+  });
+
   const navigation = document.querySelector(".sidebar-tree");
   if (navigation) {
     const defaultOpenSections = new Set(["User Guide", "Integrations", "Tools"]);

@@ -8,7 +8,8 @@
         validate_sim_visual_batch \
         check_python_api_style validate_python_api validate_render_component \
         validate_wheel \
-        docs docs_html docs_clean pack_docs verify_docs validate_docs deploy_docs \
+        docs docs_full docs_html docs_gallery docs_source docs_graphics test_docs docs_clean pack_docs verify_docs validate_docs deploy_docs \
+        docs_first_run docs_editor docs_navigation docs_gpu \
         run run2 run_debug run_release run_relWithDebInfo \
         clean_all clean_debug clean_release clean_relWithDebInfo
 
@@ -232,9 +233,14 @@ build_wheel:
 endif
 
 # Documentation
+DOCS_PYTHON = PYTHONPATH=python $(UV) run --project python --inexact --extra docs python
+
+docs_source:
+	$(DOCS_PYTHON) docs/tests/check_examples.py --source-only
+
 docs_html:
-	$(UV) run --project python --inexact --extra docs sphinx-build -W -b html docs/sphinx docs/sphinx/_build/html
-	$(UV) run --project python --inexact --extra docs python docs/tests/check_api_output.py docs/sphinx/_build/html/api
+	$(DOCS_PYTHON) docs/tests/check_examples.py
+	$(DOCS_PYTHON) docs/tests/build_docs.py
 
 # Export before Sphinx copies the thumbnails and listings, even under make -j.
 docs: DEMO_FLAGS = --posters
@@ -242,13 +248,55 @@ docs: build_web_demos
 	$(MAKE) docs_html
 	$(MAKE) pack_docs
 
+docs_gallery: docs_full
+
+docs_full:
+	$(MAKE) docs DEMO_FLAGS="--posters --force"
+	$(GALLERY_PYTHON) web/tests/gallery_parity.py
+	$(GALLERY_PYTHON) web/tests/matching_smoke.py
+	$(MAKE) test_docs
+	$(MAKE) validate_docs
+	$(MAKE) docs_navigation
+
+docs_graphics:
+	$(DOCS_PYTHON) docs/tests/check_examples.py --graphics
+
+# The C++ smoke build turns off the Python bindings, so run it last.
+docs_gpu:
+	@test "$(UNAME_S)" = Linux || { echo "Requires Linux with an NVIDIA GPU." >&2; exit 1; }
+	nvidia-smi --query-gpu=name,driver_version --format=csv
+	$(MAKE) validate_physx_gpu
+	$(DOCS_PYTHON) docs/tests/check_examples.py --include sim_gpu_contact_sensor.py
+	KANGENGINE_TEST_PHYSX_GPU=1 KANGENGINE_TEST_D6_GPU=1 PYTHONPATH=python \
+		$(UV) run --project python --inexact --extra docs --with pytest python -m pytest -q -rs \
+		python/tests/test_articulation_joint_forces.py::test_joint_wrench_sensor \
+		python/tests/test_d6.py::test_world_d6_wrench_sensor \
+		python/tests/test_motion_library.py python/tests/terrain/test_raycast.py \
+		python/tests/geometry/test_ray_batch.py python/tests/physics/test_gpu_property_updates.py
+	$(MAKE) validate_physx_gpu_cpp
+
+docs_first_run:
+	$(DOCS_PYTHON) docs/tests/first_run.py
+
+docs_editor:
+	$(DOCS_PYTHON) docs/tests/editor_walkthrough.py
+
+docs_navigation: verify_docs
+	$(UV) run --project python --inexact --extra remote-viewer python web/tests/docs_navigation_smoke.py
+
+test_docs:
+	@test -f docs/sphinx/_build/html/index.html || { echo "Run make docs first." >&2; exit 1; }
+	$(DOCS_PYTHON) -m unittest discover -s docs/tests -v -b
+
 # Package, test and publish the same inputs without rebuilding them.
 pack_docs:
 	@"$(WEB_PYTHON)" web/scripts/pack_docs.py
+	$(DOCS_PYTHON) docs/tests/check_site.py --packaged build/docs
 
 verify_docs:
 	@test -f build/docs/index.html || { echo "Run make pack_docs first." >&2; exit 1; }
 	@"$(WEB_PYTHON)" web/scripts/verify_site.py build/docs
+	$(DOCS_PYTHON) docs/tests/check_site.py --packaged build/docs
 
 validate_docs: verify_docs
 	$(UV) run --project python --inexact --extra remote-viewer python python/scripts/run_smokes.py --suite web-site

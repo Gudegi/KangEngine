@@ -51,6 +51,9 @@ import kangengine as _ke_docs  # noqa: E402
 sys.modules.setdefault("kangengine.imgui", _ke_docs.imgui)
 sys.modules.setdefault("kangengine.keys", _ke_docs.keys)
 
+source_version = tomllib.loads((PYTHON_DIR / "pyproject.toml").read_text())["project"]["version"]
+release = source_version
+version = release
 project = "KangEngine"
 author = "KangEngine contributors"
 copyright = "2026, KangEngine contributors"
@@ -91,6 +94,7 @@ html_extra_path = [
     "robots.txt",
     "google90ea93bc97b66e82.html",
 ]
+html_search_scorer = str(CONF_DIR / "search_score.js")
 html_css_files = ["kangengine.css"]
 html_js_files = ["kangengine-toc.js", "reset-reads.js"]
 
@@ -336,6 +340,63 @@ def select_optional_apis(app, docname, source):
             source[0] = before + rest.partition("\n```")[2]
 
 
+# Keep old links on the same definition without registering retired Python APIs.
+BOOKMARKS = {
+    "index": {"kangengine-character-animation-and-gpu-parallel-physics-simulation": "kangengine"},
+    "guide/advanced/PHYSX_GPU": {"examples-and-validation": "examples"},
+    "guide/advanced/RUNTIME_ARCHITECTURE": {
+        "simulation-track-externalbuffer": "external-state-track-externalbuffer",
+    },
+    "guide/scene_rendering/LOAD_ASSETS": {"usd-scenes": "static-usd-scenes"},
+    "guide/scene_rendering/MATERIALS_TEXTURES": {
+        "asset-source-materials": "store-texture-paths-in-an-asset",
+        "shader-and-pipeline-sharing": "materials-share-built-in-shaders",
+        "vertex-color-styles": "color-materials",
+    },
+    "api/material": {
+        f"kangengine.material.VertexColorMaterial{suffix}": f"kangengine.material.ColorMaterial{suffix}"
+        for suffix in ("", ".style", ".set_style")
+    },
+    "api/simulation": {
+        "kangengine.sim.ForceSensor": "kangengine.sim.ContactSensor",
+        "kangengine.sim.ForceSensor.force": "kangengine.sim.ContactSensorData.normal_force",
+        "kangengine.sim.ForceSensor.impulse": "kangengine.sim.ContactSensor.normal_impulse",
+        **{
+            f"kangengine.sim.{owner}.add_force_sensor": f"kangengine.sim.{owner}.add_contact_sensor"
+            for owner in ("KangSimWorld", "SimArticulation", "SimArticulationBatch", "SimRigid", "SimRigidBatch")
+        },
+    },
+}
+
+
+# Index the actual sections so Sphinx can extract a nonempty result preview.
+SEARCH_SECTIONS = {
+    "guide/CHANGELOG": (release, "release-" + release.replace(".", "-")),
+    "guide/getting_started/INSTALLATION": ("install editor", "install-the-editor"),
+    "guide/tools/editor/TIMELINE": ("move key", "move-a-pose-key-and-reopen-the-project"),
+}
+
+
+def add_search_section(app, doctree):
+    if app.env.docname in SEARCH_SECTIONS:
+        term, anchor = SEARCH_SECTIONS[app.env.docname]
+        section = doctree.ids[anchor]
+        section.append(addnodes.index(entries=[("single", term, anchor, "main", None)]))
+
+
+def preserve_bookmarks(app, doctree, docname):
+    if docname not in BOOKMARKS:
+        return
+    targets = {
+        identifier: node
+        for kind in (nodes.section, addnodes.desc_signature)
+        for node in doctree.findall(kind)
+        for identifier in node["ids"]
+    }
+    for old, current in BOOKMARKS[docname].items():
+        targets[current]["ids"].append(old)
+
+
 def size_editor_images(app, doctree):
     # Sphinx links scaled images to their full-resolution originals.
     for image in doctree.findall(nodes.image):
@@ -358,6 +419,8 @@ def setup(app):
     app.connect("source-read", select_optional_apis)
     app.connect("include-read", resolve_example_guide_links)
     app.connect("doctree-read", size_editor_images)
+    app.connect("doctree-read", add_search_section)
+    app.connect("doctree-resolved", preserve_bookmarks)
     app.connect("object-description-transform", process_object_description)
     # Run before Napoleon so Google-style Args/Returns sections sourced from
     # stubs are converted exactly like runtime Python and native docstrings.
