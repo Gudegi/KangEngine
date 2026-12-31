@@ -35,6 +35,8 @@ def package_site(source: Path, build: Path, html: Path, site: Path):
 def pack_docs(root: Path) -> Path:
     html = root / "docs/sphinx/_build/html"
     output = root / "build/docs"
+    if any((output / name).exists() for name in ("editions.json", "versions", "dev")):
+        raise ValueError(f"Refusing to replace versioned documentation: {output}")
     if output.is_symlink() or (
         output.exists()
         and any(output.iterdir())

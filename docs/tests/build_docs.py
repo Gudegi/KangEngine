@@ -1,9 +1,12 @@
 """Build a fresh candidate and publish only validated HTML to the local preview."""
 
+import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+
+from bs4 import BeautifulSoup
 
 from check_api_output import check_api_output
 from check_inventory import compare_inventory
@@ -45,6 +48,19 @@ def main():
         if errors:
             raise SystemExit("\n".join(errors))
 
+        # Keep absolute paths in the private build report, outside the HTML.
+        from kangengine._core import _ke
+        import kangengine
+
+        home = BeautifulSoup((candidate / "index.html").read_text(), "html.parser")
+        info = {
+            "target": home.select_one(".ke-version summary strong").get_text(),
+            "module": str(Path(kangengine.__file__).resolve()),
+            "extension": str(Path(_ke.__file__).resolve()),
+            "revision": subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=SPHINX, text=True
+            ).strip(),
+        }
         previous = Path(tmp) / "previous"
         if output.exists():
             output.rename(previous)
@@ -54,6 +70,7 @@ def main():
             if previous.exists():
                 previous.rename(output)
             raise
+        (build / "build-info.json").write_text(json.dumps(info, indent=2) + "\n")
     print(f"PASS documentation at {output / 'index.html'}")
 
 

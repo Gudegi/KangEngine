@@ -1,0 +1,114 @@
+.sidebar-sticky {
+  height: 100dvh;
+}
+
+.ke-version {
+  position: relative;
+  flex: none;
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--color-sidebar-background-border);
+  background: var(--color-sidebar-background);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.ke-version summary {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.85rem 1rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.ke-version summary::-webkit-details-marker { display: none; }
+
+.ke-version svg {
+  width: 1rem;
+  height: 1rem;
+  color: var(--color-brand-content);
+}
+
+.ke-version-channel {
+  padding: 0.1rem 0.45rem;
+  border-radius: 0.3rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-brand-content);
+  background: var(--color-sidebar-item-background--current);
+}
+
+.ke-version summary::after {
+  content: "";
+  width: 0.42rem;
+  height: 0.42rem;
+  margin-left: auto;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: translateY(25%) rotate(-45deg);
+}
+
+.ke-version[open] summary::after {
+  transform: translateY(-25%) rotate(135deg);
+}
+
+.ke-version-panel {
+  position: absolute;
+  inset: auto 0 100%;
+  max-height: 70dvh;
+  overflow-y: auto;
+  background: var(--color-background-primary);
+  border: 1px solid var(--color-background-border);
+  border-radius: 0.5rem 0.5rem 0 0;
+  box-shadow: 0 -4px 14px rgb(0 0 0 / 9%);
+}
+
+#ke-versions:empty { display: none; }
+#ke-versions:not(:empty) {
+  padding: 0.25rem;
+  border-bottom: 1px solid var(--color-background-border);
+}
+
+.ke-version a {
+  display: block;
+  padding: 0.8rem 0.7rem;
+  border-radius: 0.3rem;
+  color: var(--color-foreground-primary);
+  text-decoration: none;
+}
+
+.ke-version :is(summary, a):is(:hover, :focus-visible) {
+  color: var(--color-brand-content);
+  background: var(--color-sidebar-item-background--hover);
+}
+
+.ke-version :is(summary, a):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+
+.ke-version-source {
+  padding: 0.7rem 0.95rem;
+  font-size: 0.8rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: var(--color-foreground-secondary);
+}
+
+#ke-version-note {
+  padding: 0.75rem 1rem;
+  border-left: 3px solid var(--color-brand-content);
+  background: var(--color-background-secondary);
+}
+
+@media (max-width: 15em) {
+  .sidebar-drawer, .sidebar-container {
+    min-width: 0;
+    width: 100vw;
+  }
+
+  .ke-version summary {
+    gap: 0.35rem;
+    padding-inline: 0.6rem;
+  }
+}

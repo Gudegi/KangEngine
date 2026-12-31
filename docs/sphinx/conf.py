@@ -4,6 +4,7 @@ import hashlib
 import importlib
 import inspect
 import os
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -50,6 +51,26 @@ import kangengine as _ke_docs  # noqa: E402
 
 sys.modules.setdefault("kangengine.imgui", _ke_docs.imgui)
 sys.modules.setdefault("kangengine.keys", _ke_docs.keys)
+
+# A tagged build imports the installed wheel before Sphinx reads the config.
+# Local builds must use the extension and wrappers in this checkout.
+from kangengine._core import _ke as native_module  # noqa: E402
+
+module_path = Path(_ke_docs.__file__).resolve()
+extension_path = Path(native_module.__file__).resolve()
+expected_package = PYTHON_DIR / "kangengine"
+if (ROOT / ".git").exists():
+    if module_path.parent != expected_package or extension_path.parent != expected_package:
+        raise RuntimeError("Build the Python extension in this checkout before running Sphinx")
+    source_revision = subprocess.check_output(
+        ["git", "rev-parse", "--short=12", "HEAD"], cwd=ROOT, text=True
+    ).strip()
+    if subprocess.check_output(
+        ["git", "status", "--porcelain", "--", "docs", "python", "bindings", "src"], cwd=ROOT
+    ):
+        source_revision += " + local changes"
+else:
+    source_revision = "source archive"
 
 source_version = tomllib.loads((PYTHON_DIR / "pyproject.toml").read_text())["project"]["version"]
 release = source_version
@@ -119,6 +140,10 @@ def gallery_examples():
 
 html_context = {
     "gallery": gallery_examples(),
+    "docs_target": release,
+    "docs_channel": "Unreleased",
+    "docs_revision": source_revision,
+    "source_version": source_version,
     "github_repository_url": "https://github.com/Gudegi/KangEngine",
 }
 html_theme_options = {
