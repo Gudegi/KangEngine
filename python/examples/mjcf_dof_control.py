@@ -205,14 +205,20 @@ class MjcfDofControlApp(ke.App):
         self._update_contact_force_arrows()
         self._clear_drag_force()
 
+    def joint_wave(self, i: int):
+        """Return the center, amplitude and phase of a joint's sinusoidal target."""
+        lo, hi = self.slider_limits(i)
+        span = max(0.0, min((hi - lo) * 0.35, self.anim_amp))
+        return 0.5 * (lo + hi), span, i * 0.75
+
     def _animated_targets(self):
         out = np.zeros_like(self.targets)
         for i in range(self.num_dofs):
+            center, span, phase = self.joint_wave(i)
             lo, hi = self.slider_limits(i)
-            span = max(0.0, min(float(hi - lo) * 0.35, self.anim_amp))
-            center = 0.5 * float(lo + hi)
-            phase = self.elapsed * self.anim_speed + i * 0.75
-            out[i] = np.clip(center + span * math.sin(phase), lo, hi)
+            out[i] = np.clip(
+                center + span * math.sin(self.elapsed * self.anim_speed + phase), lo, hi
+            )
         return out
 
     def slider_limits(self, dof_index: int) -> tuple[float, float]:

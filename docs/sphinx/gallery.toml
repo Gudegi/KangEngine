@@ -1,0 +1,76 @@
+# The Examples page follows file order. Only the home page uses home_order.
+[hierarchy]
+home_order = 8
+title = "Scene Hierarchy"
+guide = "getting_started/FIRST_SCENE"
+mode = "Live WASM"
+source = "render_prim_scene.py"
+hint = "Move /box and compare the local and world positions of /box/box2."
+focus = "box2.set_local_translation"
+
+[materials]
+home_order = 6
+title = "PBR Materials"
+guide = "scene_rendering/MATERIALS_TEXTURES"
+mode = "Live WASM"
+source = "view_pbr.py"
+hint = "Compare roughness across each row. Toggle the local lights."
+focus = "roughness_values ="
+
+[lighting]
+home_order = 7
+title = "Studio Lighting"
+guide = "scene_rendering/LIGHTING"
+mode = "Live WASM"
+source = "view_pbr_studio.py"
+hint = "Adjust exposure and compare the highlights with ACES on and off."
+focus = "self._configure_studio_lights()"
+
+[drop]
+home_order = 5
+title = "Rigid Body Drop"
+guide = "simulation/RIGID_BODIES"
+mode = "Live PhysX"
+source = "sim_world_minimal.py"
+hint = "Drop the ball. Reset to restore its initial position and velocity."
+focus = "self.world.add_rigid("
+
+[robot]
+home_order = 2
+title = "Interactive Robot"
+guide = "simulation/DOF_CONTROL"
+mode = "Live PhysX"
+source = "mjcf_dof_control.py"
+hint = "Play the fixed-base G1 animation or set the left arm targets in radians."
+focus = "self.world.set_cmd("
+
+[multi]
+home_order = 4
+title = "Friction · Multiple Environments"
+guide = "simulation/MULTI_ENV"
+mode = "Live PhysX"
+source = "sim_world_multi_env.py"
+hint = "Compare downhill speeds when one group switches to high friction."
+focus = "self.high_friction_envs, self.high_friction_material"
+
+[character]
+home_order = 3
+title = "Motion Playback"
+guide = "animation/LOAD_MOTION"
+mode = "Live WASM"
+source = "view_motion.py"
+hint = "Scrub the KW walk. Speed controls the number of motion frames per render."
+focus = "self.robot.apply_pose()"
+
+[matching]
+home_order = 1
+title = "Motion Matching"
+guide = "animation/MOTION_MATCHING"
+mode = "Live WASM"
+source = "animation/motion_matching_g1.py"
+related = [
+    {source = "animation/motion_matching_common.py", focus = "self.controller.step_with_query"},
+    {source = "animation/motion_matching_gallery.py", focus = "def stride("},
+]
+hint = "Hold WASD or use the buttons. Shift runs. The browser uses generated motion data."
+focus = "self.character_visual.apply_state"

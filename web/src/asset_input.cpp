@@ -49,7 +49,8 @@ Asset::ArticulationDesc readRobot(const std::string& path) {
 }
 
 Bridge::ArticulationVisualBridge
-AssetScene::addRobot(const Bridge::ArticulationVisualBridgeAsset& asset) {
+AssetScene::addRobot(const Bridge::ArticulationVisualBridgeAsset& asset,
+                     ColorMaterial* common) {
     if (!asset.numBodies())
         throw std::runtime_error("No articulation bodies");
     auto bridge = asset.instantiate(&scene, "/robot", "", true, true);
@@ -57,8 +58,13 @@ AssetScene::addRobot(const Bridge::ArticulationVisualBridgeAsset& asset) {
     for (auto* body : bridge.bodyPrims())
         if (!body->getMeshData())
             body->removeRenderComponent();
-    for (auto* prim : bridge.renderPrims())
-        bind(*prim, prim->getDisplayColorAlpha().value_or(glm::vec4(1)), {});
+    for (auto* prim : bridge.renderPrims()) {
+        if (common)
+            bindColor(*prim, *common);
+        else
+            bind(*prim, prim->getDisplayColorAlpha().value_or(glm::vec4(1)),
+                 {});
+    }
     if (bridge.renderPrims().empty())
         throw std::runtime_error("No drawable robot visuals");
     return bridge;
@@ -114,6 +120,15 @@ Scene::ResourceHandle AssetScene::texture(const std::string& path) {
     auto source = readImage(path);
     return textures[path] =
                resources.registerTextureSource(path, std::move(source));
+}
+
+void AssetScene::bindColor(Scene::Prim& prim, ColorMaterial& material) {
+    const auto handle =
+        resources.registerMesh(prim.getPath(), prim.getMeshData());
+    prim.getMeshComponent()->setResourceHandle(handle);
+    prim.setMaterial(&material);
+    if (!prim.getRenderComponent())
+        prim.addRenderComponent();
 }
 
 void AssetScene::bind(Scene::Prim& prim, glm::vec4 color,

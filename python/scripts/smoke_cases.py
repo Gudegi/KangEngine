@@ -379,6 +379,7 @@ WEB_CASES = (
          WEB_PHYSX, variant="physx"),
     Case(WEB + "physx_step_smoke.py", ("web",), ("chrome", "remote-viewer", "physx-wasm"), WEB_PHYSX),
     Case(WEB + "physics_runtime_smoke.py", ("web",), WEB_BROWSER + ("physx-wasm",), WEB_PHYSX),
+    Case(WEB + "matching_smoke.py", ("web",), WEB_BROWSER + ("scipy",)),
     Case(WEB + "scene_playback_smoke.py", ("web-site",), WEB_BROWSER + ("pack_docs",)),
     Case(WEB + "physics_site_smoke.py", ("web-site",), WEB_BROWSER + ("pack_docs",)),
     Case(WEB + "scene_load_smoke.py", ("web-load",), WEB_BROWSER, timeout=900),

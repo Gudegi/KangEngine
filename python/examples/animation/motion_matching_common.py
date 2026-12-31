@@ -112,30 +112,40 @@ def input_source_ui(source):
     return source
 
 
+TRAJECTORY_HEIGHT = 0.06
+TRAJECTORY_COLOR = ke.ColorType.ORANGE
+TRAJECTORY_WIDTH = 3.0
+TRAJECTORY_ARROW_LENGTH = 0.25
+LOOK_HEIGHT = 0.1
+LOOK_COLOR = ke.ColorType.CYAN
+LOOK_LENGTH = 0.8
+ARROW_RADIUS = 0.012
+
+
 def draw_trajectory(app, points, directions, look_direction):
     """Orange trajectory and cyan input direction in world space."""
     up = "XYZ".index(app.controller.database.config.up_axis)
     points = points.copy()
-    points[:, up] = 0.06
-    orange = ke.preset_rgba(ke.ColorType.ORANGE)
+    points[:, up] = TRAJECTORY_HEIGHT
+    orange = ke.preset_rgba(TRAJECTORY_COLOR)
     app.debug.overlay.lines(
         path="/motion_matching/desired_trajectory",
         starts=points[:-1],
         ends=points[1:],
         colors=np.tile(orange, (len(points) - 1, 1)),
-        width=3.0,
+        width=TRAJECTORY_WIDTH,
         hidden=not app.show_trajectory,
     )
     starts, ends, colors = [], [], []
     if app.show_look:
         origin = app.controller.root_position.copy()
-        origin[up] = 0.1
+        origin[up] = LOOK_HEIGHT
         starts.append(origin)
-        ends.append(origin + np.asarray(look_direction) * 0.8)
-        colors.append(ke.preset_rgba(ke.ColorType.CYAN))
+        ends.append(origin + np.asarray(look_direction) * LOOK_LENGTH)
+        colors.append(ke.preset_rgba(LOOK_COLOR))
     if app.show_trajectory:
         starts.extend(points[1:])
-        ends.extend(points[1:] + directions[1:] * 0.25)
+        ends.extend(points[1:] + directions[1:] * TRAJECTORY_ARROW_LENGTH)
         colors.extend([orange] * (len(points) - 1))
     starts = np.asarray(starts, dtype=np.float32).reshape(-1, 3)
     ends = np.asarray(ends, dtype=np.float32).reshape(-1, 3)
@@ -148,7 +158,7 @@ def draw_trajectory(app, points, directions, look_direction):
                 starts=starts,
                 ends=ends,
                 colors=colors,
-                radius=0.012,
+                radius=ARROW_RADIUS,
             )
     else:
         arrows.update_arrows(starts=starts, ends=ends, colors=colors)

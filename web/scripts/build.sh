@@ -59,19 +59,29 @@ prepare_physx() {
 }
 
 build_viewer() {
-    emcmake cmake -S web -B "build/web/$1" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-        -DEMDAWNWEBGPU_PORT="$port" -DKANGENGINE_WEB_PHYSX_ROOT="$2"
-    cmake --build "build/web/$1" --target scene_viewer "${@:3}" -j 4
+    local build="build/web/$1"
+    # Ninja tracks the CMake files. Reconfigure explicitly when SDK pins change.
+    if [[ ! -f "$build/build.ninja" || "$0" -nt "$build/build.ninja" ]]; then
+        emcmake cmake -S web -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DEMDAWNWEBGPU_PORT="$port" -DKANGENGINE_WEB_PHYSX_ROOT="$2" \
+            -DGALLERY_DIR="$PWD/build/web/demos/$1"
+    fi
+    cmake --build "$build" --target "${@:3}" -j 4
 }
 
 EMSDK_QUIET=1 source "$emsdk/emsdk_env.sh"
 case "$1" in
     build_web)
-        build_viewer viewer ""
+        build_viewer viewer "" scene_viewer
         ;;
     build_web_physx)
         prepare_physx
-        build_viewer physx "$physx"
+        build_viewer physx "$physx" scene_viewer
+        ;;
+    build_web_demos)
+        build_viewer viewer "" gallery_viewer
+        prepare_physx
+        build_viewer physx "$physx" gallery_viewer
         ;;
     physx_step)
         cmake --build build/web/physx --target physx_step -j 4

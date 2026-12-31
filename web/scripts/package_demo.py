@@ -18,22 +18,68 @@ VIEWER_FILES = (
     "licenses",
 )
 GUIDE = Path("guide/scene_rendering/BROWSER_SCENE.html")
+GALLERY_LOADER = "examples.js"
+SHARED_FILES = ("scene_viewer.data", "scene_input.js", GALLERY_LOADER)
+GALLERY_FILES = (
+    "gallery.json",
+    "hierarchy.kscene",
+    "materials.kscene",
+    "lighting.kscene",
+    "character.kwalk",
+    "kw.xml",
+    "matching.kmm",
+)
 
 
-def _copy_viewer(build: Path, demo: Path, clip: Path | None, *, physics: bool = False):
+def _copy_viewer(
+    build: Path,
+    demo: Path,
+    clip: Path | None,
+    *,
+    physics: bool = False,
+    gallery: bool = False,
+    shared: tuple[str, ...] = (),
+):
     demo.mkdir(parents=True, exist_ok=True)
-    for name in VIEWER_FILES:
+    files = (*VIEWER_FILES, GALLERY_LOADER) if gallery else VIEWER_FILES
+    for name in files:
+        if name in shared:
+            continue
         source, destination = build / name, demo / name
         if source.is_dir():
             shutil.copytree(source, destination, ignore=shutil.ignore_patterns(".*"))
+        elif name == "scene_viewer.js":
+            # Emscripten embeds out-of-tree preload paths in its dependency IDs.
+            data = build.resolve() / "scene_viewer.data"
+            destination.write_text(source.read_text().replace(str(data), data.name))
         else:
             shutil.copy2(source, destination)
     if clip is not None:
         shutil.copy2(clip, demo / "demo.kclip")
+    gallery_dir = build.parent.parent / "gallery"
+    if gallery and physics:
+        shutil.copytree(gallery_dir / "g1", demo / "g1")
+    elif gallery:
+        for name in GALLERY_FILES:
+            source = gallery_dir / name
+            if not source.is_file():
+                raise FileNotFoundError(
+                    f"Missing {source}. Run make build_web_demos first."
+                )
+            shutil.copy2(source, demo / source.name)
     if clip is not None or physics:
         source = 'data-physics="1"' if physics else 'data-clip="demo.kclip"'
         page = demo / "index.html"
-        page.write_text(page.read_text().replace('data-clip=""', source))
+        html = page.read_text().replace('data-clip=""', source)
+        if shared:
+            html = html.replace(
+                'src="scene_input.js"', 'src="../shared/scene_input.js"'
+            )
+        page.write_text(html)
+    _write_manifest(demo)
+
+
+def _write_manifest(demo: Path):
     manifest = {}
     for path in sorted(demo.rglob("*")):
         if path.is_file():
@@ -81,6 +127,18 @@ def package(
                 )
             guide = guide.replace(section, f'<div id="kang-{name}-section">')
 
+    examples = docs_html / "examples/index.html" if docs_html else None
+    gallery = bool(
+        examples and examples.is_file() and 'id="ke-gallery"' in examples.read_text()
+    )
+    shared = ()
+    if physics_build is not None:
+        shared = SHARED_FILES if gallery else ("scene_viewer.data", "scene_input.js")
+        for name in shared:
+            if (build / name).read_bytes() != (physics_build / name).read_bytes():
+                raise ValueError(
+                    f"Viewer builds disagree on {name}. Run make build_web_demos."
+                )
     if output.exists() and any(output.iterdir()):
         raise ValueError(
             "Choose an empty output directory to preserve existing artifacts"
@@ -96,11 +154,28 @@ def package(
         )
         (output / GUIDE).write_text(guide)
     (output / ".nojekyll").touch()
+    if shared:
+        assets = output / "demos/shared"
+        assets.mkdir(parents=True)
+        for name in shared:
+            shutil.copy2(build / name, assets / name)
+        _write_manifest(assets)
     _copy_viewer(
-        build, output / "demos/scene" if docs_html is not None else output, clip
+        build,
+        output / "demos/scene" if docs_html is not None else output,
+        clip,
+        gallery=gallery,
+        shared=shared,
     )
     if physics_build is not None:
-        _copy_viewer(physics_build, output / "demos/rigid-body", None, physics=True)
+        _copy_viewer(
+            physics_build,
+            output / "demos/rigid-body",
+            None,
+            physics=True,
+            gallery=gallery,
+            shared=shared,
+        )
 
 
 def main():

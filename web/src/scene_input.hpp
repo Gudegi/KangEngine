@@ -27,6 +27,10 @@ class SceneInput {
                     const Scene::RenderSceneFrame& frame);
     void loadLocal(Renderer& renderer, RenderBackend& backend,
                    const Scene::RenderSceneFrame& scene);
+    void loadNativeBatches(Renderer& renderer, RenderBackend& backend,
+                           Scene::RenderSceneFrame scene);
+    void updateNativeBatches(RenderBackend& backend,
+                             const Scene::RenderSceneFrame& scene);
     void loadCharacter(Renderer& renderer, RenderBackend& backend,
                        Scene::RenderSceneFrame frame,
                        std::map<std::string, Scene::SkinnedMeshData> skins);

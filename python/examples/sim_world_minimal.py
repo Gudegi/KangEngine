@@ -15,6 +15,7 @@ from kangengine import imgui, keys
 
 
 BALL_XML = str(Path(ke.__file__).resolve().parent / "assets" / "objects" / "ball.xml")
+BALL_DENSITY = 600.0
 BALL_COLOR = [0.95, 0.2, 0.12, 1.0]
 SPAWN_POS = [0.0, 0.0, 1.8]
 GROUND_SIZE = 20.0
@@ -89,7 +90,7 @@ class MinimalSimWorldApp(ke.App):
             obj_id=0,
             name="ball",
             pos=SPAWN_POS,
-            density=600.0,
+            density=BALL_DENSITY,
         )
         self.ball_visual = self.visual.add(
             self.ball,

@@ -100,7 +100,8 @@ class MotionViewer(ke.App):
         self.robot_material = materials.common
         self.ground_material = materials.ground
 
-        self.scene.add_ground(scale=100.0, material=self.ground_material)
+        self.ground_size = 100.0
+        self.scene.add_ground(scale=self.ground_size, material=self.ground_material)
 
         self.robot = visual.ArticulationVisual.from_mjcf(
             self.char_file,

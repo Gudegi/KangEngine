@@ -15,7 +15,7 @@
 </style>
 <div id="status" role="status">Loading…</div>
 <canvas id="canvas" width="1" height="1" tabindex="0"></canvas>
-<script src="scene_input.js"></script>
+<script id="scene-input" src="scene_input.js"></script>
 <script>
   const canvas = document.getElementById('canvas');
   const status = document.getElementById('status');
@@ -35,7 +35,8 @@
       Module._free(data);
       return {position: view.slice(0, 3), target: view.slice(3)};
     },
-    setOrbit(azimuth, elevation, distance) {
+    setOrbit(azimuth, elevation, distance, target) {
+      if (target) Module._viewer_camera_target(...target);
       Module._viewer_camera(azimuth, elevation, distance);
     },
     showStatus(text, persistent = false) {
@@ -53,6 +54,12 @@
   };
   var Module = {
     canvas,
+    // Both documentation viewers use the assets next to the shared input script.
+    locateFile(name, prefix) {
+      if (name === 'scene_viewer.data')
+        return new URL(name, document.getElementById('scene-input').src).href;
+      return prefix + name;
+    },
     onAbort(message) { viewer.fail(String(message)); },
     printErr(message) { console.error(message); },
   };

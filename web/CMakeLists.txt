@@ -29,14 +29,30 @@ include(cmake/Dependencies.cmake)
 
 ###### Scene viewer ######
 include(cmake/ViewerSources.cmake)
-add_executable(scene_viewer ${VIEWER_SOURCES})
-target_link_libraries(scene_viewer PRIVATE yaml-cpp::yaml-cpp)
-set_target_properties(scene_viewer PROPERTIES SUFFIX ".js")
+# Compile the engine and viewer once per backend. Keep example entry points
+# out of the standalone link, including Emscripten's KEEPALIVE exports.
+add_library(viewer_core OBJECT ${VIEWER_SOURCES})
+target_link_libraries(viewer_core PUBLIC yaml-cpp::yaml-cpp)
 
-target_include_directories(scene_viewer PRIVATE
-    "${SRC_DIR}"
+set(GALLERY_DIR "${CMAKE_CURRENT_BINARY_DIR}/demos" CACHE PATH "Gallery viewer output directory")
+add_executable(scene_viewer)
+add_executable(gallery_viewer EXCLUDE_FROM_ALL ${GALLERY_SOURCES})
+foreach(target IN ITEMS scene_viewer gallery_viewer)
+    target_link_libraries(${target} PRIVATE viewer_core)
+    set_target_properties(${target} PROPERTIES SUFFIX ".js" OUTPUT_NAME scene_viewer)
+endforeach()
+set_target_properties(gallery_viewer PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${GALLERY_DIR}")
+# Emscripten links all three files together. Recover a missing sidecar on the next build.
+add_custom_command(TARGET gallery_viewer POST_BUILD
+    BYPRODUCTS "${GALLERY_DIR}/scene_viewer.wasm" "${GALLERY_DIR}/scene_viewer.data"
+    COMMAND ${CMAKE_COMMAND} -E true
 )
-target_include_directories(scene_viewer SYSTEM PRIVATE
+
+target_include_directories(viewer_core PUBLIC
+    "${SRC_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+target_include_directories(viewer_core SYSTEM PUBLIC
     "${THIRDPARTY_DIR}/IconFontCppHeaders"
     "${THIRDPARTY_DIR}/ImGuizmo"
     "${THIRDPARTY_DIR}/ImViewGuizmo"
@@ -51,8 +67,8 @@ target_include_directories(scene_viewer SYSTEM PRIVATE
     "${eigen_SOURCE_DIR}"
 )
 
-target_compile_features(scene_viewer PRIVATE cxx_std_17)
-target_compile_definitions(scene_viewer PRIVATE KANGENGINE_USE_WEBGPU)
+target_compile_features(viewer_core PUBLIC cxx_std_17)
+target_compile_definitions(viewer_core PUBLIC KANGENGINE_USE_WEBGPU)
 
 # Only the translation units that include Dawn headers require C++20.
 set_source_files_properties(
@@ -61,11 +77,11 @@ set_source_files_properties(
     PROPERTIES COMPILE_OPTIONS "-std=c++20"
 )
 
-target_compile_options(scene_viewer PRIVATE
+target_compile_options(viewer_core PUBLIC
     "--use-port=${EMDAWNWEBGPU_PORT}"
     -fexceptions
 )
-target_link_options(scene_viewer PRIVATE
+target_link_options(viewer_core INTERFACE
     "--use-port=${EMDAWNWEBGPU_PORT}"
     -fexceptions
     -sALLOW_MEMORY_GROWTH=1
@@ -78,8 +94,8 @@ target_link_options(scene_viewer PRIVATE
 
 if(KANGENGINE_WEB_PHYSX_ROOT)
     include(cmake/PhysX.cmake)
-    target_sources(scene_viewer PRIVATE src/physics_runtime.cpp)
-    target_link_libraries(scene_viewer PRIVATE web_physics)
+    target_sources(viewer_core PRIVATE src/physics_runtime.cpp)
+    target_link_libraries(viewer_core PUBLIC web_physics)
 endif()
 ###### Scene viewer END ######
 
@@ -95,13 +111,13 @@ set(WEB_UI_ASSETS
 )
 set(WEB_SHADER_DIR "shaders/rhi/webgpu")
 foreach(asset IN ITEMS ${WEB_SHADER_DIR} ${WEB_UI_ASSETS})
-    target_link_options(scene_viewer PRIVATE "--preload-file=${ASSETS_DIR}/${asset}@/assets/${asset}")
+    target_link_options(viewer_core INTERFACE "--preload-file=${ASSETS_DIR}/${asset}@/assets/${asset}")
 endforeach()
 
 # Repackage shader and UI edits even when no C++ object needs rebuilding.
 file(GLOB_RECURSE WEB_SHADERS CONFIGURE_DEPENDS "${ASSETS_DIR}/${WEB_SHADER_DIR}/*.wgsl")
 list(TRANSFORM WEB_UI_ASSETS PREPEND "${ASSETS_DIR}/" OUTPUT_VARIABLE WEB_UI_FILES)
-set_property(TARGET scene_viewer APPEND PROPERTY LINK_DEPENDS ${WEB_SHADERS} ${WEB_UI_FILES})
+set_property(TARGET scene_viewer gallery_viewer APPEND PROPERTY LINK_DEPENDS ${WEB_SHADERS} ${WEB_UI_FILES})
 
 configure_file(index.html index.html COPYONLY)
 configure_file(scene_input.js scene_input.js COPYONLY)
@@ -126,3 +142,13 @@ file(COPY "${EMSCRIPTEN_ROOT_PATH}/LICENSE"
     DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/licenses/emscripten")
 file(COPY "${imgui_SOURCE_DIR}/LICENSE.txt"
     DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/licenses/imgui")
+
+# Refresh HTML, the loader and licenses independently of the WASM link.
+add_custom_target(gallery_files
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${GALLERY_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different index.html scene_input.js LICENSE "${GALLERY_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/examples/loader.js" "${GALLERY_DIR}/examples.js"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory licenses "${GALLERY_DIR}/licenses"
+    VERBATIM
+)
+add_dependencies(gallery_viewer gallery_files)

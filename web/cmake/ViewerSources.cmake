@@ -103,3 +103,24 @@ set(VIEWER_SOURCES
     "${SRC_DIR}/geometry/mesh_bvh.cpp"
     "${SRC_DIR}/geometry/primitive_mesh.cpp"
 )
+
+if(NOT KANGENGINE_WEB_PHYSX_ROOT)
+    set(GALLERY_SOURCES
+        examples/render_prim_scene.cpp
+        examples/view_pbr.cpp
+        examples/view_pbr_studio.cpp
+        examples/view_motion.cpp
+        examples/motion_matching_g1.cpp
+        "${SRC_DIR}/animation/articulation_motion.cpp"
+        "${SRC_DIR}/animation/articulation_motion_mapper.cpp"
+        "${SRC_DIR}/animation/motion_matching_search.cpp"
+        "${SRC_DIR}/animation/skeleton_motion_player.cpp"
+        "${SRC_DIR}/animation/skeleton_pose_smoother.cpp"
+    )
+else()
+    set(GALLERY_SOURCES
+        examples/sim_world_minimal.cpp
+        examples/sim_world_multi_env.cpp
+        examples/mjcf_dof_control.cpp
+    )
+endif()

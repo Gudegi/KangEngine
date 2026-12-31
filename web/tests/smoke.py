@@ -323,19 +323,19 @@ def run_chrome(executable, profile, output, validate):
     print(result)
 
 
-def run_site(validate, output_name):
+def run_site(validate, output_name, *, directory="docs"):
     def check_package(page, output, url):
         # Serve the exact deployment directory under a Pages project path.
         with TemporaryDirectory(dir=output) as tmp:
             site = Path(tmp) / "KangEngine"
-            site.symlink_to(output.parent.parent / "docs", target_is_directory=True)
+            site.symlink_to(output.parent.parent / directory, target_is_directory=True)
             root = urljoin(url, site.relative_to(output.parent).as_posix() + "/")
             return validate(page, output, site, root)
 
     main(check_package, output_name, default_build="build/web")
 
 
-def main(validate=check, output_name="smoke", *, default_build="build/web/viewer"):
+def main(validate=check, output_name="smoke", *, default_build="build/web/viewer", argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=Path(default_build))
     parser.add_argument(
@@ -343,7 +343,7 @@ def main(validate=check, output_name="smoke", *, default_build="build/web/viewer
         default=shutil.which("google-chrome")
         or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     root = args.build.resolve()
     output = root / output_name
     output.mkdir(exist_ok=True)

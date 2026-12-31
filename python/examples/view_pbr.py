@@ -22,14 +22,13 @@ class PBRViewer(ke.App):
         self.set_light_color(ke.Vec3(1.0, 0.96, 0.88))
         self.set_light_intensity(0.45)
         self.set_light_ambient(ke.Vec3(0.025, 0.028, 0.032))
-        self.set_tone_map(ke.render.ToneMapMode.ACES_NARKOWICZ, 1.0)
-        self.set_bloom(
-            True,
-            threshold=1.4,
-            intensity=0.2,
-            iterations=6,
-            downsample=2,
+        self.tone_map = ke.render.ToneMapMode.ACES_NARKOWICZ
+        self.exposure = 1.0
+        self.set_tone_map(self.tone_map, self.exposure)
+        self.bloom = dict(
+            enabled=True, threshold=1.4, intensity=0.2, iterations=6, downsample=2
         )
+        self.set_bloom(**self.bloom)
 
         self.set_camera_view([0.0, -7.5, 3.4], [0.0, 0.0, 0.9])
         self.set_camera_move_speed(1.8)

@@ -5,6 +5,8 @@
 #include "scene_playback.hpp"
 #ifdef KANGENGINE_USE_PHYSX
 #include "physics_runtime.hpp"
+#else
+#include "viewer_content.hpp"
 #endif
 #include "engine/graphics/renderer/renderer.hpp"
 #include "engine/graphics/renderer/render_backend/native/native_render_system.hpp"
@@ -28,6 +30,8 @@ std::unique_ptr<KE::Web::ViewerPanels> panels;
 std::unique_ptr<KE::Web::ScenePlayback> playback;
 #ifdef KANGENGINE_USE_PHYSX
 std::unique_ptr<KE::Web::PhysicsRuntime> physics;
+#else
+std::unique_ptr<KE::Web::ViewerContent> content;
 #endif
 KE::RenderBackend* renderBackend = nullptr;
 KE::Camera camera({3.5f, 2.5f, 5.0f}, {0.0f, 0.0f, 0.0f}, KE::UpAxis::Y);
@@ -132,6 +136,9 @@ EM_BOOL frame(double now, void*) {
             physics->advance(delta, sceneInput, renderer, *renderBackend)) {
             panels->resetLocal();
         }
+#else
+        if (content)
+            content->advance(delta);
 #endif
         panels->navigate(float(std::min(delta, 0.1)));
         if (playback)
@@ -220,15 +227,39 @@ void start(wgpu::Device gpu) {
 }
 } // namespace
 
-extern "C" {
-#ifdef KANGENGINE_USE_PHYSX
-EMSCRIPTEN_KEEPALIVE int viewer_physics_start() {
+namespace KE::Web {
+#ifndef KANGENGINE_USE_PHYSX
+ViewerContent* activeContent() { return stopped ? nullptr : content.get(); }
+
+int openContent(ContentFactory create, const uint8_t* data, size_t size) {
+    if (!ready || stopped || !panels->isLocal() || content ||
+        size > 64 * 1024 * 1024)
+        return 0;
+    try {
+        content = create({sceneInput, renderer, *renderBackend, camera}, data, size);
+        panels->resetLocal();
+        orbitScale = 1;
+        camera.updateProjMatrix(width, height);
+        EM_ASM({ viewer.objects = $0; }, sceneInput.batchCount());
+        return 1;
+    } catch (const std::exception& error) {
+        EM_ASM({ viewer.inputError = UTF8ToString($0); }, error.what());
+        return 0;
+    }
+}
+#else
+PhysicsRuntime* activePhysics() { return stopped ? nullptr : physics.get(); }
+
+int openPhysics(PhysicsFactory create) {
     if (!ready || stopped || !panels->isLocal() || physics)
         return 0;
     try {
-        auto runtime = std::make_unique<KE::Web::PhysicsRuntime>();
-        sceneInput.loadLocal(renderer, *renderBackend, runtime->load().frame);
-        resetOrbit({0, 1, 0});
+        auto runtime = create ? create(camera) : std::make_unique<PhysicsRuntime>();
+        runtime->loadScene(sceneInput, renderer, *renderBackend);
+        if (create)
+            camera.updateProjMatrix(width, height);
+        else
+            resetOrbit({0, 1, 0});
         physics = std::move(runtime);
         panels->setPhysics(physics.get());
         return 1;
@@ -237,9 +268,43 @@ EMSCRIPTEN_KEEPALIVE int viewer_physics_start() {
         return 0;
     }
 }
+#endif
+} // namespace KE::Web
+
+extern "C" {
+#ifdef KANGENGINE_USE_PHYSX
+EMSCRIPTEN_KEEPALIVE int viewer_physics_start() {
+    return KE::Web::openPhysics(nullptr);
+}
 
 EMSCRIPTEN_KEEPALIVE int viewer_force_mode() {
     return panels && panels->forceMode();
+}
+
+// Embedded viewers can run without the ImGui toolbar.
+EMSCRIPTEN_KEEPALIVE void viewer_physics_control(int action) {
+    if (!physics || stopped)
+        return;
+    enum Action { Pause = 0, Play, Step, Reset };
+    switch (action) {
+    case Pause:
+        physics->pause();
+        break;
+    case Play:
+        if (physics->paused())
+            physics->togglePause();
+        break;
+    case Step:
+        physics->step();
+        break;
+    case Reset:
+        physics->reset(true);
+        break;
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE int viewer_drive_target(const char* name, float value) {
+    return physics && !stopped && name && physics->setDriveTarget(name, value);
 }
 
 #endif
@@ -359,6 +424,9 @@ EMSCRIPTEN_KEEPALIVE void viewer_playback(int action, int frame) {
 #ifdef KANGENGINE_USE_PHYSX
     if (physics && action == Pause)
         physics->pause();
+#else
+    if (content)
+        content->control(action, frame);
 #endif
     if (!playback || !playback->loaded())
         return;
@@ -402,16 +470,16 @@ EMSCRIPTEN_KEEPALIVE void viewer_ui_state(int mode, int paused, int reset,
     if (panels)
         panels->beginState(mode, paused, reset, hotkeys, truncated);
 }
-EMSCRIPTEN_KEEPALIVE void viewer_ui_node(const char* path, const char* type,
-                                         int depth, unsigned flags,
-                                         const float* local, const float* world,
-                                         const char* batch, const char* owner,
-                                         const float* properties,
-                                         const char* details, const char* role) {
+EMSCRIPTEN_KEEPALIVE void
+viewer_ui_node(const char* path, const char* type, int depth, unsigned flags,
+               const float* local, const float* world, const char* batch,
+               const char* owner, const float* properties, const char* details,
+               const char* role) {
     if (panels)
         panels->addNode(path, type, depth, flags, local, world,
                         std::strtoull(batch, nullptr, 10),
-                        std::strtoull(owner, nullptr, 10), properties, details, role);
+                        std::strtoull(owner, nullptr, 10), properties, details,
+                        role);
 }
 EMSCRIPTEN_KEEPALIVE void viewer_pick(float x, float y) {
     if (ready && !stopped && width > 0 && height > 0 && x >= 0 && y >= 0 &&
@@ -494,6 +562,12 @@ EMSCRIPTEN_KEEPALIVE void viewer_camera(float azimuth, float elevation,
     setOrbit(azimuth, elevation, distance);
 }
 
+EMSCRIPTEN_KEEPALIVE void viewer_camera_target(float x, float y, float z) {
+    if (ready && !stopped && std::isfinite(x) && std::isfinite(y) &&
+        std::isfinite(z))
+        camera.setTargetPos({x, y, z});
+}
+
 // Read the actual viewport, including changes made outside the orbit control.
 EMSCRIPTEN_KEEPALIVE void viewer_get_camera(float* out) {
     const auto position = camera.getCameraPos();
@@ -510,6 +584,8 @@ EMSCRIPTEN_KEEPALIVE void viewer_stop() {
     panels.reset();
 #ifdef KANGENGINE_USE_PHYSX
     physics.reset();
+#else
+    content.reset();
 #endif
     playback.reset();
     sceneInput.clear(renderBackend);

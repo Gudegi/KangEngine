@@ -13,12 +13,15 @@ class MyApp(ke.App):
     def setup(self):
         self.standard_materials = self.create_standard_materials()
 
+        self.axes_origin = np.array([0.0, 1.0, 0.0])
+        self.axes_length = 1.0
+        self.axes_width = 5.0
         self.debug.overlay.axes(
             "/debug/box_axes",  # is not shown in the scene graph.
-            origin=np.array([0.0, 1.0, 0.0]),
+            origin=self.axes_origin,
             rotation=np.eye(3),
-            length=1.0,
-            width=5.0,
+            length=self.axes_length,
+            width=self.axes_width,
         )
 
         # Ground plane (Y-up)
@@ -47,11 +50,12 @@ class MyApp(ke.App):
 
         w_trans = box2.get_world_translation()
         w_ori = box2.get_world_quat()
+        self.child_axes_length = 0.8
         self.debug.geometry.add_axes(
             "/debug/box2_axes",
             w_trans,
             w_ori,
-            length=0.8,
+            length=self.child_axes_length,
             radius=0.01,
             segments=8,
         )

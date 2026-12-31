@@ -1,10 +1,8 @@
 #include "physics_runtime.hpp"
-#include "asset_input.hpp"
-#include "bridge/physics_bridge.hpp"
+#include "physics_actors.hpp"
 #include "engine/core/ui/scene_widgets.hpp"
 #include "engine/scene/component/mesh_component.hpp"
 #include "geometry/primitive_mesh.hpp"
-#include "physics/articulation.hpp"
 #include "physics/force_drag_controller.hpp"
 
 #include <emscripten.h>
@@ -16,32 +14,79 @@ namespace KE::Web {
 namespace {
 constexpr unsigned MaxBoxes = 100;
 constexpr float BoxSize = 0.52f;
-constexpr double StepHz = 60;
+
 } // namespace
 
-struct PhysicsRuntime::State {
-    struct Box {
-        Scene::Prim* prim;
-        physx::PxRigidDynamic* actor;
-    };
-    AssetScene assets;
-    std::vector<Box> boxes;
-    std::shared_ptr<ArticulationTemplate> model;
-    // Imported visual files are removed from MEMFS immediately after loading.
-    std::shared_ptr<Bridge::ArticulationVisualBridgeAsset> visualAsset;
-    Articulation robot;
-    Bridge::PhysicsBridge bridge;
-    std::map<std::string, int> linkByPath;
-    std::vector<std::string> names;
-    std::vector<float> targets;
-    std::vector<std::array<float, 2>> limits;
+void PhysicsActors::addBox(PhysicsWorld& world) {
+    const unsigned i = unsigned(boxes.size());
+    auto* prim = assets.scene.definePrim("/boxes/box_" + std::to_string(i),
+                                         Scene::PrimType::Mesh);
+    if (boxes.empty()) {
+        prim->setMeshData(
+            std::make_shared<Scene::MeshData>(Geometry::createCube(BoxSize)));
+        assets.bind(*prim, glm::vec4(1));
+    } else {
+        const auto* first = boxes.front().prim;
+        prim->setMeshData(first->getMeshData());
+        prim->getMeshComponent()->setResourceHandle(
+            first->getMeshComponent()->resourceHandle());
+        prim->setMaterial(first->getMaterial());
+    }
+    constexpr ColorType palette[] = {
+        ColorType::PASTEL_BLUE, ColorType::PASTEL_PINK, ColorType::DARK_GREEN};
+    prim->setDisplayColorAlpha(ColorLibrary::getVec4(palette[i % 3]));
+    const glm::vec3 position{(int(i % 5) - 2) * 0.67f, 2.f + (i / 25) * 0.7f,
+                             (int((i / 5) % 5) - 1) * 0.65f};
+    boxes.push_back(
+        {prim, world.createDynamicBox(glm::vec3(BoxSize / 2), position)});
+}
+
+void PhysicsActors::prepareRobot(const Asset::ArticulationDesc& data) {
+    if (!data.skeletonTree || !data.skeletonTree->numJoints())
+        throw std::runtime_error("No bodies in robot");
+    model = ArticulationTemplate::create(data);
+    visualAsset = std::make_shared<Bridge::ArticulationVisualBridgeAsset>(
+        Bridge::ArticulationVisualBridgeAsset::fromData(data));
+}
+
+Bridge::ArticulationVisualBridge PhysicsActors::addRobot(PhysicsWorld& world,
+                                                         bool fixedBase) {
+    auto visual = assets.addRobot(*visualAsset);
+    robot = Articulation::build(world, model,
+                                fixedBase ? ArticulationConfig::fixedBase()
+                                          : ArticulationConfig::freeBase());
+    bridge.add(robot, visual);
+    for (size_t i = 0; i < visual.renderPrims().size(); ++i) {
+        const auto body = visual.renderPrimBodyIndices()[i];
+        linkByPath[visual.renderPrims()[i]->getPath()] =
+            model->sourceFrames()[body].bodyIndex;
+    }
+    names = robot.getDofNames();
+    limits = robot.getDofLimits();
+    targets = robot.getDofPositions();
+    return visual;
+}
+
+void PhysicsRuntime::setup(PhysicsActors& actors) {
+    auto& assets = actors.assets;
+    auto* floor = assets.scene.definePrim("/floor", Scene::PrimType::Mesh);
+    floor->setMeshData(std::make_shared<Scene::MeshData>(
+        Geometry::createPlane(12, UpAxis::Y)));
+    assets.bind(*floor, ColorLibrary::getVec4(ColorType::LIGHT_GRAY));
+    if (actors.model)
+        actors.addRobot(world(), _fixedBase);
+    else
+        for (int i = 0; i < 10; ++i)
+            actors.addBox(world());
+}
+
+struct PhysicsRuntime::State : PhysicsActors {
     int joint = 0;
-    bool driveChanged = false;
     ForceDragController drag;
     glm::mat4 inverseProjectionView{1};
     float dragDepth = 0;
     std::optional<RayPickResult> anchor;
-    unsigned steps = 0, pendingBoxes = 0;
+    unsigned pendingBoxes = 0;
     float gravity = -9.81f;
     bool gravityChanged = false;
     bool poseChanged = false;
@@ -65,8 +110,10 @@ struct PhysicsRuntime::State {
         // the body frame directly, including a link without its own mesh.
         if (model) {
             const auto binding = prim.getArticulationBindingComponent();
-            if (binding && binding->role() == Scene::ArticulationPrimRole::BodyFrame)
-                return robot.link(model->sourceFrames()[binding->bodyIndex()].bodyIndex);
+            if (binding &&
+                binding->role() == Scene::ArticulationPrimRole::BodyFrame)
+                return robot.link(
+                    model->sourceFrames()[binding->bodyIndex()].bodyIndex);
         }
         return nullptr;
     }
@@ -78,58 +125,6 @@ struct PhysicsRuntime::State {
         drag.clearBindings();
         for (auto& box : boxes)
             box.actor->release();
-    }
-
-    void addBox(PhysicsWorld& world) {
-        const unsigned i = unsigned(boxes.size());
-        auto* prim = assets.scene.definePrim("/boxes/box_" + std::to_string(i),
-                                             Scene::PrimType::Mesh);
-        if (boxes.empty()) {
-            prim->setMeshData(std::make_shared<Scene::MeshData>(
-                Geometry::createCube(BoxSize)));
-            assets.bind(*prim, glm::vec4(1));
-        } else {
-            const auto* first = boxes.front().prim;
-            prim->setMeshData(first->getMeshData());
-            prim->getMeshComponent()->setResourceHandle(
-                first->getMeshComponent()->resourceHandle());
-            prim->setMaterial(first->getMaterial());
-        }
-        constexpr ColorType palette[] = {ColorType::PASTEL_BLUE,
-                                         ColorType::PASTEL_PINK,
-                                         ColorType::DARK_GREEN};
-        prim->setDisplayColorAlpha(ColorLibrary::getVec4(palette[i % 3]));
-        const glm::vec3 position{(int(i % 5) - 2) * 0.67f,
-                                 2.f + (i / 25) * 0.7f,
-                                 (int((i / 5) % 5) - 1) * 0.65f};
-        boxes.push_back(
-            {prim, world.createDynamicBox(glm::vec3(BoxSize / 2), position)});
-    }
-
-    void initialize(PhysicsWorld& world, bool fixedBase) {
-        auto* floor = assets.scene.definePrim("/floor", Scene::PrimType::Mesh);
-        floor->setMeshData(std::make_shared<Scene::MeshData>(
-            Geometry::createPlane(12, UpAxis::Y)));
-        assets.bind(*floor, ColorLibrary::getVec4(ColorType::LIGHT_GRAY));
-        if (!model) {
-            for (int i = 0; i < 10; ++i)
-                addBox(world);
-            return;
-        }
-
-        auto visual = assets.addRobot(*visualAsset);
-        robot = Articulation::build(world, model,
-                                    fixedBase ? ArticulationConfig::fixedBase()
-                                              : ArticulationConfig::freeBase());
-        bridge.add(robot, visual);
-        for (size_t i = 0; i < visual.renderPrims().size(); ++i) {
-            const auto body = visual.renderPrimBodyIndices()[i];
-            linkByPath[visual.renderPrims()[i]->getPath()] =
-                model->sourceFrames()[body].bodyIndex;
-        }
-        names = robot.getDofNames();
-        limits = robot.getDofLimits();
-        targets = robot.getDofPositions();
     }
 
     Scene::RenderSceneFrame snapshot() {
@@ -146,7 +141,8 @@ struct PhysicsRuntime::State {
         return assets.collect();
     }
 
-    void step(PhysicsWorld& world, glm::vec2 pointer) {
+    void step(PhysicsRuntime& runtime, glm::vec2 pointer) {
+        auto& world = runtime.world();
         // Consume changes at the fixed-step boundary, including while
         // single-stepping.
         if (gravityChanged) {
@@ -166,8 +162,9 @@ struct PhysicsRuntime::State {
                 box->actor->addForce(impulse, physx::PxForceMode::eIMPULSE);
             impulsePath.clear();
         }
+        runtime.beforeStep(*this);
         if (driveChanged) {
-            robot.setDriveTargets(targets, 60, 4);
+            robot.setDriveTargets(targets, kp, kd);
             driveChanged = false;
         }
         if (anchor || drag.active()) {
@@ -182,18 +179,24 @@ struct PhysicsRuntime::State {
         }
         world.step();
         ++steps;
+        runtime.afterStep(*this);
     }
 };
 
-PhysicsRuntime::PhysicsRuntime() {
-    PhysicsConfig config;
+PhysicsRuntime::PhysicsRuntime() : PhysicsRuntime(PhysicsConfig::yUp(), 60) {
+    _embedded = false;
+    _world->addDefaultGround();
+}
+
+PhysicsRuntime::PhysicsRuntime(PhysicsConfig config, double stepHz) {
+    if (!(stepHz > 0 && stepHz <= 1e6))
+        throw std::invalid_argument("Invalid simulation rate");
     config.cpuDispatcherThreads = 0;
     config.enableGPU = false;
-    config.dt = float(1.0 / StepHz);
+    config.dt = float(1.0 / stepHz);
     _world = std::make_unique<PhysicsWorld>(config);
-    _world->addDefaultGround();
-    _clock.setStepHz(StepHz);
-    _clock.setMaxCatchUpSteps(4);
+    _clock.setStepHz(stepHz);
+    _clock.setMaxCatchUpSteps(int(stepHz / 15));
 }
 
 PhysicsRuntime::~PhysicsRuntime() = default;
@@ -201,27 +204,22 @@ PhysicsRuntime::~PhysicsRuntime() = default;
 ImportedAsset PhysicsRuntime::load(const std::string& path) {
     auto next = std::make_unique<State>();
     if (!path.empty()) {
-        auto data = readRobot(path);
-        if (!data.skeletonTree || !data.skeletonTree->numJoints())
-            throw std::runtime_error("No bodies in robot");
-        next->model = ArticulationTemplate::create(data);
-        next->visualAsset =
-            std::make_shared<Bridge::ArticulationVisualBridgeAsset>(
-                Bridge::ArticulationVisualBridgeAsset::fromData(data));
+        next->prepareRobot(readRobot(path));
     } else if (_reset) {
         next->model = _state->model;
         next->visualAsset = _state->visualAsset;
     }
 
     // Keep the current scene and its actor bindings until the new one is valid.
-    next->initialize(*_world, _fixedBase);
+    setup(*next);
     ImportedAsset asset(next->snapshot());
     _world->clearContacts();
     _state = std::move(next);
-    _world->getScene()->setGravity({0, _state->gravity, 0});
+    if (!_embedded)
+        _world->getScene()->setGravity({0, _state->gravity, 0});
     _clock.reset();
     if (!_reset)
-        _clock.setPaused(bool(_state->model));
+        _clock.setPaused(_embedded || bool(_state->model));
     _reset = false;
     _dragging = false;
     return asset;
@@ -230,6 +228,20 @@ ImportedAsset PhysicsRuntime::load(const std::string& path) {
 AssetScene& PhysicsRuntime::assets() const { return _state->assets; }
 
 bool PhysicsRuntime::hasRobot() const { return bool(_state->model); }
+
+bool PhysicsRuntime::setDriveTarget(const std::string& name, float value) {
+    auto& s = *_state;
+    const auto it = std::find(s.names.begin(), s.names.end(), name);
+    if (it == s.names.end() || !std::isfinite(value) || _reset)
+        return false;
+    const auto joint = it - s.names.begin();
+    const auto [lower, upper] = s.limits[joint];
+    if (lower < upper && (value < lower || value > upper))
+        return false;
+    s.targets[joint] = value;
+    s.driveChanged = true;
+    return true;
+}
 
 void PhysicsRuntime::setVisible(Scene::Prim& prim, bool visible) {
     prim.setVisible(visible);
@@ -276,21 +288,32 @@ void PhysicsRuntime::pick(const RenderPickHit& hit, const std::string& path,
     static_cast<RenderPickHit&>(*s.anchor) = hit;
 }
 
+void PhysicsRuntime::loadScene(SceneInput& scene, Renderer& renderer,
+                               RenderBackend& backend) {
+    if (_embedded)
+        scene.loadNativeBatches(renderer, backend, load().frame);
+    else
+        scene.loadLocal(renderer, backend, load().frame);
+}
+
 bool PhysicsRuntime::advance(double delta, SceneInput& scene,
                              Renderer& renderer, RenderBackend& backend) {
     const bool reset = _reset;
     if (reset)
-        scene.loadLocal(renderer, backend, load().frame);
+        loadScene(scene, renderer, backend);
     auto& s = *_state;
 
     // Run fixed substeps, then publish only the last pose to the renderer.
     const int count = _clock.advance(delta);
     for (int i = 0; i < count; ++i)
-        s.step(*_world, _pointer);
+        s.step(*this, _pointer);
 
     // Paused Inspector edits change the visible pose without advancing time.
     if (count || s.poseChanged) {
-        scene.updateSimulation(s.snapshot());
+        if (!_embedded)
+            scene.updateSimulation(s.snapshot());
+        else
+            scene.updateNativeBatches(backend, s.snapshot());
         s.poseChanged = false;
         s.editedBox.clear();
     }
@@ -311,14 +334,17 @@ bool PhysicsRuntime::advance(double delta, SceneInput& scene,
                 actors : $8,
                 fixedBase : !!$10,
                 resources : $11,
-                contacts : $12
+                contacts : $12,
+                z : $13,
+                hz : $14
             });
             viewer.objects = $9;
         },
         s.steps, _clock.isPaused(), s.boxes.size(), s.robot.numLinks(),
         s.targets.size(), pos.y, s.drag.active(), s.gravity,
         _world->numBodyActors(), scene.objectCount(), _fixedBase,
-        s.assets.resources.size(), _world->numContacts());
+        s.assets.resources.size(), _world->numContacts(), pos.z, stepHz());
+    publish(s);
     return reset;
 }
 
@@ -378,8 +404,7 @@ inspectBody(const physx::PxRigidBody* actor, int pickedShapeIdx) {
     return body;
 }
 
-void PhysicsRuntime::drawInspector(Scene::Prim& prim,
-                                   SceneColliders& display) {
+void PhysicsRuntime::drawInspector(Scene::Prim& prim, SceneColliders& display) {
     auto* body = _state->selectedBody(prim);
     if (!body && prim.getPath() != "/floor") {
         display.clearInspection();
@@ -413,16 +438,20 @@ bool PhysicsRuntime::drawBodyEditor(const std::string& selection) {
         s.mass = actor.getMass();
         s.editedBox = selection;
     }
-    EditorWidgets::vector3("Translation", &s.position.x, SceneWidgets::positionSpeed, false, 1000);
-    EditorWidgets::vector3("Rotation (degrees)", &s.rotation.x, 0.5f, false, 360);
+    EditorWidgets::vector3("Translation", &s.position.x,
+                           SceneWidgets::positionSpeed, false, 1000);
+    EditorWidgets::vector3("Rotation (degrees)", &s.rotation.x, 0.5f, false,
+                           360);
     // A rigid pose cannot change the dimensions of the collision box.
     glm::vec3 scale(1);
     EditorWidgets::vector3("Scale", &scale.x, SceneWidgets::scaleSpeed, true);
     EditorWidgets::section("Rigid body");
-    EditorWidgets::vector3("Linear velocity (m/s)", &s.velocity.x, 0.01f, false, 100);
-    EditorWidgets::vector3("Angular velocity (rad/s)", &s.angularVelocity.x, 0.01f, false, 100);
-    ImGui::DragFloat(EditorWidgets::fieldId("##Mass (kg)"), &s.mass,
-                     0.01f, 0.001f, 10000, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+    EditorWidgets::vector3("Linear velocity (m/s)", &s.velocity.x, 0.01f, false,
+                           100);
+    EditorWidgets::vector3("Angular velocity (rad/s)", &s.angularVelocity.x,
+                           0.01f, false, 100);
+    ImGui::DragFloat(EditorWidgets::fieldId("##Mass (kg)"), &s.mass, 0.01f,
+                     0.001f, 10000, "%.3f", ImGuiSliderFlags_AlwaysClamp);
     if (EditorWidgets::button("Apply body", "primary")) {
         pointer({}, false);
         _world->discardContacts({&actor});
@@ -459,7 +488,8 @@ void PhysicsRuntime::drawInspection(SceneColliders& display,
                                true);
     if (display.staticVisible()) {
         // Limit the infinite plane outline to the visible floor mesh.
-        preview.tint(selection && selection->getPath() == "/floor" && display.pickedShapeIdx == 0
+        preview.tint(selection && selection->getPath() == "/floor" &&
+                             display.pickedShapeIdx == 0
                          ? ColorType::YELLOW
                          : ColorType::PINK);
         const glm::vec4 corners[] = {
@@ -469,8 +499,9 @@ void PhysicsRuntime::drawInspection(SceneColliders& display,
         if (display.showStatic)
             preview.line(vp * corners[0], vp * corners[2]);
     }
-    const auto* selected =
-        selection && display.pickedShapeIdx >= 0 ? _state->selectedBody(*selection) : nullptr;
+    const auto* selected = selection && display.pickedShapeIdx >= 0
+                               ? _state->selectedBody(*selection)
+                               : nullptr;
     glm::vec4 weighted(0);
     auto drawBody = [&](const physx::PxRigidBody& body, bool robot) {
         const auto clip = vp * pxToMat4(body.getGlobalPose());
@@ -601,10 +632,10 @@ void PhysicsRuntime::drawPanel(const std::string& selection) {
         return;
     auto& s = *_state;
     ImGui::TextUnformatted(paused() ? "Paused" : "Running");
-    ImGui::Text("%.0f Hz   %u steps   %.2f s", StepHz, s.steps,
-                s.steps / StepHz);
-    s.gravityChanged |=
-        ImGui::SliderFloat(EditorWidgets::fieldId("##Gravity Y"), &s.gravity, -20, 10, "%.2f");
+    ImGui::Text("%.0f Hz   %u steps   %.2f s", _clock.getStepHz(), s.steps,
+                s.steps / _clock.getStepHz());
+    s.gravityChanged |= ImGui::SliderFloat(
+        EditorWidgets::fieldId("##Gravity Y"), &s.gravity, -20, 10, "%.2f");
     if (s.model) {
         if (EditorWidgets::option("Fixed base", &_fixedBase))
             reset(true);

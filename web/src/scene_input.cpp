@@ -553,6 +553,35 @@ void SceneInput::syncBatch(RenderBackend& backend, uint64_t id,
     live.applied = batch;
 }
 
+// The static snapshot interface accepts PBR only. Use native scene batches
+// for the same common and checkerboard materials as the desktop App.
+void SceneInput::loadNativeBatches(Renderer& renderer, RenderBackend& backend,
+                                   Scene::RenderSceneFrame scene) {
+    auto objects = std::move(scene.objects);
+    scene.objects.clear();
+    loadLocal(renderer, backend, scene);
+    for (auto& object : objects) {
+        auto batch = std::make_shared<Batch>();
+        batch->owners = {object.id};
+        batch->transforms = {object.world};
+        batch->colors = {object.color};
+        batch->object = std::move(object);
+        const auto id = batch->object.id;
+        _batches.emplace(id, batch);
+        syncBatch(backend, id, batch);
+    }
+}
+
+void SceneInput::updateNativeBatches(RenderBackend& backend,
+                                     const Scene::RenderSceneFrame& scene) {
+    for (const auto& object : scene.objects) {
+        auto& batch = *_liveBatches.at(object.id);
+        batch.material.values = object.material;
+        backend.updateRenderableTransforms(batch.handle, {object.world},
+                                           &batch.applied->colors);
+    }
+}
+
 void SceneInput::loadCharacter(
     Renderer& renderer, RenderBackend& backend, Scene::RenderSceneFrame frame,
     std::map<std::string, Scene::SkinnedMeshData> skins) {

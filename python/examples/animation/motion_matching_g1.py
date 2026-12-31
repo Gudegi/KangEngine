@@ -26,6 +26,7 @@ CONTACT_JOINTS = ("left_ankle_roll_link",) * 2 + ("right_ankle_roll_link",) * 2
 CONTACT_OFFSETS = np.tile([[-0.05, 0, -0.035], [0.12, 0, -0.035]], (2, 1))
 POSITION_FILTER_WINDOW = 2.0
 ROTATION_FILTER_WINDOW = 2.0
+WALK_SPEED, RUN_SPEED = 1.0, 3.0
 FPS = 120.0
 TAKES_PER_FAMILY = 3
 CLIP_PREFIXES = (
@@ -189,8 +190,8 @@ class Viewer(MotionMatchingViewer):
         super().__init__(
             database,
             transition_half_life=0.1,
-            walk_speed=1.0,
-            run_speed=3.0,
+            walk_speed=WALK_SPEED,
+            run_speed=RUN_SPEED,
             demo_input=_demo_input,
             contact_joints=CONTACT_JOINTS,
             contact_offsets=CONTACT_OFFSETS,
@@ -201,7 +202,8 @@ class Viewer(MotionMatchingViewer):
 
     def setup(self):
         materials = self.create_standard_materials()
-        self.add_ground(material=materials.ground)
+        self.ground_size = 20.0
+        self.add_ground(scale=self.ground_size, material=materials.ground)
         self.character_visual: visual.ArticulatedSurface = (
             visual.ArticulatedSurface.create_from_mjcf(
                 app=self,

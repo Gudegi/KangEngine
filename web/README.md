@@ -53,6 +53,21 @@ In the Editor layout, select **Apply Force** first.
 - The first build downloads the PhysX 5.8 sources if they are unavailable
   locally. Your native build is unaffected.
 
+## Documentation examples
+
+| Command | Output under `build/web/` | Examples |
+| --- | --- | --- |
+| `make build_web` | `viewer/` | None |
+| `make build_web_physx` | `physx/` | None |
+| `make build_web_demos` | `demos/viewer/`, `demos/physx/`, `gallery/` | Five scene and animation examples, three PhysX examples |
+
+Each configuration compiles `viewer_core` once. Only the `gallery_viewer` target
+links [example code](examples/). To rebuild a single gallery viewer after a C++
+edit, run `cmake --build build/web/viewer --target gallery_viewer` or use
+`build/web/physx` for physics.
+
+Run `make validate_web` to check build isolation and browser behavior.
+
 ## Clean up
 
 `make clean_web` removes the web builds, default static package and guide

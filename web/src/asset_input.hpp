@@ -40,8 +40,10 @@ class AssetScene {
     explicit AssetScene(std::unique_ptr<Scene::SceneDocument> loaded);
     void bind(Scene::Prim& prim, glm::vec4 color,
               const std::string& image = {});
+    void bindColor(Scene::Prim& prim, ColorMaterial& material);
     Bridge::ArticulationVisualBridge
-    addRobot(const Bridge::ArticulationVisualBridgeAsset& asset);
+    addRobot(const Bridge::ArticulationVisualBridgeAsset& asset,
+             ColorMaterial* common = nullptr);
     Scene::RenderSceneFrame collect();
     ImportedAsset read(const std::string& path);
 };

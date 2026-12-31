@@ -123,14 +123,20 @@ build_web build_web_physx: web_toolchain
 	@PHYSX_SDK_DIR="$(PHYSX_SDK_DIR)" bash web/scripts/build.sh $@
 
 # Keep the published example separate from recordings in the local viewer.
-build_web_demos: build_web build_web_physx
+GALLERY_PYTHON = PYTHONPATH=python $(UV) run --project python --inexact --extra remote-viewer --extra motion-matching python
+
+build_web_demos: web_toolchain
+	@PHYSX_SDK_DIR="$(PHYSX_SDK_DIR)" bash web/scripts/build.sh $@
 	@grep -q '^IS_PYTHON_LIB:BOOL=ON$$' $(RELEASE_DIR)/CMakeCache.txt 2>/dev/null || \
 		{ echo "Configure Python with make build_python or make build_usd_python first." >&2; exit 1; }
 	cmake --build $(RELEASE_DIR) --target _kangengine -j 4
-	PYTHONPATH=python $(UV) run --project python --inexact --extra remote-viewer python python/examples/web/export_browser_motion.py --output build/web/docs-demo.kclip
+	@cmake -E copy_if_different assets/objects/ball.xml assets/objects/box.xml python/kangengine/assets/objects/
+	$(GALLERY_PYTHON) web/scripts/docs_demos.py $(DEMO_FLAGS)
 
 validate_web: build_web_demos
-	@bash web/scripts/build.sh physx_step
+	cmake --build build/web/viewer --target scene_viewer -j 4
+	cmake --build build/web/physx --target scene_viewer physx_step -j 4
+	@"$(WEB_PYTHON)" web/tests/check_viewer_builds.py
 	$(UV) run --project python --inexact --extra remote-viewer python python/scripts/run_smokes.py --suite web
 
 run2_web: build_web
@@ -274,7 +280,7 @@ clean_release:
 	rm -rf ./$(RELEASE_DIR)
 
 clean_web:
-	rm -rf build/web/viewer build/web/physx build/web/dist build/web/docs-demo.kclip
+	rm -rf build/web/viewer build/web/physx build/web/demos build/web/dist build/web/docs-demo.kclip build/web/gallery build/web/docs-demos.json
 
 clean_relWithDebInfo:
 	rm -rf ./$(REL_DIR)

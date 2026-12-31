@@ -323,14 +323,19 @@ window.sceneInput = (() => {
     event.preventDefault();
     importFiles([...event.dataTransfer.files]);
   });
+
   async function start() {
     const parameters = new URLSearchParams(location.search);
+    const embedded = parameters.has('gallery');
     // An explicit scene or editor request takes precedence over the demo default.
     const demo = parameters.has('scene') || parameters.get('editor') === '1'
       ? '0' : document.documentElement.dataset.physics;
     const localPhysics = (parameters.get('physics') ?? demo) === '1';
     try {
-      if (localPhysics) {
+      if (embedded) {
+        const {startExample} = await import('./examples.js');
+        await startExample(parameters, localPhysics, withBytes, removeDirectory, () => stopped);
+      } else if (localPhysics) {
         if (['stream', 'clip', 'scene'].some(key => parameters.has(key)))
           throw new Error('Choose either local physics or a scene, clip or stream.');
         if (!Module._viewer_physics_start)
@@ -365,7 +370,7 @@ window.sceneInput = (() => {
       viewer.inputError = String(error);
       viewer.showStatus(viewer.inputError, true);
     } finally {
-      localReady = !parameters.has('stream') && !(localPhysics && viewer.inputError);
+      localReady = !embedded && !parameters.has('stream') && !(localPhysics && viewer.inputError);
     }
   }
   function close() {
@@ -379,5 +384,5 @@ window.sceneInput = (() => {
     if (panelBuffer) Module._free(panelBuffer);
     panelBuffer = panelCapacity = 0;
   }
-  return {start, apply, close, command, withText, chooseFiles, selectModel, savePNG, saveEditor};
+  return {start, apply, close, command, withText, chooseFiles, importFiles, selectModel, savePNG, saveEditor};
 })();

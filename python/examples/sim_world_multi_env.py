@@ -83,6 +83,8 @@ class MultiEnvSimWorldApp(ke.App):
         self.ramp_half_extents = [4.7, 4.0, 0.05]
         self.ramp_pos = [0.0, 0.0, 0.0]
         self.ramp_rot_xyzw = y_axis_quat_xyzw(self.ramp_angle)
+        self.box_density = 60.0
+        self.ramp_color = [0.45, 0.45, 0.5, 1.0]
         self.box_half_z = 0.12
         self.spawn_x = -2.4
         self.columns = max(1, int(math.ceil(math.sqrt(self.num_envs))))
@@ -120,7 +122,7 @@ class MultiEnvSimWorldApp(ke.App):
                 obj_id=0,
                 name=f"box_{env_id}",
                 pos=pos,
-                density=60.0,
+                density=self.box_density,
             )
 
         self.box = self.world.get_rigid_batch(obj_id=0)
@@ -260,7 +262,7 @@ class MultiEnvSimWorldApp(ke.App):
             "/terrain/inclined_box",
             mesh_data,
             self.standard_materials.common,
-            color=[0.45, 0.45, 0.5, 1.0],
+            color=self.ramp_color,
         )
         view.prim.set_local_translation(ke.Vec3(self.ramp_pos))
         # ke.Quat constructor is (w, x, y, z), while PhysX binding args above
@@ -289,7 +291,7 @@ class MultiEnvSimWorldApp(ke.App):
             self.world.release()
 
 
-def parse_args():
+def parse_args(argv=None):
     parser = render_example_parser(description=__doc__)
     parser.add_argument("--num-envs", type=int, default=16)
     parser.add_argument("--width", type=int, default=1280)
@@ -300,7 +302,7 @@ def parse_args():
         default=1.0,
         help="Seconds before switching odd envs to high friction at runtime.",
     )
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
 def main():

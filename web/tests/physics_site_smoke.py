@@ -41,6 +41,8 @@ def validate(page, output, site, root):
     page.call("Page.navigate", url=root + "demos/rigid-body/")
     page.wait("window.viewer?.physics?.steps > 12", timeout=12)
     assert page.evaluate("!viewer.clip && !sockets && viewer.physics.boxes === 10")
+    assert page.evaluate("""!performance.getEntriesByType('resource').some(
+        r => r.name.endsWith('/examples.js') || r.name.endsWith('/gallery.json'))""")
     page.screenshot(output / "standalone.png")
     adapter = page.evaluate("viewer.adapter")
 
@@ -71,6 +73,7 @@ def validate(page, output, site, root):
         "checks": [
             "separate manifests",
             "standalone subpath",
+            "no gallery downloads in standalone mode",
             "lazy iframe",
             "offscreen pause",
             "zero WebSockets",
