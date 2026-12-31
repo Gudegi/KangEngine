@@ -7,7 +7,7 @@ Scale from interactive 3D scenes to thousands of parallel environments for robot
 
 :::{container} home-links
 
-- [Getting Started](guide/getting_started/index.md)
+- [Quickstart](guide/getting_started/index.md)
 - [Installation](guide/getting_started/INSTALLATION.md)
 - [API Reference](api/index.md)
 
@@ -52,24 +52,28 @@ See [KELab benchmarks](guide/KELAB_BENCHMARKS.md) for GPU simulation throughput.
 ```
 
 ```{toctree}
+:maxdepth: 1
+:caption: Getting Started
+
+guide/getting_started/INSTALLATION
+guide/getting_started/index
+examples/index
+```
+
+```{toctree}
 :maxdepth: 2
-:caption: Documentation
 
 guide/index
-guide/integrations/INDEX
 guide/tools/INDEX
+guide/integrations/INDEX
 ```
 
 ```{toctree}
-:maxdepth: 2
-:caption: API Reference
+:maxdepth: 1
+:caption: Reference
 
+guide/API_OVERVIEW
 api/index
-```
-
-```{toctree}
-:maxdepth: 2
-:caption: Examples
-
-examples/index
+guide/troubleshooting/INDEX
+guide/CHANGELOG
 ```

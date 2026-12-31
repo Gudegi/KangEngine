@@ -86,6 +86,132 @@ def check_search(page, root):
     return results
 
 
+def check_mobile_navigation(page):
+    keyboard(page, ".nav-overlay-icon")
+    key(page, "Enter")
+    page.wait("document.activeElement.matches('.sidebar-close')", timeout=3)
+    assert page.evaluate(
+        "document.querySelector('.nav-overlay-icon').ariaExpanded === 'true'"
+    )
+    keyboard(page, ".sidebar-search")
+    keyboard(page, ".ke-version summary")
+    key(page, "Space")
+    assert page.evaluate("document.querySelector('.ke-version').open")
+    key(page, "Escape")
+    assert page.evaluate("!document.querySelector('.ke-version').open")
+    assert page.evaluate("document.activeElement.matches('.ke-version summary')")
+    key(page, "Escape")
+    assert page.evaluate("document.activeElement.matches('.nav-overlay-icon')")
+
+    key(page, "Space")
+    key(page, "Enter")
+    assert page.evaluate(
+        "document.activeElement.matches('.nav-overlay-icon[aria-expanded=false]')"
+    )
+    for _ in range(8):
+        key(page, "Tab")
+        assert page.evaluate("!document.activeElement.closest('.sidebar-drawer')")
+
+
+def check_navigation_state(page, root):
+    visit(page, root + "index.html")
+    guide = '.sidebar-tree a[href="guide/index.html"] + input'
+    tools = '.sidebar-tree a[href="guide/tools/INDEX.html"] + input'
+    expanded = """[...document.querySelectorAll('.sidebar-tree input:checked')]
+        .map(input => input.previousElementSibling.textContent.trim())"""
+    keyboard(page, guide)
+    key(page, "Space")
+    visit(page, root + "guide/getting_started/INSTALLATION.html")
+    keyboard(page, '.sidebar-tree input[aria-label="Toggle navigation of Tools"]')
+    key(page, "Space")
+    assert page.evaluate(expanded) == ["Installation", "Tools"]
+
+    # Going back can restore a cached DOM with the earlier checkbox state.
+    page.evaluate("history.back()")
+    page.wait(
+        f"location.href === {json.dumps(root + 'index.html')} && document.readyState === 'complete'"
+    )
+    assert page.evaluate(expanded) == ["Tools"]
+
+    # An active ancestor reopens temporarily without overwriting the reader's choices.
+    visit(page, root + "guide/simulation/CONTACT_SENSORS.html")
+    assert page.evaluate(expanded) == ["User Guide", "Simulation", "Tools"]
+    visit(page, root + "guide/getting_started/index.html#getting-started")
+    assert page.evaluate(expanded) == ["Quickstart", "Tools"]
+    visit(page, root + "index.html")
+    assert page.evaluate(expanded) == ["Tools"]
+    for selector in (guide, tools):
+        page.evaluate(f"document.querySelector({json.dumps(selector)}).click()")
+
+
+def check_sidebar(page, output, root):
+    paths = {
+        "home": "index.html",
+        "api": "api/simulation.html#kangengine.sim.GridCloner",
+    }
+    for width, height in ((1280, 850), (1280, 720), (390, 850)):
+        page.call(
+            "Emulation.setDeviceMetricsOverride",
+            width=width,
+            height=height,
+            deviceScaleFactor=1,
+            mobile=False,
+        )
+        for name, path in paths.items():
+            visit(page, root + path)
+            if width == 390:
+                if name == "home":
+                    check_mobile_navigation(page)
+                page.evaluate("document.querySelector('.nav-overlay-icon').click()")
+                page.wait(
+                    "document.querySelector('.sidebar-drawer').getBoundingClientRect().left === 0"
+                )
+            page.screenshot(output / f"sidebar-{name}-{width}x{height}.png")
+            visible = page.evaluate("""(() => {
+                const menu = document.querySelector('.sidebar-scroll');
+                const bounds = menu.getBoundingClientRect();
+                return [...menu.querySelectorAll('a')].filter(link => {
+                    const rect = link.getBoundingClientRect();
+                    return rect.height && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+                }).map(link => link.textContent.trim());
+            })()""")
+            if name == "api":
+                assert {"API Reference", "ke.sim"} <= set(visible), visible
+                assert page.evaluate("""document.querySelector('.sidebar-tree [aria-current="page"]')
+                    ?.textContent.trim() === 'ke.sim'""")
+                page.wait(
+                    """(() => {
+                        const anchor = document.getElementById("kangengine.sim.GridCloner");
+                        const rect = anchor.getBoundingClientRect();
+                        return rect.top >= -1 && rect.bottom <= innerHeight;
+                    })()""",
+                    timeout=5,
+                )
+                continue
+
+            headings = page.evaluate("""[...document.querySelectorAll('.sidebar-tree :is(.caption, a)')]
+                .filter(el => el.offsetHeight && Number(getComputedStyle(el).fontWeight) >= 600)
+                .map(el => el.textContent.trim())""")
+            assert headings == [
+                "Getting Started",
+                "User Guide",
+                "Tools",
+                "Integrations",
+                "Reference",
+            ], headings
+            shortcuts = {"Installation", "Quickstart", "Examples", "API Reference"}
+            assert shortcuts <= set(visible), visible
+            if height == 720:
+                assert "Changelog" in visible, visible
+            if width == 1280 and height == 850:
+                keyboard(page, '.sidebar-tree a[href="guide/tools/INDEX.html"] + input')
+                for expanded in (True, False):
+                    key(page, "Space")
+                    editor_visible = page.evaluate("""!!document.querySelector(
+                        '.sidebar-tree a[href="guide/tools/SCENE_EDITOR.html"]').offsetHeight""")
+                    assert editor_visible == expanded
+
+
 def check_reset_reads(page, root):
     visit(page, root + "guide/simulation/MULTI_ENV.html#compare-reset-reads")
     for i, measured in enumerate(("1.8", "0.8", "0.8")):
@@ -180,6 +306,7 @@ def validate(page, output, site, root):
       });
     """,
     )
+    check_sidebar(page, output, root)
     page.call(
         "Emulation.setDeviceMetricsOverride",
         width=1440,
@@ -187,6 +314,7 @@ def validate(page, output, site, root):
         deviceScaleFactor=1,
         mobile=False,
     )
+    check_navigation_state(page, root)
     check_reset_reads(page, root)
     home = check_home(page, root)
     results = check_search(page, root)

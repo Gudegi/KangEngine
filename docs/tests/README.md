@@ -12,7 +12,7 @@ gallery comparison and browser checks. Once the stable release is selected,
 | `make docs_source` | Repository example paths, selected guide sections and included Python files | No native extension |
 | `make docs` | Incremental demo update, HTML checks and packaging in `build/docs/` | Configured Python build, desktop and WebGPU Chrome for fresh thumbnails |
 | `make docs_html` | CPU examples, fresh Sphinx build, API and site checks | Python extension with CPU PhysX |
-| `make test_docs` | Fault injection on temporary copies of the guides and generated site | Run `make docs` first |
+| `make test_docs` | Sidebar coverage and hierarchy, Quickstart links and bookmarks, fault injection on temporary copies of the guides and generated site | Run `make docs` first |
 | `make docs_graphics` | CPU examples and one frame per selected viewer | Native WebGPU |
 | `make docs_gpu` | GPU model and driver, Python and C++ PhysX suites, KW5 control and the contact sensor example | Linux, NVIDIA, CUDA PhysX and CUDA-enabled Torch |
 | `make docs_full` | Regenerate all data and thumbnails, compare all eight live examples, test the packaged site and navigation | Python build, desktop OpenGL and WebGPU Chrome |
@@ -20,7 +20,7 @@ gallery comparison and browser checks. Once the stable release is selected,
 | `make pack_docs` | Matching shared assets, demo manifests and local links | HTML and `make build_web_demos` outputs |
 | `make docs_first_run` | Orange cube, hierarchy PNG, collision and reset | Active desktop with WebGPU or OpenGL |
 | `make docs_editor` | Starter projects, key edits, project reload, curves, rendering, BVH playback and optional Mixamo to KW5 export | Windowless WebGPU and editor dependencies |
-| `make docs_navigation` | 13 searches, keyboard paths, six responsive pages, copy, eight home examples, reset table and WebGPU fallback | Packaged site and WebGPU Chrome |
+| `make docs_navigation` | Mobile keyboard focus, sidebar state across visits and browser history, short viewports, 13 searches, six responsive pages, copy, eight home examples, reset table and WebGPU fallback | Packaged site and WebGPU Chrome |
 | `make docs_candidate DOCS_STABLE=0.3.0` | Assemble verified releases and development docs in `build/docs-candidate` | Tagged build below and packaged site |
 | `make docs_editions` | Version switching, 26 legacy bookmarks, permalinks, missing destinations, search and packaged viewers | Local candidate and WebGPU Chrome |
 | `make deploy_docs` | Assemble and verify the current stable release, archives and development preview | Packaged site, verified release and WebGPU Chrome |

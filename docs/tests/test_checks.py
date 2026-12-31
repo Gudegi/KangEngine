@@ -247,6 +247,45 @@ class SiteTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.site = Path(temporary.name)
 
+    def test_sidebar_hierarchy(self):
+        home = BeautifulSoup((HTML / "index.html").read_text(), "html.parser")
+        tree = home.select_one(".sidebar-tree")
+        links = [link["href"] for link in tree.select("li > a")]
+        self.assertCountEqual(
+            links, [f"{doc}.html" for doc in source_pages() - {"index"}]
+        )
+
+        parents = {
+            "guide/getting_started/VERIFY_INSTALLATION": "guide/getting_started/INSTALLATION",
+            "guide/getting_started/HELLO_APP": "guide/getting_started/index",
+            "guide/simulation/CONTACT_SENSORS": "guide/simulation/INDEX",
+            "guide/tools/editor/TIMELINE": "guide/tools/SCENE_EDITOR",
+            "guide/tools/EDITOR_PROJECT_DATA": "guide/tools/EDITOR_ADDONS",
+            "guide/KELAB_BENCHMARKS": "guide/KELAB",
+            "guide/integrations/mcp/REFERENCE": "guide/integrations/MCP",
+            "api/simulation": "api/index",
+        }
+        for child, parent in parents.items():
+            with self.subTest(child=child):
+                link = tree.find("a", href=f"{child}.html")
+                group = link.find_parent("ul").find_parent("li")
+                self.assertEqual(
+                    group.find("a", recursive=False)["href"], f"{parent}.html"
+                )
+
+    def test_quickstart_title_and_bookmark(self):
+        path = "guide/getting_started/index.html"
+        home = BeautifulSoup((HTML / "index.html").read_text(), "html.parser")
+        for area in (".sidebar-tree", ".home-links"):
+            link = home.select_one(f'{area} a[href="{path}"]')
+            self.assertEqual(link.get_text(strip=True), "Quickstart")
+
+        page = BeautifulSoup((HTML / path).read_text(), "html.parser")
+        self.assertEqual(
+            page.select_one("article h1").get_text(strip=True).rstrip("¶"), "Quickstart"
+        )
+        self.assertEqual(len(page.select("article #getting-started")), 1)
+
     def test_unavailable_api_is_not_a_resolution(self):
         report = self.site / "report.json"
         report.write_text(

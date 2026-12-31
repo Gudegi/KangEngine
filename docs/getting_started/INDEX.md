@@ -1,4 +1,4 @@
-# Getting Started
+# Quickstart
 
 Check [platform support](SUPPORT.md) before installing.
 
