@@ -9,7 +9,7 @@
         check_python_api_style validate_python_api validate_render_component \
         validate_wheel \
         docs docs_full docs_html docs_gallery docs_source docs_graphics test_docs docs_clean pack_docs verify_docs validate_docs deploy_docs \
-        docs_first_run docs_editor docs_navigation docs_candidate docs_editions docs_gpu docs_published \
+        docs_first_run docs_editor docs_navigation docs_candidate docs_editions docs_gpu docs_release docs_update docs_published \
         run run2 run_debug run_release run_relWithDebInfo \
         clean_all clean_debug clean_release clean_relWithDebInfo
 
@@ -311,6 +311,19 @@ verify_docs:
 
 validate_docs: verify_docs
 	$(UV) run --project python --inexact --extra remote-viewer python python/scripts/run_smokes.py --suite web-site
+
+# Use the committed posters and run the browser checks one at a time.
+docs_release:
+	@test -n "$(VERSION)" || { echo "Usage: make docs_release VERSION=x.y.z" >&2; exit 1; }
+	@"$(WEB_PYTHON)" docs/tests/release_docs.py "$(VERSION)" --uv "$(UV)"
+	$(MAKE) docs DEMO_FLAGS=
+	$(MAKE) -j1 test_docs validate_docs docs_navigation deploy_docs DOCS_STABLE="$(VERSION)"
+
+# Rebuild the guides without compiling or running the viewers.
+docs_update:
+	$(MAKE) docs_html
+	$(MAKE) pack_docs
+	@"$(WEB_PYTHON)" web/scripts/docs_candidate.py --update-stable
 
 # Assemble and verify the versioned site. Publication is always manual.
 deploy_docs: verify_docs

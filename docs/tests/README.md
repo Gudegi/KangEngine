@@ -23,6 +23,8 @@ gallery comparison and browser checks. Once the stable release is selected,
 | `make docs_navigation` | Mobile keyboard focus, sidebar state across visits and browser history, short viewports, 13 searches, six responsive pages, copy, eight home examples, reset table and WebGPU fallback | Packaged site and WebGPU Chrome |
 | `make docs_candidate DOCS_STABLE=0.3.0` | Assemble verified releases and development docs in `build/docs-candidate` | Tagged build below and packaged site |
 | `make docs_editions` | Version switching, 26 legacy bookmarks, permalinks, missing destinations, search and packaged viewers | Local candidate and WebGPU Chrome |
+| `make docs_release VERSION=0.5.0` | Build and verify a local release candidate from published wheels | Clean release tag, local `v0.3.0` tag, Python build, active desktop and WebGPU Chrome |
+| `make docs_update` | Apply documentation fixes to stable and development, keeping tag archives intact | Existing candidate, matching release sources and demo files |
 | `make deploy_docs` | Assemble and verify the current stable release, archives and development preview | Packaged site, verified release and WebGPU Chrome |
 | `make docs_published` | Compare the published manifest and key files with the local candidate, then repeat browser checks over HTTPS | Same local candidate, published site and WebGPU Chrome |
 | `make validate_docs` | Packaged site, scene playback, rigid-body demo, eight gallery scenes and their guides | WebGPU Chrome |
@@ -130,41 +132,33 @@ queries and GPU property updates. The final C++ suite reconfigures
 Review any pytest skips before signing off. Run `make wheel` separately
 to test the Linux wheel with CUDA.
 
-Run `make validate_web` on the clean tag. The web suite records the tested viewer and clip
-hashes in `build/web/validated.json`. The individual tests write their
-reports and screenshots under `build/web/`.
+## Prepare a release
 
-1. Select an existing release tag and an isolated Python 3.12 environment
-   **outside the checkout**. Install that version's published wheel and
-   matching documentation dependencies. Use a desktop with an active display.
-   From the repository root, with that environment active, run
-   `python -I docs/tests/tagged_docs.py 0.3.0`. The tag, wheel, Python sources,
-   stubs and native extension location must agree. For releases with the KW
-   walk, the check also compares the editor sources, XML and motion data.
-   The script verifies the first examples, builds the tagged guide and saves the checks next to its
-   site in `build/docs-releases/0.3.0/`. A tag with web demos requires a
-   successful `make validate_web` from that same clean revision.
-2. Return to the development environment. Run `make docs` and then
-   `make deploy_docs DOCS_STABLE=0.3.0` to select the first stable release.
-   Subsequent runs of `make deploy_docs` keep that selection.
-   Only `build/docs-candidate/` is intended for manual publication.
-   Check the version menu at the bottom of the left sidebar. On the stable
-   site, **Permalink to v0.3.0** opens the same page under `versions/0.3.0/`.
-   **Development** opens the matching page under `dev/` if it exists.
-   Serve locally over HTTP for WebGPU. The packaged preview in `build/docs`
-   is a single development edition. Keep it separate from the candidate.
-3. After a second successful assembly, run
-   `python web/scripts/docs_candidate.py --restore` to exchange the candidate
-   and its predecessor. Check `editions.json` and rerun `make docs_editions`.
-   Repeat the exchange to return to the latest candidate. None of these
-   checks deploys a site.
-4. Before promoting 0.5.0, verify the wheel pins, support matrix, release
-   headings and examples against the final package. Repeat the tagged build
-   with `kangengine[docs]==0.5.0` and the matching clean web build. Keep the
-   0.3.0 archive and run `make deploy_docs DOCS_STABLE=0.5.0`.
-   After manual publication, run `make docs_published` from the same checkout.
-   It checks the install commands, an editor bookmark, a shared API link,
-   search and both demos against the public site. It never uploads files.
+After publishing the wheel, run this from the clean release tag with an
+active desktop and the `v0.3.0` tag available locally.
+
+```bash
+make docs_release VERSION=0.5.0
+```
+
+The target runs `make validate_web` unless the tested revision and demo
+hashes still match. It uses isolated Python 3.12 environments for the
+published wheels and each tag's documentation dependencies. It builds
+the 0.3.0 archive if missing and preserves verified editions in
+`build/docs-releases/`.
+
+For documentation-only fixes, run `make docs_update` without changing the
+version. It reuses the built demos and skips wheel installation and browser
+tests. Later `make deploy_docs` runs keep these fixes while updating `dev/`.
+
+Preview `build/docs-candidate/` over HTTP. Check the stable root, version
+menu, archives under `versions/` and development guide under `dev/`.
+Publish this directory manually, then run `make docs_published` from the
+same checkout.
+
+To swap the last two local candidates, run
+`python web/scripts/docs_candidate.py --restore` and `make docs_editions`.
+Repeat to return to the latest candidate.
 
 ## First-use study
 

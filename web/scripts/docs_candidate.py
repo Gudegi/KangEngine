@@ -132,9 +132,15 @@ def copy_edition(source, target, prefix):
         if original not in html:
             raise ValueError(f"Invalid canonical URL in {file}")
         if prefix:
-            file.write_text(
-                html.replace(original, f'rel="canonical" href="{BASE}{prefix}{path}"')
+            html = html.replace(original, f'rel="canonical" href="{BASE}{prefix}{path}"')
+        else:
+            # The stable root can come from either a tag or a corrected local guide.
+            html = re.sub(
+                r'(<span class="ke-version-channel">)(Release|Unreleased)</span>',
+                r'\1Stable</span>',
+                html,
             )
+        file.write_text(html)
     if prefix:
         for file in (sitemap, target / "robots.txt"):
             file.write_text(file.read_text().replace(BASE, BASE + prefix))
@@ -190,16 +196,34 @@ def verify_for_publication(stable):
     print(f"Verified stable {stable} for manual publication from {CURRENT}")
 
 
-def prepare(stable):
+def prepare(stable, *, update=False):
     if not stable:
         if not (CURRENT / MANIFEST).is_file():
             raise ValueError("Choose the initial release with make deploy_docs DOCS_STABLE=x.y.z")
         stable = json.loads((CURRENT / MANIFEST).read_text())["stable"]
-    assemble(stable)
+    assemble(stable, update=update)
     verify_for_publication(stable)
 
 
-def assemble(stable):
+def check_update(version, revision, info, site, archive):
+    if info["target"] != f"v{version}":
+        raise ValueError(f"Expected documentation for v{version}, got {info['target']}")
+
+    # Autodoc and literal includes read the checkout, even before a version bump.
+    paths = ["src", "bindings", "python/kangengine", "python/examples", "python/tools"]
+    changed = subprocess.check_output(
+        ["git", "diff", "--name-only", revision, "--", *paths], cwd=ROOT
+    )
+    added = subprocess.check_output(
+        ["git", "ls-files", "--others", "--exclude-standard", "--", *paths], cwd=ROOT
+    )
+    if changed or added:
+        raise ValueError(f"Source differs from v{version}. Use make deploy_docs for development.")
+    if site_files(site / "demos") != site_files(archive / "demos"):
+        raise ValueError(f"Web demos differ from v{version}")
+
+
+def assemble(stable, *, update=False):
     releases = {
         folder.name: folder
         for folder in (BUILD / "docs-releases").iterdir()
@@ -229,10 +253,21 @@ def assemble(stable):
         if digest(development / relative) != digest(file):
             raise ValueError(f"Stale development package at {relative}")
 
+    # Keep corrections across development deployments without changing tag archives.
+    corrections = releases[stable] / "corrections"
+    stable_site = releases[stable] / "site"
+    if update:
+        check_update(stable, revisions[stable], info, development, stable_site)
+        stable_site = development
+    elif corrections.exists():
+        stable_site = corrections / "site"
+        if site_files(stable_site) != json.loads((corrections / "files.json").read_text()):
+            raise ValueError(f"Rebuild changed corrections for v{stable} with make docs_update")
+
     with tempfile.TemporaryDirectory(dir=BUILD) as temp:
         stage = Path(temp) / "candidate"
         editions = {
-            "": (f"Stable v{stable}", releases[stable] / "site"),
+            "": (f"Stable v{stable}", stable_site),
             "dev/": (f"Development {info['target']}", development),
         }
         stable_archive = f"versions/{stable}/"
@@ -246,7 +281,7 @@ def assemble(stable):
             for key, (_, source) in editions.items()
         }
 
-        # Only the stable site needs a link to its identical versioned copy.
+        # Only the stable site links to its original tag archive.
         for key in editions:
             links = [
                 {
@@ -303,12 +338,27 @@ def assemble(stable):
             if (stage / MANIFEST).read_bytes() == (CURRENT / MANIFEST).read_bytes():
                 print(f"Candidate already current at {CURRENT}")
                 return
+
+        saved = Path(temp) / "corrections"
+        old = Path(temp) / "old-corrections"
+        if update:
+            shutil.copytree(development, saved / "site")
+            (saved / "files.json").write_text(json.dumps(site_files(saved / "site")))
+        if CURRENT.exists():
             if PREVIOUS.exists():
                 PREVIOUS.rename(Path(temp) / "older")
             CURRENT.rename(PREVIOUS)
         try:
+            if update:
+                if corrections.exists():
+                    corrections.rename(old)
+                saved.rename(corrections)
             stage.rename(CURRENT)
         except OSError:
+            if update and not saved.exists():
+                corrections.rename(saved)
+            if old.exists():
+                old.rename(corrections)
             if PREVIOUS.exists() and not CURRENT.exists():
                 PREVIOUS.rename(CURRENT)
             raise
@@ -335,12 +385,15 @@ if __name__ == "__main__":
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--stable", help="A locally verified release number")
     action.add_argument("--prepare", help="Assemble and check the selected or current stable release")
+    action.add_argument("--update-stable", action="store_true", help="Refresh the current stable guide")
     action.add_argument("--restore", action="store_true")
     action.add_argument("--record-web", action="store_true")
     action.add_argument("--verify-stable", help="Verify the candidate for manual publication")
     args = parser.parse_args()
     if args.record_web:
         record_web()
+    elif args.update_stable:
+        prepare(None, update=True)
     elif args.prepare is not None:
         prepare(args.prepare)
     elif args.verify_stable:

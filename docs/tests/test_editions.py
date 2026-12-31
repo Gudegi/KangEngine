@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import release_docs
 import tagged_docs
 from tagged_docs import require_matching_source
 
@@ -61,6 +62,29 @@ class EditionsTest(unittest.TestCase):
         )
         check.assert_called_once_with(site)
 
+    def test_release_reuses_verified_web_build(self):
+        with (
+            patch.object(release_docs, "require_tagged_web") as verify,
+            patch("subprocess.run") as run,
+        ):
+            release_docs.ensure_web("tag")
+        verify.assert_called_once_with("tag")
+        run.assert_not_called()
+
+    def test_release_rechecks_web_build_after_validation(self):
+        with (
+            patch.object(
+                release_docs,
+                "require_tagged_web",
+                side_effect=[FileNotFoundError(), ValueError("dirty")],
+            ),
+            patch("subprocess.check_output", return_value="tag\n"),
+            patch("subprocess.run") as run,
+            self.assertRaisesRegex(ValueError, "dirty"),
+        ):
+            release_docs.ensure_web("tag")
+        run.assert_called_once_with(["make", "validate_web"], cwd=ROOT, check=True)
+
     def test_publication_rejects_wrong_stable_version(self):
         with (
             patch.object(candidate, "verify_candidate", return_value={"stable": "0.3.0"}),
@@ -79,11 +103,34 @@ class EditionsTest(unittest.TestCase):
             assemble.assert_not_called()
             (self.root / candidate.MANIFEST).write_text('{"stable":"0.3.0"}')
             candidate.prepare("")
-            assemble.assert_called_once_with("0.3.0")
+            assemble.assert_called_once_with("0.3.0", update=False)
             verify.assert_called_once_with("0.3.0")
+            candidate.prepare(None, update=True)
+            assemble.assert_called_with("0.3.0", update=True)
             candidate.prepare("0.5.0")
-            assemble.assert_called_with("0.5.0")
+            assemble.assert_called_with("0.5.0", update=False)
             verify.assert_called_with("0.5.0")
+
+    def test_stable_update_requires_matching_version_source_and_demos(self):
+        site, archive = self.root / "site", self.root / "archive"
+        for folder in (site, archive):
+            (folder / "demos").mkdir(parents=True)
+            (folder / "demos/viewer.wasm").write_bytes(b"verified")
+        (site / "guide.html").write_text("Updated guide")
+        info = {"target": "v0.5.0"}
+        with patch.object(candidate.subprocess, "check_output", return_value=b""):
+            candidate.check_update("0.5.0", "tag", info, site, archive)
+            with self.assertRaisesRegex(ValueError, "Expected documentation"):
+                candidate.check_update("0.3.0", "tag", info, site, archive)
+            (site / "demos/viewer.wasm").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "Web demos differ"):
+                candidate.check_update("0.5.0", "tag", info, site, archive)
+        for changes in ([b"bindings/api.cpp", b""], [b"", b"python/kangengine/new.py"]):
+            with (
+                patch.object(candidate.subprocess, "check_output", side_effect=changes),
+                self.assertRaisesRegex(ValueError, "Source differs"),
+            ):
+                candidate.check_update("0.5.0", "tag", info, site, archive)
 
     def test_gallery_requires_identical_shared_assets(self):
         html = self.root / "html"

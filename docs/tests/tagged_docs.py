@@ -128,17 +128,20 @@ def package_tagged_site(source, revision, html, site):
         html.rename(site)
 
 
+def tag_revision(version):
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("Expected a three-part release number")
+    tag = "refs/tags/v" + version
+    return subprocess.check_output(
+        ["git", "rev-parse", "--verify", tag + "^{commit}"], text=True, cwd=ROOT
+    ).strip()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version")
-    args = parser.parse_args()
-    version = args.version
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        parser.error("Expected a three-part release number")
-    tag = "refs/tags/v" + version
-    revision = subprocess.check_output(
-        ["git", "rev-parse", "--verify", tag + "^{commit}"], text=True, cwd=ROOT
-    ).strip()
+    version = parser.parse_args().version
+    revision = tag_revision(version)
     output = ROOT / "build/docs-releases" / version
     output.parent.mkdir(exist_ok=True, parents=True)
     if output.is_symlink() or (
