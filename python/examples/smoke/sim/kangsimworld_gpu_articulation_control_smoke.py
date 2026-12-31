@@ -140,6 +140,10 @@ def run_gpu_pos(steps: int, kp: float, kd: float, cuda_device: int):
         world.init_gpu_system(cuda_device_id=cuda_device)
         world.step(substeps=0, refresh=False, apply_commands=False)
         row = world.articulation_gpu_row(0, OBJ_ID)
+        # PhysX columns follow link order. Commands follow the imported DOF order.
+        dof_ids = torch.as_tensor(
+            record.articulation.get_dof_gpu_indices(), device=f"cuda:{cuda_device}"
+        )
         q_samples = []
         target_samples = []
         max_target_echo_error = 0.0
@@ -160,13 +164,13 @@ def run_gpu_pos(steps: int, kp: float, kd: float, cuda_device: int):
             if not q_samples:
                 check_position_view(world, row, q, target)
             target_echo = world.get_gpu_articulation_target_joint_positions()[
-                row, :num_dofs
+                row, dof_ids
             ]
             max_target_echo_error = max(
                 max_target_echo_error,
                 check_target_echo(target_echo, target),
             )
-            q_samples.append(q.detach().cpu().clone())
+            q_samples.append(q[dof_ids].cpu())
             target_samples.append(target.detach().cpu().clone())
         torch.cuda.synchronize(cuda_device)
         result = summarize("GPU POS target", q_samples, target_samples)
@@ -185,6 +189,7 @@ def run_gpu_explicit_pd(steps: int, kp: float, kd: float, cuda_device: int):
         world.step(substeps=0, refresh=False, apply_commands=False)
         row = world.articulation_gpu_row(0, OBJ_ID)
         device = torch.device(f"cuda:{cuda_device}")
+        dof_ids = torch.as_tensor(record.articulation.get_dof_gpu_indices(), device=device)
         kp_array = torch.full(
             (num_dofs,), float(kp), dtype=torch.float32, device=device
         )
@@ -207,7 +212,7 @@ def run_gpu_explicit_pd(steps: int, kp: float, kd: float, cuda_device: int):
             next_q = world.get_gpu_articulation_joint_positions()[row, :num_dofs]
             if not q_samples:
                 check_position_view(world, row, next_q, target)
-            q_samples.append(next_q.detach().cpu().clone())
+            q_samples.append(next_q[dof_ids].cpu())
             target_samples.append(target.detach().cpu().clone())
         torch.cuda.synchronize(cuda_device)
         return summarize("GPU PD_EXPLICIT", q_samples, target_samples)

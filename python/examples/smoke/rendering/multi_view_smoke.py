@@ -557,8 +557,17 @@ def main():
             with np.testing.assert_raises_regex(ValueError, "unique"):
                 renderer.map_renderable_cuda_transform_buffers([handle, handle], count, 0)
         if backend == types.WEBGPU:
-            with np.testing.assert_raises_regex(RuntimeError, "cannot map"):
-                renderer.map_renderable_cuda_transform_buffers([handle], 512, 0)
+            # Reject an empty second destination even when CUDA sharing is available.
+            empty = app.scene.add_mesh(
+                "/empty", ke.geometry.create_cube_data(1), material,
+                transform_source=ke.render.TransformSource.EXTERNAL_BUFFER,
+            )
+            second = app.get_scene_render_system()._handle(empty.component)
+            with np.testing.assert_raises_regex(
+                (RuntimeError, ValueError), "cannot map|Invalid WebGPU CUDA transform destination"
+            ):
+                renderer.map_renderable_cuda_transform_buffers([handle, second], [512, 0], 0)
+            empty.remove()
         app.render_camera_batch(paths[:1], out=out[:1])
         np.testing.assert_array_equal(out[0], saved[0])
         batch.remove()

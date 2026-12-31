@@ -290,6 +290,7 @@ def check_viewport(app, directory):
     # Pick a joint instance, then move the playhead before framing it.
     switch(app, "Animation")
     click_button(app, "Preview walk", colored=True)
+    click_button(app, "Skeleton##display", colored=True)
     clip = app.selected_clip
     center = app._clip_world_points(clip)[5]
     app.set_camera_view(position=center + [0.2, -0.6, 0.1], target=center)
@@ -297,7 +298,7 @@ def check_viewport(app, directory):
     click(app, 624, 318)
     draw_frames(app, 4)
     pick = app.get_selection()
-    assert pick.handle == clip.visual.joint_handle() and pick.instance_index == 5
+    assert pick.handle == clip.overlay.joint_handle() and pick.instance_index == 5
     app.sequencer.set_current_frame(26)
     press(app, ke.keys.F)
     foot = clip.points(clip.displayed.frame(26))[5] + clip.translation
