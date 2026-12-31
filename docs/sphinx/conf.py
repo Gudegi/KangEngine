@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import hashlib
 import importlib
 import inspect
 import os
 import sys
+import tomllib
 from pathlib import Path
 
 from docutils import nodes
+from pygments import highlight
+from pygments.formatters import HtmlFormatter
+from pygments.lexers import PythonLexer
 from sphinx import addnodes
 from sphinx.pycode import ModuleAnalyzer
 
@@ -88,7 +93,28 @@ html_extra_path = [
 ]
 html_css_files = ["kangengine.css"]
 html_js_files = ["kangengine-toc.js"]
+
+
+def gallery_examples():
+    examples = tomllib.loads((CONF_DIR / "gallery.toml").read_text())
+    for demo in examples.values():
+        demo["files"] = []
+        for listing in [demo, *demo.get("related", [])]:
+            path, focus = listing["source"], listing["focus"]
+            raw = (PYTHON_DIR / "examples" / path).read_bytes()
+            code = raw.decode("utf-8")
+            compile(code, path, "exec")
+            lines = [i for i, text in enumerate(code.splitlines(), 1) if focus in text]
+            demo["files"].append({
+                "filename": Path(path).name,
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "code": highlight(code, PythonLexer(), HtmlFormatter(hl_lines=lines[:1])),
+            })
+    return examples
+
+
 html_context = {
+    "gallery": gallery_examples(),
     "github_repository_url": "https://github.com/Gudegi/KangEngine",
 }
 html_theme_options = {
@@ -297,7 +323,7 @@ def resolve_example_guide_links(app, relative_path, parent_docname, content):
         return
 
     # The Sphinx examples page sits outside guide/, unlike the included source.
-    for target in ("simulation/", "animation/", "NEWTON.md"):
+    for target in ("getting_started/", "simulation/", "animation/", "NEWTON.md"):
         content[0] = content[0].replace(f"](../{target}", f"](../guide/{target}")
 
 

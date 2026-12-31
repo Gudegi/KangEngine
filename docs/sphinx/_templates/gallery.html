@@ -1,0 +1,72 @@
+<link rel="stylesheet" href="{{ pathto('_static/gallery.css', 1) }}">
+<script defer src="{{ pathto('_static/gallery.js', 1) }}"></script>
+<div id="ke-gallery" class="{{ 'ke-home' if home else 'ke-catalog' if catalog else 'ke-inline' }}"
+     data-root="{{ pathto('index') }}">
+  {% if catalog %}
+  <p>Run examples in a WebGPU browser or select <strong>View code</strong> for the Python source.</p>
+  {% endif %}
+  <div class="ke-cards">
+    {% for key, demo in cards %}
+    <div class="ke-card" data-example="{{ key }}"
+         data-hint="{{ demo.hint|e }}">
+      <button class="ke-launch" type="button" aria-label="Open {{ demo.title|e }}" aria-haspopup="dialog">
+        <span class="ke-thumb">
+          <img src="{{ pathto('_static/gallery/' ~ key ~ '.jpg', 1) }}" alt="" width="800" height="450">
+          <span class="ke-play" aria-hidden="true"></span>
+        </span>
+        {% if home %}<strong>{{ demo.title }}</strong>{% endif %}
+      </button>
+      {% if not home %}
+      <div class="ke-info">
+        <strong>{{ demo.title }}</strong>
+        <div class="ke-links">
+          {% if catalog %}
+          <a class="reference internal" href="{{ pathto('guide/' ~ demo.guide) }}#ke-gallery">Guide</a>
+          {% else %}
+          <a class="reference internal" href="{{ pathto('examples/index') }}">All examples</a>
+          {% endif %}
+          <button class="ke-view-code" type="button" aria-haspopup="dialog">View code</button>
+        </div>
+      </div>
+      {% endif %}
+      {% for file in demo.files %}
+      <template data-file="{{ file.filename }}" data-sha256="{{ file.sha256 }}">{{ file.code|safe }}</template>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+  <noscript>Enable JavaScript to run these examples.</noscript>
+  <dialog aria-labelledby="ke-demo-title" aria-describedby="ke-demo-hint">
+    <div class="ke-heading">
+      <strong id="ke-demo-title"></strong>
+      <button type="button" data-action="close" autofocus>Close</button>
+    </div>
+    <div class="ke-workspace">
+      <div class="ke-preview">
+        <div class="ke-viewport"></div>
+        <p role="status"></p>
+        <div class="ke-controls" hidden>
+          <div class="ke-actions">
+            <button data-action="play">Play</button>
+            <button data-action="step">Step</button>
+            <button data-action="reset">Reset</button>
+            <output class="ke-time" aria-live="off"></output>
+            <button data-action="view">Reset view</button>
+            <button data-action="full" aria-pressed="false">Expand</button>
+          </div>
+          <div class="ke-sliders"></div>
+        </div>
+        <p id="ke-demo-hint"></p>
+      </div>
+      <section class="ke-source" aria-label="Python example">
+        <div class="ke-source-heading">
+          <strong></strong>
+          <select aria-label="Python file" hidden></select>
+          <button type="button" data-action="copy">Copy</button>
+          <a class="reference" download>Download</a>
+        </div>
+        <div class="ke-code" tabindex="0" aria-label="Python source"></div>
+      </section>
+    </div>
+  </dialog>
+</div>

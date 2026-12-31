@@ -66,6 +66,12 @@ links [example code](examples/). To rebuild a single gallery viewer after a C++
 edit, run `cmake --build build/web/viewer --target gallery_viewer` or use
 `build/web/physx` for physics.
 
+`make docs` updates both gallery viewers, exports changed Python examples,
+refreshes thumbnails and packages the site in `build/docs/`.
+[The loader](examples/loader.js) fetches data on demand. The viewers share
+fonts, shaders and scripts in `build/docs/demos/shared/`.
+Serve the whole site so both viewers can reach these files.
+
 Run `make validate_web` to check build isolation and browser behavior.
 
 ## Clean up

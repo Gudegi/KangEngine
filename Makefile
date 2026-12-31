@@ -8,7 +8,7 @@
         validate_sim_visual_batch \
         check_python_api_style validate_python_api validate_render_component \
         validate_wheel \
-        docs docs_clean pack_docs verify_docs validate_docs deploy_docs \
+        docs docs_html docs_clean pack_docs verify_docs validate_docs deploy_docs \
         run run2 run_debug run_release run_relWithDebInfo \
         clean_all clean_debug clean_release clean_relWithDebInfo
 
@@ -232,9 +232,15 @@ build_wheel:
 endif
 
 # Documentation
-docs:
+docs_html:
 	$(UV) run --project python --inexact --extra docs sphinx-build -W -b html docs/sphinx docs/sphinx/_build/html
 	$(UV) run --project python --inexact --extra docs python docs/tests/check_api_output.py docs/sphinx/_build/html/api
+
+# Export before Sphinx copies the thumbnails and listings, even under make -j.
+docs: DEMO_FLAGS = --posters
+docs: build_web_demos
+	$(MAKE) docs_html
+	$(MAKE) pack_docs
 
 # Package, test and publish the same inputs without rebuilding them.
 pack_docs:

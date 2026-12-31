@@ -1,0 +1,23 @@
+{% extends "!page.html" %}
+
+{% block content %}
+{% set home = pagename == "index" %}
+{% set catalog = pagename == "examples/index" %}
+{% if gallery is defined and home %}
+{% set cards = gallery.items()|sort(attribute="1.home_order") %}
+{% elif gallery is defined and catalog %}
+{% set cards = gallery.items() %}
+{% elif gallery is defined and pagename.startswith("guide/") %}
+{% set cards = gallery.items()|selectattr("1.guide", "equalto", pagename[6:])|list %}
+{% endif %}
+{% if cards %}
+{% set examples %}{% include "gallery.html" %}{% endset %}
+{% if catalog %}
+{{ body|replace("</h1>", "</h1>" ~ examples, 1) }}
+{% else %}
+{{ body|replace('<div data-ke-example></div>', examples, 1) }}
+{% endif %}
+{% else %}
+{{ body }}
+{% endif %}
+{% endblock %}

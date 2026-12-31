@@ -1,5 +1,7 @@
 """Combine existing Sphinx HTML, viewer builds and the example clip for Pages."""
 
+import hashlib
+import json
 import tempfile
 from pathlib import Path
 
@@ -7,16 +9,32 @@ from package_demo import GUIDE, package
 from verify_site import verify
 
 
-def pack_docs(root: Path) -> Path:
-    html = root / "docs/sphinx/_build/html"
-    build = root / "build/web"
+def package_site(source: Path, build: Path, html: Path, site: Path):
+    """Bundle viewers built from the same Python examples as this edition."""
     clip = build / "docs-demo.kclip"
-    output = root / "build/docs"
     if not (html / GUIDE).is_file():
         raise FileNotFoundError("Run make docs first to build the browser guide.")
     if not clip.is_file():
-        raise FileNotFoundError("Run make build_web_demos first to prepare the demos.")
+        raise FileNotFoundError("Run make docs to prepare the demos.")
 
+    catalog = html / "examples/index.html"
+    if catalog.is_file() and 'id="ke-gallery"' in catalog.read_text():
+        settings = json.loads((build / "gallery/gallery.json").read_text())
+        for name, digest in settings["sources"].items():
+            path = source / "python/examples" / name
+            if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                raise ValueError(
+                    f"Gallery is out of date for {name}. Run make docs."
+                )
+
+    demos = build / "demos"
+    package(demos / "viewer", clip, site, html, demos / "physx")
+    verify(site)
+
+
+def pack_docs(root: Path) -> Path:
+    html = root / "docs/sphinx/_build/html"
+    output = root / "build/docs"
     if output.is_symlink() or (
         output.exists()
         and any(output.iterdir())
@@ -27,8 +45,7 @@ def pack_docs(root: Path) -> Path:
     # Replace the whole site so removed pages and demo files cannot linger.
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         site = Path(tmp) / "site"
-        package(build / "viewer", clip, site, html, build / "physx")
-        verify(site)
+        package_site(root, root / "build/web", html, site)
         previous = Path(tmp) / "previous"
         if output.exists():
             output.rename(previous)

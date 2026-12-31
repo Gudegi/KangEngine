@@ -382,6 +382,7 @@ WEB_CASES = (
     Case(WEB + "matching_smoke.py", ("web",), WEB_BROWSER + ("scipy",)),
     Case(WEB + "scene_playback_smoke.py", ("web-site",), WEB_BROWSER + ("pack_docs",)),
     Case(WEB + "physics_site_smoke.py", ("web-site",), WEB_BROWSER + ("pack_docs",)),
+    Case(WEB + "gallery_smoke.py", ("web-site",), WEB_BROWSER + ("pack_docs",)),
     Case(WEB + "scene_load_smoke.py", ("web-load",), WEB_BROWSER, timeout=900),
 )
 CASES = NATIVE_CASES + WEB_CASES
