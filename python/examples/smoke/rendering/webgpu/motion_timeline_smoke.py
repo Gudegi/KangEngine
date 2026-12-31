@@ -50,8 +50,11 @@ def main():
         check_timeline(folder)
     with isolated_preferences(theme=3, font_size=14):
         run_session(["--edit"], check_preview_actions, width=1512, height=949)
-    with isolated_preferences(theme=3, font_size=14):
-        run_session(["--edit"], check_path_playback, width=1512, height=949)
+    with isolated_preferences(theme=3, font_size=14) as folder:
+        # Fixed hit positions follow the original sample's hand trail.
+        path = folder / "legacy.npz"
+        MotionDocument(walking_clip()).save(path)
+        run_session(["--edit", str(path)], check_path_playback, width=1512, height=949)
     with isolated_preferences(theme=3, font_size=14):
         run_session(["--edit"], check_key_toolbar, width=1512, height=949)
     with isolated_preferences(theme=3, font_size=14):
@@ -499,7 +502,7 @@ def check_timeline(directory):
         for _ in range(8):
             app.update_and_draw()
 
-        for key, frame in ((ke.keys.END, 89), (ke.keys.HOME, 0), (ke.keys.RIGHT, 1)):
+        for key, frame in ((ke.keys.END, edit.last_frame), (ke.keys.HOME, 0), (ke.keys.RIGHT, 1)):
             press(app, key)
             assert edit.frame == frame and app.is_simulation_paused()
 
@@ -733,11 +736,11 @@ def check_timeline(directory):
                 app.update_and_draw()
             assert app.timeline_frame() == panel.current_frame() == edit.frame == 10
             panel.set_loop(False)
-            panel.set_current_frame(88)
+            panel.set_current_frame(edit.last_frame - 1)
             app.playback_controller.set_playing(True)
             with patch.object(app, "get_delta_time", return_value=1 / 30):
                 app.update_and_draw()
-            assert app.timeline_frame() == panel.current_frame() == edit.frame == 89
+            assert app.timeline_frame() == panel.current_frame() == edit.frame == edit.last_frame
             assert app.is_simulation_paused() and not app.playback_controller.playing
 
         # Keep saving independent of Timeline visibility and the host file picker.

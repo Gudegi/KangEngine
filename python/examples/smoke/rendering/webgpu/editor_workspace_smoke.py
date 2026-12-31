@@ -984,6 +984,8 @@ def check_welcome(app):
     click(app, 580, 380)  # Edit a Walk at 1000 x 850
     draw_frames(app, 4)
     assert not app._welcome and app.active == "Edit"
+    assert app.tools["Edit"].source.motion_name() == "KW Walking"
+    assert app.tools["Edit"].display == "Mesh"
     assert app.get_selection().prim == app.tools["Edit"].handle.prim
     assert app._panel_layout.workspace == "Animation"
     for name in ("Scene", "Performance", "Inspector", "Renderer Debug"):
@@ -1964,9 +1966,10 @@ def check_hidden_timeline(app, clip):
     panel._set_view(0, True, -1, True)
     panel.set_current_frame(330)
     app.release_preview(long_clip.visual)
-    assert panel.current_frame() == 60 and panel.loop_range() is None
+    wrapped = 330 % source.num_frames()
+    assert panel.current_frame() == wrapped and panel.loop_range() is None
     app._install_clip("skeletal", app._skeleton_clip, Path("Other"), motion, clip.coordinates)
-    assert panel.current_frame() == 60 and panel.loop_range() is None
+    assert panel.current_frame() == wrapped and panel.loop_range() is None
     app.release_preview(app.selected_clip.visual)
 
 
@@ -2007,7 +2010,13 @@ def check_motion_viewer(app, directory):
     click_button(app, "Preview walk", colored=True)
     assert app.active == "Viewer" and "Edit" not in app.tools
     clip = app.skeletal_clip
-    assert clip.motion.motion_name() == "Walk"
+    assert clip.motion.motion_name() == "KW Walking"
+    assert clip.motion.num_frames() == 211 and clip.motion.fps() == 30
+    assert isinstance(clip.visual, ke.visual.ArticulatedSurface)
+    for mode in ("Both", "Skeleton", "Mesh"):
+        click_button(app, f"{mode}##display", colored=True)
+        assert clip.display == mode
+        assert all(view.component.visible == (mode != "Skeleton") for view in clip.visual.views)
     # Drag inside the track body. The child must not consume the divider gesture.
     draw_frames(app, 3)
     width = app.sequencer.legend_width()
@@ -2035,6 +2044,10 @@ def check_motion_viewer(app, directory):
     app.sequencer.set_current_frame(20)
     app.update_and_draw()
     assert app.preview_frame(clip.visual) == 20
+    np.testing.assert_allclose(
+        [np.asarray(prim.get_world_translation()) for prim in clip.visual.prims],
+        app._clip_world_points(clip), atol=1e-5,
+    )
 
     def missing_motion(key):
         return "missing.bvh" if key == "view_motion" else None
@@ -2062,10 +2075,10 @@ def check_motion_viewer(app, directory):
     before = camera_get(app)
     press(app, ke.keys.F)
     assert camera_get(app) == before
-    app.send_text_input(text="lEfThAnD")
+    app.send_text_input(text="lEfTeLbOw")
     app.update_and_draw()
     press(app, ke.keys.ENTER)
-    assert edit.names[edit.joint_idx] == "LeftHand"
+    assert edit.names[edit.joint_idx] == "LeftElbow"
     assert not edit.has_unsaved_edits() and not app.playback_controller.playing
     press(app, ke.keys.F)
     point = edit.stage.points(edit.result.matrices[20, edit.joint_idx, :3, 3])
@@ -2074,7 +2087,7 @@ def check_motion_viewer(app, directory):
     click_button(app, "Root##mode", colored=True)
     assert edit.joint_idx == 0
     click_button(app, "IK##mode", colored=True)
-    assert edit.names[edit.joint_idx] == "LeftHand"
+    assert edit.names[edit.joint_idx] == "LeftElbow"
     edit._seek(edit.last_frame)
     app.update_and_draw()
     click_button(app, "Include frame", colored=True)
@@ -2090,6 +2103,10 @@ def check_motion_viewer(app, directory):
     click_button(app, "Apply", colored=True)
     pose = edit.result.matrices[20].copy()
     assert edit.has_unsaved_edits() and edit.edits.target(20, edit.joint_idx)
+    np.testing.assert_allclose(
+        [np.asarray(prim.get_world_translation()) for prim in edit.surface.prims],
+        edit.stage.points(pose[:, :3, 3]), atol=1e-5,
+    )
     edit.command_doc.ui(
         "motion.move_keys", keys=[dict(kind="target", frame=20, joint=edit.joint_idx)], delta_frames=2
     )
@@ -2126,6 +2143,7 @@ def check_motion_viewer(app, directory):
     assert reopened.imported is None
     assert app.project.path == project and reopened.edits == edit.edits
     np.testing.assert_allclose(reopened.result.matrices[20], pose, atol=1e-5)
+    assert isinstance(reopened.surface, ke.visual.ArticulatedSurface)
 
 
 def check_skinned_motion(app, directory):
@@ -2639,8 +2657,11 @@ def main():
     with isolated_preferences() as directory:
         run_session(["--edit"], check_project_archive, directory)
 
-    with isolated_preferences():
-        run_session(["--edit"], check_joint_rotation, width=1920, height=1080)
+    with isolated_preferences() as directory:
+        # The hover test targets the original sample's head at a fixed pixel.
+        path = directory / "legacy.npz"
+        MotionDocument(walking_clip()).save(path)
+        run_session(["--edit", str(path)], check_joint_rotation, width=1920, height=1080)
 
     with isolated_preferences(font_size=14) as directory, patch.object(registry, "ADDON_DIR", directory):
         (directory / "example.py").write_text(

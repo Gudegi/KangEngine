@@ -17,6 +17,7 @@ from kangengine.utils import CoordinateSystem, coordinate_conversion_matrix
 from .. import ui
 from ..commands import Commands, Document
 from ..loading import Loading
+from . import kw_walk
 from .clip_loading import ClipImport, default_scale
 from .motion_units import MotionUnits
 from .preview_stage import (
@@ -24,6 +25,7 @@ from .preview_stage import (
     frame_preview,
     joint_bounds,
     motion_display,
+    motion_to_scene,
     set_motion_display,
     skeleton_style,
     stage_rotation,
@@ -159,6 +161,7 @@ class Clip:
         # Measure rigid soles once. A constant offset preserves jumps and root travel.
         rigid = isinstance(self.visual, visual.ArticulatedSurface)
         if rigid:
+            self._place_surface()
             self.visual.apply_state(self.motion.frame(0))
         self.floor_height = floor_delta(app, self.lower[None], path if rigid else None)
 
@@ -169,8 +172,11 @@ class Clip:
         self.translation[up] = self.floor_height
         self.translation += self.offset
         self._placement = ke.Vec3(*self.translation)
+        self._place_surface()
+
+    def _place_surface(self):
         if self.parent is not None:
-            # Move the FBX surface as a whole so its vertices and bind pose stay aligned.
+            # Keep the surface in clip coordinates under one placement transform.
             transform = np.eye(4, dtype=np.float32)
             transform[:3, :3] = self.basis
             transform[:3, 3] = self.translation
@@ -188,7 +194,7 @@ class Clip:
                 return
             visual = self.overlay
 
-        # Skinning consumes local coordinates first. Instanced bones bypass the FBX parent.
+        # Instanced bones bypass the surface parent.
         state._place_root(self._rotation, self._placement)
         visual.apply_state(state)
 
@@ -201,12 +207,20 @@ class MotionTools:
     skeletal_clip: Clip | None = None
     _rig_material = None
     _control_material = None
+    _robot_material = None
 
     def control_material(self):
         if self._control_material is None:
             self._control_material = self.create_color_material()
             self._control_material.native._debug_only = True
         return self._control_material
+
+    def robot_material(self):
+        if self._robot_material is None:
+            self._robot_material = self.create_pbr_material(
+                base_color=(0.54, 0.71, 0.82, 1.0), metallic=0.24, roughness=0.38
+            )
+        return self._robot_material
 
     def rig_material(self):
         # Keep joint markers readable through a skin, independent of scene lights.
@@ -270,7 +284,6 @@ class MotionTools:
         self.dialogs = RetargetFileDialogs()
 
         self.floor = None
-        self.robot_material = None
         self.sequencer = ke.MotionSequencerPanel()
         self.sequencer.set_loop(True)
         self.sequencer.set_playing(False)
@@ -289,6 +302,7 @@ class MotionTools:
     def _clear_preview(self):
         self._rig_material = None
         self._control_material = None
+        self._robot_material = None
         if self.sequencer is None:
             return
 
@@ -298,7 +312,6 @@ class MotionTools:
         self.skeletal_clip = None
         self.clips.clear()
         self.sequencer = self.floor = None
-        self.robot_material = None
         self.pending_png = None
 
     def _create_stage(self) -> None:
@@ -354,10 +367,11 @@ class MotionTools:
         return clip, ""
 
     def _walk(self, path):
-        from kangengine.animation._editing.sample_motion import walking_clip
-
-        motion = walking_clip()
-        return self._skeleton_clip(path, Path(motion.motion_name()), motion, _STAGE_COORDINATES)
+        motion = kw_walk.motion()
+        parent = self.scene.define_prim(path, scene.PrimType.XFORM)
+        surface = kw_walk.surface(self, f"{path}/KW")
+        basis = motion_to_scene(self, ke.UpAxis.Y)[:3, :3] / self.preview_units_per_meter
+        return Clip(Path(motion.motion_name()), motion, surface, basis, parent), ""
 
     def _skeleton_clip(self, path, source, motion, coordinates, imported=None):
         # Keep the file axes for BVH output. Only the displayed pose belongs to the stage.
@@ -458,14 +472,10 @@ class MotionTools:
         else:
             # The joint layout uses canonical robot axes even for a Y-up display.
             surface_asset = load_surface(model, order="DFS", target_coordinate_system=self.stage_coordinates)
-        if self.robot_material is None:
-            self.robot_material = self.create_pbr_material(
-                base_color=(0.54, 0.71, 0.82, 1.0), metallic=0.24, roughness=0.38
-            )
         surface = surface_asset.create(
             app=self,
             path=path,
-            material=self.robot_material,
+            material=self.robot_material(),
             color=(1.0, 1.0, 1.0, 1.0),
         )
         return Clip(
@@ -586,7 +596,7 @@ class MotionTools:
 
     def _dispose_clip(self, clip: Clip) -> None:
         clip.visual.remove()
-        # Only skinned FBX clips have a placement prim outside the visual.
+        # The placement prim also owns the optional skeleton overlay.
         if clip.parent is not None:
             self.scene.remove_prim(clip.parent)
 
@@ -716,16 +726,20 @@ class MotionTools:
         return None
 
     def frame_subjects(self) -> None:
-        points = [self._clip_world_points(clip) for clip in self.clips.values() if clip.shown]
-        if not points:
+        clips = [clip for clip in self.clips.values() if clip.shown]
+        if len(clips) == 1 and clips[0].parent and isinstance(clips[0].visual, visual.ArticulatedSurface):
+            clip = clips[0]
+            poses = clip.displayed.global_positions().reshape(-1, 3)
+            points = clip.stage_points(poses) * self.preview_units_per_meter
+            center, size = kw_walk.frame_walk(self, points)
+        elif clips:
+            bounds = np.concatenate([self._clip_world_points(clip) for clip in clips])
+            side = SINGLE_VIEW_OFFSET if len(clips) == 1 else (0.25 if self._face_x else 0.0)
+            center, size = frame_preview(self, bounds, side_offset=side, face_x=self._face_x)
+        else:
             # An empty studio has a Y-up floor and no subject bounds yet.
             default = np.array([[-0.6, 0.0, -0.25], [0.6, 1.7, 0.25]])
-            points.append(default * self.preview_units_per_meter)
-        bounds = points[0] if len(points) == 1 else np.concatenate(points)
-        side = 0.25 if self._face_x else 0.0
-        if len(points) == 1:
-            side = SINGLE_VIEW_OFFSET
-        center, size = frame_preview(self, bounds, side_offset=side, face_x=self._face_x)
+            center, size = frame_preview(self, default * self.preview_units_per_meter, side_offset=SINGLE_VIEW_OFFSET)
         if self.floor is not None:
             self._light_studio(center, size)
 
@@ -913,7 +927,7 @@ class MotionTools:
         if clip.visible and clip.parent is not None:
             mode = motion_display(clip.display)
             if mode != clip.display:
-                # Plain FBX playback needs no skeleton buffers.
+                # Mesh-only playback needs no skeleton buffers.
                 if clip.overlay is None:
                     clip.overlay = self._create_skeleton(f"{clip.parent.get_path()}/Rig", clip.motion)
                 clip.display = mode

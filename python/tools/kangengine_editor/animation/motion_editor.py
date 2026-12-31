@@ -27,12 +27,12 @@ from kangengine.animation._editing.motion_evaluator import (
     control_points,
     evaluate,
 )
-from kangengine.animation._editing.sample_motion import walking_clip
 from kangengine.exports import save_motion_bvh
 from kangengine.utils.batched_rotations import matrix_to_quat_wxyz
 
 from .. import ui
 from ..commands import Commands
+from . import kw_walk
 from .clip_loading import ClipImport, LoadedClip, load_clip, read_clip
 from .motion_channels import MotionChannels
 from .motion_commands import describe_motion, inspect_motion, key_ref, motion_commands
@@ -90,7 +90,7 @@ def _open_document(
     still_frames: int | None = None,
 ) -> tuple[MotionDocument, LoadedClip | None, ClipImport | None]:
     if path is None:
-        return _document_from_clip(LoadedClip(walking_clip()), None, still_frames)
+        return _document_from_clip(LoadedClip(kw_walk.motion()), None, still_frames)
     imported = ClipImport.for_edit(path, scale, still_frames)
     if imported is None:
         return MotionDocument.load(path), None, None
@@ -149,6 +149,7 @@ class MotionEditor:
         self.skin_basis = None
         self.display = "Skeleton"
         self.source = document.source
+        self.is_kw_walk = document.skin is None and kw_walk.matches(document)
         self.fps = self.source.fps()
         self.imported = imported
         if imported:
@@ -176,7 +177,7 @@ class MotionEditor:
                 for joint_idx, name in enumerate(self.names)
                 if name.lower().endswith("righthand")
             ),
-            len(self.names) - 1,
+            self.names.index("RightElbow") if self.is_kw_walk else len(self.names) - 1,
         )
         self.mode = "IK"
         self.rotation_joint = self.joint_idx
@@ -329,7 +330,10 @@ class MotionEditor:
 
         joints = self.result.matrices[self.frame, :, :3, 3]
         has_skin = skin is not None or self.document.skin is not None
-        if has_skin:
+        if self.is_kw_walk:
+            points = self.result.matrices[:, :, :3, 3].reshape(-1, 3)
+            kw_walk.frame_walk(self.app, self.stage.points(points))
+        elif has_skin:
             frame_preview(self.app, self.stage.points(joints), side_offset=SINGLE_VIEW_OFFSET)
         else:
             points = self.result.matrices[
@@ -358,7 +362,9 @@ class MotionEditor:
         self._pin_path = f"{self.stage.path}/pins"
         self._pins_visible = False
         self._guide_scale = 1.0
-        if has_skin and not defer_skin:
+        if self.is_kw_walk:
+            self._set_surface(kw_walk.surface(self.app, f"{self.stage.path}/KW"), "Mesh")
+        elif has_skin and not defer_skin:
             self._setup_skin(skin)
 
         # Exclude pickable helpers from clean camera passes without hiding the rig.
@@ -435,11 +441,14 @@ class MotionEditor:
             self.status_tone = "warning"
             return
 
+        self._set_surface(surface, "Both")
+
+    def _set_surface(self, surface, display):
         # Let the ray picker reach joint handles through the mesh.
         for prim in surface.prims:
             prim.set_pickable(False)
         self.surface = surface
-        self.display = "Both"
+        self.display = display
         set_motion_display(surface, self.skeleton, self.display)
 
     def clear_debug(self):
@@ -789,17 +798,24 @@ class MotionEditor:
             preview.compute_global_matrices() if preview is not None
             else self._view_matrices()[self.frame]
         )
-        if preview is not None or self.display != "Mesh":
-            # Take centers before applying the FBX inverse-bind basis or rotating the root.
-            self.app.log_debug_points(
-                self._joint_path, self.stage.points(matrices[:, :3, 3]), JOINT, 7.5 * self._guide_scale, overlay=True,
-            )
+        draw_rig = preview is not None or self.display != "Mesh"
+        draw_surface = self.surface is not None and (preview is not None or self.display != "Skeleton")
+        if draw_rig or self.is_kw_walk:
             state = preview
             if state is None:
                 state = self._display_sample
                 self._view_motion().sample_into(self.frame / self.fps, state, False)
+            # The MJCF inherits the stage transform. display_state mutates the root
+            # for instanced bones, so apply the local pose to the model first.
+            if self.is_kw_walk and draw_surface:
+                self.surface.apply_state(state)
+        if draw_rig:
+            # Take centers before applying the FBX inverse-bind basis or rotating the root.
+            self.app.log_debug_points(
+                self._joint_path, self.stage.points(matrices[:, :3, 3]), JOINT, 7.5 * self._guide_scale, overlay=True,
+            )
             self.skeleton.apply_state(state=self.stage.display_state(state))
-        if self.surface is not None and (preview is not None or self.display != "Skeleton"):
+        if draw_surface and not self.is_kw_walk:
             if self.skin_basis is not None:
                 # The inverse binds still map vertices into the original FBX joint axes.
                 matrices = matrices @ self.skin_basis

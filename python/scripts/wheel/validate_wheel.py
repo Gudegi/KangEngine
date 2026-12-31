@@ -16,10 +16,15 @@ import zipfile
 from wheel_licenses import inspect_license_bundle
 
 
-EDITOR_FILES = {"kangengine_editor/py.typed", "kangengine_editor/__init__.pyi"} | {
+EDITOR_FILES = {
+    "kangengine_editor/py.typed",
+    "kangengine_editor/__init__.pyi",
+    "kangengine/assets/characters/kw/kw.xml",
+    "kangengine/assets/characters/kw/motions/Walking.npy",
+} | {
     f"kangengine_editor/{name}.py" for name in (
         "__init__", "__main__", "editor", "tool", "workspaces/registry",
-        "animation/motion_editor", "animation/angle_retarget_editor",
+        "animation/motion_editor", "animation/kw_walk", "animation/angle_retarget_editor",
         "animation/ik_retarget_editor", "scene/scene_editor", "rendering/render_output",
     )
 }

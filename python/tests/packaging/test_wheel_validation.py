@@ -65,11 +65,16 @@ class UIAssetTests(unittest.TestCase):
 
 
 class WheelValidationTests(unittest.TestCase):
-    def test_wheel_requires_both_icon_files(self):
+    def test_wheel_requires_editor_and_sample_assets(self):
         icons = ("favicon-512.png", "KangEngine.desktop")
         with tempfile.TemporaryDirectory() as directory:
             wheel = Path(directory) / "kangengine-0.3.0-cp312-cp312-linux_x86_64.whl"
-            for missing in (None, *icons, "kangengine_editor/editor.py"):
+            for missing in (
+                None, *icons, "kangengine_editor/editor.py",
+                "kangengine_editor/animation/kw_walk.py",
+                "kangengine/assets/characters/kw/kw.xml",
+                "kangengine/assets/characters/kw/motions/Walking.npy",
+            ):
                 with self.subTest(missing=missing):
                     with zipfile.ZipFile(wheel, "w") as archive:
                         archive.writestr("kangengine/_kangengine.so", b"native fixture")
