@@ -42,14 +42,16 @@ def test_contact_geometry_force_and_off(device, backend):
     model = builder.finalize(device=device)
     state = model.state()
     state.body_qd.assign(np.array([[2, 0, 0, 0, 0, 0]], np.float32))
-    contacts = newton.Contacts(2, 0, device=device, requested_attributes={"force"})
+    solver = newton.solvers.SolverMuJoCo(model, use_mujoco_contacts=False, use_mujoco_cpu=False)
+    contacts = newton.Contacts(2, 0, device=device)
+    observables = solver.observables([solver.ObservableKind.CONTACT_F], contacts=contacts)
     contacts.rigid_contact_count.assign([2])
     contacts.rigid_contact_shape0.assign([0, 0])
     contacts.rigid_contact_shape1.assign([1, 1])
     contacts.rigid_contact_point0.assign([[0, 0, 0], [1, 0, 0]])
     contacts.rigid_contact_point1.assign([[0, 0, -0.1], [1, 0, 0.1]])
     contacts.rigid_contact_normal.assign([[0, 0, 1], [0, 0, 1]])
-    contacts.force.assign([[0, 0, -12, 0, 0, 0], [0, 0, 0, 0, 0, 0]])
+    observables.contact_f.assign([[0, 0, -12, 0, 0, 0], [0, 0, 0, 0, 0, 0]])
     app = _app(backend)
     webgpu = backend == ke.render.BackendType.WEBGPU
     visualizer = NewtonVisualizer(app, allow_cuda_readback=webgpu)
@@ -61,9 +63,11 @@ def test_contact_geometry_force_and_off(device, backend):
             source, "contact_data", side_effect=AssertionError("OFF query")
         ):
             visualizer.log_state(state)
-            visualizer.log_contacts(contacts, state)
+            visualizer.log_contacts(contacts, state, observables=observables)
             app.draw_frame()
         assert source._contact_buffers is None
+        with pytest.raises(ValueError, match="contact buffer"):
+            visualizer.log_contacts(newton.Contacts(2, 0, device=device), state, observables=observables)
         if webgpu:
             inspector.set_dynamic_visible(True)
         inspector.set_contacts_visible(True)
@@ -91,20 +95,19 @@ def test_contact_geometry_force_and_off(device, backend):
 
         # Legacy flags change visibility only when explicitly toggled.
         visualizer.show_contacts = True
-        visualizer.log_contacts(contacts, state)
+        visualizer.log_contacts(contacts, state, observables=observables)
         assert inspector.contacts_visible
         inspector.set_contacts_visible(False)
-        visualizer.log_contacts(contacts, state)
+        visualizer.log_contacts(contacts, state, observables=observables)
         assert not inspector.contacts_visible
         inspector.set_contacts_visible(True)
         visualizer.show_contacts = False
-        visualizer.log_contacts(contacts, state)
+        visualizer.log_contacts(contacts, state, observables=observables)
         assert not inspector.contacts_visible
         inspector.set_contacts_visible(True)
         app.draw_frame()
 
         # Missing forces must not turn all candidates into an 'unloaded' display.
-        contacts.force = None
         visualizer.log_state(state)
         visualizer.log_contacts(contacts, state)
         app.draw_frame()
@@ -146,7 +149,7 @@ def test_mujoco_contact_force_and_lazy_update(device):
         inspector = app.physics_inspector
         source = inspector.source
         with patch.object(
-            solver, "update_contacts", side_effect=AssertionError("OFF solver query")
+            solver, "_populate_contact_observables", side_effect=AssertionError("OFF solver query")
         ):
             visualizer.log_state(state)
             visualizer.log_mujoco_contacts(solver, state)
@@ -167,10 +170,39 @@ def test_mujoco_contact_force_and_lazy_update(device):
         assert inspector.contacts_visible
         app.draw_frame()
         buffers = source._contact_buffers
-        visualizer.log_state(state)
+        fallback = source._solver_observables
+        contacts = newton.Contacts(solver.get_max_contact_count(), 0, device=device)
+        report = solver.observables([solver.ObservableKind.CONTACT_F], contacts=contacts)
+        solver.step(state, next_state, control, contacts, 1 / 120, observables=report)
+        with patch.object(solver, "_populate_contact_observables", side_effect=AssertionError("Duplicate export")):
+            visualizer.log_state(next_state)
+            visualizer.log_contacts(contacts, state, observables=report)
+            app.draw_frame()
+        assert source._contact_buffers is buffers
+        visualizer.log_state(next_state)
         visualizer.log_mujoco_contacts(solver, state)
+        assert source._solver_observables is fallback
         app.draw_frame()
         assert source._contact_buffers is buffers
+
+        # A sensor can reserve more collision slots than the lazy viewer export.
+        larger = newton.Contacts(2 * contacts.rigid_contact_max, 0, device=device)
+        report = solver.observables([solver.ObservableKind.CONTACT_F], contacts=larger)
+        solver.step(next_state, state, control, larger, 1 / 120, observables=report)
+        for step in range(2):
+            visualizer.log_contacts(larger, next_state, observables=report)
+            sensor_rows, _ = source.contact_data(velocities=True)
+            expected = torch.as_tensor(sensor_rows).clone()
+            assert len(expected) > 0
+            visualizer.log_mujoco_contacts(solver, next_state)
+            fallback_rows, _ = source.contact_data(velocities=True)
+            torch.testing.assert_close(torch.as_tensor(fallback_rows), expected)
+            if step == 0:
+                views = source._contact_views[contacts.rigid_contact_max]
+                assert views[1].ptr == source._contact_buffers[1].ptr
+                assert views[2].ptr == source._contact_buffers[2].ptr
+            else:
+                assert source._contact_views[contacts.rigid_contact_max] is views
     finally:
         visualizer.release()
         app.close()

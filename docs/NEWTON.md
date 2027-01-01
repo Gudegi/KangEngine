@@ -111,9 +111,12 @@ the solver's Warp stream. Use one visualizer per App.
 
 Both classes support the viewport eye menu for colliders, centers of mass,
 body/joint axes, and contacts.
-After `log_state()`, call `log_contacts(contacts, state)` or
-`log_mujoco_contacts(solver, state)` to display contacts. Forces and estimated
-contact states require solver-provided forces; otherwise only normals are shown.
+After `log_state()`, call `log_mujoco_contacts(solver, state)` to display
+MuJoCo contacts and forces on demand. For Newton collision buffers, use
+`log_contacts(contacts, state)` to show normals. To show forces and estimated
+contact states, request `solver.ObservableKind.CONTACT_F` and pass the same
+contact buffer and solver outputs to `log_contacts(contacts, state, observables=observables)`.
+Use the state in which the contact points were computed.
 
 ## Examples
 

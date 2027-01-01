@@ -70,7 +70,7 @@ def main():
     )
 
     builder = newton.ModelBuilder()
-    builder.replicate(articulation, world_count=args.worlds)
+    builder.replicate(articulation, copy_count=args.worlds)
     builder.add_ground_plane()
 
     model = builder.finalize()

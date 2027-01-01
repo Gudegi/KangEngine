@@ -291,21 +291,15 @@ class NewtonSceneRuntime:
 
     def _inspection_contacts(self, velocities):
         """Return CPU contact rows only while the editor overlay is visible."""
-        from .inspection import _write_contact_rows
+        from .inspection import _allocate_contact_buffers, _write_contact_rows
 
-        _, wp = load_newton()
         contacts = self.contacts
         count = min(
             int(to_numpy(contacts.rigid_contact_count, name="count")[0]),
             contacts.rigid_contact_max,
         )
         if self._contact_buffers is None:
-            capacity = contacts.rigid_contact_max
-            self._contact_buffers = (
-                wp.empty((capacity, 13), dtype=float, device="cpu"),
-                wp.empty(capacity, dtype=wp.vec3, device="cpu"),
-                wp.empty(capacity, dtype=float, device="cpu"),
-            )
+            self._contact_buffers = _allocate_contact_buffers(contacts.rigid_contact_max, "cpu")
         if count:
             _write_contact_rows(
                 self.model, self.state, contacts, count, self._contact_buffers, velocities

@@ -159,32 +159,36 @@ def _pack_contacts(
     output[idx, 9] = distances[idx]
 
 
+def _allocate_contact_buffers(capacity, device):
+    return (
+        wp.empty((capacity, 13), dtype=float, device=device),
+        wp.empty(capacity, dtype=wp.vec3, device=device),
+        wp.empty(capacity, dtype=float, device=device),
+    )
+
+
 def _write_contact_rows(
-    model, state, contacts, count, buffers, velocities, *, visualizer=None, inputs=None
+    model, state, contacts, count, buffers, velocities, *, visualizer=None, forces=None
 ):
     """Pack world-space contact rows on the caller's device and stream."""
     output, points, distances = buffers
-    if inputs is None:
-        newton.eval_rigid_contact_kinematics(
-            model,
-            state,
-            contacts,
-            out_point0_world=points,
-            out_distance=distances,
-        )
-        inputs = (
+    newton.eval_rigid_contact_kinematics(
+        model,
+        state,
+        contacts,
+        out_point0_world=points,
+        out_distance=distances,
+    )
+    wp.launch(
+        _pack_contacts,
+        dim=count,
+        inputs=[
             contacts.rigid_contact_shape0,
             contacts.rigid_contact_shape1,
             points,
             distances,
             contacts.rigid_contact_normal,
-            contacts.force,
-        )
-    wp.launch(
-        _pack_contacts,
-        dim=count,
-        inputs=[
-            *inputs,
+            forces,
             model.shape_body,
             model.shape_world,
             state.body_q,
@@ -236,15 +240,11 @@ class NewtonInspectionSource:
         self._pick_buffers = {}
         self._frames = None
         self._contact_input = None
+        self._contact_forces = None
         self._contact_state = None
         self._contact_frame = -1
         self._contact_solver = None
-        self._contact_buffers = None
-        self._contact_cache = None
-        self._contact_mapping = None
-        self._solver_contacts = None
-        self._cpu_contact_buffers = None
-        self.contacts_truncated = False
+        self.clear_contact_cache()
 
     @property
     def valid(self):
@@ -266,6 +266,12 @@ class NewtonInspectionSource:
         if key not in self._references:
             self._references[key] = _BodyReference(self, *key)
         return self._references[key]
+
+    def clear_shape_cache(self):
+        self._shapes = None
+        self._shape_bodies = None
+        self._pick_buffers.clear()
+        self._display_body_ids.clear()
 
     def _snapshot_shapes(self):
         self._shape_bodies = self.model.shape_body.numpy()
@@ -494,6 +500,14 @@ class NewtonInspectionSource:
                         ("shape_world", int),
                     )
                 ]
+                # Variant masks must follow the same filtered rows as the geometry.
+                if self.model._has_variant_rows:
+                    for field in (self.model._shape_variant_row, self.model._shape_variant_shape):
+                        arrays.append(wp.array(
+                            field.numpy()[shape_ids], dtype=field.dtype, device=self.model.device
+                        ))
+                else:
+                    arrays.extend((None, None))
             self._pick_buffers[key] = shape_ids, arrays
         shape_ids, arrays = self._pick_buffers[key]
         if not shape_ids:
@@ -526,6 +540,7 @@ class NewtonInspectionSource:
                     arrays[5],
                     visualizer.world_offsets,
                     visualizer._visible_worlds_mask,
+                    *arrays[6:],
                 ],
             )
             idx = int(hit.numpy()[0])
@@ -616,18 +631,15 @@ class NewtonInspectionSource:
 
     @property
     def supports_contact_forces(self):
-        return self._contact_solver is not None or (
-            self._contact_input is not None and self._contact_input.force is not None
-        )
+        return self._contact_solver is not None or self._contact_forces is not None
 
     @property
     def contact_revision(self):
         return self.pose_revision, self._contact_frame
 
-    def set_contacts(self, contacts, state, *, solver=None):
-        if contacts is not self._contact_input or solver is not self._contact_solver:
-            self.clear_contact_cache()
+    def set_contacts(self, contacts, state, *, solver=None, forces=None):
         self._contact_input = contacts
+        self._contact_forces = forces
         self._contact_solver = solver
         self._contact_state = state
         self._contact_frame = self._visualizer()._frame_version
@@ -643,50 +655,12 @@ class NewtonInspectionSource:
 
     def clear_contact_cache(self):
         self._contact_buffers = None
+        self._contact_views = None
+        self._contact_rows = None
         self._contact_cache = None
-        self._contact_mapping = None
-        self._solver_contacts = None
-        self._cpu_contact_buffers = None
+        self._solver_observables = None
+        self._export_solver = None
         self.contacts_truncated = False
-
-    def _cpu_mujoco_contacts(self):
-        import mujoco
-
-        solver = self._contact_solver
-        data = solver.mj_data
-        count = int(data.ncon)
-        if self._contact_mapping is None:
-            self._contact_mapping = solver.mjc_geom_to_newton_shape.numpy().reshape(-1)
-        shape_ids = self._contact_mapping[np.asarray(data.contact.geom[:count])]
-        normals = np.asarray(data.contact.frame[:count, :3], np.float32)
-        if (
-            self._cpu_contact_buffers is None
-            or len(self._cpu_contact_buffers[0]) < count
-        ):
-            capacity = max(1, count)
-            self._cpu_contact_buffers = tuple(
-                wp.empty(capacity, dtype=dtype, device="cpu")
-                for dtype in (int, int, wp.vec3, float, wp.vec3, wp.spatial_vector)
-            )
-        buffers = self._cpu_contact_buffers
-        for buffer, values in zip(
-            buffers[:5],
-            (
-                shape_ids[:, 0],
-                shape_ids[:, 1],
-                data.contact.pos[:count],
-                data.contact.dist[:count],
-                normals,
-            ),
-        ):
-            buffer.numpy()[:count] = values
-        force = buffers[5].numpy()[:count]
-        force.fill(0)
-        local = np.empty(6)
-        for idx in range(count):
-            mujoco.mj_contactForce(solver.mj_model, data, idx, local)
-            force[idx, :3] = -normals[idx] * local[0]
-        return count, buffers
 
     def contact_data(self, *, velocities: bool):
         visualizer = self._visualizer()
@@ -701,57 +675,60 @@ class NewtonInspectionSource:
                 current.wait_stream(wp.stream_to_torch(visualizer._inspection_stream))
             return self._contact_cache[1], 0.0
         solver = self._contact_solver
-        cpu_mujoco = solver is not None and solver.use_mujoco_cpu
         stream = visualizer._inspection_stream
         if stream is not None:
             current = torch.cuda.current_stream(wp.device_to_torch(self.model.device))
-            wp.stream_to_torch(stream).wait_stream(current)
+            inspection_stream = wp.stream_to_torch(stream)
+            inspection_stream.wait_stream(current)
         with wp.ScopedDevice(self.model.device), wp.ScopedStream(stream):
-            if cpu_mujoco:
-                count, inputs = self._cpu_mujoco_contacts()
-                capacity = max(1, count)
-            else:
-                contacts = self._contact_input
-                if solver is not None:
-                    if self._solver_contacts is None:
-                        self._solver_contacts = newton.Contacts(
-                            solver.get_max_contact_count(),
-                            0,
-                            device=self.model.device,
-                            requested_attributes={"force"},
-                        )
-                    contacts = self._solver_contacts
-                    solver.update_contacts(contacts, self._contact_state)
-                capacity = contacts.rigid_contact_max
-                reported = int(contacts.rigid_contact_count.numpy()[0])
-                self.contacts_truncated = reported > capacity
-                count = min(reported, capacity)
-            if (
-                self._contact_buffers is None
-                or len(self._contact_buffers[0]) < capacity
-            ):
-                self._contact_buffers = (
-                    wp.empty((capacity, 13), dtype=float),
-                    wp.empty(capacity, dtype=wp.vec3),
-                    wp.empty(capacity, dtype=float),
-                )
-            output = self._contact_buffers[0]
+            contacts = self._contact_input
+            forces = self._contact_forces
+            if solver is not None:
+                # Decimated sensors alternate shared reports with on-demand solver exports.
+                if solver is not self._export_solver:
+                    contacts = newton.Contacts(
+                        solver.get_max_contact_count(), 0, device=self.model.device
+                    )
+                    self._solver_observables = solver.observables(
+                        [solver.ObservableKind.CONTACT_F], contacts=contacts
+                    )
+                    self._export_solver = solver
+                contacts = self._solver_observables.contacts
+                forces = self._solver_observables.contact_f
+                # Newton 1.9 update_contacts exports only geometry. Export both
+                # from the last step on demand, without changing the solver loop.
+                solver._populate_contact_observables(contacts, forces)
+            capacity = contacts.rigid_contact_max
+            reported = int(contacts.rigid_contact_count.numpy()[0])
+            self.contacts_truncated = reported > capacity
+            count = min(reported, capacity)
+            if self._contact_buffers is None or len(self._contact_buffers[0]) < capacity:
+                self._contact_buffers = _allocate_contact_buffers(capacity, self.model.device)
+                self._contact_views = {capacity: self._contact_buffers}
+                output = self._contact_buffers[0]
+                self._contact_rows = wp.to_torch(output) if stream is not None else output.numpy()
             if count:
+                # Newton requires the exact input capacity even when the backing storage is larger.
+                buffers = self._contact_views.get(capacity)
+                if buffers is None:
+                    output, points, distances = self._contact_buffers
+                    buffers = (output, points[:capacity], distances[:capacity])
+                    self._contact_views[capacity] = buffers
                 _write_contact_rows(
                     self.model,
                     self._contact_state,
-                    None if cpu_mujoco else contacts,
+                    contacts,
                     count,
-                    self._contact_buffers,
+                    buffers,
                     velocities,
                     visualizer=visualizer,
-                    inputs=inputs if cpu_mujoco else None,
+                    forces=forces,
                 )
             if stream is not None:
-                current.wait_stream(wp.stream_to_torch(stream))
-                result = wp.to_torch(output)[:count]
+                current.wait_stream(inspection_stream)
+                result = self._contact_rows[:count]
             else:
-                result = output.numpy()[:count].copy()
+                result = self._contact_rows[:count].copy()
         self._contact_cache = (key, result)
         return result, 0.0
 

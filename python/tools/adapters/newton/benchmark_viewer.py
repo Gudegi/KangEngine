@@ -58,7 +58,7 @@ def _build_model(world_count: int, device: str):
     world.add_shape_box(body, hx=0.5, hy=0.5, hz=0.5)
 
     builder = newton.ModelBuilder()
-    builder.replicate(world, world_count=world_count)
+    builder.replicate(world, copy_count=world_count)
     return builder.finalize(device=device)
 
 

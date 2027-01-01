@@ -80,7 +80,7 @@ class NewtonVisualizer(_ViewerBase):
         self._instances: dict[str, _InstanceBatch] = {}
         self._view_environments = {}
         self._isolate_worlds = False
-        self._shape_batch = None
+        self._transform_batch = None
         self._lines: dict[str, object] = {}
         self._points: dict[str, object] = {}
         self._dynamic_meshes: dict[str, _DynamicMeshBatch] = {}
@@ -105,7 +105,7 @@ class NewtonVisualizer(_ViewerBase):
         Enabling view_environments snapshots static shape membership once at setup.
         The order of model_shapes matches the original per-mesh transform rows.
         """
-        self._shape_batch = None
+        self._transform_batch = None
         self._isolate_worlds = False
         self._view_environments.clear()
         inspector = self.app.physics_inspector
@@ -195,23 +195,42 @@ class NewtonVisualizer(_ViewerBase):
 
         Call ``set_model`` first. Pass ``None`` to show all worlds.
         """
+        self._clear_shape_batches()
+        super().set_visible_worlds(worlds)
+        if self._isolate_worlds:
+            self._assign_view_environments()
+
+    def notify_model_changed(self, flags):
+        """Refresh render rows and picking after selecting Newton body variants."""
+        if self.model is None or not flags & _newton.ModelFlags.SHAPE_TYPE_AND_SOURCE:
+            return
+        self._clear_shape_batches()
+        super().notify_model_changed(flags)
+        if self._isolate_worlds:
+            self._assign_view_environments()
+        self._refresh_inspection()
+
+    def _clear_shape_batches(self):
         # Newton rebuilds its mesh groups and reuses names for different rows.
         for shapes in self._shape_instances.values():
             batch = self._instances.pop(shapes.name, None)
             if batch is not None:
                 batch.view.remove()
-        self._shape_batch = None
+        self._transform_batch = None
         self._view_environments.clear()
-        super().set_visible_worlds(worlds)
-        if self._isolate_worlds:
-            self._assign_view_environments()
+        self._selection_info = None
 
     def set_world_offsets(self, offset):
         result = super().set_world_offsets(offset)
         if self._drag is not None:
             self._drag.picking.world_offsets = self.world_offsets
             self._drag.picking.visible_worlds_mask = self._visible_worlds_mask
+        self._refresh_inspection()
+        return result
+
+    def _refresh_inspection(self):
         if self._inspection_source is not None:
+            self._inspection_source.clear_shape_cache()
             self._inspection_source.clear_pose_cache()
             self._inspection_source.clear_com_cache()
             self._inspection_source.clear_frame_cache()
@@ -220,7 +239,6 @@ class NewtonVisualizer(_ViewerBase):
             inspector = self.app.physics_inspector
             if inspector.source is self._inspection_source:
                 inspector.refresh()
-        return result
 
     def log_state(self, state):
         self._frame_version += 1
@@ -230,9 +248,9 @@ class NewtonVisualizer(_ViewerBase):
         if self._use_shape_batch:
             visibility = (self.show_visual, self.show_collision, self.show_static, self.show_ground,
                           self._layer_force_hidden())
-            if self._shape_batch is None or self._shape_batch.visibility != visibility:
-                self._shape_batch = ShapeBatch(self, visibility)
-            self._shape_batch.update(self, state, self._inspection_stream)
+            if self._transform_batch is None or self._transform_batch.visibility != visibility:
+                self._transform_batch = ShapeBatch(self, visibility)
+            self._transform_batch.update(self, state, self._inspection_stream)
             # Preserve Newton's other passes, including SDF, joints and particles.
             self._log_gaussian_shapes(state)
             self._log_non_shape_state(state)
@@ -693,9 +711,14 @@ class NewtonVisualizer(_ViewerBase):
 
         del name, value, clear, smoothing
 
-    def log_contacts(self, contacts, state):
-        """Supply rigid contacts to the eye menu; no device queries while hidden."""
-        self._inspection_source.set_contacts(contacts, state)
+    def log_contacts(self, contacts, state, *, observables=None):
+        """Supply contacts and optional CONTACT_F observables from the same step."""
+        forces = None
+        if observables is not None and observables.contact_f is not None:
+            if observables.model is not self.model or observables.contacts is not contacts:
+                raise ValueError("Contact forces must match the displayed model and contact buffer.")
+            forces = observables.contact_f
+        self._inspection_source.set_contacts(contacts, state, forces=forces)
         self._sync_contact_visibility()
 
     def _sync_contact_visibility(self):
@@ -748,10 +771,9 @@ class NewtonVisualizer(_ViewerBase):
                 return
 
         picking = self._drag.picking
-        body_idx = int(picking.pick_body.numpy()[0])
-        shape_idx = (
-            -1 if picking.min_index is None else int(picking.min_index.numpy()[0])
-        )
+        body_idx = picking.pick_body
+        # Newton exposes the picked body but keeps the hit shape in its raycast buffer.
+        shape_idx = int(picking._min_index.numpy()[0])
         if body_idx < 0:
             self._clear_selection()
         else:
@@ -806,14 +828,9 @@ class NewtonVisualizer(_ViewerBase):
             return
 
         picking = self._drag.picking
-        body_idx = int(picking.pick_body.numpy()[0])
-        if body_idx < 0:
-            self.log_lines(name, None, None, None)
-            return
-
-        pick_state = picking.pick_state.numpy()[0]
-        start = np.asarray(pick_state["picked_point_world"], dtype=np.float32)
-        end = np.asarray(pick_state["picking_target_world"], dtype=np.float32)
+        body_idx = picking.pick_body
+        start = np.asarray(picking.pick_point, dtype=np.float32)
+        end = np.asarray(picking.pick_target, dtype=np.float32)
 
         model = getattr(self, "model", None)
         if (

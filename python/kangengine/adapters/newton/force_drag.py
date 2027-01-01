@@ -32,4 +32,4 @@ class ForceDrag:
 
     def apply(self, state) -> None:
         # CUDA graph capture needs the kernel even when no body is picked.
-        self.picking._apply_picking_force(state)
+        self.picking.apply_force(state)

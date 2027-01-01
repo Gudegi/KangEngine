@@ -12,7 +12,7 @@ from rigid_scene_smoke import author as author_boxes
 from scene_physics_system_smoke import box as box_body, reject
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
-from kangengine_editor.scene.scene_editor_newton import make_newton_solver
+from kangengine_editor.scene.scene_editor_newton import NewtonPreview, make_newton_solver
 
 
 def author(app):
@@ -143,16 +143,14 @@ def check_custom_solver(app):
 def check_xpbd(app):
     robot = app.scene.get_prim_at_path("/Robot")
     box = app.scene.get_prim_at_path("/Group/Box")
-    runtime = ke.physics.create_scene_runtime(
-        app.scene.get_root_prim(), backend="newton", solver_factory=make_newton_solver
-    )
+    runtime = NewtonPreview(app.scene.get_root_prim(), dt=1 / 240)
     try:
+        assert not runtime.has_contact_forces
         check_state(runtime, robot, box)
         for _ in range(47):
             runtime.step()
         previous = runtime.get_state(robot)["dof_positions"][1]
-        runtime.step()
-        runtime.sync_after_simulation()
+        assert runtime.advance(1)
 
         # The rail slides along the base's local -Z axis.
         base = np.asarray(robot.get_child("base").compute_world_matrix())

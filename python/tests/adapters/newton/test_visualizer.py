@@ -57,6 +57,41 @@ def test_embedded_release_keeps_app_and_other_geometry_alive():
         app.close()
 
 
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+@pytest.mark.parametrize("backend", [ke.render.BackendType.OPENGL, ke.render.BackendType.WEBGPU])
+def test_body_variants_refresh_render_rows_and_picking(device, backend):
+    variants = []
+    for count in (1, 2):
+        part = newton.ModelBuilder()
+        body = part.add_body()
+        for i in range(count):
+            pose = wp.transform((float(i), 0.0, 0.0), wp.quat_identity())
+            part.add_shape_sphere(body, radius=0.2, xform=pose)
+        variants.append(part)
+    builder = newton.ModelBuilder()
+    builder.add_body_variants(builder.add_body(), variants)
+    model = builder.finalize(device=device)
+    state = model.state()
+    app = ke.App()
+    app.initialize(width=128, height=128, headless=True, graphics_backend_type=backend)
+    visualizer = NewtonVisualizer(app, allow_cuda_readback=True)
+    try:
+        visualizer.set_model(model, view_environments=True)
+        visualizer.show_visual = True
+        source = visualizer._inspection_source
+        for variant in (0, 1, 0):
+            flags = model.select_body_variants(wp.array([variant], dtype=int, device=device))
+            visualizer.notify_model_changed(flags)
+            visualizer.log_state(state)
+            app.draw_frame()
+            assert sum(batch.count for batch in visualizer._instances.values()) == 1 + variant
+            hit = source.pick((1.0, 0.0, 2.0), (0.0, 0.0, -1.0), 10.0, True, True)
+            assert (hit is not None) == bool(variant)
+    finally:
+        visualizer.release()
+        app.close()
+
+
 def test_standalone_viewer_owns_and_closes_app():
     viewer = NewtonViewer(
         width=128,
@@ -312,7 +347,7 @@ def test_cuda_shape_batch_updates_and_storage(backend, shared, monkeypatch):
     )
     builder = newton.ModelBuilder()
     # Each world contributes four transforms, including two sphere rows.
-    builder.replicate(world, world_count=512)
+    builder.replicate(world, copy_count=512)
     model = builder.finalize(device="cuda:0")
     state = model.state()
     app = ke.App()
@@ -344,7 +379,7 @@ def test_cuda_shape_batch_updates_and_storage(backend, shared, monkeypatch):
             capture()
         before = rgb.copy()
         assert np.all(depth[:, 32, 32] > 0.)
-        packed = visualizer._shape_batch
+        packed = visualizer._transform_batch
         output = packed.output
         if backend == ke.render.BackendType.OPENGL or shared:
             assert len(maps) == 1
@@ -394,7 +429,7 @@ def test_cuda_shape_batch_updates_and_storage(backend, shared, monkeypatch):
             state.body_q.assign(poses)
             capture()
         assert packed._producer.cuda_stream == default.cuda_stream
-        assert visualizer._shape_batch is packed and packed.output is output
+        assert visualizer._transform_batch is packed and packed.output is output
         if output is not None:
             assert output.transforms.data_ptr() == pointer
             torch.testing.assert_close(output.host, output.transforms.cpu(), atol=0., rtol=0.)
@@ -412,11 +447,11 @@ def test_cuda_shape_batch_updates_and_storage(backend, shared, monkeypatch):
         maps.clear()
         with patch.object(renderer_type, "map_renderable_cuda_transform_buffers", track_map):
             capture()
-            staged = visualizer._shape_batch.output
+            staged = visualizer._transform_batch.output
             assert not maps and staged.host.is_pinned()
             assert sorted(desc.count for desc in staged.descriptors) == [511, 511, 1022]
             capture()
-            assert visualizer._shape_batch.output is staged
+            assert visualizer._transform_batch.output is staged
 
         visualizer.set_visible_worlds([0])
         maps.clear()
@@ -424,7 +459,7 @@ def test_cuda_shape_batch_updates_and_storage(backend, shared, monkeypatch):
             capture()
         assert depth[0, 32, 32] > 0 and not depth[1].any()
         assert not maps
-        assert sorted(desc.count for desc in visualizer._shape_batch.output.descriptors) == [1, 1, 2]
+        assert sorted(desc.count for desc in visualizer._transform_batch.output.descriptors) == [1, 1, 2]
     finally:
         visualizer.release()
         app.close()
@@ -437,7 +472,7 @@ def test_inspector_world_offsets_and_visibility(device):
     world.add_shape_sphere(body, radius=0.2)
     world.add_shape_box(-1, hx=0.2, hy=0.3, hz=0.4)
     builder = newton.ModelBuilder()
-    builder.replicate(world, world_count=3)
+    builder.replicate(world, copy_count=3)
     model = builder.finalize(device=device)
     app = ke.App()
     app.initialize(

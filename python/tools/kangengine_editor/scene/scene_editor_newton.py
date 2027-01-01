@@ -14,9 +14,11 @@ def make_newton_solver(model):
 class NewtonPreview(NewtonSceneRuntime):
     """Apply editor drag forces at each tick and publish poses once per frame."""
 
+    # Preview steps request contact geometry only, without CONTACT_F observables.
+    has_contact_forces = False
+
     def __init__(self, root, dt):
         super().__init__(root, dt, "cpu", make_newton_solver)
-        self.has_contact_forces = self.contacts.force is not None
         self._drag = None
 
     def advance(self, steps):
