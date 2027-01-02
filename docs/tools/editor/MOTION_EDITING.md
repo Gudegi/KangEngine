@@ -92,13 +92,15 @@ skeleton. BVH exports contain motion and a skeleton only.
 
 ### Retarget a motion
 
-**Mixamo to KW5.** From the repository root, open your own Mixamo FBX with
+**Mixamo to KW5.** Open your own Mixamo FBX with
 the included **Angle** mapping. Replace `Capoeira.fbx` with your file path.
-Use an FBX with skin to see the character mesh.
+Use an FBX with skin to see the character mesh. The wheel includes the
+mapping under `kangengine/assets`.
 
 ```bash
-python python/tools/kangengine_editor --retarget angle --motion Capoeira.fbx \
-    --config assets/retarget/angle/pairs/mixamo_to_kw5_angle_retarget.json
+assets=$(python -c 'from importlib.resources import files; print(files("kangengine") / "assets")')
+python -m kangengine_editor --retarget angle --motion Capoeira.fbx \
+    --config "$assets/retarget/angle/pairs/mixamo_to_kw5_angle_retarget.json"
 ```
 
 ![Mixamo and KW5 in the mapping view with 17 of 17 target joints paired](../../images/editor/mixamo-mapping.png)
@@ -115,9 +117,9 @@ At frame 35, compare the bent knee and the raised foot. This clip has
 For a new mapping or a **Robot IK** solve, see [Motion Retargeting](../../animation/RETARGETING.md).
 
 ```bash
-python python/tools/kangengine_editor --edit walk.bvh
-python python/tools/kangengine_editor --retarget angle --motion walk.bvh --model target.bvh
-python python/tools/kangengine_editor --retarget ik --motion walk.fbx --config pair.json
+python -m kangengine_editor --edit walk.bvh
+python -m kangengine_editor --retarget angle --motion walk.bvh --model target.bvh
+python -m kangengine_editor --retarget ik --motion walk.fbx --config pair.json
 ```
 
 Choosing a tool pauses the previous preview. To return from retargeting,
@@ -132,11 +134,11 @@ Use `--studio` to open **Animation** with a Y-up floor and studio lighting.
 The editor starts maximized unless you specify `--width` or `--height`.
 
 ```bash
-python python/tools/kangengine_editor --studio
-python python/tools/kangengine_editor --studio --motion walk.bvh
-python python/tools/kangengine_editor --studio --articulation walk.npz --model robot.xml
-python python/tools/kangengine_editor --studio --motion walk.bvh --headless --screenshot preview.png
+python -m kangengine_editor --studio
+python -m kangengine_editor --studio --motion walk.bvh
+python -m kangengine_editor --studio --articulation walk.npz --model robot.xml
+python -m kangengine_editor --studio --motion walk.bvh --headless --screenshot preview.png
 ```
 
 The studio creates a new scene. To preview motion in an existing scene with
-its own up axis, use `python python/tools/kangengine_editor robot.kscene --workspace Animation`.
+its own up axis, use `python -m kangengine_editor robot.kscene --workspace Animation`.

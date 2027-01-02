@@ -84,6 +84,8 @@ independently of the viewer render rate.
 ## Offscreen recording
 
 `app.initialize(..., headless=True)` creates a renderer without a visible window.
+Native WebGPU can record without a display on a compatible adapter. OpenGL
+still requires a desktop session for its hidden window.
 `SimulationRunConfig(mode="headless_fast")` is a separate run policy: applying
 it with `app.configure_run()` makes video recording start raise `RuntimeError`;
 it does not remove the renderer or block explicit drawing. See

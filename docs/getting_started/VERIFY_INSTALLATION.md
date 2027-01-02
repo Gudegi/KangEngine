@@ -4,12 +4,12 @@ Run these checks in your KangEngine environment.
 
 ```bash
 python -c "from importlib.metadata import version; import kangengine as ke; print(version('kangengine'), ke.__file__, ke.scene.has_usd_support())"
-python -m pip check
+uv pip check
 ```
 
 **Expected output for the PyPI wheel**
 
-- Version `0.5.0`
+- The installed KangEngine version
 - Package path under `site-packages`
 - OpenUSD support `True` (optional in source builds)
 

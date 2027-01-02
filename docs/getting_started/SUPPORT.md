@@ -1,20 +1,54 @@
 # Platform and feature support
 
-- [0.5.0 installation](INSTALLATION.md) for the Python API and editor
-- [Source build](../advanced/BUILD_FROM_SOURCE.md) for unreleased versions and repository examples
+## Python wheel 0.5.1
 
-| Installation | Python | PhysX CPU / GPU | OpenUSD | OpenGL / WebGPU / OVRTX | Editor | Display |
-|---|---|---|---|---|---|---|
-| macOS 26+ arm64, wheel 0.5.0 | CPython 3.12 | Supported / unavailable | Included | Supported / supported with Metal / unavailable | Included | Desktop for OpenGL, optional for WebGPU |
-| Ubuntu 24.04 x86-64, wheel 0.5.0 | CPython 3.12 | Supported / experimental NVIDIA | Included | Supported / unverified / unverified | Included | Desktop for OpenGL |
-| macOS arm64, development source | 3.12 | Supported / unavailable | Optional | Supported / supported with Metal / unavailable | Source with USD for scene files | Desktop for OpenGL, optional for WebGPU |
-| Ubuntu 24.04 x86-64, development source | 3.12 | Supported / experimental NVIDIA | Optional | Supported / supported with Vulkan / optional NVIDIA | Unverified here | Desktop for OpenGL, optional for WebGPU |
-| Windows or other architectures | No matching wheel | Unverified | Unverified | Unverified | Unverified | Unverified |
+[Install KangEngine](INSTALLATION.md) with CPython 3.12. The Linux wheel
+requires an NVIDIA GPU even for CPU physics. Without one, use a
+[CPU source build](../advanced/BUILD_FROM_SOURCE.md).
 
-“Unverified” means no test result is available for that combination.
+| Feature | macOS 26+ on Apple Silicon | Ubuntu 24.04 x86-64 |
+| --- | --- | --- |
+| Runtime | arm64 | glibc 2.39+, NVIDIA driver 580+ for CUDA 13 |
+| CPU PhysX | Supported | Supported |
+| GPU PhysX | Unavailable | Supported on NVIDIA |
+| WebGPU (default) | Supported with Metal | Supported with Vulkan |
+| OpenGL 4.1 | Supported | Supported |
+| [OVRTX](../OVRTX.md) | Unavailable | Supported on RTX with separate setup |
+| OpenUSD | Included | Included |
+| Scene Editor | Included | Included |
 
-The Linux wheel requires glibc 2.39+, an NVIDIA GPU and driver 580+ for CUDA 13.
-The CUDA Toolkit is only needed to compile CUDA code.
+There are no wheels for Windows or other architectures. Source builds on
+those platforms are unverified.
+
+## Source build
+
+Follow [Build from Source](../advanced/BUILD_FROM_SOURCE.md) for the Python 3.12
+extension. Choose the CPU build for CPU-only simulation. The CUDA Toolkit
+is needed when compiling CUDA code.
+
+| Feature | macOS on Apple Silicon | Ubuntu 24.04 x86-64 |
+| --- | --- | --- |
+| CPU PhysX | Supported | Supported |
+| GPU PhysX | Unavailable | Supported with the NVIDIA CUDA build |
+| WebGPU (default) | Supported with Metal | Supported with Vulkan |
+| OpenGL 4.1 | Supported | Supported |
+| OVRTX | Unavailable | Supported on RTX with separate setup |
+| OpenUSD | Optional | Optional |
+| Scene Editor | Supported | Supported |
+
+Enable OpenUSD in source builds to open or export USD files in the editor.
+
+**Unverified** means no test result is available for that combination.
+**Unavailable** means the feature is not provided on that platform.
+
+## GPU features
+
+- **PhysX** supports CPU and CUDA simulation on Linux with the NVIDIA GPU
+  build. Create objects before initializing the GPU system and follow
+  the [buffer lifetime and synchronization rules](../advanced/PHYSX_GPU.md).
+- **OVRTX** supports scene rendering and simulation visualization on Linux
+  with an NVIDIA RTX GPU and the [OVRTX packages](../OVRTX.md).
+  For batched camera images, use native WebGPU or OpenGL.
 
 ## Display requirements
 

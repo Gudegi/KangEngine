@@ -55,8 +55,8 @@ Open a saved pair configuration to reuse a mapping, or choose a target to
 start a new one. You can also select the method at launch.
 
 ```bash
-python python/tools/kangengine_editor --retarget angle
-python python/tools/kangengine_editor --retarget ik
+python -m kangengine_editor --retarget angle
+python -m kangengine_editor --retarget ik
 ```
 
 Use `--motion` for the source clip and `--config` for an existing pair.

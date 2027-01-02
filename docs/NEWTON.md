@@ -13,6 +13,9 @@ an existing Newton simulation.
 uv pip install "kangengine[newton]"
 ```
 
+This installs Newton 1.9.0, MuJoCo 4.1.0 and MuJoCo Warp 4.1.0.
+The `mujoco-core[rendering]` package provides the `mujoco` Python module.
+
 From a source checkout, use `uv pip install -e "./python[newton]"` instead.
 
 ## Compare PhysX and Newton
@@ -108,6 +111,10 @@ finally:
 
 Keep the model and state alive until drawing finishes. On CUDA, log the state on
 the solver's Warp stream. Use one visualizer per App.
+
+If you switch body variants, pass the flags returned by `model.select_body_variants()`
+to `notify_model_changed(flags)` before the next `log_state()`. This updates
+the displayed shapes and mouse picking in both `NewtonViewer` and `NewtonVisualizer`.
 
 Both classes support the viewport eye menu for colliders, centers of mass,
 body/joint axes, and contacts.

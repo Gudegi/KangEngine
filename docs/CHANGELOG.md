@@ -1,5 +1,14 @@
 # Changelog
 
+## Release 0.5.1
+
+- The [Newton extra](NEWTON.md#install) now includes Newton 1.9.0, MuJoCo 4.1.0
+  and MuJoCo Warp 4.1.0.
+- The [Newton viewer](NEWTON.md#use-an-existing-app) now reads contact forces
+  from solver observables and refreshes shapes and picking after body variant changes.
+- The [scene format reference](scene_rendering/KSCENE.md) explains how to
+  write `.kscene` transforms and share geometry.
+
 ## Release 0.5.0
 
 **Editor and animation**

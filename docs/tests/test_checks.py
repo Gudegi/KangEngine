@@ -250,18 +250,24 @@ class SiteTest(unittest.TestCase):
     def test_sidebar_hierarchy(self):
         home = BeautifulSoup((HTML / "index.html").read_text(), "html.parser")
         tree = home.select_one(".sidebar-tree")
+        self.assertEqual(
+            [item.get_text(strip=True) for item in tree.select(".sidebar-group")],
+            ["Basics", "Joints", "Running simulations", "Sensors and terrain", "Namespaces", "Topics"],
+        )
         links = [link["href"] for link in tree.select("li > a")]
         self.assertCountEqual(
-            links, [f"{doc}.html" for doc in source_pages() - {"index"}]
+            links, [f"{doc}.html" for doc in source_pages() - {"index", "guide/utils/INDEX"}]
         )
 
         parents = {
             "guide/getting_started/VERIFY_INSTALLATION": "guide/getting_started/INSTALLATION",
             "guide/getting_started/HELLO_APP": "guide/getting_started/index",
             "guide/simulation/CONTACT_SENSORS": "guide/simulation/INDEX",
+            "guide/utils/BATCH_FSM": "guide/advanced/INDEX",
+            "guide/scene_rendering/KSCENE": "guide/scene_rendering/INDEX",
             "guide/tools/editor/TIMELINE": "guide/tools/SCENE_EDITOR",
             "guide/tools/EDITOR_PROJECT_DATA": "guide/tools/EDITOR_ADDONS",
-            "guide/KELAB_BENCHMARKS": "guide/KELAB",
+            "guide/KELAB": "guide/integrations/INDEX",
             "guide/integrations/mcp/REFERENCE": "guide/integrations/MCP",
             "api/simulation": "api/index",
         }
@@ -276,6 +282,10 @@ class SiteTest(unittest.TestCase):
     def test_quickstart_title_and_bookmark(self):
         path = "guide/getting_started/index.html"
         home = BeautifulSoup((HTML / "index.html").read_text(), "html.parser")
+        self.assertEqual(
+            [link.get_text(strip=True) for link in home.select(".home-links a")],
+            ["Installation", "Quickstart", "API Reference"],
+        )
         for area in (".sidebar-tree", ".home-links"):
             link = home.select_one(f'{area} a[href="{path}"]')
             self.assertEqual(link.get_text(strip=True), "Quickstart")

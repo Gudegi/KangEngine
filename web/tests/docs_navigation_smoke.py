@@ -18,7 +18,7 @@ SEARCH = {
     "FBX scale": "/FBX_SCALE.html",
     "reset position": "/RESET_POSITION.html",
     "export BVH": "#export-bvh",
-    "0.5.0": "/guide/CHANGELOG.html#release-0-5-0",
+    "0.5.1": "/guide/CHANGELOG.html#release-0-5-1",
     "install editor": "/guide/getting_started/INSTALLATION.html#install-the-editor",
     "move key": "/guide/tools/editor/TIMELINE.html#move-a-pose-key-and-reopen-the-project",
 }
@@ -390,7 +390,7 @@ def validate(page, output, site, root):
             hit.endswith(suffix)
             for hit in (
                 results[q][:1]
-                if q in {"0.5.0", "install editor", "move key"}
+                if q in {"0.5.1", "install editor", "move key"}
                 else results[q]
             )
         )

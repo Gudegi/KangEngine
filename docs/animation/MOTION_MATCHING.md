@@ -30,7 +30,7 @@ Use a repository checkout and an OpenGL desktop session.
 Install the motion-matching extra and run the gallery example.
 
 ```bash
-python -m pip install 'kangengine[motion-matching]'
+uv pip install 'kangengine[motion-matching]'
 python python/examples/animation/motion_matching_gallery.py
 ```
 

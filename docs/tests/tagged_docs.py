@@ -17,9 +17,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "web/scripts"))
 
-from docs_candidate import require_tagged_web, site_files  # noqa: E402
+from docs_candidate import published_editions, require_tagged_web, site_files  # noqa: E402
 from pack_docs import package_site  # noqa: E402
-from package_demo import GUIDE  # noqa: E402
+from package_demo import GUIDE, browser_guide  # noqa: E402
+from verify_site import verify  # noqa: E402
 
 
 def require_matching_source(source, installed, *, exclude=None):
@@ -120,12 +121,45 @@ def render(source, version, revision, output):
     }
 
 
-def package_tagged_site(source, revision, html, site):
-    if (html / GUIDE).is_file():
+def extract_tree(tree, destination, *paths):
+    with tempfile.TemporaryFile(dir=destination.parent) as archive:
+        subprocess.run(
+            ["git", "archive", tree, *paths], cwd=ROOT, stdout=archive, check=True
+        )
+        archive.seek(0)
+        with tarfile.open(fileobj=archive) as stream:
+            stream.extractall(destination, filter="data")
+
+
+def restore_demos(version, revision, site):
+    # Older WASM builds belong to their own tag. Never substitute the current build.
+    commit, manifest = published_editions()
+    if manifest["releases"].get(version) != revision:
+        raise ValueError(
+            f"Missing matching v{version} demos. Fetch gh-pages and the release tags "
+            f"or restore build/docs-releases/{version} from a verified build."
+        )
+    prefix = f"versions/{version}/demos/"
+    expected = {
+        path.removeprefix(prefix): digest
+        for path, digest in manifest["files"].items() if path.startswith(prefix)
+    }
+    extract_tree(f"{commit}:versions/{version}", site, "demos")
+    if not expected or site_files(site / "demos") != expected:
+        raise ValueError(f"Published demos differ from the v{version} manifest")
+
+
+def package_tagged_site(source, revision, html, site, *, archive_version=None):
+    if not (html / GUIDE).is_file():
+        html.rename(site)
+    elif archive_version:
+        html.rename(site)
+        restore_demos(archive_version, revision, site)
+        (site / GUIDE).write_text(browser_guide(site, physics=True))
+        verify(site)
+    else:
         require_tagged_web(revision)
         package_site(source, ROOT / "build/web", html, site)
-    else:
-        html.rename(site)
 
 
 def tag_revision(version):
@@ -140,7 +174,9 @@ def tag_revision(version):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version")
-    version = parser.parse_args().version
+    parser.add_argument("--archive", action="store_true", help="Reuse this release's published demos")
+    args = parser.parse_args()
+    version = args.version
     revision = tag_revision(version)
     output = ROOT / "build/docs-releases" / version
     output.parent.mkdir(exist_ok=True, parents=True)
@@ -151,7 +187,6 @@ def main():
 
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         stage = Path(temp)
-        archive = stage / "tag.tar"
         extras = subprocess.check_output(
             [
                 "git", "ls-tree", "--name-only", revision, "--",
@@ -160,26 +195,11 @@ def main():
             cwd=ROOT,
             text=True,
         ).splitlines()
-        subprocess.run(
-            [
-                "git",
-                "archive",
-                "--output",
-                str(archive),
-                revision,
-                "README.md",
-                "docs",
-                "python/pyproject.toml",
-                "python/kangengine",
-                "python/examples",
-                *extras,
-            ],
-            cwd=ROOT,
-            check=True,
-        )
         source = stage / "source"
-        with tarfile.open(archive) as stream:
-            stream.extractall(source, filter="data")
+        extract_tree(
+            revision, source, "README.md", "docs", "python/pyproject.toml",
+            "python/kangengine", "python/examples", *extras,
+        )
         # Use the tagged guide and its runner together when available.
         first_run = source / "docs/tests/first_run.py"
         if not first_run.is_file():
@@ -203,7 +223,9 @@ def main():
         site = candidate / "site"
         html = stage / "html"
         info = render(source, version, revision, html)
-        package_tagged_site(source, revision, html, site)
+        package_tagged_site(
+            source, revision, html, site, archive_version=version if args.archive else None
+        )
         info["files"] = site_files(site)
         info["first_run"] = True
         (candidate / "checks.json").write_text(json.dumps(info, indent=2) + "\n")

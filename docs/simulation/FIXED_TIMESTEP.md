@@ -58,8 +58,7 @@ pacer.wait(timing.fixed_dt)
 
 `HEADLESS_FAST` disables rendering and wall-clock synchronization. `PACED`
 waits only when an externally stepped simulation is ahead of wall time.
-See [Simulation Run Modes](RUN_MODES.md) for KELab defaults and rendering
-behavior.
+See [Simulation Run Modes](RUN_MODES.md) for rendering and playback policies.
 
 Advance `KangSimWorld` by the callback duration instead of hard-coding a
 physics substep count:
@@ -142,38 +141,3 @@ The default of eight is intended for interactive applications:
 
 For offline reinforcement learning or deterministic rollouts, do not schedule
 environment steps from wall time. Drive environment or world steps explicitly.
-
-## GPU stress test
-
-Build the CUDA-enabled Python module and run:
-
-```bash
-make build_python_cuda
-
-python/.venv/bin/python \
-  python/examples/smoke/sim/fixed_update_gpu_stress.py \
-  --num-envs 64 \
-  --frames 12 \
-  --stall-ms 200 \
-  --max-catch-up-steps 8
-```
-
-The test uses a PhysX GPU world and deliberately blocks `pre_render()` to model
-slow rendering. It verifies that per-frame updates never exceed the configured
-limit and that GPU simulation time equals the number of executed fixed
-updates.
-
-Measurements on an RTX 4090, with a 60 Hz fixed update and 120 Hz physics:
-
-| Render delay | Catch-up limit | Fixed updates | Dropped wall time | Simulated time |
-|---:|---:|---:|---:|---:|
-| 50 ms × 19 | 8 | 61 | 0.000 s | 1.017 s |
-| 200 ms × 11 | 4 | 44 | 1.500 s | 0.733 s |
-| 200 ms × 11 | 8 | 88 | ~0.8 s | 1.467 s |
-| 200 ms × 11 | 16 | 139 | 0.000 s | 2.317 s |
-
-With a 200 ms stall, limit 8 executed exactly eight fixed updates on every
-delayed frame. Limit 16 followed wall time but required 12–13 updates per
-frame. This supports keeping eight as the safe default while allowing
-applications to raise it when wall-time tracking matters more than
-responsiveness.

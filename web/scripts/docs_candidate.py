@@ -112,7 +112,15 @@ def check_release(folder):
     return revision
 
 
+def require_committed_docs(site):
+    # The checkout can be clean now even if the HTML was built before a commit.
+    home = (site / "index.html").read_text()
+    if re.search(r"\b[0-9a-f]{12,40} \+ local changes</div>", home):
+        raise ValueError(f"Uncommitted documentation in {site}. Rebuild from a clean checkout.")
+
+
 def copy_edition(source, target, prefix):
+    require_committed_docs(source)
     # Each edition retains its own search index, static assets and demo paths.
     shutil.copytree(source, target, ignore=shutil.ignore_patterns(".*", "*.bak"))
     sitemap = target / "sitemap.xml"
@@ -161,6 +169,31 @@ def existing_versions(site):
     return present
 
 
+def published_editions():
+    # Pin the manifest and any restored demos to the same Pages commit.
+    for ref in ("refs/remotes/origin/gh-pages", "refs/heads/gh-pages"):
+        commit = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", ref],
+            cwd=ROOT, text=True, stdout=subprocess.PIPE, check=False,
+        ).stdout.strip()
+        if commit:
+            manifest = subprocess.check_output(
+                ["git", "show", f"{commit}:{MANIFEST}"], cwd=ROOT
+            )
+            return commit, json.loads(manifest)
+    return None, {"releases": {}}
+
+
+def required_editions(stable):
+    _, published = published_editions()
+    versions = existing_versions(CURRENT) | existing_versions(PREVIOUS)
+    versions.update(published["releases"])
+    # Keep the first two published editions even on a single-branch clone.
+    if stable != "0.3.0":
+        versions.update(("0.3.0", "0.5.0"))
+    return versions | {stable}
+
+
 def preserve_archives(existing, available):
     missing = existing - available
     if missing:
@@ -184,10 +217,14 @@ def verify_for_publication(stable):
     info = verify_candidate(CURRENT)
     if info["stable"] != stable:
         raise ValueError(f"Expected stable {stable}, found {info['stable']}")
+    preserve_archives(required_editions(stable), set(info["releases"]))
+    require_committed_docs(CURRENT)
+    require_committed_docs(CURRENT / "dev")
     for name, revision in info["releases"].items():
         if check_release(BUILD / "docs-releases" / name) != revision:
             raise ValueError(f"Rebuild candidate for v{name}")
         folder = CURRENT / "versions" / name
+        require_committed_docs(folder)
         # An older stable root may only have a redirect to the development guide.
         if (folder / GUIDE).is_file():
             verify(folder)
@@ -229,8 +266,7 @@ def assemble(stable, *, update=False):
         for folder in (BUILD / "docs-releases").iterdir()
         if folder.is_dir() and (folder / "checks.json").is_file()
     }
-    previous = existing_versions(CURRENT) | existing_versions(PREVIOUS)
-    preserve_archives(previous | {stable}, set(releases))
+    preserve_archives(required_editions(stable), set(releases))
     revisions = {name: check_release(folder) for name, folder in releases.items()}
     development = BUILD / "docs"
     info = json.loads((ROOT / "docs/sphinx/_build/build-info.json").read_text())

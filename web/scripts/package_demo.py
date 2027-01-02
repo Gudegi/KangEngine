@@ -92,6 +92,19 @@ def _write_manifest(demo: Path):
     print(demo)
 
 
+def browser_guide(docs_html: Path, *, physics: bool) -> str:
+    # Plain Sphinx builds have no demo files. Reveal only bundled viewers.
+    guide = (docs_html / GUIDE).read_text()
+    for name in (("scene", "physics") if physics else ("scene",)):
+        section = f'<div id="kang-{name}-section" hidden>'
+        if section not in guide:
+            raise ValueError(
+                f"Rebuild the browser guide before packaging the {name} demo"
+            )
+        guide = guide.replace(section, f'<div id="kang-{name}-section">')
+    return guide
+
+
 def package(
     build: Path,
     clip: Path | None,
@@ -116,16 +129,7 @@ def package(
             raise ValueError("--docs-html requires a recording")
         if not (docs_html / "index.html").is_file():
             raise FileNotFoundError(docs_html / "index.html")
-        # Plain Sphinx builds have no demo files. Reveal only bundled viewers.
-        guide = (docs_html / GUIDE).read_text()
-        sections = ("scene", "physics") if physics_build is not None else ("scene",)
-        for name in sections:
-            section = f'<div id="kang-{name}-section" hidden>'
-            if section not in guide:
-                raise ValueError(
-                    f"Rebuild the browser guide before packaging the {name} demo"
-                )
-            guide = guide.replace(section, f'<div id="kang-{name}-section">')
+        guide = browser_guide(docs_html, physics=physics_build is not None)
 
     examples = docs_html / "examples/index.html" if docs_html else None
     gallery = bool(

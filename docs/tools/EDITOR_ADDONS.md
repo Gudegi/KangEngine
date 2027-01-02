@@ -5,6 +5,41 @@
 Build a Python panel for the [Scene Editor](SCENE_EDITOR.md) that displays
 the current frame, then add motion data, tools, or a workspace.
 
+## Use editor add-ons
+
+Open **Settings → Add-ons** to manage extra panels and workspaces. Only
+enable add-ons you trust. They run with your permissions. Opening a project
+never enables an add-on.
+
+### Add a folder or install a package
+
+- **Folder** — Choose **Add Folder** and select the project folder that
+  contains `addon.py` or `pyproject.toml`. Registration reads the folder
+  without running the code. Install any dependencies in the editor's Python
+  environment. You can keep the add-on itself in its folder.
+- **Wheel** — In the same Python environment as the editor, run
+  `uv pip install path/to/addon.whl`. Check the package name,
+  version and location in **Settings → Add-ons**.
+
+Review the source path, check **Enable on next start** and restart the
+editor. Select the new workspace at the top of the window or open its
+panels from **View**. In a narrow KE window, open the workspace selector
+to see all workspaces. Other themes may show **More**.
+
+To enable an add-on for one session, pass `--enable-addon ID` when
+starting the editor. Repeat the option for each additional add-on.
+
+### Disable or remove an add-on
+
+Uncheck **Enable on next start** and restart the editor. **Open Folder**
+shows the source files. **Remove** forgets a registered folder and its
+permission without deleting files or interrupting the current session.
+Use **Forget source** for a missing local file.
+
+If two sources use the same ID, remove the duplicate and enable the one
+you want. Registering the same folder as an editable installation keeps
+its enabled setting.
+
 ## Build a timeline monitor
 
 Save this module as `monitor/addon.py`. Choose **Settings → Add-ons →
@@ -55,7 +90,7 @@ monitor = "monitor"
 From that folder, install the project and open **Review**.
 
 ```bash
-python -m pip install -e .
+uv pip install -e .
 python -m kangengine_editor --enable-addon monitor --workspace Review
 ```
 

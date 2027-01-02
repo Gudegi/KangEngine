@@ -3,7 +3,8 @@
 <div id="ke-gallery" class="{{ 'ke-home' if home else 'ke-catalog' if catalog else 'ke-inline' }}"
      data-root="{{ pathto('index') }}">
   {% if catalog %}
-  <p>Run examples in a WebGPU browser or select <strong>View code</strong> for the Python source.</p>
+  <p>Run examples in a WebGPU browser or select <strong>View code</strong> for the Python source.
+    If a preview stays blank, see <a href="{{ pathto('guide/troubleshooting/BROWSER_DEMO') }}">Browser demo does not start</a>.</p>
   {% endif %}
   <div class="ke-cards">
     {% for key, demo in cards %}

@@ -15,32 +15,19 @@ Built for robot learning, motion workflows, and interactive visualization.
 
 ![Parallel robotics simulation in KELab](docs/images/KELAB/demo2.png)
 
-| Task | Framework | Environments | Environment Step FPS | Step + Inference FPS | Step + Inference + Train FPS |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Cartpole | KELab (KangEngine) | 4096 | 1,153,317 | 914,046 | 527,070 |
-| Cartpole | IsaacLab v2.3.2 (local) | 4096 | 978,112 | 794,296 | 491,239 |
-| G1 Rough | KELab (KangEngine) | 4096 | 104,009 | 95,889 | 84,954 |
-| G1 Rough | IsaacLab v2.3.2 (local) | 4096 | 85,039 | 85,122 | 76,552 |
-
-GPU-parallel simulation and training performance benchmarks.<br>
-Headless, RTX 4090 + i7-13700K; FPS counts environment control steps.
-Single runs with differing software stacks and simulation implementations.
-[Benchmark details](https://gudegi.github.io/KangEngine/guide/KELAB_BENCHMARKS.html).
-
 ## Overview
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture/overview-readme-dark.svg">
-  <img src="docs/images/architecture/overview-readme-light.svg" alt="KELab, motion tools, custom apps, and AI clients via MCP use KangEngine. Assets, animation, and simulation share scene resources, viewers, integrations, and rendering.">
+  <img src="docs/images/architecture/overview-readme-light.svg" alt="KELab, Scene Editor, custom apps, and AI clients via MCP use KangEngine. Assets, animation, and simulation share scene resources, viewers, integrations, and rendering.">
 </picture>
 
 ## Features
 
 - **GPU-parallel simulation:** PhysX rigid bodies and articulated robots across
   thousands of environments on Linux/NVIDIA.
-- **Robot learning:** Train policies with [KELab](https://gudegi.github.io/KangEngine/guide/KELAB.html),
-  a reinforcement-learning framework built on KangEngine with RL-Games and RSL-RL
-  support, or use KangEngine as a simulation backend for
+- **Robot learning:** Train and evaluate policies with [KELab](https://gudegi.github.io/KELab/)
+  or use KangEngine as a simulation backend for
   [MimicKit](https://gudegi.github.io/KangEngine/guide/MIMICKIT.html).
 - **Character motion:** BVH/FBX motion visualization, SMPL/AMASS workflows,
   skeletal animation, and retargeting.
@@ -51,14 +38,18 @@ Single runs with differing software stacks and simulation implementations.
 
 - Python 3.12
 - macOS 26+ (Apple Silicon)
-- Ubuntu 24.04 (x86-64, NVIDIA GPU, driver 580+)
+- Ubuntu 24.04 x86-64 wheel requires an NVIDIA GPU and driver 580+.
+  Without NVIDIA, use a [CPU source build](docs/advanced/BUILD_FROM_SOURCE.md).
+- [GPU PhysX](docs/advanced/PHYSX_GPU.md) runs on Linux with NVIDIA CUDA.
 - **Graphics:** WebGPU (default), OpenGL
 
-If your version is missing from [PyPI](https://pypi.org/project/kangengine/#files),
+[Install uv](https://docs.astral.sh/uv/getting-started/installation/) and run this command
+in a Python 3.12 virtual environment. If
+[PyPI](https://pypi.org/project/kangengine/#files) has no wheel for your platform,
 [install from source](docs/getting_started/INSTALLATION.md#development-installation).
 
 ```bash
-python -m pip install kangengine==0.5.0
+uv pip install kangengine
 ```
 
 Save as `hello_app.py` and run `python hello_app.py` to see an orange cube.
@@ -96,7 +87,7 @@ See [Hello App](https://gudegi.github.io/KangEngine/guide/getting_started/HELLO_
 | Drop a ball with physics | [First Simulation](https://gudegi.github.io/KangEngine/guide/getting_started/FIRST_SIMULATION.html) |
 | Load and simulate articulated robots | [Articulation](https://gudegi.github.io/KangEngine/guide/simulation/ARTICULATION.html) |
 | Load and play character motion | [Load Motion](https://gudegi.github.io/KangEngine/guide/animation/LOAD_MOTION.html) |
-| Train RL policies with KELab | [KELab](https://gudegi.github.io/KangEngine/guide/KELAB.html) / [Benchmarks](https://gudegi.github.io/KangEngine/guide/KELAB_BENCHMARKS.html) |
+| Train robot policies with KELab | [KELab documentation](https://gudegi.github.io/KELab/) |
 | Train RL policies with Mimickit  | [MimicKit](https://gudegi.github.io/KangEngine/guide/MIMICKIT.html) |
 | Visualize Newton simulations | [Newton integration](https://gudegi.github.io/KangEngine/guide/NEWTON.html) |
 

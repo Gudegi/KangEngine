@@ -4,31 +4,34 @@
 
 - Python 3.12
 - macOS 26+ (Apple Silicon)
-- Ubuntu 24.04 (x86-64, NVIDIA GPU, driver 580+)
-- **Graphics:** WebGPU (default), OpenGL
+- Ubuntu 24.04 x86-64 wheel requires an NVIDIA GPU and driver 580+.
+  For Linux without NVIDIA, use a [CPU source build](../advanced/BUILD_FROM_SOURCE.md).
+- WebGPU (default) or OpenGL
 
 [Platform support](SUPPORT.md)
 
 ## Install from PyPI
 
-If your version is missing from [PyPI](https://pypi.org/project/kangengine/#files),
+[Install uv](https://docs.astral.sh/uv/getting-started/installation/) and activate a Python 3.12
+virtual environment. If
+[PyPI](https://pypi.org/project/kangengine/#files) has no wheel for your platform,
 [install from source](#development-installation).
 
 <details>
 <summary>Create a virtual environment (optional)</summary>
 
 ```bash
-python3.12 -m venv venv
+uv venv --python 3.12 venv
 source venv/bin/activate
 ```
 
 </details>
 
 ```bash
-python -m pip install kangengine==0.5.0
+uv pip install kangengine
 ```
 
-The wheel includes OpenUSD and the sample assets. On Linux, pip also
+The wheel includes OpenUSD and the sample assets. On Linux, uv also
 installs the CUDA runtime and PhysX GPU dependencies.
 
 ## Verify installation
@@ -41,7 +44,7 @@ Expect `USD: True`. [Run Hello App](HELLO_APP.md) or [troubleshoot installation]
 
 ## Install the editor
 
-The 0.5.0 wheel includes the [Scene Editor](../tools/SCENE_EDITOR.md).
+The wheel includes the [Scene Editor](../tools/SCENE_EDITOR.md).
 Run `python -m kangengine_editor` in a desktop session.
 From a source checkout, run `python python/tools/kangengine_editor` instead.
 
@@ -49,4 +52,4 @@ From a source checkout, run `python python/tools/kangengine_editor` instead.
 
 Use the [build guide](../advanced/BUILD_FROM_SOURCE.md) in a separate
 environment. Run `python/examples/` and `python/tools/` from
-the same checkout. KELab training requires the KELab repository.
+the same checkout.

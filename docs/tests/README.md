@@ -21,9 +21,9 @@ gallery comparison and browser checks. Once the stable release is selected,
 | `make docs_first_run` | Orange cube, hierarchy PNG, collision and reset | Active desktop with WebGPU or OpenGL |
 | `make docs_editor` | Starter projects, key edits, project reload, curves, rendering, BVH playback and optional Mixamo to KW5 export | Windowless WebGPU and editor dependencies |
 | `make docs_navigation` | Mobile keyboard focus, sidebar state across visits and browser history, short viewports, 13 searches, six responsive pages, copy, eight home examples, reset table and WebGPU fallback | Packaged site and WebGPU Chrome |
-| `make docs_candidate DOCS_STABLE=0.3.0` | Assemble verified releases and development docs in `build/docs-candidate` | Tagged build below and packaged site |
+| `make docs_candidate DOCS_STABLE=0.5.1` | Assemble verified releases and development docs in `build/docs-candidate` | Tagged build below and packaged site |
 | `make docs_editions` | Version switching, 26 legacy bookmarks, permalinks, missing destinations, search and packaged viewers | Local candidate and WebGPU Chrome |
-| `make docs_release VERSION=0.5.0` | Build and verify a local release candidate from published wheels | Clean release tag, local `v0.3.0` tag, Python build, active desktop and WebGPU Chrome |
+| `make docs_release VERSION=0.5.1` | Build and verify a local release candidate from published wheels | Clean release tag, archived tags and Pages history, Python build, active desktop and WebGPU Chrome |
 | `make docs_update` | Apply documentation fixes to stable and development, keeping tag archives intact | Existing candidate, matching release sources and demo files |
 | `make deploy_docs` | Assemble and verify the current stable release, archives and development preview | Packaged site, verified release and WebGPU Chrome |
 | `make docs_published` | Compare the published manifest and key files with the local candidate, then repeat browser checks over HTTPS | Same local candidate, published site and WebGPU Chrome |
@@ -135,17 +135,29 @@ to test the Linux wheel with CUDA.
 ## Prepare a release
 
 After publishing the wheel, run this from the clean release tag with an
-active desktop and the `v0.3.0` tag available locally.
+active desktop. Fetch the release tags and the latest Pages branch first,
+especially in a new checkout.
 
 ```bash
-make docs_release VERSION=0.5.0
+git fetch origin --tags gh-pages:refs/remotes/origin/gh-pages
+make docs_release VERSION=0.5.1
 ```
 
 The target runs `make validate_web` unless the tested revision and demo
 hashes still match. It uses isolated Python 3.12 environments for the
-published wheels and each tag's documentation dependencies. It builds
-the 0.3.0 archive if missing and preserves verified editions in
-`build/docs-releases/`.
+published wheels and each tag's documentation dependencies.
+
+Verified guides in `build/docs-releases/` are reused. Missing archives are
+rebuilt from their tags and wheels. For releases with browser demos, the
+builder reads the matching files from `versions/<version>/demos/` on
+`origin/gh-pages` (or local `gh-pages`) and checks them against
+`editions.json`. If the branch or files are missing, fetch the branch or
+restore the verified release directory before retrying.
+
+Use `make docs` for a local preview. The version menu marks builds from
+uncommitted sources with `+ local changes`. Rebuild from a clean checkout
+before preparing a Pages candidate. This applies to the stable root,
+development edition and archived guides.
 
 For documentation-only fixes, run `make docs_update` without changing the
 version. It reuses the built demos and skips wheel installation and browser

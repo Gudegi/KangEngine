@@ -113,58 +113,9 @@ settings.
 
 ## KELab
 
-KELab owns simulation stepping through `env.step()` and applies the selected
-run policy to its viewer. Its viewer calls `SimulationPacer` for paced playback;
-do not add another pacer around `env.step()`.
-
-### Defaults and environment stepping
-
-`DirectRLEnv` chooses a mode from Gym's `render_mode` when no explicit
-`run_config` is supplied:
-
-```text
-render_mode=None          -> HEADLESS_FAST
-render_mode="human"       -> PACED
-render_mode="rgb_array"   -> OFFSCREEN_FAST
-```
-
-Each mode has one rendering configuration. `HEADLESS_FAST` requires
-`render_mode=None`, `OFFSCREEN_FAST` requires `render_mode="rgb_array"`, and
-`PACED` requires `render_mode="human"`. Human rendering is performed
-automatically after each reset and environment step. RGB array rendering
-occurs without wall-clock waiting when the caller invokes `env.render()`.
-
-PACED renders per environment step, not per physics substep:
-
-```text
-environment step
-├─ apply action
-├─ physics step x decimation
-├─ observations, rewards, termination, and reset
-├─ render latest state
-└─ wait until step_dt has elapsed
-```
-
-### Timing settings and derived values
-
-App-driven loops configure `SimulationTimingConfig.physics_hz` and
-`fixed_update_hz` directly; `physics_dt`, `fixed_dt`, and their ratio
-`decimation` are derived properties. See
-[Fixed Timestep and Rendering](FIXED_TIMESTEP.md) for configuration examples.
-
-KELab starts from environment configuration fields instead:
-
-| Value | Defined by | Meaning |
-| --- | --- | --- |
-| `sim.dt` | `DirectRLEnvCfg.sim.dt` | Seconds per physics step |
-| `decimation` | `DirectRLEnvCfg.decimation` | Integer physics steps per environment step |
-| `physics_hz` | Derived as `1 / sim.dt` | Physics rate in the environment's timing config |
-| `step_dt` | Derived as `sim.dt * decimation` | Seconds per environment step; exposed as `env.step_dt` |
-| `step_hz`, `control_hz` | Derived as `1 / step_dt` | Environment/control rate; exposed on `env` |
-
-KELab builds its `SimulationTimingConfig` from these fields, with
-`fixed_update_hz = 1 / step_dt`. For example, `sim.dt = 1 / 120` and
-`decimation = 2` give a 60 Hz environment step and paced playback target.
+In `PACED` mode, KELab's viewer already waits for the next step. Avoid adding
+a second `SimulationPacer` around `env.step()`. See the
+[KELab documentation](https://gudegi.github.io/KELab/) for environment settings.
 
 ## Migration from `render_frame_once()`
 

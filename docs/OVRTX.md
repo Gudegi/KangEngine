@@ -8,13 +8,14 @@ Both share the scene, animation, and simulation APIs for supported features.
 
 ## Requirements and installation
 
-Requires Linux and an NVIDIA RTX GPU.
+Use Linux with an NVIDIA RTX GPU. The first renderer initialization can
+take several minutes before the first frame appears.
 
 After installing [KangEngine](getting_started/INSTALLATION.md):
 
 ```bash
-pip install ovrtx==0.7.0.1794596436 ovstage==0.4.0.1794520352
-pip install cuda-bindings  # Optional: CUDA instance inputs
+uv pip install ovrtx==0.7.0.1794596436 ovstage==0.4.0.1794520352
+uv pip install cuda-bindings  # Optional: CUDA instance inputs
 ```
 
 ## Native and OVRTX
@@ -131,6 +132,11 @@ The following features apply to App with `renderer="ovrtx"`:
   overlay points/lines/axes/arrows, and world/screen text.
 
 ## Limitations
+
+Use native WebGPU or OpenGL for batched camera sensors. OVRTX can render
+an App viewport or a scene image, but does not implement
+`app.render_camera_batch()`. Physics sensors such as contact sensors read
+simulation data independently of the renderer.
 
 These are limits of the current KangEngine integration, not OVRTX.
 

@@ -11,7 +11,7 @@ live Python scene. Each browser controls its own camera.
 
 ## Reproduce the demos in Python
 
-Use the same **0.5.0 source** as the demo. Open the version
+Use the same **0.5.1 source** as the demo. Open the version
 menu at the bottom of the left sidebar to find the source revision.
 On small screens, open the navigation menu first.
 Follow the [source setup](../advanced/BUILD_FROM_SOURCE.md)
@@ -211,7 +211,7 @@ The App serves the viewer directly. Skip `make run_web`.
 
 ```bash
 make build_web
-python -m pip install "kangengine[remote-viewer]"
+uv pip install "kangengine[remote-viewer]"
 python python/examples/web/browser_dynamic_scene.py --viewer scene --host 127.0.0.1 --web-root build/web/viewer
 ```
 

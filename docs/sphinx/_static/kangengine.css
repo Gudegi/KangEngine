@@ -29,6 +29,10 @@ article .sig-prename {
   color: var(--color-api-name);
 }
 
+.moved-section:not(:target) {
+  display: none;
+}
+
 .api-origin {
   display: inline-block;
   margin-left: 0.6rem;
@@ -133,6 +137,13 @@ button.nav-overlay-icon,
   .nav-overlay-icon:is(:hover, :focus-visible) .icon {
     color: var(--kangengine-accent);
   }
+}
+
+.sidebar-tree .sidebar-group {
+  padding: 0.65rem var(--sidebar-item-spacing-horizontal) 0.15rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--color-sidebar-caption-text);
 }
 
 .sidebar-tree > .caption {

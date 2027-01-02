@@ -4,11 +4,13 @@ import hashlib
 import importlib
 import inspect
 import os
+import re
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
 
+from bs4 import BeautifulSoup
 from docutils import nodes
 from pygments import highlight
 from pygments.formatters import HtmlFormatter
@@ -66,7 +68,7 @@ if (ROOT / ".git").exists():
         ["git", "rev-parse", "--short=12", "HEAD"], cwd=ROOT, text=True
     ).strip()
     if subprocess.check_output(
-        ["git", "status", "--porcelain", "--", "docs", "python", "bindings", "src"], cwd=ROOT
+        ["git", "status", "--porcelain", "--", "docs", "python", "bindings", "src", "web"], cwd=ROOT
     ):
         source_revision += " + local changes"
 else:
@@ -223,7 +225,12 @@ def _public_signature(text: str | None) -> str | None:
         return None
     for private, public in _PUBLIC_SIGNATURE_REPLACEMENTS:
         text = text.replace(private, public)
-    return text
+    # pybind11 prints the address of these default-constructed settings.
+    return re.sub(
+        r"<kangengine\.physics\.(D6JointConfig|ConvexCookingOptions) object at 0x[0-9a-fA-F]+>",
+        r"\1()",
+        text,
+    )
 
 
 def _stub_name(name: str) -> str:
@@ -367,6 +374,8 @@ def select_optional_apis(app, docname, source):
 
 # Keep old links on the same definition without registering retired Python APIs.
 BOOKMARKS = {
+    "guide/tools/SCENE_EDITOR": {"choose-a-task": "scene-editor", "find-a-section": "scene-editor"},
+    "api/native_physics": {"native-physics-and-simulation-buffers": "physics-handles-and-simulation-buffers"},
     "index": {"kangengine-character-animation-and-gpu-parallel-physics-simulation": "kangengine"},
     "guide/advanced/PHYSX_GPU": {"examples-and-validation": "examples"},
     "guide/advanced/RUNTIME_ARCHITECTURE": {
@@ -410,6 +419,25 @@ def add_search_section(app, doctree):
 
 
 def preserve_bookmarks(app, doctree, docname):
+    if docname == "guide/tools/SCENE_EDITOR":
+        # Only show a moved section's destination when following its old bookmark.
+        section = next(doctree.findall(nodes.section))
+        for child in [*app.env.toctree_includes[docname], "guide/tools/EDITOR_ADDONS"]:
+            target = app.builder.get_relative_uri(docname, child)
+            for link in app.env.tocs[child].findall(nodes.reference):
+                anchor = link["anchorname"].removeprefix("#")
+                if child.endswith("/EDITOR_ADDONS") and anchor not in {
+                    "add-a-folder-or-install-a-package", "disable-or-remove-an-add-on"
+                }:
+                    continue
+                if anchor:
+                    destination = nodes.reference(
+                        "", f"Go to {link.astext()}", refuri=f"{target}#{anchor}", internal=True,
+                    )
+                    section.insert(1, nodes.paragraph(
+                        "", "", destination, ids=[anchor], classes=["moved-section"],
+                    ))
+
     if docname not in BOOKMARKS:
         return
     targets = {
@@ -420,6 +448,21 @@ def preserve_bookmarks(app, doctree, docname):
     }
     for old, current in BOOKMARKS[docname].items():
         targets[current]["ids"].append(old)
+
+
+def group_sidebar(app, pagename, templatename, context, doctree):
+    # Sphinx flattens captions below the root toctree. Keep their original
+    # positions without adding intermediate pages or more navigation levels.
+    tree = BeautifulSoup(context["furo_navigation_tree"], "html.parser")
+    links = {link["href"]: link for link in tree.find_all("a", href=True)}
+    for parent in ("guide/simulation/INDEX", "api/index"):
+        for group in app.env.tocs[parent].findall(addnodes.toctree):
+            first = group["includefiles"][0]
+            link = links[context["pathto"](first) or "#"]
+            label = tree.new_tag("li", attrs={"class": "sidebar-group"})
+            label.string = group["caption"]
+            link.parent.insert_before(label)
+    context["furo_navigation_tree"] = str(tree)
 
 
 def size_editor_images(app, doctree):
@@ -444,6 +487,7 @@ def setup(app):
     app.connect("source-read", select_optional_apis)
     app.connect("include-read", resolve_example_guide_links)
     app.connect("doctree-read", size_editor_images)
+    app.connect("html-page-context", group_sidebar, priority=600)
     app.connect("doctree-read", add_search_section)
     app.connect("doctree-resolved", preserve_bookmarks)
     app.connect("object-description-transform", process_object_description)

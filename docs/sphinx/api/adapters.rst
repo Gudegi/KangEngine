@@ -244,6 +244,8 @@ Newton
 
 .. automethod:: kangengine.adapters.newton.NewtonViewer.log_state
 
+.. automethod:: kangengine.adapters.newton.NewtonViewer.notify_model_changed
+
 .. automethod:: kangengine.adapters.newton.NewtonViewer.release
 
 .. automethod:: kangengine.adapters.newton.NewtonViewer.save_screenshot
@@ -285,6 +287,8 @@ Newton
 .. automethod:: kangengine.adapters.newton.NewtonVisualizer.log_scalar
 
 .. automethod:: kangengine.adapters.newton.NewtonVisualizer.log_state
+
+.. automethod:: kangengine.adapters.newton.NewtonVisualizer.notify_model_changed
 
 .. automethod:: kangengine.adapters.newton.NewtonVisualizer.release
 

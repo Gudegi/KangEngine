@@ -1,5 +1,5 @@
-Native physics and simulation buffers
-=====================================
+Physics handles and simulation buffers
+======================================
 
 Use :doc:`physics` for Python wrappers and :doc:`simulation` for batched worlds. These lower-level objects are for native interoperability. Keep the owning world alive while using actor handles, scene registrations and borrowed device views.
 

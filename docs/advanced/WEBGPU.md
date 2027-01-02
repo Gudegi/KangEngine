@@ -63,7 +63,7 @@ The remote viewer streams Native rendering and ImGui panels from a Linux server.
 From a source checkout:
 
 ```bash
-pip install "kangengine[remote-viewer]"
+uv pip install "kangengine[remote-viewer]"
 python python/examples/view_pbr.py --viewer web
 ```
 

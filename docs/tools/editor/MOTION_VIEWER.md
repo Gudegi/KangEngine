@@ -10,7 +10,7 @@ Press **Space** to play or pause. Choose **Edit Motion** to [key the pose](TIMEL
 Choose **Open motion...** for your own BVH or FBX, or pass it with `--motion`.
 
 ```bash
-python python/tools/kangengine_editor --motion walk.bvh
+python -m kangengine_editor --motion walk.bvh
 ```
 
 For a motion paired with an MJCF or URDF model, choose

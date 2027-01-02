@@ -31,7 +31,7 @@ the snapshot remain unsaved.
   The editor disables unsupported controls on linked objects.
 - **File → Export USD Layer** writes a separate `.usda` file that composes
   the edits over the original USD source. It still needs the source files.
-- **File → Export Scene** writes a snapshot as `.kscene` or a supported USD
+- **File → Export Scene** writes a snapshot as [`.kscene`](../../scene_rendering/KSCENE.md) or a supported USD
   file. It includes the scene's animation tracks. To share the character
   motion with your edits applied, choose **Export... → Export BVH...** in
   **Motion Tools**.

@@ -1,13 +1,12 @@
 """Reject stale or incomplete release inputs before replacing local editions."""
 
 import json
-import re
 import sys
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import release_docs
 import tagged_docs
@@ -34,11 +33,13 @@ class EditionsTest(unittest.TestCase):
         local = next(p for p in lock["package"] if p["name"] == "kangengine")
         self.assertEqual(local["version"], version)
         for path in ("README.md", "docs/sphinx/index.md", "docs/getting_started/INSTALLATION.md"):
-            pins = re.findall(r"pip install kangengine==([\d.]+)", (ROOT / path).read_text())
-            self.assertEqual(pins, [version], path)
+            self.assertIn("uv pip install kangengine", (ROOT / path).read_text().splitlines(), path)
+        self.assertIn('uv pip install "kangengine[newton]"', (ROOT / "docs/NEWTON.md").read_text().splitlines())
         guides = ROOT / "docs/getting_started"
-        self.assertIn(f"Version `{version}`", (guides / "VERIFY_INSTALLATION.md").read_text())
-        self.assertIn(f"wheel {version}", (guides / "SUPPORT.md").read_text())
+        self.assertIn("version('kangengine')", (guides / "VERIFY_INSTALLATION.md").read_text())
+        support = (guides / "SUPPORT.md").read_text()
+        self.assertIn(f"## Python wheel {version}", support)
+        self.assertIn("## Source build", support)
         self.assertIn(f"## Release {version}", (ROOT / "docs/CHANGELOG.md").read_text())
 
     def test_tagged_gallery_uses_demo_builds(self):
@@ -71,6 +72,71 @@ class EditionsTest(unittest.TestCase):
         verify.assert_called_once_with("tag")
         run.assert_not_called()
 
+    def test_fresh_release_restores_archives_before_building_current_demos(self):
+        published = {"releases": {"0.3.0": "old", "0.5.0": "prior", "0.5.1": "latest"}}
+        with (
+            patch.object(candidate, "CURRENT", self.root / "current"),
+            patch.object(candidate, "PREVIOUS", self.root / "previous"),
+            patch.object(candidate, "published_editions", return_value=("pages", published)),
+            patch.object(release_docs, "ROOT", self.root),
+            patch.object(tagged_docs, "tag_revision", side_effect=lambda version: "v" + version),
+            patch.object(release_docs, "ensure_web") as web,
+            patch.object(release_docs, "build_edition") as build,
+        ):
+            release_docs.prepare_editions("0.5.2", "uv")
+        web.assert_called_once_with("v0.5.2")
+        self.assertEqual(build.call_args_list, [
+            call("0.3.0", "v0.3.0", "uv", archive=True),
+            call("0.5.0", "v0.5.0", "uv", archive=True),
+            call("0.5.1", "v0.5.1", "uv", archive=True),
+            call("0.5.2", "v0.5.2", "uv"),
+        ])
+
+    def test_verified_archives_are_reused_without_pages_branch(self):
+        for version in ("0.3.0", "0.5.0"):
+            archive = self.root / "build/docs-releases" / version
+            archive.mkdir(parents=True)
+            (archive / "checks.json").touch()
+        with (
+            patch.object(candidate, "CURRENT", self.root / "current"),
+            patch.object(candidate, "PREVIOUS", self.root / "previous"),
+            patch.object(candidate, "published_editions", return_value=(None, {"releases": {}})),
+            patch.object(release_docs, "ROOT", self.root),
+            patch.object(tagged_docs, "tag_revision", return_value="tag"),
+            patch.object(release_docs, "ensure_web"),
+            patch.object(release_docs, "check_release") as check,
+            patch.object(release_docs, "build_edition") as build,
+        ):
+            release_docs.prepare_editions("0.5.1", "uv")
+            with self.assertRaisesRegex(ValueError, "0.5.0"):
+                candidate.preserve_archives(candidate.required_editions("0.5.1"), {"0.3.0", "0.5.1"})
+        self.assertEqual([args.args[0].name for args in check.call_args_list], ["0.3.0", "0.5.0"])
+        build.assert_called_once_with("0.5.1", "tag", "uv")
+
+    def test_archived_demos_require_matching_release_and_files(self):
+        demo = self.root / "viewer.wasm"
+        demo.write_bytes(b"archived")
+        path = "versions/0.5.0/demos/viewer.wasm"
+        manifest = {"releases": {"0.5.0": "tag"}, "files": {path: candidate.digest(demo)}}
+
+        def export(tree, site, directory):
+            self.assertEqual((tree, directory), ("pages:versions/0.5.0", "demos"))
+            (site / directory).mkdir(parents=True)
+            (site / directory / demo.name).write_bytes(demo.read_bytes())
+
+        with (
+            patch.object(tagged_docs, "published_editions", return_value=("pages", manifest)),
+            patch.object(tagged_docs, "extract_tree", side_effect=export) as run,
+        ):
+            with self.assertRaisesRegex(ValueError, "Missing matching"):
+                tagged_docs.restore_demos("0.5.0", "other", self.root / "wrong")
+            run.assert_not_called()
+            tagged_docs.restore_demos("0.5.0", "tag", self.root / "valid")
+            self.assertEqual((self.root / "valid/demos/viewer.wasm").read_bytes(), b"archived")
+            demo.write_bytes(b"different")
+            with self.assertRaisesRegex(ValueError, "manifest"):
+                tagged_docs.restore_demos("0.5.0", "tag", self.root / "invalid")
+
     def test_release_rechecks_web_build_after_validation(self):
         with (
             patch.object(
@@ -84,6 +150,16 @@ class EditionsTest(unittest.TestCase):
         ):
             release_docs.ensure_web("tag")
         run.assert_called_once_with(["make", "validate_web"], cwd=ROOT, check=True)
+
+    def test_dirty_preview_cannot_become_a_release_or_development_edition(self):
+        home = self.root / "index.html"
+        revision = '<div class="ke-version-source">Current source<br>0123456789ab'
+        home.write_text(revision + "</div>")
+        candidate.require_committed_docs(self.root)
+        home.write_text(revision + " + local changes</div>")
+        for prefix in ("", "dev/", "versions/0.5.1/"):
+            with self.subTest(prefix=prefix), self.assertRaisesRegex(ValueError, "clean checkout"):
+                candidate.copy_edition(self.root, self.root / "output", prefix)
 
     def test_publication_rejects_wrong_stable_version(self):
         with (

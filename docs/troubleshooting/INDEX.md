@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Check [0.5.0 platform support](../getting_started/SUPPORT.md) for your installation.
+Check [platform support](../getting_started/SUPPORT.md) for your installation.
 
 - [No matching distribution](NO_MATCHING_DISTRIBUTION.md)
 - [Linux import fails](NO_MATCHING_DISTRIBUTION.md#linux-import-fails)
@@ -18,7 +18,7 @@ Check [0.5.0 platform support](../getting_started/SUPPORT.md) for your installat
 
 ## Frequently asked questions
 
-**Wheel or source?** Use the 0.5.0 wheel for Python and the editor.
+**Wheel or source?** Use the wheel for Python and the editor.
 Use the [source workflow](../advanced/BUILD_FROM_SOURCE.md) for unreleased
 versions, custom C++ builds and repository scripts.
 

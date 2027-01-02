@@ -73,5 +73,5 @@ The editor uses PhysX by default. To run a Z-up scene with Newton XPBD on CPU,
 [install Newton](../../NEWTON.md#install) and select it at startup.
 
 ```bash
-python python/tools/kangengine_editor robot.kscene --backend newton
+python -m kangengine_editor robot.kscene --backend newton
 ```

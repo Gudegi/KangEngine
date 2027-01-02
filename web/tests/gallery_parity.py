@@ -134,7 +134,7 @@ def compare(page, output, url):
     h2{margin-bottom:0;font-size:1.15rem;overflow-wrap:anywhere}p{color:#b2c5be}section{padding:1rem 0 2rem;border-top:1px solid #39534a}
     div{display:grid;grid-template-columns:1fr 1fr;gap:1rem}figure{margin:0}figcaption{margin-bottom:.45rem;color:#7be4b8}
     img{width:100%;height:auto}@media(max-width:700px){div{grid-template-columns:1fr}}
-    </style><h1>KangEngine 0.5.0 · Gallery comparison</h1>
+    </style><h1>KangEngine 0.5.1 · Gallery comparison</h1>
     <p>800 × 450 viewports, without desktop panels or browser controls.
     Both G1 motion matching runs use the same generated motion library.</p>"""
         + "".join(rows)

@@ -37,6 +37,7 @@ FORBIDDEN_TEXT = {
     "typing protocol scalar": "typing.SupportsFloat",
     "typing protocol integer": "typing.SupportsInt",
     "pybind implementation base": "pybind11_object",
+    "object address in API output": " object at 0x",
     "internal NumPy array type": "GenericAlias",
     "empty base-class row": "<p>Bases:</p>",
 }

@@ -10,7 +10,7 @@ and save them for reuse.
 Install KangEngine, then run commands from the repository root:
 
 ```bash
-python -m pip install numpy coacd
+uv pip install numpy coacd
 ```
 
 The tool lives in `python/tools/`, outside the installed KangEngine package.

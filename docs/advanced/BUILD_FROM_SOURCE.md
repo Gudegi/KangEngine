@@ -627,11 +627,11 @@ needed on the first run. Validation uses the final packaged files, including
 the repaired Linux wheels. None of these commands uploads a release.
 
 Linux produces two wheels: `kangengine` and `kangengine-physx-gpu`.
-Install the engine wheel in a fresh Python 3.12 environment; pip finds the
-PhysX GPU wheel in the same directory:
+Install the engine wheel in a fresh Python 3.12 environment. Use `--find-links`
+to let uv find the PhysX GPU wheel in the same directory.
 
 ```bash
-python -m pip install --find-links python/dist/release python/dist/release/<kangengine-wheel>.whl
+uv pip install --find-links python/dist/release python/dist/release/<kangengine-wheel>.whl
 ```
 
 Optional Pyroki development dependencies: `uv sync --project python --group pyroki`.

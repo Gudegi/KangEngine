@@ -156,13 +156,14 @@ def check_demos(page, site, root):
 
 
 def check_release_pages(page, root, stable):
-    command = f"python -m pip install kangengine=={stable}"
+    # Older archived guides pin the wheel to the matching release.
+    installs = {"uv pip install kangengine", f"python -m pip install kangengine=={stable}"}
     for path in ("index.html", "guide/getting_started/INSTALLATION.html"):
         visit(page, root + path)
         commands = page.evaluate(
             "[...document.querySelectorAll('article pre')].map(el => el.textContent.trim())"
         )
-        assert command in commands, f"Missing {command} at {root}{path}"
+        assert installs.intersection(commands), f"Missing KangEngine install command at {root}{path}"
     visit(page, root + "guide/tools/editor/TIMELINE.html#navigate-the-timeline")
     assert page.evaluate("!!document.querySelector('article #navigate-the-timeline')")
 

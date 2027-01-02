@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 
 import tagged_docs
-from docs_candidate import check_release, require_tagged_web
+from docs_candidate import check_release, require_tagged_web, required_editions
 
 ROOT = tagged_docs.ROOT
 
@@ -23,7 +23,7 @@ def docs_pins(revision):
     return [f"{p['name']}=={p['version']}" for p in packages if p["name"] in names]
 
 
-def build_edition(version, revision, uv):
+def build_edition(version, revision, uv, *, archive=False):
     print(f"Building v{version} from the published wheel", flush=True)
     with tempfile.TemporaryDirectory(prefix=f"ke-docs-{version}-") as temp:
         env = Path(temp) / "venv"
@@ -36,7 +36,10 @@ def build_edition(version, revision, uv):
             ],
             check=True,
         )
-        subprocess.run([python, "-I", tagged_docs.__file__, version], check=True)
+        command = [python, "-I", tagged_docs.__file__, version]
+        if archive:
+            command.append("--archive")
+        subprocess.run(command, check=True)
 
 
 def ensure_web(revision):
@@ -54,24 +57,28 @@ def ensure_web(revision):
     require_tagged_web(revision)
 
 
+def prepare_editions(version, uv):
+    revision = tagged_docs.tag_revision(version)
+    for previous in sorted(required_editions(version) - {version}):
+        archive = ROOT / "build/docs-releases" / previous
+        if (archive / "checks.json").is_file():
+            check_release(archive)
+            print(f"Reusing verified v{previous} archive", flush=True)
+        else:
+            build_edition(previous, tagged_docs.tag_revision(previous), uv, archive=True)
+
+    # The original guide predates the WASM demos.
+    if version != "0.3.0":
+        ensure_web(revision)
+    build_edition(version, revision, uv)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version")
     parser.add_argument("--uv", default="uv")
     args = parser.parse_args()
-    revision = tagged_docs.tag_revision(args.version)
-
-    # The original guide predates the WASM demos and supplies the legacy bookmarks.
-    archive = ROOT / "build/docs-releases/0.3.0"
-    if args.version != archive.name:
-        ensure_web(revision)
-        if (archive / "checks.json").is_file():
-            check_release(archive)
-            print(f"Reusing verified v{archive.name} archive", flush=True)
-        else:
-            build_edition(archive.name, tagged_docs.tag_revision(archive.name), args.uv)
-
-    build_edition(args.version, revision, args.uv)
+    prepare_editions(args.version, args.uv)
 
 
 if __name__ == "__main__":

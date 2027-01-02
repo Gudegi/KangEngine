@@ -1,51 +1,12 @@
 # KELab
 
+[KELab](https://github.com/Gudegi/KELab) is a robot learning framework built on
+KangEngine. Use it to train policies in parallel environments and inspect
+robot motion and sensor readings in the KangEngine viewer.
+
 | | |
 |:---:|:---:|
 | ![KELab parallel humanoid environments](images/KELAB/demo1.png) | ![KELab humanoid simulation debug view](images/KELAB/demo2.png) |
 
-[KELab](https://github.com/Gudegi/KELab) connects KangEngine simulation and
-rendering to Gymnasium tasks for RL Games, RSL-RL, and MimicKit.
-
-## Install
-
-Check the [Linux and NVIDIA requirements](getting_started/INSTALLATION.md).
-From a KELab checkout, install KangEngine and the training dependencies
-in the same environment.
-
-```bash
-# KELab
-cd /path/to/KELab
-uv venv --python python3.12
-source .venv/bin/activate
-uv pip install kangengine
-uv pip install -e ".[rl-games]"
-```
-
-Verify the installation:
-
-```bash
-python -c "import kangengine, ke_lab, ke_lab_tasks, ke_lab_rl"
-```
-
-## Run an environment
-
-Run a registered task with random actions and KangEngine rendering:
-
-```bash
-python scripts/random_agent.py \
-  --task Humanoid-v0 \
-  --num_envs 4 \
-  --device cuda \
-  --render
-```
-
-For headless training, increase `--num_envs`, omit `--render`, and use one of
-the training scripts under `scripts/rl_games`, `scripts/rsl_rl`, or
-`scripts/mimickit`.
-
-KELab uses PhysX. Use Linux with NVIDIA CUDA for high-throughput training
-or CPU for small tests and debugging.
-
-See the [KELab repository](https://github.com/Gudegi/KELab) for available
-tasks, training commands, and optional integrations.
+See the [KELab documentation](https://gudegi.github.io/KELab/) for installation,
+training tutorials, and sensor examples.

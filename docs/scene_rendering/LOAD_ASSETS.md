@@ -11,7 +11,7 @@ Loaders parse asset data. Scene helpers and visuals display it.
 
 ## Editable scenes
 
-Open or save `.kscene` files with **File → Open** or **Save As** in the
+Open or save [`.kscene` files](KSCENE.md) with **File → Open** or **Save As** in the
 [Scene Editor](../tools/SCENE_EDITOR.md). An App's Editor layout only
 rearranges panels. USD-enabled builds also read and write `.usda` (text)
 and `.usd` or `.usdc` (binary).

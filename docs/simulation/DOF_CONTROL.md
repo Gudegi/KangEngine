@@ -76,7 +76,7 @@ selected environment `[N, D]`. CPU examples accept NumPy. For GPU PhysX,
 initialize the GPU system after registering all objects and use contiguous
 float32 CUDA tensors on the simulation device.
 
-| Mode | Revolute / prismatic input | CPU PhysX | Experimental GPU PhysX |
+| Mode | Revolute / prismatic input | CPU PhysX | GPU PhysX |
 | --- | --- | --- | --- |
 | `POS` | Position in rad / m | Position drive with `kp` and `kd` | Drive position target |
 | `VEL` | Velocity in rad/s / m/s | Velocity drive with `kd` | Drive velocity target |

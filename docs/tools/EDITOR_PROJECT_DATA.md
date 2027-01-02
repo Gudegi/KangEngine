@@ -61,7 +61,7 @@ def register(editor):
 Start the editor with the add-on enabled for this session.
 
 ```bash
-python python/tools/kangengine_editor --enable-addon review
+python -m kangengine_editor --enable-addon review
 ```
 
 Choose **View → Review score** and click **Open review**. Click **Next score**,
