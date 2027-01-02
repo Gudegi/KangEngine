@@ -3,7 +3,7 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Multi-Environment Simulation" href="MULTI_ENV.html"><link rel="prev" title="Attaching bodies with D6 joints" href="D6_JOINTS.html">
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Fixed Timestep and Rendering" href="FIXED_TIMESTEP.html"><link rel="prev" title="Attaching bodies with D6 joints" href="D6_JOINTS.html">
         <link rel="canonical" href="https://gudegi.github.io/KangEngine/guide/simulation/DOF_CONTROL.html">
         <link rel="prefetch" href="../../_static/logo.svg" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.svg" as="image">
@@ -17,7 +17,7 @@
     <link rel="stylesheet" type="text/css" href="../../_static/sphinx_autodoc_typehints.css?v=057ac668" />
     <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
-    <link rel="stylesheet" type="text/css" href="../../_static/kangengine.css?v=39096edf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/kangengine.css?v=0c0891ea" />
     
     
 
@@ -229,6 +229,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../scene_rendering/MATERIALS_TEXTURES.html">Materials and Textures</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../scene_rendering/LIGHTING.html">Scene Lighting</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../scene_rendering/LOAD_ASSETS.html">Load Assets</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../scene_rendering/KSCENE.html">KangEngine scene format (.kscene)</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../scene_rendering/CAMERA_VIEWER.html">Camera and Viewer</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../scene_rendering/BROWSER_SCENE.html">Render a Scene in the Browser</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../scene_rendering/VIDEO_RECORDING.html">Video Recording</a></li>
@@ -236,21 +237,21 @@
 </ul>
 </li>
 <li class="toctree-l2 current has-children"><a class="reference internal" href="INDEX.html">Simulation</a><input aria-label="Toggle navigation of Simulation" checked="" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
-<li class="toctree-l3"><a class="reference internal" href="RIGID_BODIES.html">Rigid Bodies</a></li>
+<li class="sidebar-group">Basics</li><li class="toctree-l3"><a class="reference internal" href="RIGID_BODIES.html">Rigid Bodies</a></li>
 <li class="toctree-l3"><a class="reference internal" href="STATE_AND_RESET.html">State and Reset</a></li>
 <li class="toctree-l3"><a class="reference internal" href="COLLISION_SHAPES.html">Collision Shapes</a></li>
-<li class="toctree-l3"><a class="reference internal" href="FIXED_TIMESTEP.html">Fixed Timestep and Rendering</a></li>
-<li class="toctree-l3"><a class="reference internal" href="ARTICULATION.html">Articulations</a></li>
+<li class="toctree-l3"><a class="reference internal" href="MASS_PROPERTIES.html">Change Mass, Inertia, and Center of Mass</a></li>
+<li class="toctree-l3"><a class="reference internal" href="COLLISION_MATERIALS.html">Set Collision Materials</a></li>
+<li class="sidebar-group">Joints</li><li class="toctree-l3"><a class="reference internal" href="ARTICULATION.html">Articulations</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ARTICULATION_BUILDER.html">Building an articulation in Python</a></li>
 <li class="toctree-l3"><a class="reference internal" href="D6_JOINTS.html">Attaching bodies with D6 joints</a></li>
 <li class="toctree-l3 current current-page"><a class="current reference internal" href="#">Control DOFs</a></li>
-<li class="toctree-l3"><a class="reference internal" href="MULTI_ENV.html">Multi-Environment Simulation</a></li>
-<li class="toctree-l3"><a class="reference internal" href="MASS_PROPERTIES.html">Change Mass, Inertia, and Center of Mass</a></li>
-<li class="toctree-l3"><a class="reference internal" href="COLLISION_MATERIALS.html">Set Collision Materials</a></li>
-<li class="toctree-l3"><a class="reference internal" href="PROCEDURAL_TERRAIN.html">Procedural Terrain and Collision</a></li>
-<li class="toctree-l3"><a class="reference internal" href="CONTACT_SENSORS.html">Contact Sensors</a></li>
-<li class="toctree-l3"><a class="reference internal" href="VISUALIZATION.html">Simulation Visualization</a></li>
+<li class="sidebar-group">Running simulations</li><li class="toctree-l3"><a class="reference internal" href="FIXED_TIMESTEP.html">Fixed Timestep and Rendering</a></li>
 <li class="toctree-l3"><a class="reference internal" href="RUN_MODES.html">Simulation Run Modes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="MULTI_ENV.html">Multi-Environment Simulation</a></li>
+<li class="toctree-l3"><a class="reference internal" href="VISUALIZATION.html">Simulation Visualization</a></li>
+<li class="sidebar-group">Sensors and terrain</li><li class="toctree-l3"><a class="reference internal" href="CONTACT_SENSORS.html">Contact Sensors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="PROCEDURAL_TERRAIN.html">Procedural Terrain and Collision</a></li>
 </ul>
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../animation/INDEX.html">Animation</a><input aria-label="Toggle navigation of Animation" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -263,22 +264,19 @@
 <li class="toctree-l3"><a class="reference internal" href="../animation/SMPL.html">SMPL Models</a></li>
 </ul>
 </li>
-<li class="toctree-l2 has-children"><a class="reference internal" href="../utils/INDEX.html">Utilities</a><input aria-label="Toggle navigation of Utilities" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l3"><a class="reference internal" href="../utils/BATCH_FSM.html">Batch Finite State Machine</a></li>
-</ul>
-</li>
-<li class="toctree-l2 has-children"><a class="reference internal" href="../advanced/INDEX.html">Advanced Topics</a><input aria-label="Toggle navigation of Advanced Topics" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../advanced/INDEX.html">Advanced Topics</a><input aria-label="Toggle navigation of Advanced Topics" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../advanced/BUILD_FROM_SOURCE.html">Build Guide</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../advanced/WEBGPU.html">WebGPU</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../advanced/RUNTIME_ARCHITECTURE.html">Runtime Architecture</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../advanced/CUSTOM_GRAPHICS_PIPELINES.html">Custom Graphics Pipelines</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../advanced/PHYSX_GPU.html">PhysX GPU Simulation</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../utils/BATCH_FSM.html">Batch Finite State Machine</a></li>
 </ul>
 </li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../tools/INDEX.html">Tools</a><input aria-label="Toggle navigation of Tools" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2 has-children"><a class="reference internal" href="../tools/SCENE_EDITOR.html">Scene Editor</a><input aria-label="Toggle navigation of Scene Editor" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../tools/INDEX.html">Tools</a><input aria-label="Toggle navigation of Tools" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../tools/SCENE_EDITOR.html">Scene Editor</a><input aria-label="Toggle navigation of Scene Editor" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../tools/editor/PROJECTS.html">Projects and exports</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../tools/editor/SCENE_EDITING.html">Scene editing</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../tools/editor/PHYSICS_PREVIEW.html">Physics preview</a></li>
@@ -290,22 +288,19 @@
 <li class="toctree-l3"><a class="reference internal" href="../tools/editor/SHORTCUTS.html">Workspaces and shortcuts</a></li>
 </ul>
 </li>
-<li class="toctree-l2 has-children"><a class="reference internal" href="../tools/EDITOR_ADDONS.html">Editor add-ons</a><input aria-label="Toggle navigation of Editor add-ons" class="toctree-checkbox" id="toctree-checkbox-11" name="toctree-checkbox-11" role="switch" type="checkbox"/><label for="toctree-checkbox-11"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../tools/EDITOR_ADDONS.html">Editor add-ons</a><input aria-label="Toggle navigation of Editor add-ons" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../tools/EDITOR_PROJECT_DATA.html">Save add-on data in an editor project</a></li>
 </ul>
 </li>
 <li class="toctree-l2"><a class="reference internal" href="../tools/CONVEX_DECOMPOSITION.html">Convex Decomposition</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../integrations/INDEX.html">Integrations</a><input aria-label="Toggle navigation of Integrations" class="toctree-checkbox" id="toctree-checkbox-12" name="toctree-checkbox-12" role="switch" type="checkbox"/><label for="toctree-checkbox-12"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2 has-children"><a class="reference internal" href="../KELAB.html">KELab</a><input aria-label="Toggle navigation of KELab" class="toctree-checkbox" id="toctree-checkbox-13" name="toctree-checkbox-13" role="switch" type="checkbox"/><label for="toctree-checkbox-13"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l3"><a class="reference internal" href="../KELAB_BENCHMARKS.html">Performance Benchmarks</a></li>
-</ul>
-</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../integrations/INDEX.html">Integrations</a><input aria-label="Toggle navigation of Integrations" class="toctree-checkbox" id="toctree-checkbox-11" name="toctree-checkbox-11" role="switch" type="checkbox"/><label for="toctree-checkbox-11"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../KELAB.html">KELab</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../NEWTON.html">Newton Viewer</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../MIMICKIT.html">RL With MimicKit</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../OVRTX.html">OVRTX Renderer</a></li>
-<li class="toctree-l2 has-children"><a class="reference internal" href="../integrations/MCP.html">MCP</a><input aria-label="Toggle navigation of MCP" class="toctree-checkbox" id="toctree-checkbox-14" name="toctree-checkbox-14" role="switch" type="checkbox"/><label for="toctree-checkbox-14"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../integrations/MCP.html">MCP</a><input aria-label="Toggle navigation of MCP" class="toctree-checkbox" id="toctree-checkbox-12" name="toctree-checkbox-12" role="switch" type="checkbox"/><label for="toctree-checkbox-12"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../integrations/mcp/WORKFLOWS.html">Scene editing, capture and recording</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../integrations/mcp/REFERENCE.html">MCP tool reference</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../integrations/mcp/SCENARIOS.html">Optional MCP scenario jobs</a></li>
@@ -317,30 +312,30 @@
 <p class="caption" role="heading"><span class="caption-text">Reference</span></p>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../API_OVERVIEW.html">API Overview</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../../api/index.html">API Reference</a><input aria-label="Toggle navigation of API Reference" class="toctree-checkbox" id="toctree-checkbox-15" name="toctree-checkbox-15" role="switch" type="checkbox"/><label for="toctree-checkbox-15"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../../api/python.html">kangengine</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../api/index.html">API Reference</a><input aria-label="Toggle navigation of API Reference" class="toctree-checkbox" id="toctree-checkbox-13" name="toctree-checkbox-13" role="switch" type="checkbox"/><label for="toctree-checkbox-13"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="sidebar-group">Namespaces</li><li class="toctree-l2"><a class="reference internal" href="../../api/python.html">kangengine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/scene.html">ke.scene</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/geometry.html">ke.geometry</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../../api/tasks.html">ke.tasks</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/asset.html">ke.asset</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../../api/animation.html">ke.animation</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../../api/exports.html">ke.exports</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../../api/motion.html">ke.motion_module</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/material.html">ke.material</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/rendering.html">ke.render</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/physics.html">ke.physics</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/simulation.html">ke.sim</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/terrain.html">ke.terrain</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/visual.html">ke.visual</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/animation.html">ke.animation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/motion.html">ke.motion_module</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/exports.html">ke.exports</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/tasks.html">ke.tasks</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/utils.html">ke.utils</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../../api/app_controls.html">Window, input and playback</a></li>
+<li class="sidebar-group">Topics</li><li class="toctree-l2"><a class="reference internal" href="../../api/app_controls.html">Window, input and playback</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/adapters.html">Simulation and retargeting adapters</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/motion_data.html">Motion data and conversion</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../../api/native_physics.html">Native physics and simulation buffers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../api/native_physics.html">Physics handles and simulation buffers</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../api/coordinates.html">Rotation and joint mapping helpers</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../troubleshooting/INDEX.html">Troubleshooting</a><input aria-label="Toggle navigation of Troubleshooting" class="toctree-checkbox" id="toctree-checkbox-16" name="toctree-checkbox-16" role="switch" type="checkbox"/><label for="toctree-checkbox-16"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../troubleshooting/INDEX.html">Troubleshooting</a><input aria-label="Toggle navigation of Troubleshooting" class="toctree-checkbox" id="toctree-checkbox-14" name="toctree-checkbox-14" role="switch" type="checkbox"/><label for="toctree-checkbox-14"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/NO_MATCHING_DISTRIBUTION.html">No matching distribution</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/BLANK_VIEWPORT.html">Blank viewport</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/FBX_SCALE.html">FBX scale</a></li>
@@ -362,12 +357,12 @@
         <circle cx="8" cy="8" r="1.4"/>
       </svg>
       <span class="visually-hidden">Documentation version</span>
-      <strong>v0.5.0</strong>
+      <strong>v0.5.1</strong>
       <span class="ke-version-channel">Stable</span>
     </summary>
     <div class="ke-version-panel">
       <nav id="ke-versions" aria-label="Other documentation versions"></nav>
-      <div class="ke-version-source">Current source · 0.5.0<br>43286ceba1fe + local changes</div>
+      <div class="ke-version-source">Current source · 0.5.1<br>c1a158ab1df8</div>
     </div>
   </details>
 </div>
@@ -447,7 +442,7 @@ and a hinged pole. No viewer, GPU or downloaded model is required.</p>
 <span class="k">try</span><span class="p">:</span>
     <span class="n">obj_id</span> <span class="o">=</span> <span class="mi">0</span>
     <span class="n">data</span><span class="p">:</span> <span class="n">ke</span><span class="o">.</span><span class="n">asset</span><span class="o">.</span><span class="n">ArticulationDesc</span> <span class="o">=</span> <span class="n">world</span><span class="o">.</span><span class="n">load_urdf</span><span class="p">(</span>
-        <span class="n">urdf_path</span><span class="o">=</span><span class="s2">&quot;assets/characters/cartpole/cartpole.urdf&quot;</span><span class="p">,</span> <span class="n">order</span><span class="o">=</span><span class="s2">&quot;DFS&quot;</span>
+        <span class="n">urdf_path</span><span class="o">=</span><span class="s2">"assets/characters/cartpole/cartpole.urdf"</span><span class="p">,</span> <span class="n">order</span><span class="o">=</span><span class="s2">"DFS"</span>
     <span class="p">)</span>
     <span class="n">robot</span><span class="p">:</span> <span class="n">ke</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">SimArticulation</span> <span class="o">=</span> <span class="n">world</span><span class="o">.</span><span class="n">add_articulation</span><span class="p">(</span>
         <span class="n">data</span><span class="o">=</span><span class="n">data</span><span class="p">,</span> <span class="n">env_id</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">obj_id</span><span class="o">=</span><span class="n">obj_id</span><span class="p">,</span>
@@ -455,7 +450,7 @@ and a hinged pole. No viewer, GPU or downloaded model is required.</p>
     <span class="p">)</span>
     <span class="n">world</span><span class="o">.</span><span class="n">refresh</span><span class="p">()</span>
     <span class="nb">print</span><span class="p">(</span><span class="n">robot</span><span class="o">.</span><span class="n">joint_names</span><span class="p">,</span> <span class="n">robot</span><span class="o">.</span><span class="n">num_dofs</span><span class="p">)</span>
-    <span class="k">assert</span> <span class="n">robot</span><span class="o">.</span><span class="n">joint_names</span> <span class="o">==</span> <span class="p">[</span><span class="s2">&quot;slider_to_cart&quot;</span><span class="p">,</span> <span class="s2">&quot;cart_to_pole&quot;</span><span class="p">]</span>
+    <span class="k">assert</span> <span class="n">robot</span><span class="o">.</span><span class="n">joint_names</span> <span class="o">==</span> <span class="p">[</span><span class="s2">"slider_to_cart"</span><span class="p">,</span> <span class="s2">"cart_to_pole"</span><span class="p">]</span>
     <span class="k">assert</span> <span class="n">robot</span><span class="o">.</span><span class="n">num_dofs</span> <span class="o">==</span> <span class="mi">2</span>
     <span class="n">before</span> <span class="o">=</span> <span class="n">robot</span><span class="o">.</span><span class="n">get_dof_pos</span><span class="p">()</span><span class="o">.</span><span class="n">clone</span><span class="p">()</span>
     <span class="n">targets</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">0.25</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">],</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
@@ -518,7 +513,7 @@ in this script exposes the <code class="docutils literal notranslate"><span clas
       </div>
       
       
-      <template data-file="mjcf_dof_control.py" data-sha256="08c4d1f3909ffd0f4f8e6eb695c691b238f6d8e17a98265434f2da6ef4b7a458"><div class="highlight"><pre><span></span><span class="sd">&quot;&quot;&quot;Generic MJCF articulation DOF position-control viewer.&quot;&quot;&quot;</span>
+      <template data-file="mjcf_dof_control.py" data-sha256="08c4d1f3909ffd0f4f8e6eb695c691b238f6d8e17a98265434f2da6ef4b7a458"><div class="highlight"><pre><span></span><span class="sd">"""Generic MJCF articulation DOF position-control viewer."""</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
 
@@ -533,19 +528,19 @@ in this script exposes the <code class="docutils literal notranslate"><span clas
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">package_asset_path</span><span class="p">(</span><span class="o">*</span><span class="n">parts</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
-    <span class="k">return</span> <span class="nb">str</span><span class="p">(</span><span class="n">Path</span><span class="p">(</span><span class="n">ke</span><span class="o">.</span><span class="vm">__file__</span><span class="p">)</span><span class="o">.</span><span class="n">resolve</span><span class="p">()</span><span class="o">.</span><span class="n">parent</span> <span class="o">/</span> <span class="s2">&quot;assets&quot;</span> <span class="o">/</span> <span class="n">Path</span><span class="p">(</span><span class="o">*</span><span class="n">parts</span><span class="p">))</span>
+    <span class="k">return</span> <span class="nb">str</span><span class="p">(</span><span class="n">Path</span><span class="p">(</span><span class="n">ke</span><span class="o">.</span><span class="vm">__file__</span><span class="p">)</span><span class="o">.</span><span class="n">resolve</span><span class="p">()</span><span class="o">.</span><span class="n">parent</span> <span class="o">/</span> <span class="s2">"assets"</span> <span class="o">/</span> <span class="n">Path</span><span class="p">(</span><span class="o">*</span><span class="n">parts</span><span class="p">))</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">default_mjcf_path</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">Path</span><span class="p">:</span>
-    <span class="k">return</span> <span class="n">Path</span><span class="p">(</span><span class="n">package_asset_path</span><span class="p">(</span><span class="s2">&quot;characters&quot;</span><span class="p">,</span> <span class="s2">&quot;kw&quot;</span><span class="p">,</span> <span class="s2">&quot;kw.xml&quot;</span><span class="p">))</span>
+    <span class="k">return</span> <span class="n">Path</span><span class="p">(</span><span class="n">package_asset_path</span><span class="p">(</span><span class="s2">"characters"</span><span class="p">,</span> <span class="s2">"kw"</span><span class="p">,</span> <span class="s2">"kw.xml"</span><span class="p">))</span>
 
 
 <span class="k">class</span><span class="w"> </span><span class="nc">MjcfDofControlApp</span><span class="p">(</span><span class="n">ke</span><span class="o">.</span><span class="n">App</span><span class="p">):</span>
-<span class="w">    </span><span class="sd">&quot;&quot;&quot;Load an MJCF articulation and expose every DOF as an ImGui slider.&quot;&quot;&quot;</span>
+<span class="w">    </span><span class="sd">"""Load an MJCF articulation and expose every DOF as an ImGui slider."""</span>
 
-    <span class="n">window_title</span> <span class="o">=</span> <span class="s2">&quot;MJCF DOF Control&quot;</span>
-    <span class="n">object_name</span> <span class="o">=</span> <span class="s2">&quot;mjcf&quot;</span>
-    <span class="n">prim_base_path</span> <span class="o">=</span> <span class="s2">&quot;/mjcf&quot;</span>
+    <span class="n">window_title</span> <span class="o">=</span> <span class="s2">"MJCF DOF Control"</span>
+    <span class="n">object_name</span> <span class="o">=</span> <span class="s2">"mjcf"</span>
+    <span class="n">prim_base_path</span> <span class="o">=</span> <span class="s2">"/mjcf"</span>
     <span class="n">camera_pos</span> <span class="o">=</span> <span class="p">(</span><span class="mf">3.8</span><span class="p">,</span> <span class="o">-</span><span class="mf">5.4</span><span class="p">,</span> <span class="mf">1.2</span><span class="p">)</span>
     <span class="n">camera_target</span> <span class="o">=</span> <span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.45</span><span class="p">)</span>
     <span class="c1"># None preserves per-geom MJCF rgba. Set an RGBA tuple to force a single</span>
@@ -555,7 +550,7 @@ in this script exposes the <code class="docutils literal notranslate"><span clas
     <span class="n">root_pos</span> <span class="o">=</span> <span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">1.5</span><span class="p">)</span>
     <span class="n">root_rot_xyzw</span> <span class="o">=</span> <span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">)</span>
     <span class="n">fixed_base</span> <span class="o">=</span> <span class="kc">False</span>
-    <span class="n">order</span> <span class="o">=</span> <span class="s2">&quot;DFS&quot;</span>
+    <span class="n">order</span> <span class="o">=</span> <span class="s2">"DFS"</span>
     <span class="n">sim_dt</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="mf">240.0</span>
     <span class="n">step_substeps</span> <span class="o">=</span> <span class="mi">4</span>
     <span class="n">default_kp</span> <span class="o">=</span> <span class="mf">120.0</span>
@@ -565,8 +560,8 @@ in this script exposes the <code class="docutils literal notranslate"><span clas
     <span class="n">default_contact_force_scale</span> <span class="o">=</span> <span class="mf">0.002</span>
     <span class="n">contact_force_threshold</span> <span class="o">=</span> <span class="mf">1e-3</span>
     <span class="n">visual_alpha_with_collision</span> <span class="o">=</span> <span class="mf">0.1</span>
-    <span class="n">drag_force_debug_path</span> <span class="o">=</span> <span class="s2">&quot;/debug/mjcf_drag_force&quot;</span>
-    <span class="n">drag_force_target_debug_path</span> <span class="o">=</span> <span class="s2">&quot;/debug/mjcf_drag_force_target&quot;</span>
+    <span class="n">drag_force_debug_path</span> <span class="o">=</span> <span class="s2">"/debug/mjcf_drag_force"</span>
+    <span class="n">drag_force_target_debug_path</span> <span class="o">=</span> <span class="s2">"/debug/mjcf_drag_force_target"</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">mjcf_path</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="n">Path</span><span class="p">):</span>
         <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">()</span>
@@ -641,7 +636,7 @@ in this script exposes the <code class="docutils literal notranslate"><span clas
         <span class="bp">self</span><span class="o">.</span><span class="n">visual</span> <span class="o">=</span> <span class="n">ke</span><span class="o">.</span><span class="n">visual</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">SimWorldVisualizer</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">world</span><span class="p">)</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">ground_view</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">scene</span><span class="o">.</span><span class="n">add_ground</span><span class="p">(</span>
-            <span class="s2">&quot;/ground&quot;</span><span class="p">,</span>
+            <span class="s2">"/ground"</span><span class="p">,</span>
             <span class="n">scale</span><span class="o">=</span><span class="nb">float</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">ground_size</span><span class="p">),</span>
             <span class="n">material</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">standard_materials</span><span class="o">.</span><span class="n">ground</span><span class="p">,</span>
         <span class="p">)</span>
@@ -669,7 +664,7 @@ in this script exposes the <code class="docutils literal notranslate"><span clas
             <span class="n">path</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">prim_base_path</span><span class="p">,</span>
             <span class="n">order</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">order</span><span class="p">,</span>
             <span class="n">material</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">standard_materials</span><span class="o">.</span><span class="n">pbr</span><span class="p">,</span>
-            <span class="n">collision_path</span><span class="o">=</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">prim_base_path</span><span class="si">}</span><span class="s2">_collision&quot;</span><span class="p">,</span>
+            <span class="n">collision_path</span><span class="o">=</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">prim_base_path</span><span class="si">}</span><span class="s2">_collision"</span><span class="p">,</span>
             <span class="n">show_collision</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">show_collision</span><span class="p">,</span>
             <span class="n">color</span><span class="o">=</span><span class="p">(</span>
                 <span class="kc">None</span>
@@ -697,10 +692,10 @@ in this script exposes the <code class="docutils literal notranslate"><span clas
 
     <span class="k">def</span><span class="w"> </span><span class="nf">print_summary</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
         <span class="nb">print</span><span class="p">(</span>
-            <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">object_name</span><span class="si">}</span><span class="s2"> loaded: links=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">robot</span><span class="o">.</span><span class="n">num_links</span><span class="p">()</span><span class="si">}</span><span class="s2"> dofs=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">num_dofs</span><span class="si">}</span><span class="s2">&quot;</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">object_name</span><span class="si">}</span><span class="s2"> loaded: links=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">robot</span><span class="o">.</span><span class="n">num_links</span><span class="p">()</span><span class="si">}</span><span class="s2"> dofs=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">num_dofs</span><span class="si">}</span><span class="s2">"</span>
         <span class="p">)</span>
-        <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;DOFs:&quot;</span><span class="p">,</span> <span class="s2">&quot;, &quot;</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">dof_names</span><span class="p">))</span>
-        <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;XML:&quot;</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">mjcf_path</span><span class="p">)</span>
+        <span class="nb">print</span><span class="p">(</span><span class="s2">"DOFs:"</span><span class="p">,</span> <span class="s2">", "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">dof_names</span><span class="p">))</span>
+        <span class="nb">print</span><span class="p">(</span><span class="s2">"XML:"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">mjcf_path</span><span class="p">)</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_reset</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">elapsed</span> <span class="o">=</span> <span class="mf">0.0</span>
@@ -726,7 +721,7 @@ in this script exposes the <code class="docutils literal notranslate"><span clas
         <span class="bp">self</span><span class="o">.</span><span class="n">_clear_drag_force</span><span class="p">()</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">joint_wave</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">i</span><span class="p">:</span> <span class="nb">int</span><span class="p">):</span>
-<span class="w">        </span><span class="sd">&quot;&quot;&quot;Return the center, amplitude and phase of a joint&#39;s sinusoidal target.&quot;&quot;&quot;</span>
+<span class="w">        </span><span class="sd">"""Return the center, amplitude and phase of a joint's sinusoidal target."""</span>
         <span class="n">lo</span><span class="p">,</span> <span class="n">hi</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">slider_limits</span><span class="p">(</span><span class="n">i</span><span class="p">)</span>
         <span class="n">span</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="nb">min</span><span class="p">((</span><span class="n">hi</span> <span class="o">-</span> <span class="n">lo</span><span class="p">)</span> <span class="o">*</span> <span class="mf">0.35</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">anim_amp</span><span class="p">))</span>
         <span class="k">return</span> <span class="mf">0.5</span> <span class="o">*</span> <span class="p">(</span><span class="n">lo</span> <span class="o">+</span> <span class="n">hi</span><span class="p">),</span> <span class="n">span</span><span class="p">,</span> <span class="n">i</span> <span class="o">*</span> <span class="mf">0.75</span>
@@ -910,7 +905,7 @@ in this script exposes the <code class="docutils literal notranslate"><span clas
         <span class="p">)</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_clear_drag_force</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
-        <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">&quot;_drag_force_body_id&quot;</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"_drag_force_body_id"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">world</span><span class="o">.</span><span class="n">set_body_force</span><span class="p">(</span>
                 <span class="mi">0</span><span class="p">,</span>
                 <span class="bp">self</span><span class="o">.</span><span class="n">obj_id</span><span class="p">,</span>
@@ -969,7 +964,7 @@ in this script exposes the <code class="docutils literal notranslate"><span clas
 
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">contact_force_view</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">contact_force_view</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">scene</span><span class="o">.</span><span class="n">log_arrows</span><span class="p">(</span>
-                <span class="s2">&quot;/debug/contact_forces&quot;</span><span class="p">,</span>
+                <span class="s2">"/debug/contact_forces"</span><span class="p">,</span>
                 <span class="bp">self</span><span class="o">.</span><span class="n">debug_material</span><span class="p">,</span>
                 <span class="n">starts</span><span class="p">,</span>
                 <span class="n">ends</span><span class="p">,</span>
@@ -988,7 +983,7 @@ in this script exposes the <code class="docutils literal notranslate"><span clas
 
     <span class="nd">@staticmethod</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">_state_array</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">:</span>
-        <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="s2">&quot;detach&quot;</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="s2">"detach"</span><span class="p">):</span>
             <span class="n">value</span> <span class="o">=</span> <span class="n">value</span><span class="o">.</span><span class="n">detach</span><span class="p">()</span><span class="o">.</span><span class="n">cpu</span><span class="p">()</span><span class="o">.</span><span class="n">numpy</span><span class="p">()</span>
         <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
 
@@ -1026,79 +1021,79 @@ in this script exposes the <code class="docutils literal notranslate"><span clas
 
     <span class="k">def</span><span class="w"> </span><span class="nf">render</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
         <span class="n">imgui</span><span class="o">.</span><span class="n">begin</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">window_title</span><span class="p">)</span>
-        <span class="n">state</span> <span class="o">=</span> <span class="s2">&quot;paused&quot;</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">is_simulation_paused</span><span class="p">()</span> <span class="k">else</span> <span class="s2">&quot;running&quot;</span>
-        <span class="n">imgui</span><span class="o">.</span><span class="n">text</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;State: </span><span class="si">{</span><span class="n">state</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+        <span class="n">state</span> <span class="o">=</span> <span class="s2">"paused"</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">is_simulation_paused</span><span class="p">()</span> <span class="k">else</span> <span class="s2">"running"</span>
+        <span class="n">imgui</span><span class="o">.</span><span class="n">text</span><span class="p">(</span><span class="sa">f</span><span class="s2">"State: </span><span class="si">{</span><span class="n">state</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
         <span class="n">imgui</span><span class="o">.</span><span class="n">text</span><span class="p">(</span>
-            <span class="s2">&quot;Enter: play/pause    Space: pause/step    R: reset    Q: auto motion&quot;</span>
+            <span class="s2">"Enter: play/pause    Space: pause/step    R: reset    Q: auto motion"</span>
         <span class="p">)</span>
-        <span class="n">imgui</span><span class="o">.</span><span class="n">text</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Links: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">robot</span><span class="o">.</span><span class="n">num_links</span><span class="p">()</span><span class="si">}</span><span class="s2">  DOFs: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">num_dofs</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+        <span class="n">imgui</span><span class="o">.</span><span class="n">text</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Links: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">robot</span><span class="o">.</span><span class="n">num_links</span><span class="p">()</span><span class="si">}</span><span class="s2">  DOFs: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">num_dofs</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
         <span class="n">imgui</span><span class="o">.</span><span class="n">text</span><span class="p">(</span><span class="n">Path</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">mjcf_path</span><span class="p">)</span><span class="o">.</span><span class="n">name</span><span class="p">)</span>
         <span class="n">imgui</span><span class="o">.</span><span class="n">separator</span><span class="p">()</span>
-        <span class="n">_</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">kp</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">slider_float</span><span class="p">(</span><span class="s2">&quot;kp&quot;</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">kp</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">1000.0</span><span class="p">)</span>
-        <span class="n">_</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">kd</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">slider_float</span><span class="p">(</span><span class="s2">&quot;kd&quot;</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">kd</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">80.0</span><span class="p">)</span>
-        <span class="n">_</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">animate</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">checkbox</span><span class="p">(</span><span class="s2">&quot;Animate targets&quot;</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">animate</span><span class="p">)</span>
-        <span class="n">_</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">anim_amp</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">slider_float</span><span class="p">(</span><span class="s2">&quot;anim amplitude&quot;</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">anim_amp</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">1.5</span><span class="p">)</span>
-        <span class="n">_</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">anim_speed</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">slider_float</span><span class="p">(</span><span class="s2">&quot;anim speed&quot;</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">anim_speed</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">6.0</span><span class="p">)</span>
+        <span class="n">_</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">kp</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">slider_float</span><span class="p">(</span><span class="s2">"kp"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">kp</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">1000.0</span><span class="p">)</span>
+        <span class="n">_</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">kd</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">slider_float</span><span class="p">(</span><span class="s2">"kd"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">kd</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">80.0</span><span class="p">)</span>
+        <span class="n">_</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">animate</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">checkbox</span><span class="p">(</span><span class="s2">"Animate targets"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">animate</span><span class="p">)</span>
+        <span class="n">_</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">anim_amp</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">slider_float</span><span class="p">(</span><span class="s2">"anim amplitude"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">anim_amp</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">1.5</span><span class="p">)</span>
+        <span class="n">_</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">anim_speed</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">slider_float</span><span class="p">(</span><span class="s2">"anim speed"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">anim_speed</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">6.0</span><span class="p">)</span>
         <span class="n">changed</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">show_collision</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">checkbox</span><span class="p">(</span>
-            <span class="s2">&quot;Show collision prims&quot;</span><span class="p">,</span>
+            <span class="s2">"Show collision prims"</span><span class="p">,</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">show_collision</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="k">if</span> <span class="n">changed</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_set_collision_visible</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">show_collision</span><span class="p">)</span>
-        <span class="n">changed</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">show_frames</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">checkbox</span><span class="p">(</span><span class="s2">&quot;Show attachment frames&quot;</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">show_frames</span><span class="p">)</span>
+        <span class="n">changed</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">show_frames</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">checkbox</span><span class="p">(</span><span class="s2">"Show attachment frames"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">show_frames</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">changed</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">visual</span><span class="o">.</span><span class="n">set_frames_visible</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">obj_id</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">show_frames</span><span class="p">)</span>
         <span class="n">changed</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">show_contact_forces</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">checkbox</span><span class="p">(</span>
-            <span class="s2">&quot;Show contact forces&quot;</span><span class="p">,</span>
+            <span class="s2">"Show contact forces"</span><span class="p">,</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">show_contact_forces</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="k">if</span> <span class="n">changed</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_update_contact_force_arrows</span><span class="p">()</span>
         <span class="n">_</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">contact_force_scale</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">slider_float</span><span class="p">(</span>
-            <span class="s2">&quot;contact force scale&quot;</span><span class="p">,</span>
+            <span class="s2">"contact force scale"</span><span class="p">,</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">contact_force_scale</span><span class="p">,</span>
             <span class="mf">0.0</span><span class="p">,</span>
             <span class="mf">0.02</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="n">imgui</span><span class="o">.</span><span class="n">separator</span><span class="p">()</span>
         <span class="n">changed</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">drag_force_enabled</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">checkbox</span><span class="p">(</span>
-            <span class="s2">&quot;Enable drag force&quot;</span><span class="p">,</span>
+            <span class="s2">"Enable drag force"</span><span class="p">,</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">drag_force_enabled</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="k">if</span> <span class="n">changed</span> <span class="ow">and</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">drag_force_enabled</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_clear_drag_force</span><span class="p">()</span>
         <span class="n">changed</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">show_drag_force_arrow</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">checkbox</span><span class="p">(</span>
-            <span class="s2">&quot;Show drag force arrow&quot;</span><span class="p">,</span>
+            <span class="s2">"Show drag force arrow"</span><span class="p">,</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">show_drag_force_arrow</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="k">if</span> <span class="n">changed</span> <span class="ow">and</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">show_drag_force_arrow</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_clear_drag_force_arrow</span><span class="p">()</span>
         <span class="n">_</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">drag_force_stiffness</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">slider_float</span><span class="p">(</span>
-            <span class="s2">&quot;drag force stiffness&quot;</span><span class="p">,</span>
+            <span class="s2">"drag force stiffness"</span><span class="p">,</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">drag_force_stiffness</span><span class="p">,</span>
             <span class="mf">0.0</span><span class="p">,</span>
             <span class="mf">1000.0</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="n">_</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">drag_force_damping</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">slider_float</span><span class="p">(</span>
-            <span class="s2">&quot;drag force damping&quot;</span><span class="p">,</span>
+            <span class="s2">"drag force damping"</span><span class="p">,</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">drag_force_damping</span><span class="p">,</span>
             <span class="mf">0.0</span><span class="p">,</span>
             <span class="mf">80.0</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="n">_</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">drag_force_max</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">slider_float</span><span class="p">(</span>
-            <span class="s2">&quot;drag force max&quot;</span><span class="p">,</span>
+            <span class="s2">"drag force max"</span><span class="p">,</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">drag_force_max</span><span class="p">,</span>
             <span class="mf">0.0</span><span class="p">,</span>
             <span class="mf">2000.0</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="n">_</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">drag_force_arrow_scale</span> <span class="o">=</span> <span class="n">imgui</span><span class="o">.</span><span class="n">slider_float</span><span class="p">(</span>
-            <span class="s2">&quot;drag force arrow scale&quot;</span><span class="p">,</span>
+            <span class="s2">"drag force arrow scale"</span><span class="p">,</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">drag_force_arrow_scale</span><span class="p">,</span>
             <span class="mf">0.0005</span><span class="p">,</span>
             <span class="mf">0.02</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_drag_force_body_id</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="n">imgui</span><span class="o">.</span><span class="n">text</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Dragging body: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_drag_force_body_id</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+            <span class="n">imgui</span><span class="o">.</span><span class="n">text</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Dragging body: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_drag_force_body_id</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
         <span class="n">imgui</span><span class="o">.</span><span class="n">separator</span><span class="p">()</span>
 
         <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">name</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">dof_names</span><span class="p">):</span>
@@ -1110,34 +1105,34 @@ in this script exposes the <code class="docutils literal notranslate"><span clas
 
         <span class="n">pos</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">world</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">get_dof_pos</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">obj_id</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
         <span class="n">imgui</span><span class="o">.</span><span class="n">separator</span><span class="p">()</span>
-        <span class="n">imgui</span><span class="o">.</span><span class="n">text</span><span class="p">(</span><span class="s2">&quot;Current DOF positions&quot;</span><span class="p">)</span>
+        <span class="n">imgui</span><span class="o">.</span><span class="n">text</span><span class="p">(</span><span class="s2">"Current DOF positions"</span><span class="p">)</span>
         <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">dof_names</span><span class="p">,</span> <span class="n">pos</span><span class="p">):</span>
-            <span class="n">imgui</span><span class="o">.</span><span class="n">text</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="nb">float</span><span class="p">(</span><span class="n">value</span><span class="p">)</span><span class="si">:</span><span class="s2"> .3f</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+            <span class="n">imgui</span><span class="o">.</span><span class="n">text</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="nb">float</span><span class="p">(</span><span class="n">value</span><span class="p">)</span><span class="si">:</span><span class="s2"> .3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
         <span class="n">imgui</span><span class="o">.</span><span class="n">end</span><span class="p">()</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">cleanup</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
-        <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">&quot;visual&quot;</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"visual"</span><span class="p">):</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">visual</span><span class="o">.</span><span class="n">release</span><span class="p">()</span>
-        <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">&quot;world&quot;</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"world"</span><span class="p">):</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">world</span><span class="o">.</span><span class="n">release</span><span class="p">()</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">():</span>
     <span class="n">parser</span> <span class="o">=</span> <span class="n">render_example_parser</span><span class="p">()</span>
     <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
-        <span class="s2">&quot;mjcf_path&quot;</span><span class="p">,</span>
-        <span class="n">nargs</span><span class="o">=</span><span class="s2">&quot;?&quot;</span><span class="p">,</span>
+        <span class="s2">"mjcf_path"</span><span class="p">,</span>
+        <span class="n">nargs</span><span class="o">=</span><span class="s2">"?"</span><span class="p">,</span>
         <span class="n">default</span><span class="o">=</span><span class="nb">str</span><span class="p">(</span><span class="n">default_mjcf_path</span><span class="p">()),</span>
-        <span class="n">help</span><span class="o">=</span><span class="s2">&quot;Path to an MJCF XML file&quot;</span><span class="p">,</span>
+        <span class="n">help</span><span class="o">=</span><span class="s2">"Path to an MJCF XML file"</span><span class="p">,</span>
     <span class="p">)</span>
     <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
-        <span class="s2">&quot;--fixed-base&quot;</span><span class="p">,</span>
-        <span class="n">action</span><span class="o">=</span><span class="s2">&quot;store_true&quot;</span><span class="p">,</span>
-        <span class="n">help</span><span class="o">=</span><span class="s2">&quot;Use a fixed root instead of the default free root.&quot;</span><span class="p">,</span>
+        <span class="s2">"--fixed-base"</span><span class="p">,</span>
+        <span class="n">action</span><span class="o">=</span><span class="s2">"store_true"</span><span class="p">,</span>
+        <span class="n">help</span><span class="o">=</span><span class="s2">"Use a fixed root instead of the default free root."</span><span class="p">,</span>
     <span class="p">)</span>
-    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span><span class="s2">&quot;--order&quot;</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="s2">&quot;DFS&quot;</span><span class="p">,</span> <span class="n">choices</span><span class="o">=</span><span class="p">(</span><span class="s2">&quot;DFS&quot;</span><span class="p">,</span> <span class="s2">&quot;BFS&quot;</span><span class="p">))</span>
-    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span><span class="s2">&quot;--width&quot;</span><span class="p">,</span> <span class="nb">type</span><span class="o">=</span><span class="nb">int</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="mi">1920</span><span class="p">)</span>
-    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span><span class="s2">&quot;--height&quot;</span><span class="p">,</span> <span class="nb">type</span><span class="o">=</span><span class="nb">int</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="mi">1080</span><span class="p">)</span>
+    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span><span class="s2">"--order"</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="s2">"DFS"</span><span class="p">,</span> <span class="n">choices</span><span class="o">=</span><span class="p">(</span><span class="s2">"DFS"</span><span class="p">,</span> <span class="s2">"BFS"</span><span class="p">))</span>
+    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span><span class="s2">"--width"</span><span class="p">,</span> <span class="nb">type</span><span class="o">=</span><span class="nb">int</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="mi">1920</span><span class="p">)</span>
+    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span><span class="s2">"--height"</span><span class="p">,</span> <span class="nb">type</span><span class="o">=</span><span class="nb">int</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="mi">1080</span><span class="p">)</span>
     <span class="n">args</span> <span class="o">=</span> <span class="n">parser</span><span class="o">.</span><span class="n">parse_args</span><span class="p">()</span>
 
     <span class="k">class</span><span class="w"> </span><span class="nc">CliMjcfDofControlApp</span><span class="p">(</span><span class="n">MjcfDofControlApp</span><span class="p">):</span>
@@ -1149,7 +1144,7 @@ in this script exposes the <code class="docutils literal notranslate"><span clas
     <span class="n">app</span><span class="o">.</span><span class="n">start</span><span class="p">()</span>
 
 
-<span class="k">if</span> <span class="vm">__name__</span> <span class="o">==</span> <span class="s2">&quot;__main__&quot;</span><span class="p">:</span>
+<span class="k">if</span> <span class="vm">__name__</span> <span class="o">==</span> <span class="s2">"__main__"</span><span class="p">:</span>
     <span class="n">main</span><span class="p">()</span>
 </pre></div>
 </template>
@@ -1205,7 +1200,7 @@ float32 CUDA tensors on the simulation device.</p>
 <tr class="row-odd"><th class="head"><p>Mode</p></th>
 <th class="head"><p>Revolute / prismatic input</p></th>
 <th class="head"><p>CPU PhysX</p></th>
-<th class="head"><p>Experimental GPU PhysX</p></th>
+<th class="head"><p>GPU PhysX</p></th>
 </tr>
 </thead>
 <tbody>
@@ -1259,12 +1254,12 @@ targets, reset, collision visualization, and force dragging.</p>
       <footer>
         
         <div class="related-pages">
-          <a class="next-page" href="MULTI_ENV.html">
+          <a class="next-page" href="FIXED_TIMESTEP.html">
               <div class="page-info">
                 <div class="context">
                   <span>Next</span>
                 </div>
-                <div class="title">Multi-Environment Simulation</div>
+                <div class="title">Fixed Timestep and Rendering</div>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>
@@ -1325,7 +1320,7 @@ targets, reset, collision visualization, and force dragging.</p>
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=1dd76d02"></script>
+</div><script src="../../_static/documentation_options.js?v=b9afe91b"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

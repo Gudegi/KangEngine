@@ -1,0 +1,14 @@
+{
+  "examples.js": {
+    "bytes": 4251,
+    "sha256": "4b94484552ef989c47b97b346ab3809205754051b1fb62a5e5ac6c89e109fd88"
+  },
+  "scene_input.js": {
+    "bytes": 17242,
+    "sha256": "5a3429daf7b83247754e7aac0c7ba656660facc212e1efe627c40fbcb767ca5d"
+  },
+  "scene_viewer.data": {
+    "bytes": 3045624,
+    "sha256": "e52648e79d8bb2e4c4d06d3c4eb0015ba28da7e030b6d1d8e3385536f9b71105"
+  }
+}

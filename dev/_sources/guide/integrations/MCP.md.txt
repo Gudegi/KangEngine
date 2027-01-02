@@ -15,7 +15,7 @@ stay local.
    uv sync --project python --extra mcp
    ```
 
-   For an installed wheel, use `pip install 'kangengine[mcp]'` instead.
+   For an installed wheel, use `uv pip install 'kangengine[mcp]'` instead.
 
 2. In the App terminal, open a blank scene and leave it running:
 
@@ -81,7 +81,7 @@ For manually stepped Apps, see
 Start the editor with the optional command tools and a sample walking clip.
 
 ```bash
-KANGENGINE_MCP=1 KANGENGINE_MCP_TOOLS=editor,camera,capture python python/tools/kangengine_editor --edit
+KANGENGINE_MCP=1 KANGENGINE_MCP_TOOLS=editor,camera,capture python -m kangengine_editor --edit
 ```
 
 1. Call `editor_documents` to obtain the App session ID, document ID and revision.
@@ -217,7 +217,8 @@ set `KANGENGINE_MCP_TOOLS`; see {ref}`configuration <mcp-configuration>`.
 ::::{admonition} Connect to a GPU server through SSH
 :class: dropdown
 
-Start the App on the GPU machine with its display/OpenGL environment available.
+Start the App on the GPU machine. For a server without a display, use native
+WebGPU with `headless=True`. OpenGL requires a desktop even for a hidden window.
 On the client machine, forward its loopback port (substitute your SSH host):
 
 ```bash

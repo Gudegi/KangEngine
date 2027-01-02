@@ -1,0 +1,1546 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="ke.exports" href="exports.html"><link rel="prev" title="ke.animation" href="animation.html">
+        <link rel="canonical" href="https://gudegi.github.io/KangEngine/versions/0.5.1/api/motion.html">
+        <link rel="prefetch" href="../_static/logo.svg" as="image">
+        <link rel="prefetch" href="../_static/logo-dark.svg" as="image">
+
+    <link rel="shortcut icon" href="../_static/favicon.ico"><!-- Generated with Sphinx 9.1.0 and Furo 2025.12.19 -->
+
+<title>ke.motion_module — KangEngine</title>
+
+<link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../_static/kangengine.css?v=0c0891ea" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+      }
+    }
+  }
+</style>
+
+<link rel="stylesheet" href="../_static/ke-versions.css">
+
+
+
+</head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../index.html"><div class="brand">KangEngine</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+<div class="sidebar-sticky">
+  <a class="sidebar-brand" href="../index.html">
+  <div class="sidebar-logo-container">
+    <img class="sidebar-logo only-light" src="../_static/logo.svg" alt="Light Logo"/>
+    <img class="sidebar-logo only-dark" src="../_static/logo-dark.svg" alt="Dark Logo"/>
+  </div>
+  
+  
+</a><form class="sidebar-search-container" method="get" action="../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <p class="caption" role="heading"><span class="caption-text">Getting Started</span></p>
+<ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../guide/getting_started/INSTALLATION.html">Installation</a><input aria-label="Toggle navigation of Installation" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../guide/getting_started/SUPPORT.html">Platform and feature support</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/getting_started/VERIFY_INSTALLATION.html">Verify Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../guide/getting_started/index.html">Quickstart</a><input aria-label="Toggle navigation of Quickstart" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../guide/getting_started/HELLO_APP.html">Hello App</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/getting_started/FIRST_SCENE.html">First Scene</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/getting_started/FIRST_SIMULATION.html">First Simulation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../examples/index.html">Examples</a></li>
+</ul>
+<ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../guide/index.html">User Guide</a><input aria-label="Toggle navigation of User Guide" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../guide/scene_rendering/INDEX.html">Scene and Rendering</a><input aria-label="Toggle navigation of Scene and Rendering" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../guide/scene_rendering/MATERIALS_TEXTURES.html">Materials and Textures</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/scene_rendering/LIGHTING.html">Scene Lighting</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/scene_rendering/LOAD_ASSETS.html">Load Assets</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/scene_rendering/KSCENE.html">KangEngine scene format (.kscene)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/scene_rendering/CAMERA_VIEWER.html">Camera and Viewer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/scene_rendering/BROWSER_SCENE.html">Render a Scene in the Browser</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/scene_rendering/VIDEO_RECORDING.html">Video Recording</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/scene_rendering/DEBUG_VISUALIZATION.html">Debug Visualization and Text Rendering</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../guide/simulation/INDEX.html">Simulation</a><input aria-label="Toggle navigation of Simulation" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="sidebar-group">Basics</li><li class="toctree-l3"><a class="reference internal" href="../guide/simulation/RIGID_BODIES.html">Rigid Bodies</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/STATE_AND_RESET.html">State and Reset</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/COLLISION_SHAPES.html">Collision Shapes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/MASS_PROPERTIES.html">Change Mass, Inertia, and Center of Mass</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/COLLISION_MATERIALS.html">Set Collision Materials</a></li>
+<li class="sidebar-group">Joints</li><li class="toctree-l3"><a class="reference internal" href="../guide/simulation/ARTICULATION.html">Articulations</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/ARTICULATION_BUILDER.html">Building an articulation in Python</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/D6_JOINTS.html">Attaching bodies with D6 joints</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/DOF_CONTROL.html">Control DOFs</a></li>
+<li class="sidebar-group">Running simulations</li><li class="toctree-l3"><a class="reference internal" href="../guide/simulation/FIXED_TIMESTEP.html">Fixed Timestep and Rendering</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/RUN_MODES.html">Simulation Run Modes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/MULTI_ENV.html">Multi-Environment Simulation</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/VISUALIZATION.html">Simulation Visualization</a></li>
+<li class="sidebar-group">Sensors and terrain</li><li class="toctree-l3"><a class="reference internal" href="../guide/simulation/CONTACT_SENSORS.html">Contact Sensors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/simulation/PROCEDURAL_TERRAIN.html">Procedural Terrain and Collision</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../guide/animation/INDEX.html">Animation</a><input aria-label="Toggle navigation of Animation" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../guide/animation/LOAD_MOTION.html">Load and Play Motion</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/animation/ARTICULATION_MOTION.html">Articulation Motion</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/animation/VISUALS.html">Pose Visualization</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/animation/RETARGETING.html">Motion Retargeting</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/animation/MOTION_MATCHING.html">Motion Matching</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/animation/FOOT_CONTACT.html">Foot Contact</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/animation/SMPL.html">SMPL Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../guide/advanced/INDEX.html">Advanced Topics</a><input aria-label="Toggle navigation of Advanced Topics" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../guide/advanced/BUILD_FROM_SOURCE.html">Build Guide</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/advanced/WEBGPU.html">WebGPU</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/advanced/RUNTIME_ARCHITECTURE.html">Runtime Architecture</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/advanced/CUSTOM_GRAPHICS_PIPELINES.html">Custom Graphics Pipelines</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/advanced/PHYSX_GPU.html">PhysX GPU Simulation</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/utils/BATCH_FSM.html">Batch Finite State Machine</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../guide/tools/INDEX.html">Tools</a><input aria-label="Toggle navigation of Tools" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../guide/tools/SCENE_EDITOR.html">Scene Editor</a><input aria-label="Toggle navigation of Scene Editor" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/PROJECTS.html">Projects and exports</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/SCENE_EDITING.html">Scene editing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/PHYSICS_PREVIEW.html">Physics preview</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/MOTION_VIEWER.html">Motion viewer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/TIMELINE.html">Timeline keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/GRAPH_EDITOR.html">Graph Editor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/MOTION_EDITING.html">Motion editing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/OUTPUT.html">Render output</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/editor/SHORTCUTS.html">Workspaces and shortcuts</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../guide/tools/EDITOR_ADDONS.html">Editor add-ons</a><input aria-label="Toggle navigation of Editor add-ons" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../guide/tools/EDITOR_PROJECT_DATA.html">Save add-on data in an editor project</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/tools/CONVEX_DECOMPOSITION.html">Convex Decomposition</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../guide/integrations/INDEX.html">Integrations</a><input aria-label="Toggle navigation of Integrations" class="toctree-checkbox" id="toctree-checkbox-11" name="toctree-checkbox-11" role="switch" type="checkbox"/><label for="toctree-checkbox-11"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../guide/KELAB.html">KELab</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/NEWTON.html">Newton Viewer</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/MIMICKIT.html">RL With MimicKit</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/OVRTX.html">OVRTX Renderer</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../guide/integrations/MCP.html">MCP</a><input aria-label="Toggle navigation of MCP" class="toctree-checkbox" id="toctree-checkbox-12" name="toctree-checkbox-12" role="switch" type="checkbox"/><label for="toctree-checkbox-12"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../guide/integrations/mcp/WORKFLOWS.html">Scene editing, capture and recording</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/integrations/mcp/REFERENCE.html">MCP tool reference</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../guide/integrations/mcp/SCENARIOS.html">Optional MCP scenario jobs</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../guide/API_OVERVIEW.html">API Overview</a></li>
+<li class="toctree-l1 current has-children"><a class="reference internal" href="index.html">API Reference</a><input aria-label="Toggle navigation of API Reference" checked="" class="toctree-checkbox" id="toctree-checkbox-13" name="toctree-checkbox-13" role="switch" type="checkbox"/><label for="toctree-checkbox-13"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="sidebar-group">Namespaces</li><li class="toctree-l2"><a class="reference internal" href="python.html">kangengine</a></li>
+<li class="toctree-l2"><a class="reference internal" href="scene.html">ke.scene</a></li>
+<li class="toctree-l2"><a class="reference internal" href="geometry.html">ke.geometry</a></li>
+<li class="toctree-l2"><a class="reference internal" href="asset.html">ke.asset</a></li>
+<li class="toctree-l2"><a class="reference internal" href="material.html">ke.material</a></li>
+<li class="toctree-l2"><a class="reference internal" href="rendering.html">ke.render</a></li>
+<li class="toctree-l2"><a class="reference internal" href="physics.html">ke.physics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="simulation.html">ke.sim</a></li>
+<li class="toctree-l2"><a class="reference internal" href="terrain.html">ke.terrain</a></li>
+<li class="toctree-l2"><a class="reference internal" href="visual.html">ke.visual</a></li>
+<li class="toctree-l2"><a class="reference internal" href="animation.html">ke.animation</a></li>
+<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">ke.motion_module</a></li>
+<li class="toctree-l2"><a class="reference internal" href="exports.html">ke.exports</a></li>
+<li class="toctree-l2"><a class="reference internal" href="tasks.html">ke.tasks</a></li>
+<li class="toctree-l2"><a class="reference internal" href="utils.html">ke.utils</a></li>
+<li class="sidebar-group">Topics</li><li class="toctree-l2"><a class="reference internal" href="app_controls.html">Window, input and playback</a></li>
+<li class="toctree-l2"><a class="reference internal" href="adapters.html">Simulation and retargeting adapters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="motion_data.html">Motion data and conversion</a></li>
+<li class="toctree-l2"><a class="reference internal" href="native_physics.html">Physics handles and simulation buffers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="coordinates.html">Rotation and joint mapping helpers</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../guide/troubleshooting/INDEX.html">Troubleshooting</a><input aria-label="Toggle navigation of Troubleshooting" class="toctree-checkbox" id="toctree-checkbox-14" name="toctree-checkbox-14" role="switch" type="checkbox"/><label for="toctree-checkbox-14"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../guide/troubleshooting/NO_MATCHING_DISTRIBUTION.html">No matching distribution</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/troubleshooting/BLANK_VIEWPORT.html">Blank viewport</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/troubleshooting/FBX_SCALE.html">FBX scale</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/troubleshooting/RESET_POSITION.html">Reset position</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/troubleshooting/EDITOR_RECOVERY.html">Gizmo is disabled</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../guide/troubleshooting/BROWSER_DEMO.html">Browser demo does not start</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../guide/CHANGELOG.html">Changelog</a></li>
+</ul>
+
+</div>
+</div>
+
+  <details class="ke-version" data-path="api/motion.html" data-root="../index.html">
+    <summary>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+        <path d="M3 3h9l10 10-9 9L3 12Z"/>
+        <circle cx="8" cy="8" r="1.4"/>
+      </svg>
+      <span class="visually-hidden">Documentation version</span>
+      <strong>v0.5.1</strong>
+      <span class="ke-version-channel">Release</span>
+    </summary>
+    <div class="ke-version-panel">
+      <nav id="ke-versions" aria-label="Other documentation versions"></nav>
+      <div class="ke-version-source">Current source · 0.5.1<br>c1a158ab1df8</div>
+    </div>
+  </details>
+</div>
+<script src="../_static/ke-versions.js" defer></script>
+
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page github-repository-link">
+  <a
+    class="muted-link"
+    href="https://github.com/Gudegi/KangEngine"
+    target="_blank"
+    rel="noopener noreferrer"
+    title="KangEngine on GitHub"
+    aria-label="KangEngine on GitHub"
+  >
+    <svg viewBox="-1 -1 26 26" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58l-.02-2.26c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.21.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18a4.64 4.64 0 0 1 1.24 3.22c0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.22l-.01 3.29c0 .32.22.7.82.58A12 12 0 0 0 12 .5Z"
+      />
+    </svg>
+    <span class="visually-hidden">KangEngine on GitHub</span>
+  </a>
+</div>
+<div class="view-this-page">
+  <a class="muted-link" href="../_sources/api/motion.md.txt" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div><div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          
+
+
+
+
+<section id="ke-motion-module">
+<h1>ke.motion_module<a class="headerlink" href="#ke-motion-module" title="Link to this heading">¶</a></h1>
+<p>Python motion sampling, editor panels, and debug visualization modules.</p>
+<section id="api-overview">
+<h2>API overview<a class="headerlink" href="#api-overview" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper autosummary longtable docutils container">
+<table class="autosummary longtable docutils align-default">
+<tbody>
+<tr class="row-odd"><td><p><a class="reference internal" href="#kangengine.motion_module.MotionEditor" title="kangengine.motion_module.MotionEditor"><code class="xref py py-obj docutils literal notranslate"><span class="pre">MotionEditor</span></code></a></p></td>
+<td><p>Motion playback, sequencer UI, and pluggable motion modules.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#kangengine.motion_module.MotionPlayer" title="kangengine.motion_module.MotionPlayer"><code class="xref py py-obj docutils literal notranslate"><span class="pre">MotionPlayer</span></code></a></p></td>
+<td><p>Track playback time and select frames from a sampled motion.</p></td>
+</tr>
+<tr class="row-odd"><td><p><a class="reference internal" href="#kangengine.motion_module.MotionModule" title="kangengine.motion_module.MotionModule"><code class="xref py py-obj docutils literal notranslate"><span class="pre">MotionModule</span></code></a></p></td>
+<td><p>Base interface for optional MotionEditor processing and visualization.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#kangengine.motion_module.RootTrajectoryModule" title="kangengine.motion_module.RootTrajectoryModule"><code class="xref py py-obj docutils literal notranslate"><span class="pre">RootTrajectoryModule</span></code></a></p></td>
+<td><p>Visualize root positions, directions, and velocities around the playhead.</p></td>
+</tr>
+<tr class="row-odd"><td><p><a class="reference internal" href="#kangengine.motion_module.TrackingModule" title="kangengine.motion_module.TrackingModule"><code class="xref py py-obj docutils literal notranslate"><span class="pre">TrackingModule</span></code></a></p></td>
+<td><p>Visualize selected joint trajectories and velocities around the playhead.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#kangengine.motion_module.ContactModule" title="kangengine.motion_module.ContactModule"><code class="xref py py-obj docutils literal notranslate"><span class="pre">ContactModule</span></code></a></p></td>
+<td><p>Estimate and visualize foot contacts from motion samples.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<dl class="py class">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionSampleData">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">kangengine.motion_module.</span></span><span class="sig-name descname"><span class="pre">MotionSampleData</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">positions</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ndarray</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">matrices</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ndarray</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">velocities</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ndarray</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">node_names</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">fps</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">mapper</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="utils.html#kangengine.utils.JointMapper" title="kangengine.utils.joint_mapping.JointMapper"><span class="pre">JointMapper</span></a></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.motion_module.MotionSampleData" title="Link to this definition">¶</a></dt>
+<dd><dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionSampleData.from_motion">
+<span class="property"><span class="k"><span class="pre">classmethod</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">from_motion</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">motion</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">profiles</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#kangengine.motion_module.MotionSampleData" title="kangengine.motion_module.MotionSampleData"><span class="pre">MotionSampleData</span></a></span></span><a class="headerlink" href="#kangengine.motion_module.MotionSampleData.from_motion" title="Link to this definition">¶</a></dt>
+<dd><p>Cache global transforms, XYZ positions and velocities for all frames with a joint-name mapper.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#kangengine.motion_module.MotionSampleData" title="kangengine.motion_module.MotionSampleData"><code class="xref py py-class docutils literal notranslate"><span class="pre">MotionSampleData</span></code></a></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionSampleData.joint_indices">
+<span class="sig-name descname"><span class="pre">joint_indices</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">names</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">]</span></span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionSampleData.joint_indices" title="Link to this definition">¶</a></dt>
+<dd><p>Resolve joint names to distinct available indices in input order.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">list</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code>]</span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionSampleData.semantic_indices">
+<span class="sig-name descname"><span class="pre">semantic_indices</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">semantics</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="utils.html#kangengine.utils.JointSemantic" title="kangengine.utils.joint_mapping.JointSemantic"><span class="pre">JointSemantic</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">str</span><span class="p"><span class="pre">]</span></span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">]</span></span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionSampleData.semantic_indices" title="Link to this definition">¶</a></dt>
+<dd><p>Resolve semantic body roles to distinct matching joint indices using the sample’s mapper.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">list</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code>]</span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionSampleData.positions">
+<span class="sig-name descname"><span class="pre">positions</span></span><a class="headerlink" href="#kangengine.motion_module.MotionSampleData.positions" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionSampleData.matrices">
+<span class="sig-name descname"><span class="pre">matrices</span></span><a class="headerlink" href="#kangengine.motion_module.MotionSampleData.matrices" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionSampleData.velocities">
+<span class="sig-name descname"><span class="pre">velocities</span></span><a class="headerlink" href="#kangengine.motion_module.MotionSampleData.velocities" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionSampleData.node_names">
+<span class="sig-name descname"><span class="pre">node_names</span></span><a class="headerlink" href="#kangengine.motion_module.MotionSampleData.node_names" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionSampleData.fps">
+<span class="sig-name descname"><span class="pre">fps</span></span><a class="headerlink" href="#kangengine.motion_module.MotionSampleData.fps" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionSampleData.mapper">
+<span class="sig-name descname"><span class="pre">mapper</span></span><a class="headerlink" href="#kangengine.motion_module.MotionSampleData.mapper" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="kangengine.motion_module.RootTrajectoryData">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">kangengine.motion_module.</span></span><span class="sig-name descname"><span class="pre">RootTrajectoryData</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">positions</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ndarray</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">velocities</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ndarray</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">directions</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ndarray</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.motion_module.RootTrajectoryData" title="Link to this definition">¶</a></dt>
+<dd><dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.RootTrajectoryData.from_motion">
+<span class="property"><span class="k"><span class="pre">classmethod</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">from_motion</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">motion</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">root_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">samples</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#kangengine.motion_module.MotionSampleData" title="kangengine.motion_module.MotionSampleData"><span class="pre">MotionSampleData</span></a><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#kangengine.motion_module.RootTrajectoryData" title="kangengine.motion_module.RootTrajectoryData"><span class="pre">RootTrajectoryData</span></a></span></span><a class="headerlink" href="#kangengine.motion_module.RootTrajectoryData.from_motion" title="Link to this definition">¶</a></dt>
+<dd><p>Estimate root position, velocity and travel direction for each frame from the selected joint.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#kangengine.motion_module.RootTrajectoryData" title="kangengine.motion_module.RootTrajectoryData"><code class="xref py py-class docutils literal notranslate"><span class="pre">RootTrajectoryData</span></code></a></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.RootTrajectoryData.positions">
+<span class="sig-name descname"><span class="pre">positions</span></span><a class="headerlink" href="#kangengine.motion_module.RootTrajectoryData.positions" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.RootTrajectoryData.velocities">
+<span class="sig-name descname"><span class="pre">velocities</span></span><a class="headerlink" href="#kangengine.motion_module.RootTrajectoryData.velocities" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.RootTrajectoryData.directions">
+<span class="sig-name descname"><span class="pre">directions</span></span><a class="headerlink" href="#kangengine.motion_module.RootTrajectoryData.directions" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="kangengine.motion_module.TrackingData">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">kangengine.motion_module.</span></span><span class="sig-name descname"><span class="pre">TrackingData</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">positions</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ndarray</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">velocities</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ndarray</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">joint_indices</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">]</span></span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">joint_names</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.motion_module.TrackingData" title="Link to this definition">¶</a></dt>
+<dd><dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.TrackingData.from_motion">
+<span class="property"><span class="k"><span class="pre">classmethod</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">from_motion</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">motion</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">joint_names</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">joint_indices</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">joint_semantics</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">list</span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="utils.html#kangengine.utils.JointSemantic" title="kangengine.utils.joint_mapping.JointSemantic"><span class="pre">JointSemantic</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">samples</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#kangengine.motion_module.MotionSampleData" title="kangengine.motion_module.MotionSampleData"><span class="pre">MotionSampleData</span></a><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#kangengine.motion_module.TrackingData" title="kangengine.motion_module.TrackingData"><span class="pre">TrackingData</span></a></span></span><a class="headerlink" href="#kangengine.motion_module.TrackingData.from_motion" title="Link to this definition">¶</a></dt>
+<dd><p>Collect frame samples for the tracking joints resolved on this motion.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#kangengine.motion_module.TrackingData" title="kangengine.motion_module.TrackingData"><code class="xref py py-class docutils literal notranslate"><span class="pre">TrackingData</span></code></a></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.TrackingData.positions">
+<span class="sig-name descname"><span class="pre">positions</span></span><a class="headerlink" href="#kangengine.motion_module.TrackingData.positions" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.TrackingData.velocities">
+<span class="sig-name descname"><span class="pre">velocities</span></span><a class="headerlink" href="#kangengine.motion_module.TrackingData.velocities" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.TrackingData.joint_indices">
+<span class="sig-name descname"><span class="pre">joint_indices</span></span><a class="headerlink" href="#kangengine.motion_module.TrackingData.joint_indices" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.TrackingData.joint_names">
+<span class="sig-name descname"><span class="pre">joint_names</span></span><a class="headerlink" href="#kangengine.motion_module.TrackingData.joint_names" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="kangengine.motion_module.ContactData">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">kangengine.motion_module.</span></span><span class="sig-name descname"><span class="pre">ContactData</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">positions</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ndarray</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">velocities</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ndarray</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">foot_indices</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">]</span></span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">foot_names</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">up_axis</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">1</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.motion_module.ContactData" title="Link to this definition">¶</a></dt>
+<dd><dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.ContactData.contacts">
+<span class="sig-name descname"><span class="pre">contacts</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">height_threshold</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">velocity_threshold</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><a class="headerlink" href="#kangengine.motion_module.ContactData.contacts" title="Link to this definition">¶</a></dt>
+<dd><p>Return a boolean frame-by-foot mask where height above the foot’s lowest position and speed satisfy the contact thresholds.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.ContactData.from_motion">
+<span class="property"><span class="k"><span class="pre">classmethod</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">from_motion</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">motion</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">foot_names</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">foot_indices</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">foot_semantics</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">list</span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="utils.html#kangengine.utils.JointSemantic" title="kangengine.utils.joint_mapping.JointSemantic"><span class="pre">JointSemantic</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">up_axis</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">1</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">samples</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#kangengine.motion_module.MotionSampleData" title="kangengine.motion_module.MotionSampleData"><span class="pre">MotionSampleData</span></a><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#kangengine.motion_module.ContactData" title="kangengine.motion_module.ContactData"><span class="pre">ContactData</span></a></span></span><a class="headerlink" href="#kangengine.motion_module.ContactData.from_motion" title="Link to this definition">¶</a></dt>
+<dd><p>Sample foot positions and velocities for contact detection.</p>
+<p>If both names and semantics are omitted, default feet are added to
+<code class="docutils literal notranslate"><span class="pre">foot_indices</span></code>. Pass <code class="docutils literal notranslate"><span class="pre">foot_semantics=[]</span></code> to use only your indices.
+<code class="docutils literal notranslate"><span class="pre">up_axis</span></code> selects the height component for contact detection.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#kangengine.motion_module.ContactData" title="kangengine.motion_module.ContactData"><code class="xref py py-class docutils literal notranslate"><span class="pre">ContactData</span></code></a></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.ContactData.up_axis">
+<span class="sig-name descname"><span class="pre">up_axis</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">1</span></span><a class="headerlink" href="#kangengine.motion_module.ContactData.up_axis" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.ContactData.positions">
+<span class="sig-name descname"><span class="pre">positions</span></span><a class="headerlink" href="#kangengine.motion_module.ContactData.positions" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.ContactData.velocities">
+<span class="sig-name descname"><span class="pre">velocities</span></span><a class="headerlink" href="#kangengine.motion_module.ContactData.velocities" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.ContactData.foot_indices">
+<span class="sig-name descname"><span class="pre">foot_indices</span></span><a class="headerlink" href="#kangengine.motion_module.ContactData.foot_indices" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.ContactData.foot_names">
+<span class="sig-name descname"><span class="pre">foot_names</span></span><a class="headerlink" href="#kangengine.motion_module.ContactData.foot_names" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionCameraFollower">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">kangengine.motion_module.</span></span><span class="sig-name descname"><span class="pre">MotionCameraFollower</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">motion</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">samples</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#kangengine.motion_module.MotionSampleData" title="kangengine.motion_module.MotionSampleData"><span class="pre">MotionSampleData</span></a><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">target_semantic</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="utils.html#kangengine.utils.JointSemantic" title="kangengine.utils.joint_mapping.JointSemantic"><span class="pre">JointSemantic</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">JointSemantic.HIPS</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">target_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">target_offset</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">(0.0,</span> <span class="pre">0.85,</span> <span class="pre">0.0)</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">camera_offset</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">(0.0,</span> <span class="pre">0.65,</span> <span class="pre">3.2)</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">smoothing</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0.12</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.motion_module.MotionCameraFollower" title="Link to this definition">¶</a></dt>
+<dd><dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionCameraFollower.target_at">
+<span class="sig-name descname"><span class="pre">target_at</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">frame_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionCameraFollower.target_at" title="Link to this definition">¶</a></dt>
+<dd><p>Compute the world-space camera target for the requested clip frame.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionCameraFollower.update">
+<span class="sig-name descname"><span class="pre">update</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">camera</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">frame_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">force</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionCameraFollower.update" title="Link to this definition">¶</a></dt>
+<dd><p>Move the camera to follow the requested frame while preserving the follower’s framing settings.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionPlayer">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">kangengine.motion_module.</span></span><span class="sig-name descname"><span class="pre">MotionPlayer</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">duration</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">fps</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">num_frames</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">time</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0.0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">playing</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">True</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">loop</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">True</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">time_scale</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">1.0</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.motion_module.MotionPlayer" title="Link to this definition">¶</a></dt>
+<dd><p>Track playback time and select frames from a sampled motion.</p>
+<dl class="py property">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionPlayer.frame_index">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">frame_index</span></span><a class="headerlink" href="#kangengine.motion_module.MotionPlayer.frame_index" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionPlayer.from_motion">
+<span class="property"><span class="k"><span class="pre">classmethod</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">from_motion</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">motion</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">playing</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">True</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#kangengine.motion_module.MotionPlayer" title="kangengine.motion_module.MotionPlayer"><span class="pre">MotionPlayer</span></a></span></span><a class="headerlink" href="#kangengine.motion_module.MotionPlayer.from_motion" title="Link to this definition">¶</a></dt>
+<dd><p>Initialize playback timing from the clip’s frame count and frame rate.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#kangengine.motion_module.MotionPlayer" title="kangengine.motion_module.MotionPlayer"><code class="xref py py-class docutils literal notranslate"><span class="pre">MotionPlayer</span></code></a></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionPlayer.loop">
+<span class="sig-name descname"><span class="pre">loop</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">True</span></span><a class="headerlink" href="#kangengine.motion_module.MotionPlayer.loop" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionPlayer.normalized_time">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">normalized_time</span></span><a class="headerlink" href="#kangengine.motion_module.MotionPlayer.normalized_time" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionPlayer.playback_duration">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">playback_duration</span></span><a class="headerlink" href="#kangengine.motion_module.MotionPlayer.playback_duration" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionPlayer.playing">
+<span class="sig-name descname"><span class="pre">playing</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">True</span></span><a class="headerlink" href="#kangengine.motion_module.MotionPlayer.playing" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionPlayer.reset">
+<span class="sig-name descname"><span class="pre">reset</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionPlayer.reset" title="Link to this definition">¶</a></dt>
+<dd><p>Seek to the first source frame.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionPlayer.set_frame">
+<span class="sig-name descname"><span class="pre">set_frame</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">frame</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionPlayer.set_frame" title="Link to this definition">¶</a></dt>
+<dd><p>Seek to the specified source frame using the clip’s frame rate.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionPlayer.time">
+<span class="sig-name descname"><span class="pre">time</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">0.0</span></span><a class="headerlink" href="#kangengine.motion_module.MotionPlayer.time" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionPlayer.time_scale">
+<span class="sig-name descname"><span class="pre">time_scale</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">1.0</span></span><a class="headerlink" href="#kangengine.motion_module.MotionPlayer.time_scale" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionPlayer.update">
+<span class="sig-name descname"><span class="pre">update</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dt</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">loop_range</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">float</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">float</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionPlayer.update" title="Link to this definition">¶</a></dt>
+<dd><p>Advance playback; loop_range uses seconds with an exclusive end.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionPlayer.duration">
+<span class="sig-name descname"><span class="pre">duration</span></span><a class="headerlink" href="#kangengine.motion_module.MotionPlayer.duration" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionPlayer.fps">
+<span class="sig-name descname"><span class="pre">fps</span></span><a class="headerlink" href="#kangengine.motion_module.MotionPlayer.fps" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionPlayer.num_frames">
+<span class="sig-name descname"><span class="pre">num_frames</span></span><a class="headerlink" href="#kangengine.motion_module.MotionPlayer.num_frames" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionEditor">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">kangengine.motion_module.</span></span><span class="sig-name descname"><span class="pre">MotionEditor</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">motion</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">motion_name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'Motion'</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">panel_name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'MotionSequencer'</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">fit_to_content</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">True</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.motion_module.MotionEditor" title="Link to this definition">¶</a></dt>
+<dd><p>Motion playback, sequencer UI, and pluggable motion modules.</p>
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionEditor.add_module">
+<span class="sig-name descname"><span class="pre">add_module</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">module</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#kangengine.motion_module.MotionEditor.add_module" title="Link to this definition">¶</a></dt>
+<dd><p>Initialize and attach the module, update it once and return the attached instance.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionEditor.global_positions">
+<span class="sig-name descname"><span class="pre">global_positions</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionEditor.global_positions" title="Link to this definition">¶</a></dt>
+<dd><p>Return cached world-space XYZ positions indexed by frame and joint.</p>
+<p>Copy before modifying.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionEditor.motion_samples">
+<span class="sig-name descname"><span class="pre">motion_samples</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#kangengine.motion_module.MotionSampleData" title="kangengine.motion_module.MotionSampleData"><span class="pre">MotionSampleData</span></a></span></span><a class="headerlink" href="#kangengine.motion_module.MotionEditor.motion_samples" title="Link to this definition">¶</a></dt>
+<dd><p>Compute global transforms and velocities on first use and reuse the same samples.</p>
+<p>Copy arrays before editing. Changes to the source clip do not invalidate this cache.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#kangengine.motion_module.MotionSampleData" title="kangengine.motion_module.MotionSampleData"><code class="xref py py-class docutils literal notranslate"><span class="pre">MotionSampleData</span></code></a></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionEditor.render">
+<span class="sig-name descname"><span class="pre">render</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionEditor.render" title="Link to this definition">¶</a></dt>
+<dd><p>Draw the motion panel and return whether the timeline position changed.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionEditor.render_modules_ui">
+<span class="sig-name descname"><span class="pre">render_modules_ui</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionEditor.render_modules_ui" title="Link to this definition">¶</a></dt>
+<dd><p>Draw module controls for enabling processing and toggling overlays.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionEditor.render_panel">
+<span class="sig-name descname"><span class="pre">render_panel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">motion_name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionEditor.render_panel" title="Link to this definition">¶</a></dt>
+<dd><p>Draw a standalone timeline and return whether its current time changed.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionEditor.render_panel_py">
+<span class="sig-name descname"><span class="pre">render_panel_py</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">motion_name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionEditor.render_panel_py" title="Link to this definition">¶</a></dt>
+<dd><p>Draw the shared timeline and module controls in the current window.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionEditor.reset">
+<span class="sig-name descname"><span class="pre">reset</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionEditor.reset" title="Link to this definition">¶</a></dt>
+<dd><p>Seek to frame zero and recompute the enabled modules.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionEditor.set_playing">
+<span class="sig-name descname"><span class="pre">set_playing</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">playing</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#kangengine.motion_module.MotionEditor.set_playing" title="Link to this definition">¶</a></dt>
+<dd><p>Resume or pause playback without seeking.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionEditor.update">
+<span class="sig-name descname"><span class="pre">update</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dt</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionEditor.update" title="Link to this definition">¶</a></dt>
+<dd><p>Advance playback by the supplied seconds and update enabled modules if the frame changes.</p>
+<p>Return whether playback changed.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionEditor.update_modules">
+<span class="sig-name descname"><span class="pre">update_modules</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">state</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionEditor.update_modules" title="Link to this definition">¶</a></dt>
+<dd><p>Recompute enabled modules using the supplied state or current motion sample.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionModule">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">kangengine.motion_module.</span></span><span class="sig-name descname"><span class="pre">MotionModule</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em><span class="sig-paren">)</span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.motion_module.MotionModule" title="Link to this definition">¶</a></dt>
+<dd><p>Base interface for optional MotionEditor processing and visualization.</p>
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionModule.initialize">
+<span class="sig-name descname"><span class="pre">initialize</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">editor</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#kangengine.motion_module.MotionEditor" title="kangengine.motion_module.MotionEditor"><span class="pre">MotionEditor</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionModule.initialize" title="Link to this definition">¶</a></dt>
+<dd><p>Prepare the module’s editor state when this module is attached to the editor.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionModule.ui">
+<span class="sig-name descname"><span class="pre">ui</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">editor</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#kangengine.motion_module.MotionEditor" title="kangengine.motion_module.MotionEditor"><span class="pre">MotionEditor</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionModule.ui" title="Link to this definition">¶</a></dt>
+<dd><p>Draw controls for the module’s editor state in the current editor panel.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.MotionModule.update">
+<span class="sig-name descname"><span class="pre">update</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">editor</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#kangengine.motion_module.MotionEditor" title="kangengine.motion_module.MotionEditor"><span class="pre">MotionEditor</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">state</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#kangengine.motion_module.MotionModule.update" title="Link to this definition">¶</a></dt>
+<dd><p>Refresh the module’s editor state for the current sample when the module is enabled.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="kangengine.motion_module.RootTrajectoryModule">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">kangengine.motion_module.</span></span><span class="sig-name descname"><span class="pre">RootTrajectoryModule</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">app</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'/debug/root_trajectory'</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">root_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">line_width</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">2.0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">point_size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">10.0</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.motion_module.RootTrajectoryModule" title="Link to this definition">¶</a></dt>
+<dd><p>Bases: <a class="reference internal" href="#kangengine.motion_module.MotionModule" title="kangengine.motion_module.MotionModule"><code class="xref py py-class docutils literal notranslate"><span class="pre">MotionModule</span></code></a></p>
+<p>Visualize root positions, directions, and velocities around the playhead.</p>
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.RootTrajectoryModule.initialize">
+<span class="sig-name descname"><span class="pre">initialize</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">editor</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#kangengine.motion_module.MotionEditor" title="kangengine.motion_module.MotionEditor"><span class="pre">MotionEditor</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#kangengine.motion_module.RootTrajectoryModule.initialize" title="Link to this definition">¶</a></dt>
+<dd><p>Prepare the root trajectory overlay when this module is attached to the editor.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.RootTrajectoryModule.ui">
+<span class="sig-name descname"><span class="pre">ui</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">editor</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#kangengine.motion_module.MotionEditor" title="kangengine.motion_module.MotionEditor"><span class="pre">MotionEditor</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#kangengine.motion_module.RootTrajectoryModule.ui" title="Link to this definition">¶</a></dt>
+<dd><p>Draw controls for the root trajectory overlay in the current editor panel.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.RootTrajectoryModule.update">
+<span class="sig-name descname"><span class="pre">update</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">editor</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#kangengine.motion_module.MotionEditor" title="kangengine.motion_module.MotionEditor"><span class="pre">MotionEditor</span></a></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">state</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#kangengine.motion_module.RootTrajectoryModule.update" title="Link to this definition">¶</a></dt>
+<dd><p>Refresh the root trajectory overlay for the current sample when the module is enabled.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="kangengine.motion_module.TrackingModule">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">kangengine.motion_module.</span></span><span class="sig-name descname"><span class="pre">TrackingModule</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">app</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'/debug/motion_tracking'</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">joint_names</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">joint_indices</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">joint_semantics</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">list</span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="utils.html#kangengine.utils.JointSemantic" title="kangengine.utils.joint_mapping.JointSemantic"><span class="pre">JointSemantic</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">line_width</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">2.0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">point_size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">9.0</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.motion_module.TrackingModule" title="Link to this definition">¶</a></dt>
+<dd><p>Bases: <a class="reference internal" href="#kangengine.motion_module.MotionModule" title="kangengine.motion_module.MotionModule"><code class="xref py py-class docutils literal notranslate"><span class="pre">MotionModule</span></code></a></p>
+<p>Visualize selected joint trajectories and velocities around the playhead.</p>
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.TrackingModule.initialize">
+<span class="sig-name descname"><span class="pre">initialize</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">editor</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#kangengine.motion_module.MotionEditor" title="kangengine.motion_module.MotionEditor"><span class="pre">MotionEditor</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#kangengine.motion_module.TrackingModule.initialize" title="Link to this definition">¶</a></dt>
+<dd><p>Prepare tracked joints and their trajectories when this module is attached to the editor.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.TrackingModule.ui">
+<span class="sig-name descname"><span class="pre">ui</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">editor</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#kangengine.motion_module.MotionEditor" title="kangengine.motion_module.MotionEditor"><span class="pre">MotionEditor</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#kangengine.motion_module.TrackingModule.ui" title="Link to this definition">¶</a></dt>
+<dd><p>Draw controls for tracked joints and their trajectories in the current editor panel.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.TrackingModule.update">
+<span class="sig-name descname"><span class="pre">update</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">editor</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#kangengine.motion_module.MotionEditor" title="kangengine.motion_module.MotionEditor"><span class="pre">MotionEditor</span></a></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">state</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#kangengine.motion_module.TrackingModule.update" title="Link to this definition">¶</a></dt>
+<dd><p>Refresh tracked joints and their trajectories for the current sample when the module is enabled.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="kangengine.motion_module.ContactModule">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">kangengine.motion_module.</span></span><span class="sig-name descname"><span class="pre">ContactModule</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">app</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'/debug/motion_contacts'</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">foot_names</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">foot_indices</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">foot_semantics</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">list</span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="utils.html#kangengine.utils.JointSemantic" title="kangengine.utils.joint_mapping.JointSemantic"><span class="pre">JointSemantic</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">up_axis</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">1</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">point_size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">20.0</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.motion_module.ContactModule" title="Link to this definition">¶</a></dt>
+<dd><p>Bases: <a class="reference internal" href="#kangengine.motion_module.MotionModule" title="kangengine.motion_module.MotionModule"><code class="xref py py-class docutils literal notranslate"><span class="pre">MotionModule</span></code></a></p>
+<p>Estimate and visualize foot contacts from motion samples.</p>
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.ContactModule.initialize">
+<span class="sig-name descname"><span class="pre">initialize</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">editor</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#kangengine.motion_module.MotionEditor" title="kangengine.motion_module.MotionEditor"><span class="pre">MotionEditor</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#kangengine.motion_module.ContactModule.initialize" title="Link to this definition">¶</a></dt>
+<dd><p>Cache foot samples and compute the initial contact mask for the clip.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.ContactModule.ui">
+<span class="sig-name descname"><span class="pre">ui</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">editor</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#kangengine.motion_module.MotionEditor" title="kangengine.motion_module.MotionEditor"><span class="pre">MotionEditor</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#kangengine.motion_module.ContactModule.ui" title="Link to this definition">¶</a></dt>
+<dd><p>Draw threshold and marker controls. Return <code class="docutils literal notranslate"><span class="pre">True</span></code> if a setting changed.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.ContactModule.update">
+<span class="sig-name descname"><span class="pre">update</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">editor</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#kangengine.motion_module.MotionEditor" title="kangengine.motion_module.MotionEditor"><span class="pre">MotionEditor</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">state</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#kangengine.motion_module.ContactModule.update" title="Link to this definition">¶</a></dt>
+<dd><p>Draw contact markers around the current frame or clear them when hidden or disabled.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="kangengine.motion_module.TargetModule">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">kangengine.motion_module.</span></span><span class="sig-name descname"><span class="pre">TargetModule</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">app</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'/debug/motion_target'</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">source_semantic</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="utils.html#kangengine.utils.JointSemantic" title="kangengine.utils.joint_mapping.JointSemantic"><span class="pre">JointSemantic</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">JointSemantic.RIGHT_HAND</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">source_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">target_offset</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">(0.25,</span> <span class="pre">0.15,</span> <span class="pre">0.0)</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">target_euler_extrinsic_xyz_deg</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">(0.0,</span> <span class="pre">0.0,</span> <span class="pre">0.0)</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">target_transform</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">offset_frame</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'root'</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">point_size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">18.0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">line_width</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">2.0</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="api-origin api-origin-python"><span class="pre">[python]</span></span><a class="headerlink" href="#kangengine.motion_module.TargetModule" title="Link to this definition">¶</a></dt>
+<dd><p>Bases: <a class="reference internal" href="#kangengine.motion_module.MotionModule" title="kangengine.motion_module.MotionModule"><code class="xref py py-class docutils literal notranslate"><span class="pre">MotionModule</span></code></a></p>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="kangengine.motion_module.TargetModule.OFFSET_FRAMES">
+<span class="sig-name descname"><span class="pre">OFFSET_FRAMES</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">('world',</span> <span class="pre">'root',</span> <span class="pre">'source')</span></span><a class="headerlink" href="#kangengine.motion_module.TargetModule.OFFSET_FRAMES" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.TargetModule.initialize">
+<span class="sig-name descname"><span class="pre">initialize</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">editor</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#kangengine.motion_module.MotionEditor" title="kangengine.motion_module.MotionEditor"><span class="pre">MotionEditor</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#kangengine.motion_module.TargetModule.initialize" title="Link to this definition">¶</a></dt>
+<dd><p>Prepare the joint target and its offset frame when this module is attached to the editor.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.TargetModule.offset_frame_rotation">
+<span class="sig-name descname"><span class="pre">offset_frame_rotation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">frame_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><a class="headerlink" href="#kangengine.motion_module.TargetModule.offset_frame_rotation" title="Link to this definition">¶</a></dt>
+<dd><p>Return the 3 × 3 basis for the target offset.</p>
+<p>World mode uses identity, root mode uses joint zero and joint mode uses the
+selected joint.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.TargetModule.source_position">
+<span class="sig-name descname"><span class="pre">source_position</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">frame_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><a class="headerlink" href="#kangengine.motion_module.TargetModule.source_position" title="Link to this definition">¶</a></dt>
+<dd><p>Return the source joint’s world XYZ position at the clamped frame, or zero before samples are available.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.TargetModule.source_rotation">
+<span class="sig-name descname"><span class="pre">source_rotation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">frame_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><a class="headerlink" href="#kangengine.motion_module.TargetModule.source_rotation" title="Link to this definition">¶</a></dt>
+<dd><p>Return the source joint’s world rotation for the requested frame.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.TargetModule.target_position">
+<span class="sig-name descname"><span class="pre">target_position</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">frame_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><a class="headerlink" href="#kangengine.motion_module.TargetModule.target_position" title="Link to this definition">¶</a></dt>
+<dd><p>Return the world XYZ translation after applying the target offset.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.TargetModule.target_rotation">
+<span class="sig-name descname"><span class="pre">target_rotation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">frame_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><a class="headerlink" href="#kangengine.motion_module.TargetModule.target_rotation" title="Link to this definition">¶</a></dt>
+<dd><p>Return the 3 × 3 world rotation after applying the target offset.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.TargetModule.target_world_transform">
+<span class="sig-name descname"><span class="pre">target_world_transform</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">frame_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ndarray</span></span></span><a class="headerlink" href="#kangengine.motion_module.TargetModule.target_world_transform" title="Link to this definition">¶</a></dt>
+<dd><p>Compose the offset frame at the source position with the target transform.</p>
+<p>Return a 4 × 4 world matrix.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ndarray</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.TargetModule.ui">
+<span class="sig-name descname"><span class="pre">ui</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">editor</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#kangengine.motion_module.MotionEditor" title="kangengine.motion_module.MotionEditor"><span class="pre">MotionEditor</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#kangengine.motion_module.TargetModule.ui" title="Link to this definition">¶</a></dt>
+<dd><p>Draw controls for the joint target and its offset frame in the current editor panel.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="kangengine.motion_module.TargetModule.update">
+<span class="sig-name descname"><span class="pre">update</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">editor</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#kangengine.motion_module.MotionEditor" title="kangengine.motion_module.MotionEditor"><span class="pre">MotionEditor</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">state</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#kangengine.motion_module.TargetModule.update" title="Link to this definition">¶</a></dt>
+<dd><p>Refresh the joint target and its offset frame for the current sample when the module is enabled.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><span class="highlight sphinx_autodoc_typehints-value"><code class="xref py py-obj docutils literal notranslate"><span class="kc"><span class="pre">None</span></span></code></span></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+</section>
+</section>
+
+
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          <a class="next-page" href="exports.html">
+              <div class="page-info">
+                <div class="context">
+                  <span>Next</span>
+                </div>
+                <div class="title">ke.exports</div>
+              </div>
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+            </a>
+          <a class="prev-page" href="animation.html">
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+              <div class="page-info">
+                <div class="context">
+                  <span>Previous</span>
+                </div>
+                
+                <div class="title">ke.animation</div>
+                
+              </div>
+            </a>
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; 2026, KangEngine contributors
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer">
+      
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">ke.motion_module</a><ul>
+<li><a class="reference internal" href="#api-overview">API overview</a><ul>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionSampleData"><code class="docutils literal notranslate"><span class="pre">MotionSampleData</span></code></a><ul>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionSampleData.from_motion"><code class="docutils literal notranslate"><span class="pre">MotionSampleData.from_motion()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionSampleData.joint_indices"><code class="docutils literal notranslate"><span class="pre">MotionSampleData.joint_indices()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionSampleData.semantic_indices"><code class="docutils literal notranslate"><span class="pre">MotionSampleData.semantic_indices()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionSampleData.positions"><code class="docutils literal notranslate"><span class="pre">MotionSampleData.positions</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionSampleData.matrices"><code class="docutils literal notranslate"><span class="pre">MotionSampleData.matrices</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionSampleData.velocities"><code class="docutils literal notranslate"><span class="pre">MotionSampleData.velocities</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionSampleData.node_names"><code class="docutils literal notranslate"><span class="pre">MotionSampleData.node_names</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionSampleData.fps"><code class="docutils literal notranslate"><span class="pre">MotionSampleData.fps</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionSampleData.mapper"><code class="docutils literal notranslate"><span class="pre">MotionSampleData.mapper</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#kangengine.motion_module.RootTrajectoryData"><code class="docutils literal notranslate"><span class="pre">RootTrajectoryData</span></code></a><ul>
+<li><a class="reference internal" href="#kangengine.motion_module.RootTrajectoryData.from_motion"><code class="docutils literal notranslate"><span class="pre">RootTrajectoryData.from_motion()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.RootTrajectoryData.positions"><code class="docutils literal notranslate"><span class="pre">RootTrajectoryData.positions</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.RootTrajectoryData.velocities"><code class="docutils literal notranslate"><span class="pre">RootTrajectoryData.velocities</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.RootTrajectoryData.directions"><code class="docutils literal notranslate"><span class="pre">RootTrajectoryData.directions</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#kangengine.motion_module.TrackingData"><code class="docutils literal notranslate"><span class="pre">TrackingData</span></code></a><ul>
+<li><a class="reference internal" href="#kangengine.motion_module.TrackingData.from_motion"><code class="docutils literal notranslate"><span class="pre">TrackingData.from_motion()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.TrackingData.positions"><code class="docutils literal notranslate"><span class="pre">TrackingData.positions</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.TrackingData.velocities"><code class="docutils literal notranslate"><span class="pre">TrackingData.velocities</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.TrackingData.joint_indices"><code class="docutils literal notranslate"><span class="pre">TrackingData.joint_indices</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.TrackingData.joint_names"><code class="docutils literal notranslate"><span class="pre">TrackingData.joint_names</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#kangengine.motion_module.ContactData"><code class="docutils literal notranslate"><span class="pre">ContactData</span></code></a><ul>
+<li><a class="reference internal" href="#kangengine.motion_module.ContactData.contacts"><code class="docutils literal notranslate"><span class="pre">ContactData.contacts()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.ContactData.from_motion"><code class="docutils literal notranslate"><span class="pre">ContactData.from_motion()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.ContactData.up_axis"><code class="docutils literal notranslate"><span class="pre">ContactData.up_axis</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.ContactData.positions"><code class="docutils literal notranslate"><span class="pre">ContactData.positions</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.ContactData.velocities"><code class="docutils literal notranslate"><span class="pre">ContactData.velocities</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.ContactData.foot_indices"><code class="docutils literal notranslate"><span class="pre">ContactData.foot_indices</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.ContactData.foot_names"><code class="docutils literal notranslate"><span class="pre">ContactData.foot_names</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionCameraFollower"><code class="docutils literal notranslate"><span class="pre">MotionCameraFollower</span></code></a><ul>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionCameraFollower.target_at"><code class="docutils literal notranslate"><span class="pre">MotionCameraFollower.target_at()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionCameraFollower.update"><code class="docutils literal notranslate"><span class="pre">MotionCameraFollower.update()</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionPlayer"><code class="docutils literal notranslate"><span class="pre">MotionPlayer</span></code></a><ul>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionPlayer.frame_index"><code class="docutils literal notranslate"><span class="pre">MotionPlayer.frame_index</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionPlayer.from_motion"><code class="docutils literal notranslate"><span class="pre">MotionPlayer.from_motion()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionPlayer.loop"><code class="docutils literal notranslate"><span class="pre">MotionPlayer.loop</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionPlayer.normalized_time"><code class="docutils literal notranslate"><span class="pre">MotionPlayer.normalized_time</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionPlayer.playback_duration"><code class="docutils literal notranslate"><span class="pre">MotionPlayer.playback_duration</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionPlayer.playing"><code class="docutils literal notranslate"><span class="pre">MotionPlayer.playing</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionPlayer.reset"><code class="docutils literal notranslate"><span class="pre">MotionPlayer.reset()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionPlayer.set_frame"><code class="docutils literal notranslate"><span class="pre">MotionPlayer.set_frame()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionPlayer.time"><code class="docutils literal notranslate"><span class="pre">MotionPlayer.time</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionPlayer.time_scale"><code class="docutils literal notranslate"><span class="pre">MotionPlayer.time_scale</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionPlayer.update"><code class="docutils literal notranslate"><span class="pre">MotionPlayer.update()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionPlayer.duration"><code class="docutils literal notranslate"><span class="pre">MotionPlayer.duration</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionPlayer.fps"><code class="docutils literal notranslate"><span class="pre">MotionPlayer.fps</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionPlayer.num_frames"><code class="docutils literal notranslate"><span class="pre">MotionPlayer.num_frames</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionEditor"><code class="docutils literal notranslate"><span class="pre">MotionEditor</span></code></a><ul>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionEditor.add_module"><code class="docutils literal notranslate"><span class="pre">MotionEditor.add_module()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionEditor.global_positions"><code class="docutils literal notranslate"><span class="pre">MotionEditor.global_positions()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionEditor.motion_samples"><code class="docutils literal notranslate"><span class="pre">MotionEditor.motion_samples()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionEditor.render"><code class="docutils literal notranslate"><span class="pre">MotionEditor.render()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionEditor.render_modules_ui"><code class="docutils literal notranslate"><span class="pre">MotionEditor.render_modules_ui()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionEditor.render_panel"><code class="docutils literal notranslate"><span class="pre">MotionEditor.render_panel()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionEditor.render_panel_py"><code class="docutils literal notranslate"><span class="pre">MotionEditor.render_panel_py()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionEditor.reset"><code class="docutils literal notranslate"><span class="pre">MotionEditor.reset()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionEditor.set_playing"><code class="docutils literal notranslate"><span class="pre">MotionEditor.set_playing()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionEditor.update"><code class="docutils literal notranslate"><span class="pre">MotionEditor.update()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionEditor.update_modules"><code class="docutils literal notranslate"><span class="pre">MotionEditor.update_modules()</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionModule"><code class="docutils literal notranslate"><span class="pre">MotionModule</span></code></a><ul>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionModule.initialize"><code class="docutils literal notranslate"><span class="pre">MotionModule.initialize()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionModule.ui"><code class="docutils literal notranslate"><span class="pre">MotionModule.ui()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.MotionModule.update"><code class="docutils literal notranslate"><span class="pre">MotionModule.update()</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#kangengine.motion_module.RootTrajectoryModule"><code class="docutils literal notranslate"><span class="pre">RootTrajectoryModule</span></code></a><ul>
+<li><a class="reference internal" href="#kangengine.motion_module.RootTrajectoryModule.initialize"><code class="docutils literal notranslate"><span class="pre">RootTrajectoryModule.initialize()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.RootTrajectoryModule.ui"><code class="docutils literal notranslate"><span class="pre">RootTrajectoryModule.ui()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.RootTrajectoryModule.update"><code class="docutils literal notranslate"><span class="pre">RootTrajectoryModule.update()</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#kangengine.motion_module.TrackingModule"><code class="docutils literal notranslate"><span class="pre">TrackingModule</span></code></a><ul>
+<li><a class="reference internal" href="#kangengine.motion_module.TrackingModule.initialize"><code class="docutils literal notranslate"><span class="pre">TrackingModule.initialize()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.TrackingModule.ui"><code class="docutils literal notranslate"><span class="pre">TrackingModule.ui()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.TrackingModule.update"><code class="docutils literal notranslate"><span class="pre">TrackingModule.update()</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#kangengine.motion_module.ContactModule"><code class="docutils literal notranslate"><span class="pre">ContactModule</span></code></a><ul>
+<li><a class="reference internal" href="#kangengine.motion_module.ContactModule.initialize"><code class="docutils literal notranslate"><span class="pre">ContactModule.initialize()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.ContactModule.ui"><code class="docutils literal notranslate"><span class="pre">ContactModule.ui()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.ContactModule.update"><code class="docutils literal notranslate"><span class="pre">ContactModule.update()</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#kangengine.motion_module.TargetModule"><code class="docutils literal notranslate"><span class="pre">TargetModule</span></code></a><ul>
+<li><a class="reference internal" href="#kangengine.motion_module.TargetModule.OFFSET_FRAMES"><code class="docutils literal notranslate"><span class="pre">TargetModule.OFFSET_FRAMES</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.TargetModule.initialize"><code class="docutils literal notranslate"><span class="pre">TargetModule.initialize()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.TargetModule.offset_frame_rotation"><code class="docutils literal notranslate"><span class="pre">TargetModule.offset_frame_rotation()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.TargetModule.source_position"><code class="docutils literal notranslate"><span class="pre">TargetModule.source_position()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.TargetModule.source_rotation"><code class="docutils literal notranslate"><span class="pre">TargetModule.source_rotation()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.TargetModule.target_position"><code class="docutils literal notranslate"><span class="pre">TargetModule.target_position()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.TargetModule.target_rotation"><code class="docutils literal notranslate"><span class="pre">TargetModule.target_rotation()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.TargetModule.target_world_transform"><code class="docutils literal notranslate"><span class="pre">TargetModule.target_world_transform()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.TargetModule.ui"><code class="docutils literal notranslate"><span class="pre">TargetModule.ui()</span></code></a></li>
+<li><a class="reference internal" href="#kangengine.motion_module.TargetModule.update"><code class="docutils literal notranslate"><span class="pre">TargetModule.update()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
+      
+      
+    </aside>
+  </div>
+</div><script src="../_static/documentation_options.js?v=b9afe91b"></script>
+    <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=fd10adb8"></script>
+    <script src="../_static/kangengine-toc.js?v=f080c76b"></script>
+    <script src="../_static/reset-reads.js?v=8d71b102"></script>
+    </body>
+</html>

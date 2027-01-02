@@ -254,8 +254,9 @@ Use a new request ID when changing any input.
 | Missing tool | Check `KANGENGINE_MCP_TOOLS` and `available_tools`. Guide search/read tools are omitted without guide files; `get_api_docs` still works. Restart the server and reconnect after changing groups or installing the guide. |
 | Client blocks deletion | Use the client's approval workflow; tool annotations are hints, not permission grants. |
 
-`engine_status` may report `initializing` before the first frame. A hidden GLFW
-window still requires a display; `headless=True` is not a displayless renderer.
+`engine_status` may report `initializing` before the first frame. With `headless=True`,
+OpenGL still needs a display for its hidden GLFW window. Native WebGPU
+can render without a display on a compatible adapter.
 
 ### Stale or ambiguous sessions
 

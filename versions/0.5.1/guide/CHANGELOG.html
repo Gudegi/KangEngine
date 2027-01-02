@@ -1,0 +1,840 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="prev" title="Browser demo does not start" href="troubleshooting/BROWSER_DEMO.html">
+        <link rel="canonical" href="https://gudegi.github.io/KangEngine/versions/0.5.1/guide/CHANGELOG.html">
+        <link rel="prefetch" href="../_static/logo.svg" as="image">
+        <link rel="prefetch" href="../_static/logo-dark.svg" as="image">
+
+    <link rel="shortcut icon" href="../_static/favicon.ico"><!-- Generated with Sphinx 9.1.0 and Furo 2025.12.19 -->
+
+<title>Changelog — KangEngine</title>
+
+<link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../_static/kangengine.css?v=0c0891ea" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+      }
+    }
+  }
+</style>
+
+<link rel="stylesheet" href="../_static/ke-versions.css">
+
+
+
+</head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../index.html"><div class="brand">KangEngine</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+<div class="sidebar-sticky">
+  <a class="sidebar-brand" href="../index.html">
+  <div class="sidebar-logo-container">
+    <img class="sidebar-logo only-light" src="../_static/logo.svg" alt="Light Logo"/>
+    <img class="sidebar-logo only-dark" src="../_static/logo-dark.svg" alt="Dark Logo"/>
+  </div>
+  
+  
+</a><form class="sidebar-search-container" method="get" action="../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <p class="caption" role="heading"><span class="caption-text">Getting Started</span></p>
+<ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="getting_started/INSTALLATION.html">Installation</a><input aria-label="Toggle navigation of Installation" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="getting_started/SUPPORT.html">Platform and feature support</a></li>
+<li class="toctree-l2"><a class="reference internal" href="getting_started/VERIFY_INSTALLATION.html">Verify Installation</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="getting_started/index.html">Quickstart</a><input aria-label="Toggle navigation of Quickstart" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="getting_started/HELLO_APP.html">Hello App</a></li>
+<li class="toctree-l2"><a class="reference internal" href="getting_started/FIRST_SCENE.html">First Scene</a></li>
+<li class="toctree-l2"><a class="reference internal" href="getting_started/FIRST_SIMULATION.html">First Simulation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../examples/index.html">Examples</a></li>
+</ul>
+<ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="index.html">User Guide</a><input aria-label="Toggle navigation of User Guide" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="scene_rendering/INDEX.html">Scene and Rendering</a><input aria-label="Toggle navigation of Scene and Rendering" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="scene_rendering/MATERIALS_TEXTURES.html">Materials and Textures</a></li>
+<li class="toctree-l3"><a class="reference internal" href="scene_rendering/LIGHTING.html">Scene Lighting</a></li>
+<li class="toctree-l3"><a class="reference internal" href="scene_rendering/LOAD_ASSETS.html">Load Assets</a></li>
+<li class="toctree-l3"><a class="reference internal" href="scene_rendering/KSCENE.html">KangEngine scene format (.kscene)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="scene_rendering/CAMERA_VIEWER.html">Camera and Viewer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="scene_rendering/BROWSER_SCENE.html">Render a Scene in the Browser</a></li>
+<li class="toctree-l3"><a class="reference internal" href="scene_rendering/VIDEO_RECORDING.html">Video Recording</a></li>
+<li class="toctree-l3"><a class="reference internal" href="scene_rendering/DEBUG_VISUALIZATION.html">Debug Visualization and Text Rendering</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="simulation/INDEX.html">Simulation</a><input aria-label="Toggle navigation of Simulation" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="sidebar-group">Basics</li><li class="toctree-l3"><a class="reference internal" href="simulation/RIGID_BODIES.html">Rigid Bodies</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simulation/STATE_AND_RESET.html">State and Reset</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simulation/COLLISION_SHAPES.html">Collision Shapes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simulation/MASS_PROPERTIES.html">Change Mass, Inertia, and Center of Mass</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simulation/COLLISION_MATERIALS.html">Set Collision Materials</a></li>
+<li class="sidebar-group">Joints</li><li class="toctree-l3"><a class="reference internal" href="simulation/ARTICULATION.html">Articulations</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simulation/ARTICULATION_BUILDER.html">Building an articulation in Python</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simulation/D6_JOINTS.html">Attaching bodies with D6 joints</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simulation/DOF_CONTROL.html">Control DOFs</a></li>
+<li class="sidebar-group">Running simulations</li><li class="toctree-l3"><a class="reference internal" href="simulation/FIXED_TIMESTEP.html">Fixed Timestep and Rendering</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simulation/RUN_MODES.html">Simulation Run Modes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simulation/MULTI_ENV.html">Multi-Environment Simulation</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simulation/VISUALIZATION.html">Simulation Visualization</a></li>
+<li class="sidebar-group">Sensors and terrain</li><li class="toctree-l3"><a class="reference internal" href="simulation/CONTACT_SENSORS.html">Contact Sensors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simulation/PROCEDURAL_TERRAIN.html">Procedural Terrain and Collision</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="animation/INDEX.html">Animation</a><input aria-label="Toggle navigation of Animation" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="animation/LOAD_MOTION.html">Load and Play Motion</a></li>
+<li class="toctree-l3"><a class="reference internal" href="animation/ARTICULATION_MOTION.html">Articulation Motion</a></li>
+<li class="toctree-l3"><a class="reference internal" href="animation/VISUALS.html">Pose Visualization</a></li>
+<li class="toctree-l3"><a class="reference internal" href="animation/RETARGETING.html">Motion Retargeting</a></li>
+<li class="toctree-l3"><a class="reference internal" href="animation/MOTION_MATCHING.html">Motion Matching</a></li>
+<li class="toctree-l3"><a class="reference internal" href="animation/FOOT_CONTACT.html">Foot Contact</a></li>
+<li class="toctree-l3"><a class="reference internal" href="animation/SMPL.html">SMPL Models</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="advanced/INDEX.html">Advanced Topics</a><input aria-label="Toggle navigation of Advanced Topics" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="advanced/BUILD_FROM_SOURCE.html">Build Guide</a></li>
+<li class="toctree-l3"><a class="reference internal" href="advanced/WEBGPU.html">WebGPU</a></li>
+<li class="toctree-l3"><a class="reference internal" href="advanced/RUNTIME_ARCHITECTURE.html">Runtime Architecture</a></li>
+<li class="toctree-l3"><a class="reference internal" href="advanced/CUSTOM_GRAPHICS_PIPELINES.html">Custom Graphics Pipelines</a></li>
+<li class="toctree-l3"><a class="reference internal" href="advanced/PHYSX_GPU.html">PhysX GPU Simulation</a></li>
+<li class="toctree-l3"><a class="reference internal" href="utils/BATCH_FSM.html">Batch Finite State Machine</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="tools/INDEX.html">Tools</a><input aria-label="Toggle navigation of Tools" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="tools/SCENE_EDITOR.html">Scene Editor</a><input aria-label="Toggle navigation of Scene Editor" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="tools/editor/PROJECTS.html">Projects and exports</a></li>
+<li class="toctree-l3"><a class="reference internal" href="tools/editor/SCENE_EDITING.html">Scene editing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="tools/editor/PHYSICS_PREVIEW.html">Physics preview</a></li>
+<li class="toctree-l3"><a class="reference internal" href="tools/editor/MOTION_VIEWER.html">Motion viewer</a></li>
+<li class="toctree-l3"><a class="reference internal" href="tools/editor/TIMELINE.html">Timeline keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="tools/editor/GRAPH_EDITOR.html">Graph Editor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="tools/editor/MOTION_EDITING.html">Motion editing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="tools/editor/OUTPUT.html">Render output</a></li>
+<li class="toctree-l3"><a class="reference internal" href="tools/editor/SHORTCUTS.html">Workspaces and shortcuts</a></li>
+</ul>
+</li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="tools/EDITOR_ADDONS.html">Editor add-ons</a><input aria-label="Toggle navigation of Editor add-ons" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="tools/EDITOR_PROJECT_DATA.html">Save add-on data in an editor project</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="tools/CONVEX_DECOMPOSITION.html">Convex Decomposition</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="integrations/INDEX.html">Integrations</a><input aria-label="Toggle navigation of Integrations" class="toctree-checkbox" id="toctree-checkbox-11" name="toctree-checkbox-11" role="switch" type="checkbox"/><label for="toctree-checkbox-11"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="KELAB.html">KELab</a></li>
+<li class="toctree-l2"><a class="reference internal" href="NEWTON.html">Newton Viewer</a></li>
+<li class="toctree-l2"><a class="reference internal" href="MIMICKIT.html">RL With MimicKit</a></li>
+<li class="toctree-l2"><a class="reference internal" href="OVRTX.html">OVRTX Renderer</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="integrations/MCP.html">MCP</a><input aria-label="Toggle navigation of MCP" class="toctree-checkbox" id="toctree-checkbox-12" name="toctree-checkbox-12" role="switch" type="checkbox"/><label for="toctree-checkbox-12"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="integrations/mcp/WORKFLOWS.html">Scene editing, capture and recording</a></li>
+<li class="toctree-l3"><a class="reference internal" href="integrations/mcp/REFERENCE.html">MCP tool reference</a></li>
+<li class="toctree-l3"><a class="reference internal" href="integrations/mcp/SCENARIOS.html">Optional MCP scenario jobs</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="API_OVERVIEW.html">API Overview</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../api/index.html">API Reference</a><input aria-label="Toggle navigation of API Reference" class="toctree-checkbox" id="toctree-checkbox-13" name="toctree-checkbox-13" role="switch" type="checkbox"/><label for="toctree-checkbox-13"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="sidebar-group">Namespaces</li><li class="toctree-l2"><a class="reference internal" href="../api/python.html">kangengine</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/scene.html">ke.scene</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/geometry.html">ke.geometry</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/asset.html">ke.asset</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/material.html">ke.material</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/rendering.html">ke.render</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/physics.html">ke.physics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/simulation.html">ke.sim</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/terrain.html">ke.terrain</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/visual.html">ke.visual</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/animation.html">ke.animation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/motion.html">ke.motion_module</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/exports.html">ke.exports</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/tasks.html">ke.tasks</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/utils.html">ke.utils</a></li>
+<li class="sidebar-group">Topics</li><li class="toctree-l2"><a class="reference internal" href="../api/app_controls.html">Window, input and playback</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/adapters.html">Simulation and retargeting adapters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/motion_data.html">Motion data and conversion</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/native_physics.html">Physics handles and simulation buffers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/coordinates.html">Rotation and joint mapping helpers</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="troubleshooting/INDEX.html">Troubleshooting</a><input aria-label="Toggle navigation of Troubleshooting" class="toctree-checkbox" id="toctree-checkbox-14" name="toctree-checkbox-14" role="switch" type="checkbox"/><label for="toctree-checkbox-14"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="troubleshooting/NO_MATCHING_DISTRIBUTION.html">No matching distribution</a></li>
+<li class="toctree-l2"><a class="reference internal" href="troubleshooting/BLANK_VIEWPORT.html">Blank viewport</a></li>
+<li class="toctree-l2"><a class="reference internal" href="troubleshooting/FBX_SCALE.html">FBX scale</a></li>
+<li class="toctree-l2"><a class="reference internal" href="troubleshooting/RESET_POSITION.html">Reset position</a></li>
+<li class="toctree-l2"><a class="reference internal" href="troubleshooting/EDITOR_RECOVERY.html">Gizmo is disabled</a></li>
+<li class="toctree-l2"><a class="reference internal" href="troubleshooting/BROWSER_DEMO.html">Browser demo does not start</a></li>
+</ul>
+</li>
+<li class="toctree-l1 current current-page"><a class="current reference internal" href="#">Changelog</a></li>
+</ul>
+
+</div>
+</div>
+
+  <details class="ke-version" data-path="guide/CHANGELOG.html" data-root="../index.html">
+    <summary>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+        <path d="M3 3h9l10 10-9 9L3 12Z"/>
+        <circle cx="8" cy="8" r="1.4"/>
+      </svg>
+      <span class="visually-hidden">Documentation version</span>
+      <strong>v0.5.1</strong>
+      <span class="ke-version-channel">Release</span>
+    </summary>
+    <div class="ke-version-panel">
+      <nav id="ke-versions" aria-label="Other documentation versions"></nav>
+      <div class="ke-version-source">Current source · 0.5.1<br>c1a158ab1df8</div>
+    </div>
+  </details>
+</div>
+<script src="../_static/ke-versions.js" defer></script>
+
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page github-repository-link">
+  <a
+    class="muted-link"
+    href="https://github.com/Gudegi/KangEngine"
+    target="_blank"
+    rel="noopener noreferrer"
+    title="KangEngine on GitHub"
+    aria-label="KangEngine on GitHub"
+  >
+    <svg viewBox="-1 -1 26 26" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58l-.02-2.26c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.21.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18a4.64 4.64 0 0 1 1.24 3.22c0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.22l-.01 3.29c0 .32.22.7.82.58A12 12 0 0 0 12 .5Z"
+      />
+    </svg>
+    <span class="visually-hidden">KangEngine on GitHub</span>
+  </a>
+</div>
+<div class="view-this-page">
+  <a class="muted-link" href="../_sources/guide/CHANGELOG.md.txt" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div><div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          
+
+
+
+
+
+
+<section id="changelog">
+<h1>Changelog<a class="headerlink" href="#changelog" title="Link to this heading">¶</a></h1>
+<section id="release-0-5-1">
+<h2>Release 0.5.1<a class="headerlink" href="#release-0-5-1" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p>The <a class="reference internal" href="NEWTON.html#install"><span class="std std-ref">Newton extra</span></a> now includes Newton 1.9.0, MuJoCo 4.1.0
+and MuJoCo Warp 4.1.0.</p></li>
+<li><p>The <a class="reference internal" href="NEWTON.html#use-an-existing-app"><span class="std std-ref">Newton viewer</span></a> now reads contact forces
+from solver observables and refreshes shapes and picking after body variant changes.</p></li>
+<li><p>The <a class="reference internal" href="scene_rendering/KSCENE.html"><span class="std std-doc">scene format reference</span></a> explains how to
+write <code class="docutils literal notranslate"><span class="pre">.kscene</span></code> transforms and share geometry.</p></li>
+</ul>
+</section>
+<section id="release-0-5-0">
+<h2>Release 0.5.0<a class="headerlink" href="#release-0-5-0" title="Link to this heading">¶</a></h2>
+<p><strong>Editor and animation</strong></p>
+<ul class="simple">
+<li><p>Launch the <a class="reference internal" href="tools/SCENE_EDITOR.html"><span class="std std-doc">Scene Editor</span></a> included in the wheel with <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">kangengine_editor</span></code>.</p></li>
+<li><p>Switch between <a class="reference internal" href="tools/editor/SHORTCUTS.html#switch-workspaces"><span class="std std-ref">KE workspaces</span></a>
+without losing the current scene or selection.</p></li>
+<li><p>Save a <a class="reference internal" href="tools/editor/PROJECTS.html"><span class="std std-doc">project</span></a> as <code class="docutils literal notranslate"><span class="pre">.kproj</span></code> to resume editing.
+Keep linked USD files available. A scene export omits editable motion keys.</p></li>
+<li><p><a class="reference internal" href="tools/editor/TIMELINE.html"><span class="std std-doc">Move a pose key</span></a>, undo the edit and reopen the saved project.</p></li>
+<li><p><a class="reference internal" href="animation/RETARGETING.html"><span class="std std-doc">Retarget motion</span></a> with Angle for skeletons or Robot IK for robots.</p></li>
+<li><p><a class="reference internal" href="scene_rendering/LOAD_ASSETS.html#load-assets-while-drawing"><span class="std std-ref">Load assets in the background</span></a>
+while the viewport keeps drawing.</p></li>
+</ul>
+<p><strong>Simulation and rendering</strong></p>
+<ul class="simple">
+<li><p>Default to WebGPU on Linux and macOS when available at build time.</p></li>
+<li><p>Keep large CUDA transform batches on the GPU with WebGPU on Linux.</p></li>
+<li><p>Support rotational D6 joints and capsule colliders in USD articulations.</p></li>
+<li><p>Measure loads at <a class="reference internal" href="simulation/ARTICULATION.html#joint-wrench-sensors"><span class="std std-ref">articulation joints</span></a>
+and <a class="reference internal" href="simulation/D6_JOINTS.html#d6-wrench-sensors"><span class="std std-ref">D6 attachments</span></a> on CPU and CUDA.</p></li>
+<li><p>Use orthographic cameras, capture <a class="reference internal" href="scene_rendering/CAMERA_VIEWER.html#capture-a-transparent-background"><span class="std std-ref">transparent backgrounds</span></a>
+and <a class="reference internal" href="scene_rendering/CAMERA_VIEWER.html#isolate-environments-and-their-shadows"><span class="std std-ref">isolate environments per camera</span></a> on OpenGL and WebGPU.</p></li>
+<li><p><a class="reference internal" href="scene_rendering/CAMERA_VIEWER.html#capture-several-cameras-at-once"><span class="std std-ref">Capture multiple camera views</span></a>
+with optional tiling, depth, normals and instance IDs. OpenGL 4.3+ and WebGPU can
+<a class="reference internal" href="scene_rendering/CAMERA_VIEWER.html#frustum-culling-for-external-instances"><span class="std std-ref">cull off-screen instances</span></a> on the GPU.</p></li>
+<li><p><a class="reference internal" href="simulation/PROCEDURAL_TERRAIN.html#measure-depth-and-range-from-moving-poses"><span class="std std-ref">Cast depth and range rays</span></a>
+from moving sensors on CPU or CUDA.</p></li>
+<li><p>Run eight interactive examples in the WebGPU gallery or <a class="reference internal" href="scene_rendering/BROWSER_SCENE.html"><span class="std std-doc">edit a scene in the browser</span></a>.
+Standalone viewer builds omit the examples. Use <code class="docutils literal notranslate"><span class="pre">make</span> <span class="pre">docs</span></code> for the guide and gallery.</p></li>
+</ul>
+<p><strong>Contact sensor migration</strong></p>
+<p>Replace <code class="docutils literal notranslate"><span class="pre">ForceSensor</span></code> with <code class="docutils literal notranslate"><span class="pre">ContactSensor</span></code> and <code class="docutils literal notranslate"><span class="pre">add_force_sensor()</span></code> with
+<a class="reference internal" href="simulation/CONTACT_SENSORS.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">add_contact_sensor()</span></code></span></a>.
+For the previous normal-only measurements, read <code class="docutils literal notranslate"><span class="pre">sensor.data.normal_force</span></code>
+and <code class="docutils literal notranslate"><span class="pre">sensor.normal_impulse</span></code>. The new <code class="docutils literal notranslate"><span class="pre">net_force</span></code> and <code class="docutils literal notranslate"><span class="pre">net_impulse</span></code> include
+friction by default. With <code class="docutils literal notranslate"><span class="pre">include_friction=False</span></code>, both net properties raise
+<code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code>.</p>
+</section>
+<section id="move-from-0-3-to-0-4-or-later">
+<h2>Move from 0.3 to 0.4 or later<a class="headerlink" href="#move-from-0-3-to-0-4-or-later" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Task</p></th>
+<th class="head"><p>0.3 code</p></th>
+<th class="head"><p>Current code</p></th>
+<th class="head"><p>Check the result</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Import an FBX motion</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">FBXLoader.load_motion(fbx_path=path)</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">FBXLoader.load_motion(fbx_path=path,</span> <span class="pre">scale=0.01,</span> <span class="pre">up_axis=None)</span></code> to reproduce the old defaults</p></td>
+<td><p>Omitting both options now reads file units and converts to meters and right-handed Y-up. Check a known length and the vertical axis before adding another scale.</p></td>
+</tr>
+<tr class="row-odd"><td><p>Create a vertex color material</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">app.create_vertex_color_material()</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">app.create_color_material()</span></code></p></td>
+<td><p>Use <code class="docutils literal notranslate"><span class="pre">ColorMaterial</span></code> and <code class="docutils literal notranslate"><span class="pre">ColorStyle</span></code> where you used <code class="docutils literal notranslate"><span class="pre">VertexColorMaterial</span></code> and <code class="docutils literal notranslate"><span class="pre">VertexColorStyle</span></code>. Existing aliases still resolve.</p></td>
+</tr>
+<tr class="row-even"><td><p>Test a world ray</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">app.ray_pick(origin,</span> <span class="pre">direction)</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">app.raycast(origin,</span> <span class="pre">direction)</span></code></p></td>
+<td><p>A ray through empty space inside a bounding box can miss the triangles. This query requires undeformed CPU-transformed geometry. The old name remains an alias.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>See <a class="reference internal" href="troubleshooting/FBX_SCALE.html"><span class="std std-doc">FBX troubleshooting</span></a> and <a class="reference internal" href="scene_rendering/MATERIALS_TEXTURES.html"><span class="std std-doc">materials</span></a>.</p>
+</section>
+<section id="previous-versions">
+<h2>Previous versions<a class="headerlink" href="#previous-versions" title="Link to this heading">¶</a></h2>
+<details>
+<summary><strong>0.4.0</strong></summary>
+<p><strong>WebGPU</strong></p>
+<ul class="simple">
+<li><p>Add an optional Native graphics backend using Dawn: Vulkan on Linux and Metal on macOS.</p></li>
+<li><p>Support scene rendering, editor panels, picking, debug drawing, and offscreen capture.</p></li>
+<li><p>Support windowless rendering and asynchronous image readback.</p></li>
+<li><p>Add compute pipelines and a CPU/GPU mesh deformation example.</p></li>
+</ul>
+<p><strong>Web Viewer</strong></p>
+<ul class="simple">
+<li><p>Use <code class="docutils literal notranslate"><span class="pre">--viewer</span> <span class="pre">web</span></code> to stream server-rendered frames and ImGui panels.
+Adjust the resolution or enable keyboard input in the browser.</p></li>
+<li><p>Use <code class="docutils literal notranslate"><span class="pre">--viewer</span> <span class="pre">scene</span></code> to render live Python scenes in the browser with
+WebAssembly and WebGPU. Each viewer controls its own camera.</p></li>
+<li><p>Open, edit, and save supported Native App <code class="docutils literal notranslate"><span class="pre">.kscene</span></code> files in the browser.</p></li>
+</ul>
+<p><strong>OVRTX</strong></p>
+<ul class="simple">
+<li><p>Enable Renderer Debug controls for background, ground, lighting, and exposure.</p></li>
+<li><p>Support <code class="docutils literal notranslate"><span class="pre">app.raycast()</span></code> for undeformed meshes with CPU transforms.</p></li>
+<li><p>Support world and screen text through the existing debug text API.</p></li>
+<li><p>Support shadow exclusion for scene meshes, instances, and skinned surfaces.</p></li>
+<li><p>Support mesh debug geometry and skeletal visuals, including visibility toggles.</p></li>
+<li><p>Add renderer selection to examples and the Newton/MimicKit adapters;
+Native-only features remain explicit limitations.</p></li>
+<li><p>Support CPU simulation visuals through SceneGraph and ExternalBuffer, with
+per-instance colors.</p></li>
+<li><p>Support GPU rigid-body and articulation visuals without CPU pose downloads.</p></li>
+<li><p>Support debug points, lines, axes, and arrows, including depth testing,
+visibility controls, and RGB capture.</p></li>
+<li><p>Add ambient, background color, and standard checker ground controls.</p></li>
+<li><p>Support fixed-topology CPU mesh deformation through <code class="docutils literal notranslate"><span class="pre">update_geometry()</span></code>.</p></li>
+<li><p>Support CPU/CUDA ExternalBuffer instance transforms and independent skinned
+poses while sharing source meshes.</p></li>
+<li><p>Support viewport picking and selection outlines.</p></li>
+<li><p>Support Color/Phong materials, unlit, alpha masking, normal maps, and textures
+from pixel arrays.</p></li>
+<li><p>Support PBR emissive textures, including color and strength updates.</p></li>
+<li><p>Support PBR metallic and roughness textures, including factor updates.</p></li>
+<li><p>Interpret lit PBR alpha blending as USD opacity on ovrtx.</p></li>
+</ul>
+<p><strong>Added</strong></p>
+<ul class="simple">
+<li><p>Open and save editable <code class="docutils literal notranslate"><span class="pre">.kscene</span></code> files. Exchange scenes, transform animation
+and skinned meshes with <code class="docutils literal notranslate"><span class="pre">.usd</span></code>, <code class="docutils literal notranslate"><span class="pre">.usda</span></code>, and <code class="docutils literal notranslate"><span class="pre">.usdc</span></code> in USD-enabled builds.</p></li>
+<li><p>Save rigid bodies, joints, and initial velocities in <code class="docutils literal notranslate"><span class="pre">.kscene</span></code> and USD files.
+Preview the scene with PhysX or Newton in the desktop Scene Editor.</p></li>
+<li><p>Add <code class="docutils literal notranslate"><span class="pre">app.bake_motion()</span></code> to save skeletal motion with a scene.</p></li>
+<li><p>Add a Motion Editor with temporal IK and a Motion Viewer for skeletal
+and articulation motion.</p></li>
+<li><p>Add <code class="docutils literal notranslate"><span class="pre">pose_damping</span></code> to batched full-body IK.</p></li>
+<li><p>Support XY, XZ, and YZ axis pairs for 6D rotation conversions.</p></li>
+<li><p>Add <code class="docutils literal notranslate"><span class="pre">SignedDistanceMesh</span></code> for signed distance queries on closed meshes.</p></li>
+<li><p>Add <code class="docutils literal notranslate"><span class="pre">query_collisions()</span></code> to check link poses without stepping the simulation.
+Use <code class="docutils literal notranslate"><span class="pre">include_contacts=True</span></code> to get contact positions and normals.</p></li>
+<li><p>Embed Newton simulations in an existing App with <code class="docutils literal notranslate"><span class="pre">NewtonVisualizer</span></code>.</p></li>
+<li><p>Add <code class="docutils literal notranslate"><span class="pre">set_velocity_limits()</span></code> to set joint speed limits for an entire
+articulation or individual DOFs, including spherical joint axes.</p></li>
+<li><p>Add viewport physics inspection for CPU/GPU colliders, contacts, centers of mass,
+and coordinate axes, with body/shape selection on Native and OVRTX.</p></li>
+<li><p>Add viewport RGB, depth, world-normal, and instance-color inspection views.</p></li>
+<li><p>Add <code class="docutils literal notranslate"><span class="pre">App.load_ui_texture()</span></code> for ImGui images with either scene renderer.</p></li>
+<li><p>Support <code class="docutils literal notranslate"><span class="pre">DomeLight</span></code> on Native and OVRTX.</p></li>
+<li><p>Add <code class="docutils literal notranslate"><span class="pre">set_exposure()</span></code> for Native and ovrtx.</p></li>
+<li><p>Add base-color and normal textures to <code class="docutils literal notranslate"><span class="pre">ColorMaterial</span></code>.</p></li>
+<li><p>Add <code class="docutils literal notranslate"><span class="pre">Material.clone()</span></code> to copy parameters while sharing textures.</p></li>
+<li><p>Add <code class="docutils literal notranslate"><span class="pre">asset.load_ply()</span></code> for ASCII and binary PLY meshes and colored point clouds.</p></li>
+<li><p>Add optional normals and linear RGB vertex colors to <code class="docutils literal notranslate"><span class="pre">MeshData.from_arrays()</span></code>,
+with vertex colors supported on static and skinned meshes.</p></li>
+<li><p>Add <code class="docutils literal notranslate"><span class="pre">unlit</span></code> rendering to ColorMaterial, PhongMaterial, and PBRMaterial.</p></li>
+<li><p>Add <code class="docutils literal notranslate"><span class="pre">newton</span></code> and <code class="docutils literal notranslate"><span class="pre">remote-viewer</span></code> installation extras.</p></li>
+</ul>
+<p><strong>Changed</strong></p>
+<ul class="simple">
+<li><p>Switch from OpenFBX to ufbx. FBX imports now default to meters and
+right-handed Y-up axes. Use <code class="docutils literal notranslate"><span class="pre">scale=0.01,</span> <span class="pre">up_axis=None</span></code> for the previous defaults.</p></li>
+<li><p>Apply imported FBX textures to material copies, preserving the supplied material.</p></li>
+<li><p>Unify playback controls and support looping over a timeline range.</p></li>
+<li><p>Speed up skeletal forward kinematics.</p></li>
+<li><p>Rename <code class="docutils literal notranslate"><span class="pre">set_texture()</span></code> to <code class="docutils literal notranslate"><span class="pre">set_batch_texture()</span></code> to clarify its batch-wide scope;
+keep the previous name as an alias.</p></li>
+<li><p>Change object selection from Shift + left click to left click. Clicking empty
+space clears selection; Shift + drag applies force in Force mode.</p></li>
+<li><p>Change viewport picking from AABB intersections to mesh surface picking at
+the current animated pose.</p></li>
+<li><p>Rename <code class="docutils literal notranslate"><span class="pre">app.ray_pick()</span></code> to <code class="docutils literal notranslate"><span class="pre">app.raycast()</span></code>, retaining the old name as an alias.
+World-space rays now intersect triangle surfaces for undeformed meshes with
+CPU transforms; skinned/deformed meshes and GPU-only transforms are excluded.</p></li>
+<li><p>Change ESC-triggered exit from immediate shutdown to a confirmation dialog.
+Choose Yes or press Enter to exit.</p></li>
+<li><p>Rename material APIs from <code class="docutils literal notranslate"><span class="pre">VertexColorMaterial</span></code>, <code class="docutils literal notranslate"><span class="pre">VertexColorStyle</span></code>, and
+<code class="docutils literal notranslate"><span class="pre">app.create_vertex_color_material()</span></code> to <code class="docutils literal notranslate"><span class="pre">ColorMaterial</span></code>, <code class="docutils literal notranslate"><span class="pre">ColorStyle</span></code>, and
+<code class="docutils literal notranslate"><span class="pre">app.create_color_material()</span></code>. Previous names remain available as aliases.</p></li>
+</ul>
+<p><strong>Fixed</strong></p>
+<ul class="simple">
+<li><p>Fix a WebGPU shutdown crash when Python still holds a texture after
+the App window closes.</p></li>
+<li><p>Release retained OpenGL textures safely at device shutdown.</p></li>
+<li><p>Apply parent, node, and geometric transforms when loading FBX meshes.</p></li>
+<li><p>Reduce redundant bounds calculations and GPU uploads for unchanged SceneGraph
+instances in the Native renderer.</p></li>
+<li><p>Refresh world bounds after mesh deformation with unchanged, versioned CPU
+ExternalBuffer transforms.</p></li>
+<li><p>Use mipmap filtering for Native materials to reduce texture aliasing.</p></li>
+<li><p>Release skinned GPU buffers when their surfaces are removed.</p></li>
+<li><p>Improve registration time for large numbers of static objects.</p></li>
+<li><p>Disable gizmo editing for externally positioned debug geometry.</p></li>
+<li><p>Register source meshes consistently when creating renderable scene objects.</p></li>
+<li><p>Keep SceneGraph render options independent between objects sharing a mesh
+and material.</p></li>
+<li><p>Keep cloned skinned surfaces’ poses and vertex updates independent.</p></li>
+<li><p>Preserve unset colors when cloning skinned surfaces and retain directly
+supplied materials when registering skinned meshes.</p></li>
+<li><p>Preserve vertex colors when merging articulation visual meshes.</p></li>
+<li><p>Apply instance alpha to alpha-masked shadows.</p></li>
+<li><p>Fix Python callbacks in <code class="docutils literal notranslate"><span class="pre">Prim.traverse()</span></code>.</p></li>
+</ul>
+</details>
+<details id="id1">
+<summary><strong>0.3.0</strong></summary>
+<p><strong id="added">Added</strong></p>
+<ul class="simple">
+<li><p>Generic CPU/CUDA <code class="docutils literal notranslate"><span class="pre">BatchFSM</span></code> with per-environment states and prioritized transitions.
+See <a class="reference internal" href="utils/BATCH_FSM.html"><span class="std std-doc">Batch State Machine</span></a>.</p></li>
+<li><p>CPU/CUDA batch motion matching with per-environment playback, transitions,
+filtered reference-track placement, and future targets for PhysX, Newton, and MuJoCo.
+See <a class="reference internal" href="animation/MOTION_MATCHING.html#batch-targets-for-imitation-learning"><span class="std std-ref">Motion Matching</span></a>.</p></li>
+<li><p>Batch playback hold/resume with zero velocities while held, plus Newton G1
+examples for authored start/stop clips and holding only after stopping.</p></li>
+<li><p>Typed motion-state queries, single-clip frame views, optional <code class="docutils literal notranslate"><span class="pre">torch.compile()</span></code>,
+and batched FK from supported PhysX joint states.
+See <a class="reference internal" href="animation/ARTICULATION_MOTION.html#reference-motion-library"><span class="std std-ref">Articulation Motion</span></a>.</p></li>
+<li><p>Shared <code class="docutils literal notranslate"><span class="pre">app.debug</span></code> access to overlays, geometry, and text, with overlay
+visibility, removal, arrows, and depth controls. Previous entry points remain
+available. See <a class="reference internal" href="scene_rendering/DEBUG_VISUALIZATION.html"><span class="std std-doc">Debug Visualization</span></a>.</p></li>
+<li><p>Convex decomposition caching and mesh-to-MJCF export tools.
+See <a class="reference internal" href="tools/CONVEX_DECOMPOSITION.html"><span class="std std-doc">Convex Decomposition</span></a>.</p></li>
+<li><p>Contact snapshots and expanded collision comparison visualization.
+See <a class="reference internal" href="simulation/CONTACT_SENSORS.html"><span class="std std-doc">Contact Sensors</span></a>.</p></li>
+</ul>
+<p><strong id="changed">Changed</strong></p>
+<ul class="simple">
+<li><p>Motion adapters prepare engine coordinates once; sampling and FK use batched
+tensor operations. Body kinematics are now precomputed by default.</p></li>
+<li><p>With an adapter, body targets come from motion projected onto the robot’s
+joints. Source skeleton tracks remain available separately. Interpolated body
+targets need not equal FK of interpolated joint values.</p></li>
+<li><p>Native scalar joint coordinates and velocities interpolate linearly;
+quaternion fields use SLERP. Scalar angles are not wrapped to the shortest path.
+See <a class="reference internal" href="animation/ARTICULATION_MOTION.html#interpolation"><span class="std std-ref">Interpolation</span></a>.</p></li>
+</ul>
+<p><strong id="upgrade-notes">Upgrade notes</strong></p>
+<p>Update motion-library calls from the <strong>0.2.0 API</strong>:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>0.2.0</p></th>
+<th class="head"><p>0.3.0</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">sample()</span></code> / <code class="docutils literal notranslate"><span class="pre">MotionSample</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">sample_skel_state()</span></code> / <code class="docutils literal notranslate"><span class="pre">SkeletonMotionState</span></code>; use <code class="docutils literal notranslate"><span class="pre">sample_arti_state()</span></code> for the former <code class="docutils literal notranslate"><span class="pre">backend_state</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">sample_kinematics()</span></code> / <code class="docutils literal notranslate"><span class="pre">MotionKinematics</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">sample_body_state()</span></code> / <code class="docutils literal notranslate"><span class="pre">BodyMotionState</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p>Separate joint and body queries</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">sample_robot_state()</span></code> returns <code class="docutils literal notranslate"><span class="pre">(arti,</span> <span class="pre">body)</span></code> with a shared frame lookup</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">sample_frames(...,</span> <span class="pre">frame_indices=...)</span></code></p></td>
+<td><p>Pass <code class="docutils literal notranslate"><span class="pre">frame_ids=...</span></code> to the appropriate state query</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">packed_buffers()</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">source_buffers()</span></code> for source data; <code class="docutils literal notranslate"><span class="pre">adapted_buffers()</span></code> for typed engine data; <code class="docutils literal notranslate"><span class="pre">body_buffers()</span></code> for body targets</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">motion(id)</span></code> returning a source clip</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">source_motion(id)</span></code> with <code class="docutils literal notranslate"><span class="pre">keep_source_motions=True</span></code>; <code class="docutils literal notranslate"><span class="pre">motion(id)[frame_idx]</span></code> now samples a clip view</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">PhysXMotionTensorSample</span></code>, <code class="docutils literal notranslate"><span class="pre">NewtonMotionTensorSample</span></code>, <code class="docutils literal notranslate"><span class="pre">MuJoCoMotionTensorSample</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">PhysXMotionState</span></code>, <code class="docutils literal notranslate"><span class="pre">NewtonMotionState</span></code>, <code class="docutils literal notranslate"><span class="pre">MuJoCoMotionState</span></code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Motion fields use shorter names, such as <code class="docutils literal notranslate"><span class="pre">root_positions</span></code> -&gt; <code class="docutils literal notranslate"><span class="pre">root_pos</span></code>,
+<code class="docutils literal notranslate"><span class="pre">local_rotations_wxyz</span></code> -&gt; <code class="docutils literal notranslate"><span class="pre">local_quat_wxyz</span></code>, and PhysX <code class="docutils literal notranslate"><span class="pre">joint_positions</span></code> -&gt;
+<code class="docutils literal notranslate"><span class="pre">joint_pos</span></code>. Source <code class="docutils literal notranslate"><span class="pre">global_positions</span></code> and sampled <code class="docutils literal notranslate"><span class="pre">body_positions</span></code> become
+<code class="docutils literal notranslate"><span class="pre">body_pos_w</span></code>; the other body fields are <code class="docutils literal notranslate"><span class="pre">body_quat_wxyz_w</span></code>, <code class="docutils literal notranslate"><span class="pre">body_vel_w</span></code>, and
+<code class="docutils literal notranslate"><span class="pre">body_ang_vel_w</span></code>. The final <code class="docutils literal notranslate"><span class="pre">_w</span></code> denotes world coordinates. Use <code class="docutils literal notranslate"><span class="pre">body_buffers()</span></code>
+for robot targets and <code class="docutils literal notranslate"><span class="pre">source_buffers()</span></code> for original skeleton tracks.</p>
+<p><code class="docutils literal notranslate"><span class="pre">MotionMatchingIndex</span></code> is renamed to <code class="docutils literal notranslate"><span class="pre">MotionMatchingSearch</span></code>. C++ callers should
+include <code class="docutils literal notranslate"><span class="pre">animation/motion_matching_search.hpp</span></code>.</p>
+</details>
+<details id="id2">
+<summary><strong>0.2.0</strong></summary>
+<p><strong id="id3">Added</strong></p>
+<ul class="simple">
+<li><p>Motion matching databases and playback controllers, pose-history queries,
+and kinematic foot-contact detection.
+See <a class="reference internal" href="animation/MOTION_MATCHING.html"><span class="std std-doc">Motion Matching</span></a> and <a class="reference internal" href="animation/FOOT_CONTACT.html"><span class="std std-doc">Foot Contact</span></a>.</p></li>
+<li><p>Rigid assets with separate visual and collision geometry, material support,
+and batched terrain/rigid ray queries.
+See <a class="reference internal" href="simulation/RIGID_BODIES.html"><span class="std std-doc">Rigid Bodies</span></a>.</p></li>
+<li><p>Runtime mass, center-of-mass, and collision-material updates for domain
+randomization, plus body/shape mapping APIs.
+See <a class="reference internal" href="simulation/MASS_PROPERTIES.html"><span class="std std-doc">Mass Properties</span></a> and <a class="reference internal" href="simulation/COLLISION_SHAPES.html"><span class="std std-doc">Collision Shapes</span></a>.</p></li>
+<li><p>D6 joints, procedural articulations, and articulation joint wrench/effort
+readback. See <a class="reference internal" href="simulation/D6_JOINTS.html"><span class="std std-doc">D6 Joints</span></a> and <a class="reference internal" href="simulation/ARTICULATION.html"><span class="std std-doc">Articulation</span></a>.</p></li>
+<li><p>USD material and texture loading, scene lighting and camera import, and
+opacity textures. See <a class="reference internal" href="scene_rendering/LOAD_ASSETS.html"><span class="std std-doc">Load Assets</span></a>.</p></li>
+<li><p>Local MCP inspection, scene editing, frame capture, recording, and profiling.</p></li>
+<li><p>Motion conversion/viewing tools and isolated wheel validation for Linux and macOS.</p></li>
+</ul>
+<p><strong id="id4">Changed</strong></p>
+<ul class="simple">
+<li><p>Improved MJCF/URDF import, fixed articulation frames, and visualization of
+attachments and links without meshes.</p></li>
+<li><p>Updated macOS ARM64 PhysX support to 5.8 and corrected lighting/selection guides.</p></li>
+</ul>
+<p id="upgrade-notes-0-2-0"><strong>Upgrade notes</strong></p>
+<p><strong>Behavior changes (no error, different result)</strong></p>
+<ul class="simple">
+<li><p>Directional light <code class="docutils literal notranslate"><span class="pre">direction</span></code> now follows emitted rays. Negate existing
+source-facing vectors, including those passed to <code class="docutils literal notranslate"><span class="pre">App.set_light_direction()</span></code>.
+Spot direction is unchanged.</p></li>
+<li><p>Directional, Point, and Spot light getters now return local values. Remove
+world-to-local conversion applied to their results.
+See <a class="reference internal" href="scene_rendering/LIGHTING.html"><span class="std std-doc">Lighting</span></a>.</p></li>
+<li><p>Compound rigid <code class="docutils literal notranslate"><span class="pre">body_*</span></code> arrays now contain one body per actor, rather than
+one slot per collider. Use <code class="docutils literal notranslate"><span class="pre">get_collision_shape_pose()</span></code> for collider poses;
+even a single offset collider differs from its body. Mass, force, and contact
+state refer to the actor. See <a class="reference internal" href="simulation/COLLISION_SHAPES.html"><span class="std std-doc">Collision Shapes</span></a>.</p></li>
+</ul>
+<p><strong>Removed or renamed APIs</strong></p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">render_frame_once()</span></code> is removed. Use <code class="docutils literal notranslate"><span class="pre">update_and_draw()</span></code>, or
+<code class="docutils literal notranslate"><span class="pre">process_events()</span></code> + <code class="docutils literal notranslate"><span class="pre">draw_frame()</span></code> when an external loop steps simulation.</p></li>
+<li><p>Quaternion API names now specify their order, e.g. <code class="docutils literal notranslate"><span class="pre">set_local_rotation()</span></code> -&gt;
+<code class="docutils literal notranslate"><span class="pre">set_local_quat_wxyz()</span></code>. Skeleton quaternion setters use WXYZ; update values
+previously supplied in XYZW order.</p></li>
+<li><p>MJCF import rejects unsupported joint types, including <code class="docutils literal notranslate"><span class="pre">slide</span></code>.
+Supported types are <code class="docutils literal notranslate"><span class="pre">hinge</span></code>, <code class="docutils literal notranslate"><span class="pre">ball</span></code>, and <code class="docutils literal notranslate"><span class="pre">free</span></code>.</p></li>
+</ul>
+</details>
+<details id="id6">
+<summary><strong>0.1.0</strong></summary>
+<p>Initial release.</p>
+</details>
+</section>
+</section>
+
+
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          
+          <a class="prev-page" href="troubleshooting/BROWSER_DEMO.html">
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+              <div class="page-info">
+                <div class="context">
+                  <span>Previous</span>
+                </div>
+                
+                <div class="title">Browser demo does not start</div>
+                
+              </div>
+            </a>
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; 2026, KangEngine contributors
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer">
+      
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">Changelog</a><ul>
+<li><a class="reference internal" href="#release-0-5-1">Release 0.5.1</a></li>
+<li><a class="reference internal" href="#release-0-5-0">Release 0.5.0</a></li>
+<li><a class="reference internal" href="#move-from-0-3-to-0-4-or-later">Move from 0.3 to 0.4 or later</a></li>
+<li><a class="reference internal" href="#previous-versions">Previous versions</a></li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
+      
+      
+    </aside>
+  </div>
+</div><script src="../_static/documentation_options.js?v=b9afe91b"></script>
+    <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=fd10adb8"></script>
+    <script src="../_static/kangengine-toc.js?v=f080c76b"></script>
+    <script src="../_static/reset-reads.js?v=8d71b102"></script>
+    </body>
+</html>

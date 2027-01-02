@@ -10,26 +10,37 @@ pybind11 APIs. <span class="api-origin api-origin-python">[python]</span>
 marks Python helpers. Only public base classes are shown.
 
 Find app helpers under `ke` and specialized APIs under `ke.scene`,
-`ke.physics`, `ke.material`, and other domain modules.
+`ke.physics`, `ke.material`, and other domain modules. For motion playback
+and editing, use [ke.motion_module](motion.md). To write a BVH file, use
+[ke.exports](exports.md).
 
 ```{toctree}
+:caption: Namespaces
+:maxdepth: 1
 :hidden:
 
 python
 scene
 geometry
-tasks
 asset
-animation
-exports
-motion
 material
 rendering
 physics
 simulation
 terrain
 visual
+animation
+motion
+exports
+tasks
 utils
+```
+
+```{toctree}
+:caption: Topics
+:maxdepth: 1
+:hidden:
+
 app_controls
 adapters
 motion_data

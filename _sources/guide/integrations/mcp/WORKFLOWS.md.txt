@@ -135,5 +135,6 @@ capture inside a render callback.
 
 For custom output directories, set `app.automation.output_dir` (PNG) and
 `app.automation.recording_dir` (MP4) to resolved `Path` values before requests arrive.
-`headless=True` hides the window but still requires a display and OpenGL context;
+With `headless=True`, native WebGPU can render without a display on a compatible
+adapter. OpenGL uses a hidden window and still needs a desktop session.
 `HEADLESS_FAST` disables capture.
